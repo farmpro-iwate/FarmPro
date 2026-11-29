@@ -43,6 +43,7 @@ import { getTreatmentList } from '../services/treatmentApi';
 import type { Treatment } from '../types/treatment';
 import { getVaccineList } from '../services/vaccineApi';
 import type { Vaccine } from '../types/vaccine';
+import { getSavedSettlement, type SavedSettlement } from '../services/manualSettlementSave';
 
 type FeedingAlertAction = StoredRecord & {
   id: string;
@@ -218,6 +219,8 @@ export function CalfDetail() {
   const [vaccineError, setVaccineError] = useState('');
   const [treatmentError, setTreatmentError] = useState('');
   const [soldSale, setSoldSale] = useState<SaleRecord | null>(null);
+  const [localSettlement, setLocalSettlement] = useState<SavedSettlement | null>(null);
+  const [settlementReadError, setSettlementReadError] = useState(false);
   const [feedCostTotal, setFeedCostTotal] = useState(0);
   const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals>(emptyExpenseTotals);
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
@@ -288,6 +291,18 @@ export function CalfDetail() {
     return () => { active = false; };
   }, [calfId, syncContext.farmId, syncContext.userId, syncContext.token, syncContext.planId, syncContext.cloudEnabled]);
 
+  useEffect(() => {
+    let active = true;
+    setLocalSettlement(null);
+    setSettlementReadError(false);
+    if (soldSale?.id) {
+      void getSavedSettlement(soldSale.id)
+        .then(value => { if (active) setLocalSettlement(value); })
+        .catch(() => { if (active) setSettlementReadError(true); });
+    }
+    return () => { active = false; };
+  }, [soldSale?.id]);
+
   async function handleRegisterEarTag() { setEarTagMessage(''); setEarTagError(''); try { setEarTagSaving(true); const updated = await registerCalfEarTag(calfId, earTagInput); setCalf(updated); setEarTagInput(''); setEarTagMessage(`耳標番号 ${updated.calfNumber} を登録しました。`); } catch (err) { setEarTagError(err instanceof Error ? err.message : '耳標番号を登録できませんでした。'); } finally { setEarTagSaving(false); } }
   async function handleRegisterName() { setNameMessage(''); setNameError(''); try { setNameSaving(true); const updated = await registerCalfName(calfId, nameInput); setCalf(updated); setNameInput(''); setNameMessage(`名号 ${updated.name} を登録しました。`); } catch (err) { setNameError(err instanceof Error ? err.message : '名号を登録できませんでした。'); } finally { setNameSaving(false); } }
 
@@ -322,6 +337,11 @@ export function CalfDetail() {
   }
 
   const calfActions = useMemo(() => actions.filter((item) => { const itemCalfId = String(item.calfId || ''); const itemCalfName = String(item.calfName || ''); return (calfId && itemCalfId === calfId) || (calfName && itemCalfName === calfName); }).sort((a, b) => String(b.actionDate || '').localeCompare(String(a.actionDate || ''))), [actions, calfId, calfName]);
+
+  const vaccineSettlementDeductions = useMemo(() =>
+    (localSettlement?.deductions || []).filter(row =>
+      /注射|ワクチン|5種|五種|ヘモフィルス|ヘモフィラス/i.test(row.label)),
+  [localSettlement]);
 
   const calfStory = useMemo<CalfStoryItem[]>(() => {
     if (!calf) return [];
@@ -393,6 +413,29 @@ export function CalfDetail() {
               </Stack>)}
           {vaccines.filter(item => !item.vaccinationDate).length > 0 && <Alert severity="info">日付未入力のワクチン記録が{vaccines.filter(item => !item.vaccinationDate).length}件あります。接種日を推測せず、ワクチン管理で確認してください。</Alert>}
           {isSold && <Typography variant="body2" color="text.secondary">販売済みの個体については履歴を閲覧するだけです。</Typography>}
+          {isSold && <Stack spacing={1} sx={{ pt: 1 }}>
+            <Divider />
+            <Typography fontWeight={800}>販売精算の注射代・ワクチン記録の確認</Typography>
+            <Typography color="text.secondary" variant="body2">保存済みの精算明細と、子牛のワクチン記録を照らし合わせるための表示です。接種日や費用を自動登録しません。</Typography>
+            {settlementReadError && <Alert severity="warning">この端末にある精算明細を確認できませんでした。販売精算画面でご確認ください。</Alert>}
+            {!settlementReadError && !localSettlement && <Alert severity="info">この端末の精算明細は確認できません。クラウドで正式保存した精算書は、この表示に含まれない場合があります。</Alert>}
+            {localSettlement && vaccineSettlementDeductions.length === 0 && <Alert severity="info">この端末に保存された精算明細には、注射代・ワクチン名に該当する項目が見つかりません。</Alert>}
+            {vaccineSettlementDeductions.map((row, index) => <Stack key={`${row.label}-${index}`} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+              <Chip size="small" label="精算書の控除" variant="outlined" />
+              <Typography sx={{ flexGrow: 1 }}>{row.label}</Typography>
+              <Typography fontWeight={700}>{row.amountYen.toLocaleString('ja-JP')}円</Typography>
+              <Typography variant="body2" color="text.secondary">{row.existingExpenseId ? '既存経費と関連付け済み' : '経費の関連付けは要確認'}</Typography>
+            </Stack>)}
+            <Typography fontWeight={700}>既存の接種記録</Typography>
+            {vaccines.length === 0
+              ? <Alert severity="info">この子牛に紐づくワクチン記録は未確認です。</Alert>
+              : vaccines.map(row => <Stack key={row.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                  <Chip size="small" label="接種記録" variant="outlined" />
+                  <Typography sx={{ flexGrow: 1 }}>{row.vaccineName || 'ワクチン名未登録'}</Typography>
+                  <Typography variant="body2" color="text.secondary">接種日：{row.vaccinationDate || '未登録'}</Typography>
+                </Stack>)}
+            <Alert severity="info">精算書の注射代が5種混合・ヘモフィルスのどちらに相当するかは自動確定しません。既存経費の二重計上を防ぐため、ここから追加・修正は行いません。</Alert>
+          </Stack>}
           <Typography color="text.secondary" variant="caption">販売精算書の注射代と接種記録の自動照合は未対応です。経費の二重計上防止のため、この画面では費用を作成しません。</Typography>
         </Stack></CardContent></Card>
 
