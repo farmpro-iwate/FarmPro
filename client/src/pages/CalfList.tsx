@@ -171,7 +171,7 @@ export function CalfList() {
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                     <Chip label={formatSex(row.sex)} size="small" />
                     <Chip label={status} size="small" color={statusColor(status)} />
-                    {isSold(row) && <Chip label="販売済み" size="small" color="success" />
+                    {isSold(row) && <Chip label="販売済み" size="small" color="success" />}
                     <Chip label={feedingMethod} size="small" variant="outlined" />
                     <Chip label={weaningStatus} size="small" color={weaningStatus === '離乳済み' ? 'success' : 'warning'} />
                   </Stack>
