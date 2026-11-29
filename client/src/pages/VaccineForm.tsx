@@ -224,7 +224,7 @@ export function VaccineForm({ mode }: Props) {
       vendor: '',
       vendorMasterId: undefined,
       amount: String(cost),
-      paymentMethod: form.paymentMethod === '精算書払い' ? 'JA精算' : form.paymentMethod === '現金払い' ? '現金' : form.paymentMethod || '',
+      paymentMethod: form.paymentMethod === '現金払い' ? '現金' : '',
       target: `${form.targetNumber} ${form.targetName}`.trim(),
       ...animal,
       sourceType: 'vaccine',
