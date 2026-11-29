@@ -207,6 +207,17 @@ export function CalfDetail() {
     })
     .sort((a, b) => String(b.actionDate || '').localeCompare(String(a.actionDate || ''))), [actions, calfId, calfName]);
 
+  const vaccineHistory = useMemo(() => calf
+    ? vaccines.filter((item) => sameCalfNumber(item.targetNumber, calf))
+    : [], [calf, vaccines]);
+
+  const undatedVaccines = useMemo(() => vaccineHistory.filter((item) => !day(item.vaccinationDate)), [vaccineHistory]);
+
+  const requiredVaccineChecks = useMemo(() => [
+    { label: '5種混合', found: vaccineHistory.some((item) => /5種|五種/.test(item.vaccineName)) },
+    { label: 'ヘモフィルス', found: vaccineHistory.some((item) => /ヘモフィルス|ヘモフィラス|haemophilus/i.test(item.vaccineName)) },
+  ], [vaccineHistory]);
+
   const story = useMemo<StoryItem[]>(() => {
     if (!calf) return [];
     const items: StoryItem[] = [];
@@ -293,7 +304,17 @@ export function CalfDetail() {
               {item.description && <Typography color="text.secondary">{item.description}</Typography>}
               <Divider />
             </Stack>)}
-            <Alert severity="info">ワクチン・治療・販売は耳標番号または個体識別番号が一致する記録だけを表示します。接種日が登録されていない記録は日付を推測して表示しません。精算書の注射代との自動連動は未対応です。</Alert>
+            <Divider />
+            <Typography fontWeight={800}>販売精算の注射代：接種履歴の照合</Typography>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {requiredVaccineChecks.map((check) => <Chip key={check.label} size="small" color={check.found ? 'success' : 'warning'} variant="outlined" label={`${check.label}：${check.found ? '記録あり' : '記録未確認'}`} />)}
+            </Stack>
+            {undatedVaccines.length > 0 && <Alert severity="warning">接種日未登録のワクチン記録が{undatedVaccines.length}件あります。日付を推測せず元の記録で確認してください。</Alert>}
+            {undatedVaccines.map((item) => <Stack key={item.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+              <Typography sx={{ flexGrow: 1 }}>{item.vaccineName || 'ワクチン'}（接種日未登録／{item.status || '状態不明'}）</Typography>
+              <Button component={RouterLink} to={`/vaccines/${item.id}/edit`} size="small" variant="outlined">記録を確認</Button>
+            </Stack>)}
+            <Alert severity="info">個体番号が一致する既存記録だけを表示します。販売精算書の注射代との費用連動・経費計上は未実装で、この画面から自動登録は行いません。</Alert>
           </Stack></CardContent></Card>
 
           <Card><CardContent><Stack spacing={2}>
