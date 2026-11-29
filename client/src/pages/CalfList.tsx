@@ -43,7 +43,7 @@ function matchesSexFilter(sex: string, filter: string) {
 export function CalfList() {
   const [rows, setRows] = useState<Calf[]>([]);
   const [sales, setSales] = useState<SaleRecord[]>([]);
-  const [salesFilter, setSalesFilter] = useState('すべて');
+  const [salesFilter, setSalesFilter] = useState('未販売');
   const [search, setSearch] = useState('');
   const [sexFilter, setSexFilter] = useState('すべて');
   const [statusFilter, setStatusFilter] = useState('すべて');
@@ -71,7 +71,8 @@ export function CalfList() {
     const status = row.managementStatus || '育成中';
     const keywordOk = !keyword || [row.name, row.calfNumber, row.identificationNumber, row.motherName]
       .some((value) => String(value || '').toLowerCase().includes(keyword));
-    const saleOk = salesFilter === 'すべて' || (salesFilter === '販売済み' ? isSold(row) : !isSold(row));
+    const sold = isSold(row);
+    const saleOk = salesFilter === 'すべて' || (salesFilter === '販売済み' ? sold : !sold);
     const sexOk = matchesSexFilter(row.sex, sexFilter);
     const statusOk = statusFilter === 'すべて' || status === statusFilter;
     const feedingOk = feedingFilter === 'すべて' || feedingMethod === feedingFilter;
@@ -91,7 +92,7 @@ export function CalfList() {
     setStatusFilter('すべて');
     setFeedingFilter('すべて');
     setWeaningFilter('すべて');
-    setSalesFilter('すべて');
+    setSalesFilter('未販売');
   };
 
   const handleDelete = async (id: number) => {
