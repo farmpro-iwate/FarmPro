@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { VaccineInput } from '../types/vaccine';
+import { VaccineInput, type VaccinePaymentMethod } from '../types/vaccine';
 import { createVaccine, getVaccine, updateVaccine } from '../services/vaccineApi';
 import { daysUntil, judgeVaccineDue } from '../utils/vaccine';
 import { CattlePicker } from '../components/CattlePicker';
@@ -18,6 +18,8 @@ const initialForm: VaccineInput = {
   vaccinationDate: '',
   nextDueDate: '',
   status: '未接種',
+  cost: '',
+  paymentMethod: '',
   note: ''
 };
 
@@ -59,6 +61,8 @@ export function VaccineForm({ mode }: Props) {
           vaccinationDate: data.vaccinationDate,
           nextDueDate: data.nextDueDate,
           status: data.status,
+          cost: data.cost ?? '',
+          paymentMethod: data.paymentMethod ?? '',
           note: data.note
         });
       }).finally(() => setLoading(false));
@@ -72,6 +76,15 @@ export function VaccineForm({ mode }: Props) {
   const handleSubmit = async () => {
     if (!form.targetType || !form.targetNumber || !form.targetName || !form.vaccineName) {
       alert('必須項目を入力してください');
+      return;
+    }
+
+    if (form.cost && (!Number.isFinite(Number(form.cost)) || Number(form.cost) < 0)) {
+      alert('費用は0以上の数字で入力してください');
+      return;
+    }
+    if (form.cost && !form.paymentMethod) {
+      alert('費用を登録する場合は支払方法を選択してください');
       return;
     }
 
@@ -156,6 +169,21 @@ export function VaccineForm({ mode }: Props) {
                 </TextField>
               </Grid>
             </Grid>
+
+            <Grid container spacing={1.25}>
+              <Grid item xs={12} sm={6}>
+                <TextField label="費用（税込・円）" type="number" value={form.cost ?? ''} onChange={(e) => setValue('cost', e.target.value)} inputProps={{ min: 0, step: 1 }} fullWidth />
+              </Grid>
+              <Grid item xs={12} sm={6}>
+                <TextField select label="支払方法" value={form.paymentMethod ?? ''} onChange={(e) => setValue('paymentMethod', e.target.value as VaccinePaymentMethod | '')} fullWidth>
+                  <MenuItem value="">未設定</MenuItem>
+                  <MenuItem value="精算書払い">精算書払い（販売代金から控除）</MenuItem>
+                  <MenuItem value="請求書払い">請求書払い（後日支払い）</MenuItem>
+                  <MenuItem value="現金払い">現金払い</MenuItem>
+                </TextField>
+              </Grid>
+            </Grid>
+            <Typography color="text.secondary" variant="body2">費用と支払方法をワクチン記録に保存します。精算書の控除や経費とはまだ自動連動しません。既存の記録は未設定のまま保持します。</Typography>
 
             <Typography color="text.secondary">判定：{label}{form.nextDueDate ? ` / あと${daysUntil(form.nextDueDate)}日` : ''}</Typography>
             <TextField label="メモ" value={form.note} onChange={(e) => setValue('note', e.target.value)} multiline minRows={2} fullWidth />
