@@ -226,7 +226,7 @@ export function CalfDetail() {
     if (day(calf.milkEndDate)) items.push({ id: 'milk-end', date: day(calf.milkEndDate), category: '哺育', title: '哺育終了', description: '' });
     for (const item of vaccines) {
       if (!sameCalfNumber(item.targetNumber, calf) || !day(item.vaccinationDate)) continue;
-      items.push({ id: `vaccine-${item.id}`, date: day(item.vaccinationDate), category: 'ワクチン', title: item.vaccineName || 'ワクチン', description: item.note || '', to: `/vaccines/${item.id}/edit` });
+      items.push({ id: `vaccine-${item.id}`, date: day(item.vaccinationDate), category: 'ワクチン', title: item.vaccineName || 'ワクチン', description: [item.cost ? `費用：${Number(item.cost).toLocaleString('ja-JP')}円` : '', item.paymentMethod ? `支払方法：${item.paymentMethod}` : '', item.note].filter(Boolean).join(' / '), to: `/vaccines/${item.id}/edit` });
     }
     for (const item of treatments) {
       if (!sameCalfNumber(item.targetNumber, calf) || !day(item.treatmentDate)) continue;
