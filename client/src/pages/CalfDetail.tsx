@@ -342,11 +342,13 @@ export function CalfDetail() {
       items.push({ id: `treatment-${item.id}`, date: date(item.treatmentDate), category: '治療・投薬',
         title: item.symptom || item.diagnosis || '治療・投薬', detail: [item.medicine, item.note].filter(Boolean).join(' / ') });
     });
-    calfActions.forEach(item => {
-      if (!date(item.actionDate)) return;
-      items.push({ id: `feeding-${item.id}`, date: date(item.actionDate), category: '哺育',
-        title: item.actionType || '給与アラート対応', detail: item.memo || '' });
-    });
+    // Detailed feeding-alert actions already appear below in their original table.
+    // Avoid duplicating their memo text in the story and breaking a single-record view.
+    if (calfActions.some(item => Boolean(date(item.actionDate)))) {
+      const days = calfActions.map(item => date(item.actionDate)).filter(Boolean).sort().reverse();
+      items.push({ id: 'feeding-summary', date: days[0], category: '哺育',
+        title: '給与アラート対応', detail: `対応履歴：${calfActions.length}件（詳細は下の一覧）` });
+    }
     if (soldSale?.shippingDate) items.push({ id: 'shipping', date: date(soldSale.shippingDate), category: '販売', title: '出荷', detail: soldSale.marketName || '' });
     if (soldSale?.saleDate) items.push({ id: 'sale', date: date(soldSale.saleDate), category: '販売', title: '販売', detail: soldSale.salePrice ? `販売価格：${Number(soldSale.salePrice).toLocaleString('ja-JP')}円` : '' });
     return items.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
@@ -381,7 +383,7 @@ export function CalfDetail() {
             ? <Alert severity="info">表示できる日付付きの履歴はまだありません。</Alert>
             : calfStory.map(item => <Stack key={item.id} spacing={0.4}>
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-                  <Typography color="text.secondary" sx={{ minWidth: 100 }}>{item.date}</Typography>
+                  <Typography color="text.secondary" sx={{ minWidth: 100 }}>{item.date.replaceAll('-', '/')}</Typography>
                   <Chip label={item.category} size="small" variant="outlined" />
                   <Typography fontWeight={700} sx={{ flexGrow: 1 }}>{item.title}</Typography>
                   {item.to && <Button component={RouterLink} to={item.to} size="small" variant="outlined">記録を確認</Button>}
