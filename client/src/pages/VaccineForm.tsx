@@ -159,7 +159,7 @@ export function VaccineForm({ mode }: Props) {
 
     if (mode === 'edit' && Number(originalCost || 0) > 0 &&
         originalPaymentMethod !== form.paymentMethod && form.paymentMethod !== '現金払い') {
-      alert('現金払いの登録済み経費がある可能性があります。経費との重複を防ぐため、この画面での支払方法の変更は中止しました。先に経費管理の関連記録を確認してください。');
+      alert('以前のワクチン費用に関連する経費が存在する可能性があります。二重計上を防ぐため、支払方法の変更を中止しました。先に経費管理の関連記録をご確認ください。');
       return false;
     }
 
