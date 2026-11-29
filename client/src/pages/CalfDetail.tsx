@@ -383,7 +383,7 @@ export function CalfDetail() {
             ? <Alert severity="info">表示できる日付付きの履歴はまだありません。</Alert>
             : calfStory.map(item => <Stack key={item.id} spacing={0.4}>
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-                  <Typography color="text.secondary" sx={{ minWidth: 100 }}>{item.date.replaceAll('-', '/')}</Typography>
+                  <Typography color="text.secondary" sx={{ minWidth: 100 }}>{item.date.replace(/-/g, '/')}</Typography>
                   <Chip label={item.category} size="small" variant="outlined" />
                   <Typography fontWeight={700} sx={{ flexGrow: 1 }}>{item.title}</Typography>
                   {item.to && <Button component={RouterLink} to={item.to} size="small" variant="outlined">記録を確認</Button>}
