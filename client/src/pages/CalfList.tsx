@@ -2,6 +2,7 @@
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Chip, Divider, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { deleteCalf, getCalfList, promoteCalf } from '../services/calfApi';
+import { getSalesList, type SaleRecord } from '../services/salesApi';
 import type { Calf, CalfStatus } from '../types/calf';
 import { formatSex } from '../utils/sex';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
@@ -41,6 +42,8 @@ function matchesSexFilter(sex: string, filter: string) {
 
 export function CalfList() {
   const [rows, setRows] = useState<Calf[]>([]);
+  const [sales, setSales] = useState<SaleRecord[]>([]);
+  const [salesFilter, setSalesFilter] = useState('未販売');
   const [search, setSearch] = useState('');
   const [sexFilter, setSexFilter] = useState('すべて');
   const [statusFilter, setStatusFilter] = useState('すべて');
@@ -48,7 +51,16 @@ export function CalfList() {
   const [weaningFilter, setWeaningFilter] = useState('すべて');
   const [message, setMessage] = useState('');
 
-  const load = async () => setRows(await getCalfList());
+  const load = async () => {
+    const [calves, saleRecords] = await Promise.all([getCalfList(), getSalesList()]);
+    setRows(calves);
+    setSales(saleRecords);
+  };
+
+  const soldNumbers = useMemo(() => new Set(sales.filter((sale) => sale.targetType === '子牛' && sale.status === '販売済み')
+    .map((sale) => String(sale.targetNumber || '').trim()).filter(Boolean)), [sales]);
+  const isSold = (row: Calf) => [row.calfNumber, row.identificationNumber, row.temporaryCalfNumber]
+    .some((number) => Boolean(number) && soldNumbers.has(String(number).trim()));
 
   useEffect(() => { load(); }, []);
 
@@ -59,12 +71,14 @@ export function CalfList() {
     const status = row.managementStatus || '育成中';
     const keywordOk = !keyword || [row.name, row.calfNumber, row.identificationNumber, row.motherName]
       .some((value) => String(value || '').toLowerCase().includes(keyword));
+    const sold = isSold(row);
+    const saleOk = salesFilter === 'すべて' || (salesFilter === '販売済み' ? sold : !sold);
     const sexOk = matchesSexFilter(row.sex, sexFilter);
     const statusOk = statusFilter === 'すべて' || status === statusFilter;
     const feedingOk = feedingFilter === 'すべて' || feedingMethod === feedingFilter;
     const weaningOk = weaningFilter === 'すべて' || weaningStatus === weaningFilter;
-    return keywordOk && sexOk && statusOk && feedingOk && weaningOk;
-  }), [rows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
+    return keywordOk && sexOk && statusOk && feedingOk && weaningOk && saleOk;
+  }), [rows, search, sexFilter, statusFilter, feedingFilter, weaningFilter, salesFilter, soldNumbers]);
 
   const summary = useMemo(() => ({
     nursing: rows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳前').length,
@@ -78,6 +92,7 @@ export function CalfList() {
     setStatusFilter('すべて');
     setFeedingFilter('すべて');
     setWeaningFilter('すべて');
+    setSalesFilter('未販売');
   };
 
   const handleDelete = async (id: number) => {
@@ -130,6 +145,9 @@ export function CalfList() {
               <TextField label="哺育方法" select value={feedingFilter} onChange={(e) => setFeedingFilter(e.target.value)} size="small" fullWidth>
                 <MenuItem value="すべて">すべて</MenuItem><MenuItem value="人工哺育">人工哺育</MenuItem><MenuItem value="母乳哺育">母乳哺育</MenuItem><MenuItem value="混合哺育">混合哺育</MenuItem>
               </TextField>
+              <TextField label="販売履歴" select value={salesFilter} onChange={(e) => setSalesFilter(e.target.value)} size="small" fullWidth>
+                <MenuItem value="すべて">すべて（販売済みを含む）</MenuItem><MenuItem value="販売済み">販売済み</MenuItem><MenuItem value="未販売">未販売</MenuItem>
+              </TextField>
               <TextField label="離乳状態" select value={weaningFilter} onChange={(e) => setWeaningFilter(e.target.value)} size="small" fullWidth>
                 <MenuItem value="すべて">すべて</MenuItem><MenuItem value="離乳前">離乳前</MenuItem><MenuItem value="離乳済み">離乳済み</MenuItem>
               </TextField>
@@ -153,6 +171,7 @@ export function CalfList() {
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                     <Chip label={formatSex(row.sex)} size="small" />
                     <Chip label={status} size="small" color={statusColor(status)} />
+                    {isSold(row) && <Chip label="販売済み" size="small" color="success" />}
                     <Chip label={feedingMethod} size="small" variant="outlined" />
                     <Chip label={weaningStatus} size="small" color={weaningStatus === '離乳済み' ? 'success' : 'warning'} />
                   </Stack>
@@ -174,7 +193,7 @@ export function CalfList() {
                 {row.note && <Typography color="text.secondary">備考：{row.note}</Typography>}
                 <Divider />
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
-                  <Button component={RouterLink} to={`/calves/${row.id}`} variant="contained">子牛情報</Button>
+                  <Button component={RouterLink} to={`/calves/${row.id}`} variant="contained">個体ストーリー</Button>
                   <Button component={RouterLink} to={`/calves/${row.id}/edit`} variant="outlined">編集</Button>
                   {canPromote && <Button color="success" variant="contained" onClick={() => handlePromote(row)}>牛台帳へ移行</Button>}
                   {status === '牛台帳へ移行済み' && row.promotedCattleId && <Button component={RouterLink} to={`/cattle/${row.promotedCattleId}`} color="success" variant="outlined">牛情報</Button>}

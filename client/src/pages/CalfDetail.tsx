@@ -7,6 +7,7 @@ import {
   CardContent,
   Chip,
   Grid,
+  Divider,
   Stack,
   Table,
   TableBody,
@@ -20,6 +21,12 @@ import type { Calf } from '../types/calf';
 import { getAllRecords, getRecordById } from '../storage/repository';
 import type { StoredRecord } from '../storage/types';
 import { registerCalfEarTag, registerCalfName } from '../services/calfApi';
+import { getVaccineList } from '../services/vaccineApi';
+import { getTreatmentList } from '../services/treatmentApi';
+import { getSalesList } from '../services/salesApi';
+import type { Vaccine } from '../types/vaccine';
+import type { Treatment } from '../types/treatment';
+import type { SaleRecord } from '../services/salesApi';
 import { formatSex } from '../utils/sex';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 
@@ -36,6 +43,8 @@ type FeedingAlertAction = StoredRecord & {
   memo?: string;
 };
 
+type StoryItem = { id: string; date: string; title: string; description: string; category: string; to?: string };
+
 type FeedingGuide = StoredRecord & {
   id: string | number;
   ageDays?: string | number;
@@ -45,6 +54,15 @@ type FeedingGuide = StoredRecord & {
   roughageKg?: string | number;
   memo?: string;
 };
+
+function day(v?: string) { return String(v || '').slice(0, 10); }
+
+// Match by an actual individual number, not a possibly duplicated calf name.
+function sameCalfNumber(target: string | undefined, calf: Calf) {
+  const number = String(target || '').trim();
+  return Boolean(number) && [calf.calfNumber, calf.identificationNumber, calf.temporaryCalfNumber]
+    .some((candidate) => Boolean(candidate) && String(candidate).trim() === number);
+}
 
 function value(v: unknown) {
   if (v === null || v === undefined || v === '') return '-';
@@ -104,6 +122,9 @@ export function CalfDetail() {
   const [calf, setCalf] = useState<Calf | null>(null);
   const [actions, setActions] = useState<FeedingAlertAction[]>([]);
   const [guides, setGuides] = useState<FeedingGuide[]>([]);
+  const [vaccines, setVaccines] = useState<Vaccine[]>([]);
+  const [treatments, setTreatments] = useState<Treatment[]>([]);
+  const [sales, setSales] = useState<SaleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [earTagInput, setEarTagInput] = useState('');
@@ -121,15 +142,21 @@ export function CalfDetail() {
     try {
       const numericId = Number(calfId);
       const recordId = Number.isFinite(numericId) ? numericId : calfId;
-      const [calfData, actionsData, guidesData] = await Promise.all([
+      const [calfData, actionsData, guidesData, vaccineData, treatmentData, salesData] = await Promise.all([
         getRecordById<Calf>('calves', recordId),
         getAllRecords<FeedingAlertAction>('feedingAlertActions'),
         getAllRecords<FeedingGuide>('feedingGuide'),
+        getVaccineList(),
+        getTreatmentList(),
+        getSalesList(),
       ]);
       if (!calfData) throw new Error('子牛台帳に該当する子牛が見つかりませんでした。');
       setCalf(calfData);
       setActions(actionsData);
       setGuides(guidesData);
+      setVaccines(vaccineData);
+      setTreatments(treatmentData);
+      setSales(salesData);
     } catch (err) {
       setError(err instanceof Error ? err.message : '子牛情報を読み込めませんでした。');
     } finally {
@@ -180,6 +207,43 @@ export function CalfDetail() {
     })
     .sort((a, b) => String(b.actionDate || '').localeCompare(String(a.actionDate || ''))), [actions, calfId, calfName]);
 
+  const vaccineHistory = useMemo(() => calf
+    ? vaccines.filter((item) => sameCalfNumber(item.targetNumber, calf))
+    : [], [calf, vaccines]);
+
+  const undatedVaccines = useMemo(() => vaccineHistory.filter((item) => !day(item.vaccinationDate)), [vaccineHistory]);
+
+  const requiredVaccineChecks = useMemo(() => [
+    { label: '5種混合', found: vaccineHistory.some((item) => /5種|五種/.test(item.vaccineName)) },
+    { label: 'ヘモフィルス', found: vaccineHistory.some((item) => /ヘモフィルス|ヘモフィラス|haemophilus/i.test(item.vaccineName)) },
+  ], [vaccineHistory]);
+
+  const story = useMemo<StoryItem[]>(() => {
+    if (!calf) return [];
+    const items: StoryItem[] = [];
+    if (day(calf.birthday)) items.push({ id: 'birth', date: day(calf.birthday), category: '出生', title: '出生', description: `出生体重：${value(calf.startWeight)}kg` });
+    if (day(calf.weaningDate)) items.push({ id: 'weaning', date: day(calf.weaningDate), category: '哺育', title: '離乳', description: `離乳時体重：${value(calf.weaningWeight)}kg` });
+    if (day(calf.milkEndDate)) items.push({ id: 'milk-end', date: day(calf.milkEndDate), category: '哺育', title: '哺育終了', description: '' });
+    for (const item of vaccines) {
+      if (!sameCalfNumber(item.targetNumber, calf) || !day(item.vaccinationDate)) continue;
+      items.push({ id: `vaccine-${item.id}`, date: day(item.vaccinationDate), category: 'ワクチン', title: item.vaccineName || 'ワクチン', description: item.note || '', to: `/vaccines/${item.id}/edit` });
+    }
+    for (const item of treatments) {
+      if (!sameCalfNumber(item.targetNumber, calf) || !day(item.treatmentDate)) continue;
+      items.push({ id: `treatment-${item.id}`, date: day(item.treatmentDate), category: '治療', title: item.symptom || item.diagnosis || '治療・予防', description: [item.medicine, item.note].filter(Boolean).join(' / '), to: `/treatments/${item.id}/edit` });
+    }
+    for (const item of sales) {
+      if (item.targetType !== '子牛' || !sameCalfNumber(item.targetNumber, calf)) continue;
+      if (day(item.shippingDate)) items.push({ id: `shipping-${item.id}`, date: day(item.shippingDate), category: '販売', title: '出荷', description: item.marketName || '', to: `/sales/${item.id}/edit` });
+      if (day(item.saleDate)) items.push({ id: `sale-${item.id}`, date: day(item.saleDate), category: '販売', title: '販売', description: item.salePrice ? `販売価格：${item.salePrice}円` : '', to: `/sales/${item.id}/edit` });
+    }
+    for (const item of calfActions) {
+      if (!day(item.actionDate)) continue;
+      items.push({ id: `feeding-${item.id}`, date: day(item.actionDate), category: '哺育', title: item.actionType || '給与対応', description: item.memo || '', to: `/feeding-alert-actions/${item.id}/edit` });
+    }
+    return items.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+  }, [calf, vaccines, treatments, sales, calfActions]);
+
   return (
     <Stack spacing={2}>
       <Stack direction="row" spacing={1} alignItems="center">
@@ -225,6 +289,32 @@ export function CalfDetail() {
                 <Button variant="contained" onClick={handleRegisterName} disabled={nameSaving || !nameInput.trim()} sx={{ minWidth: 180 }}>{nameSaving ? '登録中...' : '名号を登録'}</Button>
               </Stack>
             </Stack></CardContent></Card>}
+          </Stack></CardContent></Card>
+
+          <Card><CardContent><Stack spacing={2}>
+            <Typography variant="h6" fontWeight={800}>個体ストーリー</Typography>
+            <Typography color="text.secondary">出生から販売までの既存記録を日付順に表示します。表示するだけで、元の記録は変更しません。</Typography>
+            {story.length === 0 ? <Alert severity="info">表示できる履歴はまだありません。</Alert> : story.map((item) => <Stack key={item.id} spacing={0.5}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+                <Typography color="text.secondary" sx={{ minWidth: 100 }}>{item.date}</Typography>
+                <Chip size="small" label={item.category} />
+                <Typography fontWeight={700} sx={{ flexGrow: 1 }}>{item.title}</Typography>
+                {item.to && <Button component={RouterLink} to={item.to} size="small" variant="outlined">記録を確認</Button>}
+              </Stack>
+              {item.description && <Typography color="text.secondary">{item.description}</Typography>}
+              <Divider />
+            </Stack>)}
+            <Divider />
+            <Typography fontWeight={800}>販売精算の注射代：接種履歴の照合</Typography>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {requiredVaccineChecks.map((check) => <Chip key={check.label} size="small" color={check.found ? 'success' : 'warning'} variant="outlined" label={`${check.label}：${check.found ? '記録あり' : '記録未確認'}`} />)}
+            </Stack>
+            {undatedVaccines.length > 0 && <Alert severity="warning">接種日未登録のワクチン記録が{undatedVaccines.length}件あります。日付を推測せず元の記録で確認してください。</Alert>}
+            {undatedVaccines.map((item) => <Stack key={item.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
+              <Typography sx={{ flexGrow: 1 }}>{item.vaccineName || 'ワクチン'}（接種日未登録／{item.status || '状態不明'}）</Typography>
+              <Button component={RouterLink} to={`/vaccines/${item.id}/edit`} size="small" variant="outlined">記録を確認</Button>
+            </Stack>)}
+            <Alert severity="info">個体番号が一致する既存記録だけを表示します。販売精算書の注射代との費用連動・経費計上は未実装で、この画面から自動登録は行いません。</Alert>
           </Stack></CardContent></Card>
 
           <Card><CardContent><Stack spacing={2}>
