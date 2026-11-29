@@ -168,6 +168,23 @@ function parentDisplayName(name: string, cattleId: number | null, cattleRows: Ca
   );
 }
 
+function isSoldCalfRow(row: Calf, sales: ParentSaleRow[] | null): boolean {
+  if (isAnimalDeceased(row)) return false;
+  if (row.managementStatus === '販売済み') return true;
+  if (!sales) return false;
+  const earTag = String(row.calfNumber || '').trim();
+  const calvingId = String(row.calvingId || '').trim();
+  return sales.some(sale => {
+    if (sale.deletedAt || sale.targetType !== '子牛' || sale.status !== '販売済み') return false;
+    if (calvingId && sale.calvingId && String(sale.calvingId).trim() === calvingId) return true;
+    if (sale.calfId && String(sale.calfId) === String(row.id)) {
+      const saleNumber = String(sale.targetNumber || '').trim();
+      return !saleNumber || !earTag || earTag.startsWith('TEMP-') || saleNumber === earTag;
+    }
+    return Boolean(earTag && !earTag.startsWith('TEMP-') && String(sale.targetNumber || '').trim() === earTag);
+  });
+}
+
 function salesNavigationLink(row: Calf) {
   const params = new URLSearchParams();
   const calfNumber = String(row.calfNumber || '');
@@ -187,7 +204,9 @@ function salesNavigationLink(row: Calf) {
 
 export function CalfList() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const showDeceasedHistory = searchParams.get('state') === 'deceased';
+  const viewState = searchParams.get('state');
+  const showDeceasedHistory = viewState === 'deceased';
+  const showSoldHistory = viewState === 'sold';
   const [rows, setRows] = useState<StoredCalf[]>([]);
   const [cattleRows, setCattleRows] = useState<CattleLinkRow[]>([]);
   const [parentSales, setParentSales] = useState<ParentSaleRow[] | null>(null);
@@ -261,12 +280,17 @@ export function CalfList() {
   ), [cattleRows, parentSales]);
 
   const activeRows = useMemo(
-    () => rows.filter((row) => showDeceasedHistory ? isAnimalDeceased(row) : !isAnimalDeceased(row) &&
-      (row.managementStatus || '育成中') !== '販売済み' && (showPromotedHistory || displayedCalfStatus(row, cattleRows) !== '牛台帳へ移行済み')),
-    [rows, cattleRows, showPromotedHistory, showDeceasedHistory],
+    () => rows.filter((row) => {
+      if (showDeceasedHistory) return isAnimalDeceased(row);
+      if (showSoldHistory) return isSoldCalfRow(row, parentSales);
+      return !isAnimalDeceased(row) && !isSoldCalfRow(row, parentSales) &&
+        (showPromotedHistory || displayedCalfStatus(row, cattleRows) !== '牛台帳へ移行済み');
+    }),
+    [rows, cattleRows, parentSales, showPromotedHistory, showDeceasedHistory, showSoldHistory],
   );
   const residentRows = useMemo(() => rows.filter(row => !isAnimalDeceased(row) &&
-    !['販売済み', '牛台帳へ移行済み'].includes(displayedCalfStatus(row, cattleRows))), [rows, cattleRows]);
+    !isSoldCalfRow(row, parentSales) &&
+    displayedCalfStatus(row, cattleRows) !== '牛台帳へ移行済み'), [rows, cattleRows, parentSales]);
 
   const filteredRows = useMemo(() => activeRows.filter((row) => {
     const keyword = search.trim().toLowerCase();
@@ -376,7 +400,7 @@ export function CalfList() {
           <Button variant="outlined" onClick={() => setSearchOpen((value) => !value)}>
             {searchOpen ? '検索を閉じる' : hasFilters ? '検索・絞り込み中' : '検索・絞り込み'}
           </Button>
-          {!showDeceasedHistory && <Button variant="outlined" onClick={() => setShowPromotedHistory(value => !value)}>{showPromotedHistory ? "移行済み履歴を閉じる" : "移行済み履歴を見る"}</Button>}
+          {!showDeceasedHistory && !showSoldHistory && <Button variant="outlined" onClick={() => setShowPromotedHistory(value => !value)}>{showPromotedHistory ? "移行済み履歴を閉じる" : "移行済み履歴を見る"}</Button>}
           <CalfCertificateEntry calves={rows} />
           <Button component={RouterLink} to="/calves/new" variant="contained">新規登録</Button>
         </Stack>
@@ -384,19 +408,22 @@ export function CalfList() {
 
       <Alert severity="info">「登録証明書から入力」で、写真・PDFから子牛の基本情報を入力できます。</Alert>
 
-      <TextField label="表示対象" select value={showDeceasedHistory ? 'deceased' : 'resident'} size="small" sx={{ maxWidth: { sm: 300 } }}
+      <TextField label="表示対象" select value={showDeceasedHistory ? 'deceased' : showSoldHistory ? 'sold' : 'resident'} size="small" sx={{ maxWidth: { sm: 300 } }}
         onChange={event => {
           setStatusFilter('すべて');
           setSearchParams(current => {
             const next = new URLSearchParams(current);
-            if (event.target.value === 'deceased') next.set('state', 'deceased'); else next.delete('state');
+            if (event.target.value === 'deceased' || event.target.value === 'sold') next.set('state', event.target.value);
+            else next.delete('state');
             return next;
           });
         }}>
         <MenuItem value="resident">在籍子牛</MenuItem>
+        <MenuItem value="sold">販売済み子牛</MenuItem>
         <MenuItem value="deceased">死亡履歴</MenuItem>
       </TextField>
 
+      {showSoldHistory && <Alert severity="info">販売済みの子牛を表示しています。「開く」から個体ストーリーを閲覧できます。販売記録や子牛データは変更しません。</Alert>}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
         <Chip label={`離乳前 ${summary.nursing}頭`} color="warning" variant="outlined" />
         <Chip label={`離乳済み ${summary.weaned}頭`} color="success" variant="outlined" />
@@ -520,7 +547,7 @@ export function CalfList() {
                     <TableCell>
                       <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                         <Chip label={formatSex(row.sex)} size="small" />
-                        {status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}
+                        {showSoldHistory ? <Chip label="販売済み" size="small" color="success" /> : status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}
                         <Chip label={feedingMethod} size="small" variant="outlined" />
                       </Stack>
                     </TableCell>
@@ -566,14 +593,14 @@ export function CalfList() {
                       <Button component={RouterLink} to={`/calves/${row.id}`} variant="outlined" size="small">開く</Button>
                     </TableCell>
                     <TableCell align="center">
-                      {status === '販売済み' ? (
+                      {showSoldHistory || status === '販売済み' ? (
                         <Chip label="販売済み" size="small" color="success" />
                       ) : isAnimalDeceased(row) ? <Typography color="text.secondary">在籍終了</Typography> : (
                         <Button component={RouterLink} to="/market-shipping-plan" variant="outlined" size="small">出荷予定を見る</Button>
                       )}
                     </TableCell>
                     <TableCell align="center">
-                      <IconButton aria-label={`${calfDisplayName(row)}の操作`} onClick={(event) => openMenu(event, row)}>
+                      <IconButton aria-label={`${calfDisplayName(row)}の操作`} disabled={showSoldHistory} onClick={(event) => openMenu(event, row)}>
                         <MoreVertIcon />
                       </IconButton>
                     </TableCell>
@@ -606,7 +633,7 @@ export function CalfList() {
                   {cloudEnabled && row.cloudSyncPending && <Chip size="small" color="warning" label="同期保留" />}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                     <Chip label={formatSex(row.sex)} size="small" />
-                    {status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}
+                    {showSoldHistory ? <Chip label="販売済み" size="small" color="success" /> : status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}
                     <Chip label={feedingMethod} size="small" variant="outlined" />
                     <Chip label={weaningStatus} size="small" color={weaningStatus === '離乳済み' ? 'success' : 'warning'} />
                   </Stack>
@@ -648,15 +675,15 @@ export function CalfList() {
                 <Divider />
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
                   <Button component={RouterLink} to={`/calves/${row.id}`} variant="contained">子牛カルテ</Button>
-                  {status === '販売済み' ? (
+                  {showSoldHistory || status === '販売済み' ? (
                     <Chip label="販売済み" color="success" />
                   ) : isAnimalDeceased(row) ? <Typography color="text.secondary">在籍終了</Typography> : (
                     <Button component={RouterLink} to="/market-shipping-plan" variant="outlined">市場出荷予定</Button>
                   )}
-                  <Button component={RouterLink} to={`/calves/${row.id}/edit`} variant="outlined">編集</Button>
-                  {canPromote && <Button color="success" variant="contained" onClick={() => handlePromote(row)}>牛台帳へ移行</Button>}
+                  {!showSoldHistory && <Button component={RouterLink} to={`/calves/${row.id}/edit`} variant="outlined">編集</Button>}
+                  {!showSoldHistory && canPromote && <Button color="success" variant="contained" onClick={() => handlePromote(row)}>牛台帳へ移行</Button>}
                   {status === '牛台帳へ移行済み' && resolvePromotedCattle(row, cattleRows) && <Button component={RouterLink} to={`/cattle/${resolvePromotedCattle(row, cattleRows)!.id}`} color="success" variant="outlined">牛情報</Button>}
-                  <Button color="error" variant="text" onClick={() => handleDelete(row.id)}>削除</Button>
+                  {!showSoldHistory && <Button color="error" variant="text" onClick={() => handleDelete(row.id)}>削除</Button>}
                 </Stack>
               </Stack>
             </CardContent>
