@@ -157,8 +157,8 @@ export function VaccineForm({ mode }: Props) {
       }
     }
 
-    if (mode === 'edit' && originalPaymentMethod === '現金払い' &&
-        Number(originalCost || 0) > 0 && form.paymentMethod !== '現金払い') {
+    if (mode === 'edit' && Number(originalCost || 0) > 0 &&
+        originalPaymentMethod !== form.paymentMethod && form.paymentMethod !== '現金払い') {
       alert('現金払いの登録済み経費がある可能性があります。経費との重複を防ぐため、この画面での支払方法の変更は中止しました。先に経費管理の関連記録を確認してください。');
       return false;
     }
