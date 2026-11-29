@@ -176,8 +176,10 @@ describe('AI candidates in animal forms', () => {
     await waitFor(() => expect(screen.getByRole('combobox', { name: '対象区分' })).toHaveTextContent('子牛'));
     expect(screen.getByLabelText('接種日')).toHaveValue('2026-11-03');
     expectNoSave();
+    await user.click(screen.getByRole('combobox', { name: /支払方法/ }));
+    await user.click(screen.getByRole('option', { name: /現金払い/ }));
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(vaccineApi.createVaccine).toHaveBeenCalledWith(expect.objectContaining({ targetType: '子牛', targetNumber: '1001', vaccineCost: '1500' }));
+    expect(vaccineApi.createVaccine).toHaveBeenCalledWith(expect.objectContaining({ targetType: '子牛', targetNumber: '1001', vaccineCost: '1500', paymentMethod: '現金払い' }));
     expect(expenseApi.upsertExpenseBySource).toHaveBeenCalledWith(expect.objectContaining({ animalType: 'calf', animalId: '42', animalName: '確認子牛' }));
   });
 
