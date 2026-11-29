@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { Vaccine, VaccineInput } from '../types/vaccine';
+import { Vaccine, VaccineInput, type VaccinePaymentMethod } from '../types/vaccine';
 import { createVaccine, deleteVaccine, getVaccine, updateVaccine, VaccineExpenseCleanupError } from '../services/vaccineApi';
 import { deleteExpenseBySource, upsertExpenseBySource } from '../services/expensesApi';
 import { getCattleList } from '../services/api';
@@ -23,6 +23,7 @@ const initialForm: VaccineInput = {
   targetName: '',
   vaccineName: '',
   vaccineCost: '',
+  paymentMethod: '',
   vaccinationDate: '',
   nextDueDate: '',
   status: '未接種',
@@ -78,6 +79,7 @@ export function VaccineForm({ mode }: Props) {
           targetName: data.targetName,
           vaccineName: data.vaccineName,
           vaccineCost: data.vaccineCost || '',
+          paymentMethod: data.paymentMethod || '',
           vaccinationDate: data.vaccinationDate,
           nextDueDate: data.nextDueDate,
           status: data.status,
@@ -210,7 +212,7 @@ export function VaccineForm({ mode }: Props) {
       vendor: '',
       vendorMasterId: undefined,
       amount: String(cost),
-      paymentMethod: '',
+      paymentMethod: form.paymentMethod === '精算書払い' ? 'JA精算' : form.paymentMethod === '現金払い' ? '現金' : form.paymentMethod || '',
       target: `${form.targetNumber} ${form.targetName}`.trim(),
       ...animal,
       sourceType: 'vaccine',
@@ -353,6 +355,20 @@ export function VaccineForm({ mode }: Props) {
               helperText="接種済みで保存すると、経費管理の「医薬品費」へ自動反映されます。"
               fullWidth
             />
+
+            <TextField
+              select
+              label="支払方法"
+              value={form.paymentMethod || ''}
+              onChange={(e) => setValue('paymentMethod', e.target.value as VaccinePaymentMethod | '')}
+              helperText="精算書払いは経費管理では「JA精算」と表示します。販売精算との照合は別途行い、経費を二重登録しません。"
+              fullWidth
+            >
+              <MenuItem value="">未設定（既存記録）</MenuItem>
+              <MenuItem value="精算書払い">精算書払い（販売代金から控除）</MenuItem>
+              <MenuItem value="請求書払い">請求書払い（後日支払い）</MenuItem>
+              <MenuItem value="現金払い">現金払い</MenuItem>
+            </TextField>
 
             {form.status === '未接種' && Number(form.vaccineCost || 0) > 0 && (
               <Alert severity="info">未接種の予定段階では経費へ反映しません。接種後に「接種済み」へ変更して保存すると反映されます。</Alert>

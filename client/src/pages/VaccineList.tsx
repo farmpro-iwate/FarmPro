@@ -149,7 +149,7 @@ export function VaccineList() {
         <Card sx={{ display: { xs: 'none', md: 'block' } }}>
           <CardContent sx={{ overflowX: 'auto' }}>
             <Table size="small" sx={{ minWidth: 760 }}>
-              <TableHead><TableRow><TableCell>対象</TableCell><TableCell>ワクチン名</TableCell><TableCell>接種日</TableCell><TableCell>次回予定</TableCell><TableCell>状態</TableCell><TableCell align="right">操作</TableCell></TableRow></TableHead>
+              <TableHead><TableRow><TableCell>対象</TableCell><TableCell>ワクチン名</TableCell><TableCell>接種日</TableCell><TableCell>次回予定</TableCell><TableCell>状態</TableCell><TableCell>費用・支払方法</TableCell><TableCell align="right">操作</TableCell></TableRow></TableHead>
               <TableBody>{filteredItems.map((item) => {
                 const label = judgeVaccineDue(item.status, item.nextDueDate);
                 const syncState = getVaccineSyncStatus(item);
@@ -162,6 +162,7 @@ export function VaccineList() {
                     <Chip size="small" label={label} color={chipColor(label) as any} />
                     {(syncState.pending || syncState.warning) && <Chip size="small" variant="outlined" color="warning" label={syncState.warning ? '同期の確認が必要' : '未送信'} />}
                   </Stack></TableCell>
+                  <TableCell>{item.vaccineCost ? `${Number(item.vaccineCost).toLocaleString('ja-JP')}円` : '-'}<Typography variant="caption" display="block">{item.paymentMethod || '未設定'}</Typography></TableCell>
                   <TableCell align="right"><IconButton component={RouterLink} to={`/vaccines/${item.id}/edit`} disabled={deletingId !== null}><EditIcon /></IconButton><IconButton aria-label={`${item.targetName}のワクチン記録を削除`} color="error" disabled={deletingId !== null} onClick={() => handleDelete(item)}><DeleteIcon /></IconButton></TableCell>
                 </TableRow>;
               })}</TableBody>
@@ -184,6 +185,7 @@ export function VaccineList() {
                 </Stack>
                 <Typography><b>ワクチン：</b>{item.vaccineName}</Typography>
                 <Typography><b>接種日：</b>{item.vaccinationDate || '未接種'}</Typography>
+                <Typography><b>費用：</b>{item.vaccineCost ? `${Number(item.vaccineCost).toLocaleString('ja-JP')}円` : '-'} / <b>支払方法：</b>{item.paymentMethod || '未設定'}</Typography>
                 <Typography><b>次回予定：</b>{item.nextDueDate || '未定'}{item.nextDueDate ? `（あと${daysUntil(item.nextDueDate)}日）` : ''}</Typography>
                 <Stack direction="row" spacing={1}><Button component={RouterLink} to={`/vaccines/${item.id}/edit`} variant="outlined" startIcon={<EditIcon />} disabled={deletingId !== null}>編集</Button><Button color="error" variant="outlined" startIcon={<DeleteIcon />} disabled={deletingId !== null} onClick={() => handleDelete(item)}>{deletingId === item.id ? '削除中...' : '削除'}</Button></Stack>
               </Stack>
