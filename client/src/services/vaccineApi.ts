@@ -416,6 +416,7 @@ function normalizeCloudVaccine(
     targetName: String(record.targetName || ''),
     vaccineName: String(record.vaccineName || ''),
     vaccineCost: String(record.vaccineCost || ''),
+    ...(record.paymentMethod ? { paymentMethod: record.paymentMethod } : {}),
     vaccinationDate: String(record.vaccinationDate || ''),
     nextDueDate: String(record.nextDueDate || ''),
     status: String(record.status || '未接種'),
