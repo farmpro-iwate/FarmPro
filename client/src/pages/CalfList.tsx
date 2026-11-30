@@ -306,11 +306,18 @@ export function CalfList() {
     return keywordOk && sexOk && statusOk && feedingOk && weaningOk;
   }), [activeRows, cattleRows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
 
-  const summary = useMemo(() => ({
-    nursing: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳前').length,
-    weaned: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳済み').length,
-    retained: residentRows.filter((row) => !isAnimalBreedingInactive(row) && row.managementStatus === '繁殖候補として留保').length,
-  }), [residentRows]);
+  const summary = useMemo(() => {
+    const weaningStatusFor = (row: StoredCalf) => row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前');
+    const nursing = residentRows.filter((row) => weaningStatusFor(row) === '離乳前').length;
+    const weaned = residentRows.filter((row) => weaningStatusFor(row) === '離乳済み').length;
+    return {
+      resident: residentRows.length,
+      nursing,
+      weaned,
+      unclassified: residentRows.length - nursing - weaned,
+      retained: residentRows.filter((row) => !isAnimalBreedingInactive(row) && row.managementStatus === '繁殖候補として留保').length,
+    };
+  }, [residentRows]);
 
   const clearFilters = () => {
     setSearch('');
@@ -425,6 +432,8 @@ export function CalfList() {
 
       {showSoldHistory && <Alert severity="info">販売済みの子牛を表示しています。「開く」から個体ストーリーを閲覧できます。販売記録や子牛データは変更しません。</Alert>}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        <Chip label={`在籍子牛 ${summary.resident}頭`} color="primary" variant="outlined" />
+        {summary.unclassified > 0 && <Chip label={`離乳状態要確認 ${summary.unclassified}頭`} color="warning" variant="outlined" />}
         <Chip label={`離乳前 ${summary.nursing}頭`} color="warning" variant="outlined" />
         <Chip label={`離乳済み ${summary.weaned}頭`} color="success" variant="outlined" />
         <Chip label={`繁殖候補 ${summary.retained}頭`} color="primary" variant="outlined" />
