@@ -632,6 +632,10 @@ export async function getCalfListForHomeSummary(): Promise<Calf[]> {
     const sameCalf = (a: CloudCalfRecord, b: CloudCalfRecord) => {
       const left = identityValues(a);
       const right = identityValues(b);
+      // A fallback date/mother/sex match must never merge two distinctly tagged calves.
+      if (left.calfNumber && right.calfNumber && left.calfNumber !== right.calfNumber) return false;
+      if (left.identificationNumber && right.identificationNumber &&
+          left.identificationNumber !== right.identificationNumber) return false;
       return Boolean(
         (left.calvingId && left.calvingId === right.calvingId) ||
         (left.identificationNumber && left.identificationNumber === right.identificationNumber) ||
