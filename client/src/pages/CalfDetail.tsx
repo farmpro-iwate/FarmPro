@@ -14,6 +14,7 @@ import {
   Chip,
   Divider,
   Grid,
+  MenuItem,
   Stack,
   Table,
   TableBody,
@@ -45,6 +46,7 @@ import { getVaccineList } from '../services/vaccineApi';
 import type { Vaccine } from '../types/vaccine';
 import { getSavedSettlement, type SavedSettlement } from '../services/manualSettlementSave';
 import { getCloudSettlementDetails, type CloudSettlementDetails } from '../services/cloudSettlementStatus';
+import { confirmVaccineDeductionLink, getVaccineDeductionLinks, type VaccineDeductionLink } from '../services/vaccineDeductionLinksApi';
 
 type FeedingAlertAction = StoredRecord & {
   id: string;
@@ -224,6 +226,11 @@ export function CalfDetail() {
   const [settlementReadError, setSettlementReadError] = useState(false);
   const [cloudSettlement, setCloudSettlement] = useState<CloudSettlementDetails | null>(null);
   const [cloudSettlementState, setCloudSettlementState] = useState<'idle' | 'loading' | 'available' | 'missing' | 'error'>('idle');
+  const [deductionLinks, setDeductionLinks] = useState<VaccineDeductionLink[]>([]);
+  const [deductionLinkError, setDeductionLinkError] = useState('');
+  const [selectedDeduction, setSelectedDeduction] = useState('');
+  const [selectedVaccines, setSelectedVaccines] = useState<string[]>([]);
+  const [linkSaving, setLinkSaving] = useState(false);
   const [feedCostTotal, setFeedCostTotal] = useState(0);
   const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals>(emptyExpenseTotals);
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
@@ -325,6 +332,46 @@ export function CalfDetail() {
     return () => { active = false; };
   }, [soldSale?.id, soldSale?.syncRecordId, syncContext.cloudEnabled,
       syncContext.farmId, syncContext.userId, syncContext.token, syncContext.planId]);
+
+  useEffect(() => {
+    let active = true;
+    setDeductionLinks([]);
+    setSelectedDeduction('');
+    setSelectedVaccines([]);
+    setDeductionLinkError('');
+    if (!cloudSettlement || !soldSale?.id || !syncContext.cloudEnabled) return () => { active = false; };
+    const saleId = soldSale.syncRecordId || `sale:${soldSale.id}`;
+    void getVaccineDeductionLinks(saleId)
+      .then(links => { if (active) setDeductionLinks(links); })
+      .catch(() => { if (active) setDeductionLinkError('照合済みの関連付けを取得できません。確認結果は保存しないでください。'); });
+    return () => { active = false; };
+  }, [cloudSettlement, soldSale?.id, soldSale?.syncRecordId, syncContext.cloudEnabled,
+      syncContext.farmId, syncContext.userId, syncContext.token]);
+
+  async function handleConfirmDeductionLink() {
+    if (!cloudSettlement || !soldSale?.id || !selectedDeduction || selectedVaccines.length === 0 ||
+        deductionLinkError || linkSaving) return;
+    const index = Number(selectedDeduction);
+    const deduction = cloudSettlement.settlement.deductions?.[index];
+    const selected = selectedVaccines.map(id => vaccines.find(row => {
+      const synced = row as Vaccine & { syncRecordId?: string; cloudUpdatedAt?: string; cloudSyncPending?: boolean };
+      return synced.syncRecordId === id && !!synced.cloudUpdatedAt && !synced.cloudSyncPending;
+    }));
+    if (!deduction || selected.some(row => !row)) return;
+    const names = selected.map(row => row!.vaccineName).join('・');
+    if (!window.confirm(`精算書の「${deduction.label}」${deduction.amountYen.toLocaleString('ja-JP')}円を「${names}」の接種履歴と関連付けますか？\n金額は分割せず経費は1件のままです。接種日・精算書は変更しません。`)) return;
+    setLinkSaving(true);
+    setDeductionLinkError('');
+    try {
+      const saleId = soldSale.syncRecordId || `sale:${soldSale.id}`;
+      await confirmVaccineDeductionLink(saleId, index, selectedVaccines);
+      setDeductionLinks(await getVaccineDeductionLinks(saleId));
+      setSelectedDeduction('');
+      setSelectedVaccines([]);
+    } catch (error) {
+      setDeductionLinkError(error instanceof Error ? error.message : '関連付けを確認できませんでした');
+    } finally { setLinkSaving(false); }
+  }
 
   async function handleRegisterEarTag() { setEarTagMessage(''); setEarTagError(''); try { setEarTagSaving(true); const updated = await registerCalfEarTag(calfId, earTagInput); setCalf(updated); setEarTagInput(''); setEarTagMessage(`耳標番号 ${updated.calfNumber} を登録しました。`); } catch (err) { setEarTagError(err instanceof Error ? err.message : '耳標番号を登録できませんでした。'); } finally { setEarTagSaving(false); } }
   async function handleRegisterName() { setNameMessage(''); setNameError(''); try { setNameSaving(true); const updated = await registerCalfName(calfId, nameInput); setCalf(updated); setNameInput(''); setNameMessage(`名号 ${updated.name} を登録しました。`); } catch (err) { setNameError(err instanceof Error ? err.message : '名号を登録できませんでした。'); } finally { setNameSaving(false); } }
@@ -467,6 +514,41 @@ export function CalfDetail() {
               <Typography fontWeight={700}>{row.amountYen.toLocaleString('ja-JP')}円</Typography>
               <Typography variant="body2" color="text.secondary">{row.expenseStatus}</Typography>
             </Stack>)}
+            {cloudSettlement && <Stack spacing={1}>
+              <Typography fontWeight={700}>注射代と接種記録を確認して関連付ける</Typography>
+              <Typography variant="body2" color="text.secondary">精算書の注射代1件に対し、接種済みのワクチンを1件以上選べます。5種混合とヘモフィルスの内訳は推測せず、金額は分割しません。</Typography>
+              {deductionLinks.map(link => <Typography key={`${link.deductionIndex}-${link.vaccineSyncId}`} variant="body2">
+                確認済み：{link.deductionLabel}（共通控除 {link.deductionAmountYen.toLocaleString('ja-JP')}円・按分なし）→ {link.vaccineName}（接種日：{link.vaccinationDate || '未登録'}）
+              </Typography>)}
+              {deductionLinkError && <Alert severity="warning">{deductionLinkError}</Alert>}
+              <TextField select size="small" label="対象の注射代" value={selectedDeduction} fullWidth
+                onChange={event => setSelectedDeduction(event.target.value)}>
+                <MenuItem value="">選択してください</MenuItem>
+                {(cloudSettlement.settlement.deductions || []).map((row, index) =>
+                  /注射|ワクチン|5種|五種|ヘモフィルス|ヘモフィラス/i.test(row.label) &&
+                  !deductionLinks.some(link => link.deductionIndex === index)
+                    ? <MenuItem key={index} value={String(index)}>{row.label}：{row.amountYen.toLocaleString('ja-JP')}円</MenuItem>
+                    : null)}
+              </TextField>
+              <Typography variant="body2" fontWeight={700}>対象の接種記録（複数選択可）</Typography>
+              {vaccines.filter(row => {
+                const item = row as Vaccine & { syncRecordId?: string; cloudUpdatedAt?: string; cloudSyncPending?: boolean };
+                return item.status === '接種済み' && !!item.syncRecordId && !!item.cloudUpdatedAt &&
+                  !item.cloudSyncPending && !deductionLinks.some(link => link.vaccineSyncId === item.syncRecordId);
+              }).map(row => {
+                const id = (row as Vaccine & { syncRecordId: string }).syncRecordId;
+                return <Button key={id} variant={selectedVaccines.includes(id) ? 'contained' : 'outlined'}
+                  aria-pressed={selectedVaccines.includes(id)} disabled={linkSaving}
+                  onClick={() => setSelectedVaccines(items => items.includes(id) ? items.filter(item => item !== id) : [...items, id])}>
+                  {selectedVaccines.includes(id) ? '選択済み：' : '選択：'}{row.vaccineName}（{row.vaccinationDate || '接種日未登録'}）
+                </Button>;
+              })}
+              <Button variant="outlined" disabled={linkSaving || !!deductionLinkError || !selectedDeduction || selectedVaccines.length === 0}
+                onClick={() => { void handleConfirmDeductionLink(); }}>
+                {linkSaving ? '確認結果を保存中' : '選択した対応を確認して保存'}
+              </Button>
+              <Typography variant="caption" color="text.secondary">この操作は照合の確認結果だけを農場別クラウドに保存します。元の販売精算・接種記録・経費は変更しません。</Typography>
+            </Stack>}
             <Typography fontWeight={700}>既存の接種記録</Typography>
             {vaccines.length === 0
               ? <Alert severity="info">この子牛に紐づくワクチン記録は未確認です。</Alert>
@@ -475,7 +557,7 @@ export function CalfDetail() {
                   <Typography sx={{ flexGrow: 1 }}>{row.vaccineName || 'ワクチン名未登録'}</Typography>
                   <Typography variant="body2" color="text.secondary">接種日：{row.vaccinationDate || '未登録'}</Typography>
                 </Stack>)}
-            <Alert severity="info">精算書の注射代が5種混合・ヘモフィルスのどちらに相当するかは自動確定しません。既存経費の二重計上を防ぐため、ここから追加・修正は行いません。</Alert>
+            <Alert severity="info">精算書の注射代が5種混合・ヘモフィルスのどちらに相当するかは自動確定しません。対応を利用者が確認して保存しても、接種日・費用・経費は追加・修正されません。</Alert>
           </Stack>}
           <Typography color="text.secondary" variant="caption">販売精算書の注射代と接種記録の自動照合は未対応です。経費の二重計上防止のため、この画面では費用を作成しません。</Typography>
         </Stack></CardContent></Card>

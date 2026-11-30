@@ -6,6 +6,7 @@ import { getCloudSettlement, listCloudSettlementAdjustments } from '../settlemen
 import { currentFarmId } from '../farmContext';
 import { registerConfirmedSettlement, saleReadyForSettlement, SettlementRegistrationError } from '../settlementRegistration';
 import { listSyncedSales } from '../salesSyncStore';
+import { confirmVaccineDeductionLink, listVaccineDeductionLinks, VaccineDeductionLinkError } from '../vaccineDeductionLinks';
 
 const router = Router();
 
@@ -178,6 +179,48 @@ router.get('/settlement-sync/:saleId/details', async (req, res) => {
     res.json(bundle);
   } catch {
     res.status(503).json({ message: 'クラウド精算の読み込みに失敗しました' });
+  }
+});
+
+// Explicit vaccination-to-deduction confirmation; never alters expenses or settlements.
+router.get('/settlement-sync/:saleId/vaccine-links', async (req, res) => {
+  const user = res.locals.authUser;
+  if (!user || currentFarmId() !== user.farmId) { res.status(401).json({ message: 'ログインが必要です' }); return; }
+  if (user.plan !== 'standard' && user.plan !== 'pro') {
+    res.status(403).json({ message: 'Standard / Proプランで利用できます' }); return;
+  }
+  const saleId = String(req.params.saleId || '').trim();
+  if (!saleId || saleId.length > 160) { res.status(400).json({ message: '販売記録を確認してください' }); return; }
+  try {
+    const [bundle, sale] = await Promise.all([getCloudSettlement(saleId), listSyncedSales()]);
+    if (!bundle || !sale.some(row => row.id === saleId && !row.deletedAt)) {
+      res.status(404).json({ message: '精算記録が見つかりません' }); return;
+    }
+    res.json(await listVaccineDeductionLinks(saleId));
+  } catch {
+    res.status(503).json({ message: '照合結果を読み込めませんでした' });
+  }
+});
+
+router.post('/settlement-sync/:saleId/vaccine-links', async (req, res) => {
+  const user = res.locals.authUser;
+  if (!user || currentFarmId() !== user.farmId) { res.status(401).json({ message: 'ログインが必要です' }); return; }
+  if (user.plan !== 'standard' && user.plan !== 'pro') {
+    res.status(403).json({ message: 'Standard / Proプランで利用できます' }); return;
+  }
+  if (req.body?.confirmed !== true) {
+    res.status(400).json({ message: '対象の注射代と接種記録を確認してください' }); return;
+  }
+  try {
+    const result = await confirmVaccineDeductionLink(
+      String(req.params.saleId || ''), req.body?.deductionIndex, req.body?.vaccineSyncIds,
+    );
+    res.status(201).json(result);
+  } catch (error) {
+    if (error instanceof VaccineDeductionLinkError) {
+      res.status(error.status).json({ message: error.message }); return;
+    }
+    res.status(503).json({ message: '照合結果を保存できませんでした。再確認してください' });
   }
 });
 
