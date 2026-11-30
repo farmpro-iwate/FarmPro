@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
-import { deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
+import { deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, type StoredCalf } from '../services/calfApi';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
@@ -226,6 +226,20 @@ export function CalfList() {
 
   // Read-only, on-demand diagnostics: do not pull from cloud, save or sync.
   const [localAudit, setLocalAudit] = useState<StoredCalf[] | null>(null);
+  const [homeAudit, setHomeAudit] = useState<Calf[] | null>(null);
+  const [homeAuditError, setHomeAuditError] = useState('');
+  const inspectHomeSummary = async () => {
+    if (homeAudit !== null) { setHomeAudit(null); return; }
+    try {
+      // Read-only cloud/local summary used by Home; does not submit changes.
+      const result = await getCalfListForHomeSummary();
+      if (!mounted.current) return;
+      setHomeAudit(result);
+      setHomeAuditError('');
+    } catch (error) {
+      if (mounted.current) setHomeAuditError(error instanceof Error ? error.message : 'ホーム集計の取得に失敗しました。');
+    }
+  };
   const [localAuditError, setLocalAuditError] = useState('');
   const inspectLocalCalves = async () => {
     if (localAudit !== null) { setLocalAudit(null); return; }
@@ -505,6 +519,26 @@ export function CalfList() {
         {localAudit === null ? '端末内の子牛記録を確認（読み取りのみ）' : '端末内の子牛記録を閉じる'}
       </Button>
       {localAuditError && <Alert severity="warning">{localAuditError}</Alert>}
+      <Button size="small" variant="text" onClick={() => void inspectHomeSummary()}>
+        {homeAudit === null ? 'ホーム集計の取得内容を確認（クラウド照会あり・保存なし）' : 'ホーム集計の取得内容を閉じる'}
+      </Button>
+      {homeAuditError && <Alert severity="warning">{homeAuditError}</Alert>}
+      {homeAudit !== null && <Card variant="outlined">
+        <CardContent>
+          <Stack spacing={1}>
+            <Typography fontWeight={700}>ホーム集計用の取得結果（保存・更新しません）</Typography>
+            <Typography variant="body2">取得件数：{homeAudit.length}件。クラウド照会できないときは端末内データへ切り替わるため、必ずしもクラウドそのものの内容ではありません。</Typography>
+            {homeAudit.map((row, index) => (
+              <Box key={String(row.calfNumber || 'unknown') + ':' + String(index)} sx={{ py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Typography variant="body2" fontWeight={600}>{formatTemporaryCalfNumber(row.calfNumber, row.birthday)} {row.name || ''}</Typography>
+                <Typography variant="caption" display="block">保存番号：{row.calfNumber || '未登録'} ／ 生年月日：{row.birthday || '未登録'} ／ 分娩紐付け：{row.calvingId || 'なし'}</Typography>
+                <Typography variant="caption" display="block">ミルク終了日：{row.milkEndDate || '未登録'} ／ 離乳状態：{row.weaningStatus || '未登録'} ／ 飼養状態：{row.managementStatus || '未登録'}</Typography>
+              </Box>
+            ))}
+          </Stack>
+        </CardContent>
+      </Card>}
+
       {localAudit !== null && <Card variant="outlined">
         <CardContent>
           <Stack spacing={1}>
