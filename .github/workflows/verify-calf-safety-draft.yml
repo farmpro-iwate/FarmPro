@@ -25,6 +25,9 @@ jobs:
       - name: Install client dependencies
         working-directory: client
         run: npm install --no-audit --no-fund
+      - name: Install server type dependencies (client checks import server test helpers)
+        working-directory: server
+        run: npm install --no-audit --no-fund
       - name: Calf regression tests
         working-directory: client
         run: npx vitest run src/services/calfApi.test.ts src/services/calvingsApi.test.ts
