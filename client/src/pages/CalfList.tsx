@@ -555,6 +555,8 @@ export function CalfList() {
                 <Typography variant="caption" display="block">
                   台帳取得：{rows.some((loaded) => String(loaded.id) === String(row.id)) ? '対象' : '対象外（重複整理などの可能性）'}
                   {' ／ '}在籍判定：{isAnimalDeceased(row) ? '死亡・終了' :
+                    row.managementStatus === '販売済み' ? '販売済み判定' :
+                    parentSales === null ? '判定保留（販売履歴を取得できません）' :
                     isSoldCalfRow(row, parentSales) ? '販売済み判定' :
                     displayedCalfStatus(row, cattleRows) === '牛台帳へ移行済み' ? '牛台帳へ移行済み判定' : '在籍対象'}
                   {' ／ '}販売履歴照合：{parentSales === null ? '取得不可（在籍判定未確定）' : '取得済み'}
