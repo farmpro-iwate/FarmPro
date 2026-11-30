@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, saveRecord } from '../storage/repository';
-import { createCalf, deleteCalf, getCalf, getCalfList, registerCalfEarTag, updateCalf, updateCalfFeedingWeaning } from './calfApi';
+import { createCalf, deleteCalf, getCalf, getCalfList, getCalfListForHomeSummary, registerCalfEarTag, updateCalf, updateCalfFeedingWeaning } from './calfApi';
 import type { CalfInput } from '../types/calf';
 
 function setFixtureUser(farmId = 'farm-calf-api-fixture') {
@@ -612,6 +612,35 @@ describe('calfApi cloud import identity safety', () => {
     expect(list.map(row => row.calfNumber).sort()).toEqual(['6613', '6967']);
     expect((await getCalf('401')).milkEndDate).toBe('');
     expect(list.find(row => row.calfNumber === '6967')?.milkEndDate).toBe('2026-11-28');
+  });
+});
+
+describe('calfApi Home cloud summary identity regression', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-calf-home-summary-identity');
+    await clearStore('calves');
+  });
+
+  it('正式耳標が異なる2頭は生年月日・母牛・性別が同じでも両方表示する', async () => {
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/calves/record-sync' && (init?.method || 'GET') === 'GET') {
+        return { ok: true, status: 200, json: async () => [
+          { id: 'manual-calf:summary-a', calfNumber: '6967',
+            birthday: '2026-11-11', motherName: '母牛A', sex: '雌',
+            milkEndDate: '2026-11-28', cloudUpdatedAt: '2026-11-29T01:00:00.000Z' },
+          { id: 'manual-calf:summary-b', calfNumber: '6613',
+            birthday: '2026-11-11', motherName: '母牛A', sex: '雌',
+            milkEndDate: '', cloudUpdatedAt: '2026-11-29T02:00:00.000Z' },
+        ] } as Response;
+      }
+      throw new Error('Unexpected network request');
+    });
+    const home = await getCalfListForHomeSummary();
+    expect(home.map(row => row.calfNumber).sort()).toEqual(['6613', '6967']);
   });
 });
 
