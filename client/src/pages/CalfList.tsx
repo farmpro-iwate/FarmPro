@@ -224,6 +224,21 @@ export function CalfList() {
   const [recoveringCalvingId, setRecoveringCalvingId] = useState('');
   const [dismissingCalvingId, setDismissingCalvingId] = useState('');
 
+  // Read-only, on-demand diagnostics: do not pull from cloud, save or sync.
+  const [localAudit, setLocalAudit] = useState<StoredCalf[] | null>(null);
+  const [localAuditError, setLocalAuditError] = useState('');
+  const inspectLocalCalves = async () => {
+    if (localAudit !== null) { setLocalAudit(null); return; }
+    try {
+      const local = await getAllRecords<StoredCalf>('calves');
+      if (!mounted.current) return;
+      setLocalAudit(local);
+      setLocalAuditError('');
+    } catch (error) {
+      if (mounted.current) setLocalAuditError(error instanceof Error ? error.message : '端末データを確認できませんでした。');
+    }
+  };
+
   const [loadError, setLoadError] = useState('');
   const mounted = useRef(false);
   const loading = useRef(false);
@@ -486,6 +501,27 @@ export function CalfList() {
       {pendingCount > 0 && <Alert severity="warning">
         クラウド同期を保留している子牛が{pendingCount}件あります。端末の記録は保持されています。
       </Alert>}
+      <Button size="small" variant="text" onClick={() => void inspectLocalCalves()}>
+        {localAudit === null ? '端末内の子牛記録を確認（読み取りのみ）' : '端末内の子牛記録を閉じる'}
+      </Button>
+      {localAuditError && <Alert severity="warning">{localAuditError}</Alert>}
+      {localAudit !== null && <Card variant="outlined">
+        <CardContent>
+          <Stack spacing={1}>
+            <Typography fontWeight={700}>端末内データ確認（保存・同期しません）</Typography>
+            <Typography variant="body2">端末内の保存件数：{localAudit.length}件 ／ 台帳で読み込んだ件数：{rows.length}件 ／ 在籍判定：{residentRows.length}頭</Typography>
+            <Typography variant="caption" color="text.secondary">同じ操作をPCとスマホで行い、耳標番号・ミルク終了日・離乳状態・同期保留を比較してください。表示されるのは、この端末に保存された元の記録です。</Typography>
+            {localAudit.map((row) => (
+              <Box key={row.id} sx={{ py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Typography variant="body2" fontWeight={600}>{formatTemporaryCalfNumber(row.calfNumber, row.birthday)} {row.name || ''}</Typography>
+                <Typography variant="caption" display="block">分娩紐付け：{row.calvingId || 'なし'} ／ ミルク終了日：{row.milkEndDate || '未登録'}</Typography>
+                <Typography variant="caption" display="block">離乳状態：{row.weaningStatus || '未登録'} ／ 飼養状態：{row.managementStatus || '未登録'} ／ 同期保留：{row.cloudSyncPending ? 'あり' : 'なし'}</Typography>
+              </Box>
+            ))}
+          </Stack>
+        </CardContent>
+      </Card>}
+
       {loadError && <Alert severity="warning">{loadError}</Alert>}
       {message && <Alert severity="success">{message}</Alert>}
 
