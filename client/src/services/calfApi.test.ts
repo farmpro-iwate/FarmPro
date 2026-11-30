@@ -576,6 +576,45 @@ describe('calfApi feeding-only updates with pre-existing temporary number duplic
 });
 
 
+describe('calfApi cloud import identity safety', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-calf-cloud-id-conflict');
+    await clearStore('calves');
+  });
+
+  it('異なる正式耳標が同じ旧分娩IDを持ってもクラウドのミルク終了日で別個体を上書きしない', async () => {
+    await saveRecord('calves', {
+      ...etCalfInput(),
+      id: 401, calfNumber: '6613', calvingId: 'shared-old-calving',
+      birthday: '2026-11-11', motherName: '母牛A', milkEndDate: '',
+      updatedAt: '2026-11-20T00:00:00.000Z', cloudSyncPending: false,
+    } as any);
+
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/calves/record-sync' && (init?.method || 'GET') === 'GET') {
+        return { ok: true, status: 200, json: async () => [{
+          id: 'manual-calf:distinct-6967',
+          calfNumber: '6967', calvingId: 'shared-old-calving',
+          birthday: '2026-11-08', motherName: '母牛B',
+          milkEndDate: '2026-11-28',
+          updatedAt: '2026-11-29T00:00:00.000Z',
+          cloudUpdatedAt: '2026-11-29T00:00:00.000Z',
+        }] } as Response;
+      }
+      throw new Error('Unexpected network request');
+    });
+
+    const list = await getCalfList();
+    expect(list.map(row => row.calfNumber).sort()).toEqual(['6613', '6967']);
+    expect((await getCalf('401')).milkEndDate).toBe('');
+    expect(list.find(row => row.calfNumber === '6967')?.milkEndDate).toBe('2026-11-28');
+  });
+});
+
 describe('calfApi resident count and pending records regression', () => {
   beforeEach(async () => {
     vi.restoreAllMocks();
