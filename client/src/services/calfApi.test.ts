@@ -623,6 +623,29 @@ describe('calfApi Home cloud summary identity regression', () => {
     await clearStore('calves');
   });
 
+  it('異なる分娩IDの仮番号子牛を同じ生年月日・母牛・性別だけで統合しない', async () => {
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    let cloudGets = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/calves/record-sync' && (init?.method || 'GET') === 'GET') {
+        cloudGets += 1;
+        return { ok: true, status: 200, json: async () => [
+          { id: 'calving:temp-one', calfNumber: 'TEMP-calving-one', calvingId: 'temp-one',
+            birthday: '2026-11-11', motherName: '母牛A', sex: '雌',
+            milkEndDate: '', cloudUpdatedAt: '2026-11-29T01:00:00.000Z' },
+          { id: 'calving:temp-two', calfNumber: 'TEMP-calving-two', calvingId: 'temp-two',
+            birthday: '2026-11-11', motherName: '母牛A', sex: '雌',
+            milkEndDate: '2026-11-28', cloudUpdatedAt: '2026-11-29T02:00:00.000Z' },
+        ] } as Response;
+      }
+      throw new Error('Unexpected network request');
+    });
+    const home = await getCalfListForHomeSummary();
+    expect(cloudGets).toBe(1);
+    expect(home.map(row => row.calvingId).sort()).toEqual(['temp-one', 'temp-two']);
+  });
+
   it('正式耳標が異なる2頭は生年月日・母牛・性別が同じでも両方表示する', async () => {
     window.localStorage.setItem('farmpro.plan', 'standard');
     window.localStorage.setItem('farmpro.authToken', 'test-token');
