@@ -549,6 +549,10 @@ function dedupeLocalCalfList(records: StoredCalf[]): StoredCalf[] {
   const sameCalf = (a: StoredCalf, b: StoredCalf) => {
     const left = strongIdentity(a);
     const right = strongIdentity(b);
+    // Never hide two separately tagged animals because a stale calving link overlaps.
+    if (left.calfNumber && right.calfNumber && left.calfNumber !== right.calfNumber) return false;
+    if (left.identificationNumber && right.identificationNumber &&
+        left.identificationNumber !== right.identificationNumber) return false;
     return Boolean(
       (left.calvingId && left.calvingId === right.calvingId) ||
       (left.identificationNumber && left.identificationNumber === right.identificationNumber) ||
