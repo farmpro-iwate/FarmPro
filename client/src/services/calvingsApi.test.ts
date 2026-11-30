@@ -7,6 +7,7 @@ import {
   createCalving,
   deleteCalving,
   fetchCalving,
+  fetchCalvingsReadOnly,
   registerCalvingToCalfLedger,
   updateCalving,
 } from './calvingsApi';
@@ -182,4 +183,25 @@ describe('calvingsApi registration, edit, calf linkage and delete', () => {
     expect(remainingCalf).toBeTruthy();
     expect(remainingCalf.calvingId).toBe(String(created.id));
   });
+  it('分娩記録の読み取りでは未登録の子牛を自動作成しない', async () => {
+    await saveRecord('calvings', {
+      id: 'calving-readonly-1',
+      cowId: '9130',
+      cowName: 'はな',
+      actualCalvingDate: '2026-11-11',
+      calfName: '',
+      calfSex: 'メス',
+      calvingResult: '自然分娩',
+      registeredToCalfLedger: false,
+    } as any);
+
+    const before = await getRecordById<any>('calvings', 'calving-readonly-1');
+    const records = await fetchCalvingsReadOnly();
+
+    expect(records).toHaveLength(1);
+    expect(records[0].id).toBe('calving-readonly-1');
+    expect(await repository.getAllRecords('calves')).toHaveLength(0);
+    expect(await getRecordById('calvings', 'calving-readonly-1')).toEqual(before);
+  });
+
 });

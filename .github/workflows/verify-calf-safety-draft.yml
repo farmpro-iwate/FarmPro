@@ -1,0 +1,36 @@
+name: Verify calf safety draft PRs
+
+on:
+  push:
+    branches:
+      - 'fix/calf-resident-weaning-count-audit-20261130'
+      - 'fix/calvings-read-only-no-implicit-calf-create-20261130'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch (read only)
+        uses: actions/checkout@v4
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm install --no-audit --no-fund
+      - name: Install server type dependencies (client checks import server test helpers)
+        working-directory: server
+        run: npm install --no-audit --no-fund
+      - name: Calf regression tests
+        working-directory: client
+        run: npx vitest run src/services/calfApi.test.ts src/services/calvingsApi.test.ts
+      - name: Typecheck and build
+        working-directory: client
+        run: npm run build
