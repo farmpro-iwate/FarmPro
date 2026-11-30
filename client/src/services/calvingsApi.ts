@@ -374,38 +374,13 @@ export async function fetchCalvingsReadOnly(): Promise<CalvingRecord[]> {
   return records.filter(record => !record.deletedAt).map(withComputedFields);
 }
 
+/** Reading the calving ledger must not create calf records or start cloud sync.
+ * Calf registration is triggered by explicit save flows (CalvingForm) or the
+ * user-facing register action in CalvingList. Legacy records can be reviewed
+ * through the existing recovery candidate flow without mutating data here.
+ */
 export async function fetchCalvings() {
-  const records = (await getAllRecords<StoredCalvingRecord>('calvings'))
-    .filter((record) => !record.deletedAt);
-  let changed = false;
-
-  for (const record of records) {
-    const canCreateCalf = Boolean(
-      record.id &&
-      normalizeCalvingResult(record.calvingResult) !== '死産' &&
-      record.actualCalvingDate
-    );
-    const shouldAutoCreateCalf = canCreateCalf && !record.registeredToCalfLedger;
-
-    // Once a calving has been registered to the calf ledger, do not recreate the calf automatically
-    // if the linked calf is later missing. The user may have intentionally deleted that calf.
-    // Recreating it here caused deleted calves to return when Home loaded fetchCalvings().
-    if (!shouldAutoCreateCalf) continue;
-
-    try {
-      await registerCalvingToCalfLedger(record.id);
-      changed = true;
-    } catch {
-      // If an older record needs manual reconciliation (for example because a duplicate already exists),
-      // leave it untouched rather than blocking the rest of the calving list.
-    }
-  }
-
-  const latestRecords = changed
-    ? await getAllRecords<StoredCalvingRecord>('calvings')
-    : records;
-
-  return latestRecords.filter((record) => !record.deletedAt).map(withComputedFields);
+  return fetchCalvingsReadOnly();
 }
 
 export async function fetchCalving(id: string) {
