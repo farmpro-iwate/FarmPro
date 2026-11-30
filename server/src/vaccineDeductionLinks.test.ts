@@ -26,7 +26,12 @@ test('confirmed deduction link persists independently and rejects duplicates and
         vaccinationDate: '2026-10-30',
       });
       await syncVaccine('vaccine:2', {
-        id: 'vaccine:2', targetType: '子牛', targetNumber: '9999',
+        id: 'vaccine:2', targetType: '子牛', targetNumber: '5755',
+        targetName: 'かっこ', vaccineName: '5種混合', status: '接種済み',
+        vaccinationDate: '2026-10-29',
+      });
+      await syncVaccine('vaccine:other', {
+        id: 'vaccine:other', targetType: '子牛', targetNumber: '9999',
         targetName: '別の子牛', vaccineName: '5種混合', status: '接種済み',
         vaccinationDate: '2026-10-30',
       });
@@ -49,13 +54,21 @@ test('confirmed deduction link persists independently and rejects duplicates and
       });
       const originalSale = await getCloudSettlement(sale.id);
       const originalVaccine = await findSyncedVaccine('vaccine:1');
-      await assert.rejects(confirmVaccineDeductionLink(sale.id, 0, 'vaccine:2'), /一致しません/);
-      const link = await confirmVaccineDeductionLink(sale.id, 0, 'vaccine:1');
-      assert.equal(link.vaccinationDate, '2026-10-30');
-      assert.equal((await listVaccineDeductionLinks(sale.id)).length, 1);
-      const replay = await confirmVaccineDeductionLink(sale.id, 0, 'vaccine:1');
-      assert.deepEqual(replay, link);
-      await assert.rejects(confirmVaccineDeductionLink(sale.id, 0, 'vaccine:2'), /一致しません/);
+      await assert.rejects(
+        confirmVaccineDeductionLink(sale.id, 0, ['vaccine:1', 'vaccine:other']),
+        /一致しません/,
+      );
+      assert.deepEqual(await listVaccineDeductionLinks(sale.id), []);
+      const links = await confirmVaccineDeductionLink(sale.id, 0, ['vaccine:1', 'vaccine:2']);
+      assert.equal(links.length, 2);
+      assert.equal(links[0].vaccinationDate, '2026-10-30');
+      assert.equal(links[1].vaccinationDate, '2026-10-29');
+      assert.equal(links[0].deductionAmountYen, 1000);
+      assert.equal(links[1].deductionAmountYen, 1000);
+      assert.equal((await listVaccineDeductionLinks(sale.id)).length, 2);
+      const replay = await confirmVaccineDeductionLink(sale.id, 0, ['vaccine:2', 'vaccine:1']);
+      assert.deepEqual(replay, links);
+      await assert.rejects(confirmVaccineDeductionLink(sale.id, 0, ['vaccine:1']), /確認済み/);
       assert.deepEqual(await getCloudSettlement(sale.id), originalSale);
       assert.deepEqual(await findSyncedVaccine('vaccine:1'), originalVaccine);
     });
