@@ -514,7 +514,9 @@ export function CalfList() {
             {localAudit.map((row) => (
               <Box key={row.id} sx={{ py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
                 <Typography variant="body2" fontWeight={600}>{formatTemporaryCalfNumber(row.calfNumber, row.birthday)} {row.name || ''}</Typography>
-                <Typography variant="caption" display="block">分娩紐付け：{row.calvingId || 'なし'} ／ ミルク終了日：{row.milkEndDate || '未登録'}</Typography>
+                <Typography variant="caption" display="block">保存番号：{row.calfNumber || '未登録'} ／ 生年月日：{row.birthday || '未登録'}</Typography>
+                <Typography variant="caption" display="block">端末内ID：{row.id} ／ 同期ID：{row.syncRecordId || 'なし'} ／ 分娩紐付け：{row.calvingId || 'なし'}</Typography>
+                <Typography variant="caption" display="block">ミルク終了日：{row.milkEndDate || '未登録'} ／ 実際の離乳日：{row.weaningDate || '未登録'}</Typography>
                 <Typography variant="caption" display="block">離乳状態：{row.weaningStatus || '未登録'} ／ 飼養状態：{row.managementStatus || '未登録'} ／ 同期保留：{row.cloudSyncPending ? 'あり' : 'なし'}</Typography>
               </Box>
             ))}
