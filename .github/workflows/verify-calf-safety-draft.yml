@@ -31,7 +31,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Calf regression tests
         working-directory: client
-        run: npx vitest run src/services/calfApi.test.ts src/services/calvingsApi.test.ts
+        run: npx vitest run src/services/calfApi.test.ts src/services/calvingsApi.test.ts src/pages/CalfList.parent-ear-tags.test.tsx
       - name: Typecheck and build
         working-directory: client
         run: npm run build
