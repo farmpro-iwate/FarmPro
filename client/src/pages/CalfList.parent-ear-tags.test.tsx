@@ -189,6 +189,23 @@ describe('CalfList parent ear tags', () => {
     expectParentLinks(container, 24, '販売削除母', '2401');
   });
 
+  it('別の子牛の販売履歴と端末内IDが重なっても仮番号子牛を在籍から除外しない', async () => {
+    calves = [
+      calf(41, { calfNumber: 'TEMP-20261111-A', birthday: '2026-11-11', calvingId: 'calving-current',
+        name: '耳標未装着', weaningStatus: '離乳前' }),
+      calf(42, { calfNumber: '6967', calvingId: 'calving-6967', weaningStatus: '離乳済み' }),
+    ];
+    sales = [{
+      id: 'old-sale-different-calf', targetType: '子牛', status: '販売済み',
+      calfId: '41', targetNumber: '', calvingId: 'calving-already-sold',
+    }];
+    beforeRender = JSON.stringify({ calves, cattle, sales });
+    render(<MemoryRouter><CalfList /></MemoryRouter>);
+    expect(await screen.findByText('表示：2件 / 全2件')).toBeInTheDocument();
+    expect(screen.getByText('離乳前 1頭')).toBeInTheDocument();
+    expect(screen.getByText('離乳済み 1頭')).toBeInTheDocument();
+  });
+
   it('販売記録の読取に失敗しても子牛一覧と母牛・代理母の名前を保持する', async () => {
     cattle = [cow(31, '3101', '確認できる母'), cow(32, '3201', '確認できる代理母')];
     calves = [calf(401, { breedingMethod: '受精卵移植', geneticMotherCowId: '31',

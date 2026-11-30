@@ -23,7 +23,7 @@ import { getCattleList, pullNewerCattleRecordsFromCloud } from '../services/api'
 import { getCalfList, getCalfListForHomeSummary } from '../services/calfApi';
 import { displayedCalfStatus } from '../services/calfPromotionView';
 import { getBreedingList, getBreedingListForHomeSummary } from '../services/breedingApi';
-import { fetchCalvings } from '../services/calvingsApi';
+import { fetchCalvingsReadOnly } from '../services/calvingsApi';
 import { getTreatmentList } from '../services/treatmentApi';
 import { getVaccineList } from '../services/vaccineApi';
 import { getSalesList } from '../services/salesApi';
@@ -198,7 +198,7 @@ async function loadCalvingsForHome() {
   } catch (error) {
     console.warn('ホームの分娩記録クラウド取得をスキップしました。', error);
   }
-  return fetchCalvings();
+  return fetchCalvingsReadOnly();
 }
 
 export function Home() {

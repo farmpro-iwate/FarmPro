@@ -1,0 +1,47 @@
+name: Verify calf safety draft PRs
+
+on:
+  push:
+    branches:
+      - 'fix/calf-resident-weaning-count-audit-20261130'
+      - 'fix/calvings-read-only-no-implicit-calf-create-20261130'
+      - 'test/calf-diagnostics-combined-20261130'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch (read only)
+        uses: actions/checkout@v4
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm install --no-audit --no-fund
+      - name: Install server type dependencies (client checks import server test helpers)
+        working-directory: server
+        run: npm install --no-audit --no-fund
+      - name: Calf regression tests
+        working-directory: client
+        run: npx vitest run src/services/calfApi.test.ts src/services/calvingsApi.test.ts src/pages/CalfList.parent-ear-tags.test.tsx
+      - name: Typecheck and build
+        working-directory: client
+        run: npm run build
+      - name: Install isolated Playwright
+        working-directory: client
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Browser diagnostic smoke (fixture only)
+        working-directory: client
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > /tmp/farmpro-calf-smoke.log 2>&1 &
+          node scripts/smoke-calf-diagnostics-browser.mjs

@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
-import { deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
+import { deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, type StoredCalf } from '../services/calfApi';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
@@ -176,12 +176,13 @@ function isSoldCalfRow(row: Calf, sales: ParentSaleRow[] | null): boolean {
   const calvingId = String(row.calvingId || '').trim();
   return sales.some(sale => {
     if (sale.deletedAt || sale.targetType !== '子牛' || sale.status !== '販売済み') return false;
-    if (calvingId && sale.calvingId && String(sale.calvingId).trim() === calvingId) return true;
-    if (sale.calfId && String(sale.calfId) === String(row.id)) {
-      const saleNumber = String(sale.targetNumber || '').trim();
-      return !saleNumber || !earTag || earTag.startsWith('TEMP-') || saleNumber === earTag;
+    // A local numeric calf ID can be reassigned on another device. Never treat it
+    // as proof of a sale, especially for calves without a formal ear tag.
+    if (calvingId && sale.calvingId) {
+      return String(sale.calvingId).trim() === calvingId;
     }
-    return Boolean(earTag && !earTag.startsWith('TEMP-') && String(sale.targetNumber || '').trim() === earTag);
+    const saleNumber = String(sale.targetNumber || '').trim();
+    return Boolean(earTag && !earTag.startsWith('TEMP-') && saleNumber && saleNumber === earTag);
   });
 }
 
@@ -223,6 +224,35 @@ export function CalfList() {
   const [recoveryCandidates, setRecoveryCandidates] = useState<CalfRecoveryCandidate[]>([]);
   const [recoveringCalvingId, setRecoveringCalvingId] = useState('');
   const [dismissingCalvingId, setDismissingCalvingId] = useState('');
+
+  // Read-only, on-demand diagnostics: do not pull from cloud, save or sync.
+  const [localAudit, setLocalAudit] = useState<StoredCalf[] | null>(null);
+  const [homeAudit, setHomeAudit] = useState<Calf[] | null>(null);
+  const [homeAuditError, setHomeAuditError] = useState('');
+  const inspectHomeSummary = async () => {
+    if (homeAudit !== null) { setHomeAudit(null); return; }
+    try {
+      // Read-only cloud/local summary used by Home; does not submit changes.
+      const result = await getCalfListForHomeSummary();
+      if (!mounted.current) return;
+      setHomeAudit(result);
+      setHomeAuditError('');
+    } catch (error) {
+      if (mounted.current) setHomeAuditError(error instanceof Error ? error.message : 'ホーム集計の取得に失敗しました。');
+    }
+  };
+  const [localAuditError, setLocalAuditError] = useState('');
+  const inspectLocalCalves = async () => {
+    if (localAudit !== null) { setLocalAudit(null); return; }
+    try {
+      const local = await getAllRecords<StoredCalf>('calves');
+      if (!mounted.current) return;
+      setLocalAudit(local);
+      setLocalAuditError('');
+    } catch (error) {
+      if (mounted.current) setLocalAuditError(error instanceof Error ? error.message : '端末データを確認できませんでした。');
+    }
+  };
 
   const [loadError, setLoadError] = useState('');
   const mounted = useRef(false);
@@ -306,11 +336,18 @@ export function CalfList() {
     return keywordOk && sexOk && statusOk && feedingOk && weaningOk;
   }), [activeRows, cattleRows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
 
-  const summary = useMemo(() => ({
-    nursing: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳前').length,
-    weaned: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳済み').length,
-    retained: residentRows.filter((row) => !isAnimalBreedingInactive(row) && row.managementStatus === '繁殖候補として留保').length,
-  }), [residentRows]);
+  const summary = useMemo(() => {
+    const weaningStatusFor = (row: StoredCalf) => row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前');
+    const nursing = residentRows.filter((row) => weaningStatusFor(row) === '離乳前').length;
+    const weaned = residentRows.filter((row) => weaningStatusFor(row) === '離乳済み').length;
+    return {
+      resident: residentRows.length,
+      nursing,
+      weaned,
+      unclassified: residentRows.length - nursing - weaned,
+      retained: residentRows.filter((row) => !isAnimalBreedingInactive(row) && row.managementStatus === '繁殖候補として留保').length,
+    };
+  }, [residentRows]);
 
   const clearFilters = () => {
     setSearch('');
@@ -425,6 +462,8 @@ export function CalfList() {
 
       {showSoldHistory && <Alert severity="info">販売済みの子牛を表示しています。「開く」から個体ストーリーを閲覧できます。販売記録や子牛データは変更しません。</Alert>}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+        <Chip label={`在籍子牛 ${summary.resident}頭`} color="primary" variant="outlined" />
+        {summary.unclassified > 0 && <Chip label={`離乳状態要確認 ${summary.unclassified}頭`} color="warning" variant="outlined" />}
         <Chip label={`離乳前 ${summary.nursing}頭`} color="warning" variant="outlined" />
         <Chip label={`離乳済み ${summary.weaned}頭`} color="success" variant="outlined" />
         <Chip label={`繁殖候補 ${summary.retained}頭`} color="primary" variant="outlined" />
@@ -477,6 +516,65 @@ export function CalfList() {
       {pendingCount > 0 && <Alert severity="warning">
         クラウド同期を保留している子牛が{pendingCount}件あります。端末の記録は保持されています。
       </Alert>}
+      <Button size="small" variant="text" onClick={() => void inspectLocalCalves()}>
+        {localAudit === null ? '端末内の子牛記録を確認（読み取りのみ）' : '端末内の子牛記録を閉じる'}
+      </Button>
+      {localAuditError && <Alert severity="warning">{localAuditError}</Alert>}
+      <Button size="small" variant="text" onClick={() => void inspectHomeSummary()}>
+        {homeAudit === null ? 'ホーム集計の取得内容を確認（クラウド照会あり・保存なし）' : 'ホーム集計の取得内容を閉じる'}
+      </Button>
+      {homeAuditError && <Alert severity="warning">{homeAuditError}</Alert>}
+      {homeAudit !== null && <Card variant="outlined">
+        <CardContent>
+          <Stack spacing={1}>
+            <Typography fontWeight={700}>ホーム集計用の取得結果（保存・更新しません）</Typography>
+            <Typography variant="body2">取得件数：{homeAudit.length}件。クラウド照会できないときは端末内データへ切り替わるため、必ずしもクラウドそのものの内容ではありません。</Typography>
+            {homeAudit.map((row, index) => (
+              <Box key={String(row.calfNumber || 'unknown') + ':' + String(index)} sx={{ py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Typography variant="body2" fontWeight={600}>{formatTemporaryCalfNumber(row.calfNumber, row.birthday)} {row.name || ''}</Typography>
+                <Typography variant="caption" display="block">保存番号：{row.calfNumber || '未登録'} ／ 生年月日：{row.birthday || '未登録'} ／ 分娩紐付け：{row.calvingId || 'なし'}</Typography>
+                <Typography variant="caption" display="block">ミルク終了日：{row.milkEndDate || '未登録'} ／ 離乳状態：{row.weaningStatus || '未登録'} ／ 飼養状態：{row.managementStatus || '未登録'}</Typography>
+              </Box>
+            ))}
+          </Stack>
+        </CardContent>
+      </Card>}
+
+      {localAudit !== null && <Card variant="outlined">
+        <CardContent>
+          <Stack spacing={1}>
+            <Typography fontWeight={700}>端末内データ確認（保存・同期しません）</Typography>
+            <Typography variant="body2">端末内の保存件数：{localAudit.length}件 ／ 台帳で読み込んだ件数：{rows.length}件 ／ 在籍判定：{residentRows.length}頭</Typography>
+            <Typography variant="caption" color="text.secondary">同じ操作をPCとスマホで行い、耳標番号・ミルク終了日・離乳状態・同期保留を比較してください。表示されるのは、この端末に保存された元の記録です。</Typography>
+            {localAudit.map((row) => (
+              <Box key={row.id} sx={{ py: 0.75, borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Typography variant="body2" fontWeight={600}>{formatTemporaryCalfNumber(row.calfNumber, row.birthday)} {row.name || ''}</Typography>
+                <Typography variant="caption" display="block">保存番号：{row.calfNumber || '未登録'} ／ 生年月日：{row.birthday || '未登録'}</Typography>
+                <Typography variant="caption" display="block">端末内ID：{row.id} ／ 同期ID：{row.syncRecordId || 'なし'} ／ 分娩紐付け：{row.calvingId || 'なし'}</Typography>
+                <Typography variant="caption" display="block">ミルク終了日：{row.milkEndDate || '未登録'} ／ 実際の離乳日：{row.weaningDate || '未登録'}</Typography>
+                <Typography variant="caption" display="block">離乳状態：{row.weaningStatus || '未登録'} ／ 飼養状態：{row.managementStatus || '未登録'} ／ 同期保留：{row.cloudSyncPending ? 'あり' : 'なし'}</Typography>
+                <Typography variant="caption" display="block">
+                  台帳取得：{rows.some((loaded) => String(loaded.id) === String(row.id)) ? '対象' : '対象外（重複整理などの可能性）'}
+                  {' ／ '}在籍判定：{isAnimalDeceased(row) ? '死亡・終了' :
+                    row.managementStatus === '販売済み' ? '販売済み判定' :
+                    parentSales === null ? '判定保留（販売履歴を取得できません）' :
+                    isSoldCalfRow(row, parentSales) ? '販売済み判定' :
+                    displayedCalfStatus(row, cattleRows) === '牛台帳へ移行済み' ? '牛台帳へ移行済み判定' : '在籍対象'}
+                  {' ／ '}販売履歴照合：{parentSales === null ? '取得不可（在籍判定未確定）' : '取得済み'}
+                  {' ／ '}販売照合候補：{(parentSales || []).filter((sale) =>
+                    !sale.deletedAt && sale.targetType === '子牛' && sale.status === '販売済み' &&
+                    (Boolean(row.calvingId && sale.calvingId && String(row.calvingId).trim() === String(sale.calvingId).trim()) ||
+                      Boolean(sale.calfId && String(sale.calfId) === String(row.id)) ||
+                      Boolean(row.calfNumber && !row.calfNumber.startsWith('TEMP-') &&
+                        String(sale.targetNumber || '').trim() === String(row.calfNumber).trim()))
+                  ).map((sale) => [sale.targetNumber || '番号なし', sale.calfId ? 'ID一致候補' : '', sale.calvingId ? '分娩IDあり' : ''].filter(Boolean).join('・')).join(' / ') || 'なし'}
+                </Typography>
+              </Box>
+            ))}
+          </Stack>
+        </CardContent>
+      </Card>}
+
       {loadError && <Alert severity="warning">{loadError}</Alert>}
       {message && <Alert severity="success">{message}</Alert>}
 
