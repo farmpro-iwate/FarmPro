@@ -44,6 +44,7 @@ import type { Treatment } from '../types/treatment';
 import { getVaccineList } from '../services/vaccineApi';
 import type { Vaccine } from '../types/vaccine';
 import { getSavedSettlement, type SavedSettlement } from '../services/manualSettlementSave';
+import { getCloudSettlementDetails, type CloudSettlementDetails } from '../services/cloudSettlementStatus';
 
 type FeedingAlertAction = StoredRecord & {
   id: string;
@@ -221,6 +222,8 @@ export function CalfDetail() {
   const [soldSale, setSoldSale] = useState<SaleRecord | null>(null);
   const [localSettlement, setLocalSettlement] = useState<SavedSettlement | null>(null);
   const [settlementReadError, setSettlementReadError] = useState(false);
+  const [cloudSettlement, setCloudSettlement] = useState<CloudSettlementDetails | null>(null);
+  const [cloudSettlementState, setCloudSettlementState] = useState<'idle' | 'loading' | 'available' | 'missing' | 'error'>('idle');
   const [feedCostTotal, setFeedCostTotal] = useState(0);
   const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals>(emptyExpenseTotals);
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
@@ -303,6 +306,26 @@ export function CalfDetail() {
     return () => { active = false; };
   }, [soldSale?.id]);
 
+  useEffect(() => {
+    let active = true;
+    setCloudSettlement(null);
+    if (!soldSale?.id || !syncContext.cloudEnabled) {
+      setCloudSettlementState('idle');
+      return () => { active = false; };
+    }
+    setCloudSettlementState('loading');
+    const cloudSaleId = soldSale.syncRecordId || `sale:${soldSale.id}`;
+    void getCloudSettlementDetails(cloudSaleId)
+      .then(details => {
+        if (!active) return;
+        setCloudSettlement(details);
+        setCloudSettlementState(details ? 'available' : 'missing');
+      })
+      .catch(() => { if (active) setCloudSettlementState('error'); });
+    return () => { active = false; };
+  }, [soldSale?.id, soldSale?.syncRecordId, syncContext.cloudEnabled,
+      syncContext.farmId, syncContext.userId, syncContext.token, syncContext.planId]);
+
   async function handleRegisterEarTag() { setEarTagMessage(''); setEarTagError(''); try { setEarTagSaving(true); const updated = await registerCalfEarTag(calfId, earTagInput); setCalf(updated); setEarTagInput(''); setEarTagMessage(`耳標番号 ${updated.calfNumber} を登録しました。`); } catch (err) { setEarTagError(err instanceof Error ? err.message : '耳標番号を登録できませんでした。'); } finally { setEarTagSaving(false); } }
   async function handleRegisterName() { setNameMessage(''); setNameError(''); try { setNameSaving(true); const updated = await registerCalfName(calfId, nameInput); setCalf(updated); setNameInput(''); setNameMessage(`名号 ${updated.name} を登録しました。`); } catch (err) { setNameError(err instanceof Error ? err.message : '名号を登録できませんでした。'); } finally { setNameSaving(false); } }
 
@@ -338,10 +361,24 @@ export function CalfDetail() {
 
   const calfActions = useMemo(() => actions.filter((item) => { const itemCalfId = String(item.calfId || ''); const itemCalfName = String(item.calfName || ''); return (calfId && itemCalfId === calfId) || (calfName && itemCalfName === calfName); }).sort((a, b) => String(b.actionDate || '').localeCompare(String(a.actionDate || ''))), [actions, calfId, calfName]);
 
-  const vaccineSettlementDeductions = useMemo(() =>
-    (localSettlement?.deductions || []).filter(row =>
-      /注射|ワクチン|5種|五種|ヘモフィルス|ヘモフィラス/i.test(row.label)),
-  [localSettlement]);
+  const vaccineSettlementDeductions = useMemo(() => {
+    // Prefer the authoritative cloud statement when present. Never combine
+    // local and cloud entries because the same deduction could appear twice.
+    if (cloudSettlement) return (cloudSettlement.settlement.deductions || [])
+      .filter(row => /注射|ワクチン|5種|五種|ヘモフィルス|ヘモフィラス/i.test(row.label))
+      .map(row => ({
+        label: row.label,
+        amountYen: row.amountYen,
+        expenseStatus: row.expenseId
+          ? (cloudSettlement.settlement.linkedExpenseIds || []).includes(row.expenseId)
+            ? '登録済み経費と関連付け済み' : '精算時に作成した経費と関連付け済み'
+          : '経費の関連付けを確認してください',
+      }));
+    return (localSettlement?.deductions || [])
+      .filter(row => /注射|ワクチン|5種|五種|ヘモフィルス|ヘモフィラス/i.test(row.label))
+      .map(row => ({ label: row.label, amountYen: row.amountYen,
+        expenseStatus: row.existingExpenseId ? '既存経費と関連付け済み' : '精算時に新規経費として登録' }));
+  }, [localSettlement, cloudSettlement]);
 
   const calfStory = useMemo<CalfStoryItem[]>(() => {
     if (!calf) return [];
@@ -417,14 +454,18 @@ export function CalfDetail() {
             <Divider />
             <Typography fontWeight={800}>販売精算の注射代・ワクチン記録の確認</Typography>
             <Typography color="text.secondary" variant="body2">保存済みの精算明細と、子牛のワクチン記録を照らし合わせるための表示です。接種日や費用を自動登録しません。</Typography>
-            {settlementReadError && <Alert severity="warning">この端末にある精算明細を確認できませんでした。販売精算画面でご確認ください。</Alert>}
-            {!settlementReadError && !localSettlement && <Alert severity="info">この端末の精算明細は確認できません。クラウドで正式保存した精算書は、この表示に含まれない場合があります。</Alert>}
-            {localSettlement && vaccineSettlementDeductions.length === 0 && <Alert severity="info">この端末に保存された精算明細には、注射代・ワクチン名に該当する項目が見つかりません。</Alert>}
+            {syncContext.cloudEnabled && cloudSettlementState === 'loading' && <Alert severity="info">クラウドの正式な精算明細を確認中です。</Alert>}
+            {syncContext.cloudEnabled && cloudSettlementState === 'error' && <Alert severity="warning">クラウドの精算明細を取得できませんでした。通信やログイン状態を確認し、販売精算画面から登録状況をご確認ください。再登録はしないでください。</Alert>}
+            {syncContext.cloudEnabled && cloudSettlementState === 'missing' && <Alert severity="info">クラウドに登録済みの精算明細は確認できませんでした。保存状況は販売精算画面で確認してください。</Alert>}
+            {cloudSettlement && <Typography variant="body2" color="text.secondary">クラウド正式精算：{cloudSettlement.settlement.settlementNumber}（閲覧のみ）</Typography>}
+            {!cloudSettlement && !syncContext.cloudEnabled && settlementReadError && <Alert severity="warning">この端末の精算明細を確認できませんでした。販売精算画面でご確認ください。</Alert>}
+            {!cloudSettlement && cloudSettlementState !== 'loading' && !localSettlement && <Alert severity="info">表示できる精算明細がありません。精算の登録状況を販売精算画面でご確認ください。</Alert>}
+            {(cloudSettlement || localSettlement) && vaccineSettlementDeductions.length === 0 && <Alert severity="info">保存済みの精算明細に、注射代・ワクチン関連の控除項目は見つかりません。</Alert>}
             {vaccineSettlementDeductions.map((row, index) => <Stack key={`${row.label}-${index}`} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
               <Chip size="small" label="精算書の控除" variant="outlined" />
               <Typography sx={{ flexGrow: 1 }}>{row.label}</Typography>
               <Typography fontWeight={700}>{row.amountYen.toLocaleString('ja-JP')}円</Typography>
-              <Typography variant="body2" color="text.secondary">{row.existingExpenseId ? '既存経費と関連付け済み' : '経費の関連付けは要確認'}</Typography>
+              <Typography variant="body2" color="text.secondary">{row.expenseStatus}</Typography>
             </Stack>)}
             <Typography fontWeight={700}>既存の接種記録</Typography>
             {vaccines.length === 0
