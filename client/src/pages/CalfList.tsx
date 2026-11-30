@@ -518,6 +518,13 @@ export function CalfList() {
                 <Typography variant="caption" display="block">端末内ID：{row.id} ／ 同期ID：{row.syncRecordId || 'なし'} ／ 分娩紐付け：{row.calvingId || 'なし'}</Typography>
                 <Typography variant="caption" display="block">ミルク終了日：{row.milkEndDate || '未登録'} ／ 実際の離乳日：{row.weaningDate || '未登録'}</Typography>
                 <Typography variant="caption" display="block">離乳状態：{row.weaningStatus || '未登録'} ／ 飼養状態：{row.managementStatus || '未登録'} ／ 同期保留：{row.cloudSyncPending ? 'あり' : 'なし'}</Typography>
+                <Typography variant="caption" display="block">
+                  台帳取得：{rows.some((loaded) => String(loaded.id) === String(row.id)) ? '対象' : '対象外（重複整理などの可能性）'}
+                  {' ／ '}在籍判定：{isAnimalDeceased(row) ? '死亡・終了' :
+                    isSoldCalfRow(row, parentSales) ? '販売済み判定' :
+                    displayedCalfStatus(row, cattleRows) === '牛台帳へ移行済み' ? '牛台帳へ移行済み判定' : '在籍対象'}
+                  {' ／ '}販売履歴照合：{parentSales === null ? '取得不可' : '取得済み'}
+                </Typography>
               </Box>
             ))}
           </Stack>
