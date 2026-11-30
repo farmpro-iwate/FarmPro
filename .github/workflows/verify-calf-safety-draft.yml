@@ -35,3 +35,13 @@ jobs:
       - name: Typecheck and build
         working-directory: client
         run: npm run build
+      - name: Install isolated Playwright
+        working-directory: client
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Browser diagnostic smoke (fixture only)
+        working-directory: client
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > /tmp/farmpro-calf-smoke.log 2>&1 &
+          node scripts/smoke-calf-diagnostics-browser.mjs
