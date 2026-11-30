@@ -638,4 +638,23 @@ describe('calfApi resident count and pending records regression', () => {
     expect(list.filter((row) => row.weaningStatus === '離乳済み')).toHaveLength(4);
     expect(list.filter((row) => Boolean(row.milkEndDate)).map((row) => row.calfNumber)).toEqual(['6967']);
   });
+  it('異なる耳標の2頭が誤って同じ分娩IDを持っていても台帳から消さない', async () => {
+    await saveRecord('calves', {
+      ...etCalfInput(), id: 301, calfNumber: '6967',
+      calvingId: 'old-shared-calving', syncRecordId: 'calving:6967',
+      birthday: '2026-11-08', motherName: '母牛A',
+      milkEndDate: '2026-11-28', cloudSyncPending: false,
+    } as any);
+    await saveRecord('calves', {
+      ...etCalfInput(), id: 302, calfNumber: '6613',
+      calvingId: 'old-shared-calving', syncRecordId: 'calving:6613',
+      birthday: '2026-11-11', motherName: '母牛B',
+      milkEndDate: '', cloudSyncPending: true,
+    } as any);
+    const list = await getCalfList();
+    expect(list.map(row => row.calfNumber).sort()).toEqual(['6613', '6967']);
+    expect(list.find(row => row.calfNumber === '6967')?.milkEndDate).toBe('2026-11-28');
+    expect(list.find(row => row.calfNumber === '6613')?.milkEndDate).toBe('');
+  });
+
 });
