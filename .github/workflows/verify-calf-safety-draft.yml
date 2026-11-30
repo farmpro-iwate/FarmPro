@@ -5,6 +5,7 @@ on:
     branches:
       - 'fix/calf-resident-weaning-count-audit-20261130'
       - 'fix/calvings-read-only-no-implicit-calf-create-20261130'
+      - 'test/calf-diagnostics-combined-20261130'
   workflow_dispatch:
 
 permissions:
