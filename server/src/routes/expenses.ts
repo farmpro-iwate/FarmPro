@@ -213,7 +213,7 @@ router.post('/settlement-sync/:saleId/vaccine-links', async (req, res) => {
   }
   try {
     const result = await confirmVaccineDeductionLink(
-      String(req.params.saleId || ''), req.body?.deductionIndex, String(req.body?.vaccineSyncId || ''),
+      String(req.params.saleId || ''), req.body?.deductionIndex, req.body?.vaccineSyncIds,
     );
     res.status(201).json(result);
   } catch (error) {
