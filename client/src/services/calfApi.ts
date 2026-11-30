@@ -636,6 +636,7 @@ export async function getCalfListForHomeSummary(): Promise<Calf[]> {
       if (left.calfNumber && right.calfNumber && left.calfNumber !== right.calfNumber) return false;
       if (left.identificationNumber && right.identificationNumber &&
           left.identificationNumber !== right.identificationNumber) return false;
+      if (left.calvingId && right.calvingId && left.calvingId !== right.calvingId) return false;
       return Boolean(
         (left.calvingId && left.calvingId === right.calvingId) ||
         (left.identificationNumber && left.identificationNumber === right.identificationNumber) ||
