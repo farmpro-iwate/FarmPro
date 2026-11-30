@@ -34,9 +34,9 @@ export async function getVaccineDeductionLinks(saleId: string): Promise<VaccineD
 
 /** Submit only after the person selects the exact deduction and vaccine record. */
 export async function confirmVaccineDeductionLink(
-  saleId: string, deductionIndex: number, vaccineSyncId: string,
-): Promise<VaccineDeductionLink> {
-  if (!Number.isSafeInteger(deductionIndex) || deductionIndex < 0 || !vaccineSyncId.trim()) {
+  saleId: string, deductionIndex: number, vaccineSyncIds: string[],
+): Promise<VaccineDeductionLink[]> {
+  if (!Number.isSafeInteger(deductionIndex) || deductionIndex < 0 || !Array.isArray(vaccineSyncIds) || vaccineSyncIds.length === 0 || vaccineSyncIds.some(id => !id.trim())) {
     throw new Error('注射代と接種記録を選択してください');
   }
   // Fail closed if authoritative cloud settlement cannot be checked.
@@ -44,11 +44,11 @@ export async function confirmVaccineDeductionLink(
   if (!details?.settlement.deductions?.[deductionIndex]) throw new Error('正式な精算明細を確認できません');
   const response = await fetch(`/api/expenses/settlement-sync/${encodeURIComponent(saleId)}/vaccine-links`, {
     method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ confirmed: true, deductionIndex, vaccineSyncId }),
+    body: JSON.stringify({ confirmed: true, deductionIndex, vaccineSyncIds }),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { message?: string } | null;
     throw new Error(body?.message || '照合結果を保存できませんでした。再確認してください');
   }
-  return response.json() as Promise<VaccineDeductionLink>;
+  return response.json() as Promise<VaccineDeductionLink[]>;
 }
