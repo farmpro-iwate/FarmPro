@@ -557,7 +557,14 @@ export function CalfList() {
                   {' ／ '}在籍判定：{isAnimalDeceased(row) ? '死亡・終了' :
                     isSoldCalfRow(row, parentSales) ? '販売済み判定' :
                     displayedCalfStatus(row, cattleRows) === '牛台帳へ移行済み' ? '牛台帳へ移行済み判定' : '在籍対象'}
-                  {' ／ '}販売履歴照合：{parentSales === null ? '取得不可' : '取得済み'}
+                  {' ／ '}販売履歴照合：{parentSales === null ? '取得不可（在籍判定未確定）' : '取得済み'}
+                  {' ／ '}販売照合候補：{(parentSales || []).filter((sale) =>
+                    !sale.deletedAt && sale.targetType === '子牛' && sale.status === '販売済み' &&
+                    (Boolean(row.calvingId && sale.calvingId && String(row.calvingId).trim() === String(sale.calvingId).trim()) ||
+                      Boolean(sale.calfId && String(sale.calfId) === String(row.id)) ||
+                      Boolean(row.calfNumber && !row.calfNumber.startsWith('TEMP-') &&
+                        String(sale.targetNumber || '').trim() === String(row.calfNumber).trim()))
+                  ).map((sale) => [sale.targetNumber || '番号なし', sale.calfId ? 'ID一致候補' : '', sale.calvingId ? '分娩IDあり' : ''].filter(Boolean).join('・')).join(' / ') || 'なし'}
                 </Typography>
               </Box>
             ))}
