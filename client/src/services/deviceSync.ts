@@ -326,7 +326,15 @@ export async function pullCloudToLocal(backup: FarmProBackup, revision: number):
   // the replacement. This also blocks a local save arriving after the first
   // snapshot inspection, without trusting a stale earlier backup.
   await restoreFarmProBackup(validated, current => {
-    assertSnapshotReceiveHasNoPendingWrites({ ...local, stores: current });
+    const liveLocal = { ...local, stores: current };
+    assertSnapshotReceiveHasNoPendingWrites(liveLocal);
+    // A concurrent formal save may already be ACKed and have no pending flag.
+    // It must still never be replaced using an outdated earlier preview.
+    const changedSincePreview = compareBackupRecords(local, liveLocal);
+    if (changedSincePreview.some(diff =>
+      diff.localOnly > 0 || diff.cloudOnly > 0 || diff.changed > 0)) {
+      throw new Error('受信前の確認後に端末データが変更されました。全体受信を中止しました。');
+    }
   });
   setKnownCloudRevision(revision);
   setSyncBaseFingerprint(await fingerprintBackup(validated));
