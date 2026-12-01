@@ -230,4 +230,32 @@ describe('confirmed receive', () => {
     b.metadata[0].value = 'different';
     expect(receiver.exactBackupStores(a)).not.toBe(receiver.exactBackupStores(b));
   });
+  it('RED: confirmed full receive must not erase an unsent calf record from real IndexedDB', async () => {
+    // Real test IndexedDB, fictional farm. The cloud snapshot is older than
+    // an offline formal calf save; server record-sync has not ACKed that save.
+    local.stores.calves = [{
+      id: 14, calfNumber: 'TEMP-FIXTURE-1111', name: '架空子牛A',
+      calvingId: 'fixture-calving-A', milkEndDate: '',
+      cloudSyncPending: true,
+      animalSyncBase: null,
+      animalSyncOrigin: {
+        version: 1, farmId: 'farm-test', userId: 'owner-test', ownerId: 'test-device-A',
+      },
+      updatedAt: '2026-11-19T05:09:02.015Z',
+    }];
+    cloud.stores.calves = [{
+      id: 14, calfNumber: 'TEMP-FIXTURE-1111', name: '架空子牛A',
+      calvingId: 'fixture-calving-A', milkEndDate: '',
+      updatedAt: '2026-11-19T05:09:02.015Z',
+    }];
+    await seed(local);
+    const original = structuredClone((await read()).calves[0]);
+
+    // Safety contract: even explicit receive confirmation cannot overwrite
+    // an unacknowledged local operation with a separate snapshot generation.
+    await expect(receiver.receiveConfirmedCloudBackup(cloud, 35, true)).rejects.toThrow();
+    expect((await read()).calves[0]).toEqual(original);
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
 });
