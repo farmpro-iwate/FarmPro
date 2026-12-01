@@ -241,6 +241,20 @@ describe('confirmed receive', () => {
     await unchanged();
   });
 
+  it('aborts if a pending calf appears after snapshot backup but before replacement', async () => {
+    mocks.download.mockImplementationOnce(async () => response()).mockImplementationOnce(async () => {
+      local.stores.calves.push({
+        id: 14, calfNumber: 'TEMP-RECEIVE-RACE', cloudSyncPending: true,
+        animalSyncBase: null,
+      });
+      await seed(local);
+      return response();
+    });
+    await expect(receiver.receiveConfirmedCloudBackup(cloud, 35, true)).rejects.toThrow();
+    expect((await read()).calves).toEqual(local.stores.calves);
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
   it('RED: confirmed full receive must not erase an unsent calf record from real IndexedDB', async () => {
     // Real test IndexedDB, fictional farm. The cloud snapshot is older than
     // an offline formal calf save; server record-sync has not ACKed that save.
