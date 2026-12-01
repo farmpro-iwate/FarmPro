@@ -116,6 +116,11 @@ export function SalesEditForm() {
     setSaving(true);
     try {
       const resolvedCalfId = await resolveCalfId(form);
+      // Imported sales may retain a numeric calfId from a different device. Never
+      // save that stale association or update the wrong calf when resolution fails.
+      if (form.targetType === '子牛' && form.calfId && !resolvedCalfId) {
+        throw new Error('販売記録の子牛を特定できません。耳標番号・分娩記録との紐付けを確認してください。');
+      }
       if (form.targetType === '子牛' && form.status === '取消' && !resolvedCalfId) {
         throw new Error('販売取消の対象子牛を特定できません。対象番号・生年月日などを確認してください。');
       }
