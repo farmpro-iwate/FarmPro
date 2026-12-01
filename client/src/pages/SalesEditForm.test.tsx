@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -109,6 +109,28 @@ describe('SalesEditForm', () => {
     expect(refresh).toHaveBeenCalledWith('s1');
     expect(markSold).toHaveBeenCalledWith('c1');
     expect(await screen.findByText('販売一覧へ戻った')).toBeInTheDocument();
+  });
+
+  it('販売履歴の端末内IDが別の子牛を指す場合は分娩IDで正しい子牛を選ぶ', async () => {
+    vi.spyOn(salesApi, 'getSale').mockResolvedValue({
+      ...baseSale, calfId: '42', calvingId: 'correct-calving', targetNumber: '6967',
+      targetName: '正しい子牛', status: '販売済み', saleDate: '2026-11-28',
+    } as any);
+    vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([
+      { id: 42, calfNumber: '6613', calvingId: 'other-calving', name: '別個体', birthday: '2026-11-11' },
+      { id: 43, calfNumber: '6967', calvingId: 'correct-calving', name: '正しい子牛', birthday: '2026-11-11' },
+    ] as any);
+    const updateSale = vi.spyOn(salesApi, 'updateSale').mockResolvedValue({ id: 's1' } as any);
+    const markSold = vi.spyOn(calfApi, 'markCalfSold').mockResolvedValue(undefined as any);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/sales/s1/edit']}>
+      <Routes><Route path="/sales/:id/edit" element={<SalesEditForm />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByRole('heading', { name: '出荷・販売 編集' });
+    await user.click(screen.getByRole('button', { name: '更新する' }));
+    await waitFor(() => expect(updateSale).toHaveBeenCalledWith('s1', expect.objectContaining({ calfId: '43' })));
+    expect(markSold).toHaveBeenCalledWith('43');
+    expect(markSold).not.toHaveBeenCalledWith('42');
   });
 
   it('子牛販売を取消すると利益スナップショットを消して販売済み状態を解除する', async () => {
