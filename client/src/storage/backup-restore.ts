@@ -3,7 +3,10 @@ import type { FarmProBackup } from './backup';
 import type { StoredRecord } from './types';
 
 /** Replace all stores as one IndexedDB transaction, or leave every store unchanged. */
-export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void> {
+export async function restoreFarmProBackup(
+  backup: FarmProBackup,
+  assertCurrentStores?: (current: FarmProBackup['stores']) => void,
+): Promise<void> {
   // Validate the entire payload before opening a write transaction.
   for (const storeName of FARM_PRO_STORE_NAMES) {
     const records = backup.stores[storeName] as StoredRecord[] | undefined;
@@ -64,6 +67,25 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
       };
       // A failed count automatically aborts the transaction.
     };
+    const checkCurrentThenReplace = () => {
+      if (!assertCurrentStores) { checkInventoryThenReplace(); return; }
+      const current = {} as FarmProBackup['stores'];
+      let remaining = FARM_PRO_STORE_NAMES.length;
+      for (const name of FARM_PRO_STORE_NAMES) {
+        const request = transaction.objectStore(name).getAll();
+        request.onsuccess = () => {
+          current[name] = request.result as StoredRecord[];
+          if (--remaining !== 0) return;
+          try {
+            assertCurrentStores(current);
+            checkInventoryThenReplace();
+          } catch (error) {
+            fail(error instanceof Error ? error.message : '受信前の端末データ確認に失敗したため中止しました。');
+          }
+        };
+      }
+    };
+
     if (backup.schemaVersion < 5) {
       // Older backups cannot represent these records. Never clear new work
       // while restoring a previously supported backup or cloud snapshot.
@@ -73,10 +95,10 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
           fail('現在の農場作業・個体の記録を消さないため、旧バックアップの復元を中止しました。');
           return;
         }
-        checkInventoryThenReplace();
+        checkCurrentThenReplace();
       };
     } else {
-      checkInventoryThenReplace();
+      checkCurrentThenReplace();
     }
   });
 }
