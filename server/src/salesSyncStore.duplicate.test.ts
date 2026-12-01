@@ -73,3 +73,45 @@ test('canceled and deleted records do not block new records; separate farms are 
     assert.equal((await listSyncedSales()).length, 1);
   });
 });
+
+
+/**
+ * Identity contract for cross-device sales, based on anonymized regression cases.
+ * These are intentionally failing specifications for the identity redesign:
+ * device-local calfId must NEVER be sufficient to assert animal identity.
+ */
+test('cross-device local calfId collision must not merge two different calves', async () => {
+  await runWithFarm('sales-identity-collision-fixture', async () => {
+    await syncSale('sale:calf-5755', sale('sale:calf-5755', {
+      calfId: '14', targetNumber: '5755', birthday: '2026-01-16',
+      targetName: '子牛A', status: '販売済み', saleDate: '2026-11-18',
+      salePrice: '865000',
+    }));
+    // Another device allocated the SAME local ID 14 to a real different calf.
+    await syncSale('sale:calf-temp-1111', sale('sale:calf-temp-1111', {
+      calfId: '14', targetNumber: 'TEMP-calving_fixture-1111',
+      calvingId: 'calving_fixture-1111', birthday: '2026-11-11',
+      targetName: '子牛B', status: '出荷予定',
+    }));
+    const rows = await listSyncedSales();
+    assert.equal(rows.length, 2);
+    assert.equal(rows.find(x => x.id === 'sale:calf-5755')?.targetNumber, '5755');
+    assert.equal(rows.find(x => x.id === 'sale:calf-temp-1111')?.targetNumber, 'TEMP-calving_fixture-1111');
+  });
+});
+
+test('same real calf with different local calfIds must not create duplicate sales', async () => {
+  await runWithFarm('sales-different-local-ids-fixture', async () => {
+    await syncSale('sale:calf-5755-device-a', sale('sale:calf-5755-device-a', {
+      calfId: '2', targetNumber: '5755', birthday: '2026-01-16',
+    }));
+    await assert.rejects(
+      syncSale('sale:calf-5755-device-b', sale('sale:calf-5755-device-b', {
+        calfId: '14', targetNumber: '5755', birthday: '2026-01-16',
+        status: '販売済み', saleDate: '2026-11-18', salePrice: '865000',
+      })),
+      /SALE_ANIMAL_DUPLICATE/,
+    );
+    assert.equal((await listSyncedSales()).length, 1);
+  });
+});
