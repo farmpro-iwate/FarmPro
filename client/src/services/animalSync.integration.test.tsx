@@ -441,6 +441,8 @@ it('two independent devices and real record-sync HTTP: a pending PC calf survive
   expect(await phone.repository.getRecordById('calves', phoneCalf.id)).toMatchObject({ cloudSyncPending: false });
   const authoritative = await cloudRows('calves');
   expect(authoritative).toHaveLength(1);
+  expect(authoritative[0]).toMatchObject({ identificationNumber: calfInput.identificationNumber });
+  expect(authoritative[0]).not.toHaveProperty('cloudSyncPending');
   const phoneSnapshot = await (await import('../storage/backup')).createFarmProBackup('fixture-test');
   snapshotForFixture = {
     revision: 35,
