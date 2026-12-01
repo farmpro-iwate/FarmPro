@@ -39,6 +39,26 @@ export function getBeforeCloudReceiveBackup(): FarmProBackup | null {
   return backup;
 }
 
+/**
+ * A full snapshot is not an acknowledgement from an individual record-sync
+ * endpoint. Never replace rows that still own an unsent local mutation.
+ */
+function assertNoUnsentRecordSync(stores: FarmProBackup['stores']): void {
+  for (const name of FARM_PRO_STORE_NAMES) {
+    for (const record of stores[name] as StoredRecord[]) {
+      const pending = record.cloudSyncPending === true ||
+        record.calvingSyncFreeEditPending === true ||
+        record.masterSyncFreeEditPending === true ||
+        Object.entries(record).some(([key, value]) =>
+          (key.endsWith('SyncPending') || key.endsWith('SyncDeletePending')) && value === true,
+        );
+      if (pending) {
+        throw new Error('端末に未送信の記録があります。クラウド全体受信を中止しました。個別同期を確認してください。');
+      }
+    }
+  }
+}
+
 /** Explicit receive only. Never upload a snapshot or call a record-sync API. */
 export async function receiveConfirmedCloudBackup(
   backup: FarmProBackup,
@@ -100,6 +120,7 @@ export async function receiveConfirmedCloudBackup(
       }
     };
     assertActivitiesPreserved(before.stores);
+    assertNoUnsentRecordSync(before.stores);
     const expectedBefore = exactBackupStores(before.stores);
     const expectedAfter = exactBackupStores(selected.stores);
     if (expectedBefore === expectedAfter) return;
@@ -143,6 +164,7 @@ export async function receiveConfirmedCloudBackup(
       readStores((current) => {
         assertSession();
         assertActivitiesPreserved(current);
+        assertNoUnsentRecordSync(current);
         if (exactBackupStores(current) !== expectedBefore) {
           throw new Error('退避後に端末の記録が変わりました。置き換えていません。');
         }

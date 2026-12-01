@@ -35,6 +35,7 @@ let protectedFiles: string[];
 let beforeProtected: string[];
 let online = true;
 let loseNextPutResponse = false;
+let snapshotForFixture: { revision: number; savedAt: string; snapshot: import('../storage/backup').FarmProBackup } | null = null;
 const opened: IDBDatabase[] = [];
 const requests: Array<{ method: string; pathname: string; ifMatch: string | null; ifNoneMatch: string | null; status?: number }> = [];
 
@@ -119,6 +120,7 @@ beforeEach(async () => {
   requests.length = 0;
   online = true;
   loseNextPutResponse = false;
+  snapshotForFixture = null;
   const credentials = createPasswordHash('fixture-animal-password');
   users = ['pc', 'phone', 'other', 'free'].map(device => ({
     id: `animal-${device}`, farmId: device === 'other' ? otherFarmId : farmId,
@@ -150,6 +152,9 @@ beforeEach(async () => {
   app.use('/api', requireAuth);
   app.use('/api/cattle', cattleRouter);
   app.use('/api/calves', calvesRouter);
+  // Fixture cloud snapshot endpoint; separate from actual cattle/calf record-sync routes.
+  app.get('/api/cloud-snapshots/latest', (_request: unknown, response: any) =>
+    snapshotForFixture ? response.json(snapshotForFixture) : response.status(404).json({ message: 'No fixture snapshot' }));
   // Unchanged secondary readers used by the actual list UI get empty fixture histories.
   app.get('/api/operator/access', (_request: unknown, response: any) => response.json({ operator: false }));
   for (const resource of ['masters', 'breedings', 'calvings', 'sales', 'expenses']) {
@@ -418,6 +423,48 @@ it('calving registration keeps its offline calf queued and sends that same linke
   expect(received[0]).toMatchObject({ calvingId: calving.id, calfNumber: calving.calfName });
   expect(received[0].note).toContain(calving.memo);
 }, 25000);
+
+it('two independent devices and real record-sync HTTP: a pending PC calf survives a confirmed phone snapshot receive', async () => {
+  const pc = await enterBrowser(undefined, users[0]);
+  online = false;
+  const pendingPc = await create(pc, 'calves');
+  const original = await pc.repository.getRecordById('calves', pendingPc.id);
+  expect(original).toMatchObject({ cloudSyncPending: true });
+  expect(await cloudRows('calves')).toEqual([]);
+  const pcState = browserState(pc.factory);
+
+  // Phone owns a separate IndexedDB and legitimately saves a calf to the
+  // real authenticated /api/calves/record-sync endpoint.
+  online = true;
+  const phone = await enterBrowser(undefined, users[1]);
+  const phoneInput = { ...calfInput,
+    identificationNumber: '9999999981', calfNumber: 'FIXTURE-PHONE-CALF',
+    name: 'スマホで保存した別の架空子牛',
+  };
+  const phoneCalf = await phone.calves.createCalf(phoneInput);
+  expect(await phone.repository.getRecordById('calves', phoneCalf.id)).toMatchObject({ cloudSyncPending: false });
+  const authoritative = await cloudRows('calves');
+  expect(authoritative).toHaveLength(1);
+  expect(authoritative[0]).toMatchObject({ identificationNumber: phoneInput.identificationNumber });
+  expect(authoritative[0]).not.toHaveProperty('cloudSyncPending');
+  const phoneSnapshot = await (await import('../storage/backup')).createFarmProBackup('fixture-test');
+  snapshotForFixture = {
+    revision: 35,
+    savedAt: '2026-12-01T00:00:00.000Z',
+    snapshot: phoneSnapshot,
+  };
+
+  // The PC's unsent local operation is protected even when an explicit
+  // snapshot receive is confirmed. Neither the phone server write nor the
+  // local pending calf may be rolled back or overwritten.
+  const reloadedPc = await enterBrowser(pcState, users[0]);
+  const receiver = await import('./cloudReceive');
+  await expect(receiver.receiveConfirmedCloudBackup(phoneSnapshot, 35, true)).rejects.toThrow('未送信');
+  expect(await reloadedPc.repository.getRecordById('calves', pendingPc.id)).toEqual(original);
+  expect(await cloudRows('calves')).toEqual(authoritative);
+  expect(requests.some(request => request.method === 'PUT' &&
+    request.pathname === '/api/cloud-snapshots/latest')).toBe(false);
+}, 30000);
 
 it('Free keeps new cattle and calf records local through resume events without creating upload ownership', async () => {
   const device = await enterBrowser(undefined, users[3]);
