@@ -133,6 +133,27 @@ describe('SalesEditForm', () => {
     expect(markSold).not.toHaveBeenCalledWith('42');
   });
 
+  it('紐付け先が特定できない古い内部IDを販売編集で再保存しない', async () => {
+    vi.spyOn(salesApi, 'getSale').mockResolvedValue({
+      ...baseSale, calfId: '42', calvingId: 'unknown-calving', targetNumber: '6967',
+      targetName: '正しい子牛', status: '販売済み', saleDate: '2026-11-28',
+    } as any);
+    vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([
+      { id: 42, calfNumber: '6613', calvingId: 'another-calving', name: '別個体', birthday: '2026-11-11' },
+    ] as any);
+    const updateSale = vi.spyOn(salesApi, 'updateSale').mockResolvedValue({ id: 's1' } as any);
+    const markSold = vi.spyOn(calfApi, 'markCalfSold').mockResolvedValue(undefined as any);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/sales/s1/edit']}>
+      <Routes><Route path="/sales/:id/edit" element={<SalesEditForm />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByRole('heading', { name: '出荷・販売 編集' });
+    await user.click(screen.getByRole('button', { name: '更新する' }));
+    await screen.findByText(/販売記録の子牛を特定できません/);
+    expect(updateSale).not.toHaveBeenCalled();
+    expect(markSold).not.toHaveBeenCalled();
+  });
+
   it('子牛販売を取消すると利益スナップショットを消して販売済み状態を解除する', async () => {
     vi.spyOn(salesApi, 'getSale').mockResolvedValue({
       ...baseSale,
