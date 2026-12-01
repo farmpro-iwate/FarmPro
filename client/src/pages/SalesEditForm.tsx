@@ -18,16 +18,22 @@ async function resolveCalfId(input: SaleInput) {
   if (input.targetType !== '子牛') return '';
 
   const calves = await getCalfList();
-  const storedCalfId = String(input.calfId || '').trim();
-  if (storedCalfId) {
-    const existing = calves.find((calf) => String(calf.id) === storedCalfId);
-    if (existing) return String(existing.id);
-  }
-
   const calvingId = String(input.calvingId || '').trim();
+  // Local numeric calf IDs can differ between devices; a stable calving link takes priority.
   if (calvingId) {
     const matches = calves.filter((calf) => String(calf.calvingId || '').trim() === calvingId);
     if (matches.length === 1) return String(matches[0].id);
+    if (matches.length > 1) return '';
+  }
+
+  const storedCalfId = String(input.calfId || '').trim();
+  if (storedCalfId) {
+    const existing = calves.find((calf) => String(calf.id) === storedCalfId);
+    if (existing && (!calvingId || !existing.calvingId || String(existing.calvingId).trim() === calvingId)) {
+      const savedNumber = String(input.targetNumber || '').trim();
+      const existingNumber = String(existing.calfNumber || '').trim();
+      if (!savedNumber || !existingNumber || savedNumber === existingNumber) return String(existing.id);
+    }
   }
 
   const birthday = dateOnly(input.birthday);
