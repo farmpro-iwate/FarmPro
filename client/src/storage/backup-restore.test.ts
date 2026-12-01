@@ -68,6 +68,40 @@ describe('atomic backup restore', () => {
     expect(record[originKey]).toBeDefined();
   });
 
+  it('aborts full replacement atomically when a pending calf appears after the earlier preview', async () => {
+    await seedExistingData();
+    // Simulates an offline save that occurred after a snapshot preview.
+    const db = await openFarmProDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(['calves'], 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore('calves').put({
+        id: 14, calfNumber: 'FIXTURE-1111', cloudSyncPending: true,
+        animalSyncBase: null, milkEndDate: '',
+      });
+    });
+    const oldCalf = await getAllRecords('calves');
+    const input = backup();
+    await expect(restoreFarmProBackup(input, current => {
+      if (current.calves.some(row => row.cloudSyncPending === true)) {
+        throw new Error('未送信の個別記録が残っています。');
+      }
+    })).rejects.toThrow('未送信');
+    expect(await getAllRecords('calves')).toEqual(oldCalf);
+    expect((await getAllRecords('cattle')).map(row => row.id)).toEqual(['old-cow']);
+    expect((await getAllRecords('supplyInventory')).map(row => row.id)).toEqual(['old-medicine']);
+  });
+
+  it('allows ordinary confirmed restoration when the same-transaction preflight passes', async () => {
+    await seedExistingData();
+    await restoreFarmProBackup(backup(), current => {
+      expect(current.cattle.map(row => row.id)).toEqual(['old-cow']);
+      expect(current.calves).toEqual([]);
+    });
+    expect((await getAllRecords('cattle')).map(row => row.id)).toEqual(['new-cow']);
+  });
+
   it('rolls back every store if a later store fails to write', async () => {
     await seedExistingData();
     const input = backup();
