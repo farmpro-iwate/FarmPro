@@ -117,6 +117,31 @@ describe('activity store version-4 compatibility', () => {
     expect((local.stores[store][0] as StoredRecord).id).toBe(row.id);
   });
 
+  it('rejects a calf save that arrives after the initial receive comparison', async () => {
+    // Simulate the callback executed inside the restore readwrite transaction.
+    const original = structuredClone(local);
+    cloud = structuredClone(local);
+    mocks.restore.mockImplementation(async (_snapshot, verify) => {
+      const concurrent = structuredClone(original.stores);
+      concurrent.calves.push({ id: 14, calfNumber: 'NEW-OFFLINE-CALF', cloudSyncPending: true });
+      verify(concurrent);
+    });
+    await expect(pullCloudToLocal(cloud, 35)).rejects.toThrow('未送信');
+    expect(mocks.restore).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a concurrently saved acknowledged record even without pending flag', async () => {
+    const original = structuredClone(local);
+    cloud = structuredClone(local);
+    mocks.restore.mockImplementation(async (_snapshot, verify) => {
+      const concurrent = structuredClone(original.stores);
+      concurrent.calves.push({ id: 31, calfNumber: 'NEW-ACKED-CALF', cloudSyncPending: false });
+      verify(concurrent);
+    });
+    await expect(pullCloudToLocal(cloud, 35)).rejects.toThrow('変更されました');
+    expect(mocks.restore).toHaveBeenCalledOnce();
+  });
+
   it.each(['changed', 'cloud-only'])('版互換があっても %s の業務差分を自動上書きしない', async difference => {
     if (difference === 'changed') cloud.stores.cattle[0].name = '別端末の修正';
     else cloud.stores.cattle.push({ id: 2, name: '別端末の追加牛' });
