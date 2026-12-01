@@ -58,9 +58,11 @@ describe('RED: snapshot receive must preserve unacknowledged record-sync', () =>
       animalSyncBase: null,
       animalSyncOrigin: { version: 1, farmId: 'snapshot-test-farm', userId: 'snapshot-test-user', ownerId: 'device-A' },
     }];
+    // A snapshot can carry the same retry metadata from an earlier upload;
+    // the pending flag alone must not grant permission to erase the local queue.
     remote.stores.calves = [{
-      id: 14, calfNumber: 'TEMP-CALF', calvingId: 'calving-example',
-      name: '架空の子牛', milkEndDate: '',
+      ...local.stores.calves[0],
+      cloudSyncPending: false,
     }];
     const preview = await getDeviceSyncPreview();
     // Existing meaning of snapshot content equality is NOT changed.
