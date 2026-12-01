@@ -322,7 +322,12 @@ export async function pullCloudToLocal(backup: FarmProBackup, revision: number):
   if (risks.some(diff => diff.localOnly > 0 || diff.changed > 0)) {
     throw new Error('この端末にクラウドと異なる記録があります。全件置換せず、安全な差分照合が必要です。');
   }
-  await restoreFarmProBackup(validated);
+  // Re-check under the same IndexedDB readwrite transaction that performs
+  // the replacement. This also blocks a local save arriving after the first
+  // snapshot inspection, without trusting a stale earlier backup.
+  await restoreFarmProBackup(validated, current => {
+    assertSnapshotReceiveHasNoPendingWrites({ ...local, stores: current });
+  });
   setKnownCloudRevision(revision);
   setSyncBaseFingerprint(await fingerprintBackup(validated));
   clearLocalChangePending();
