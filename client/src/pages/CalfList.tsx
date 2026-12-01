@@ -176,12 +176,13 @@ function isSoldCalfRow(row: Calf, sales: ParentSaleRow[] | null): boolean {
   const calvingId = String(row.calvingId || '').trim();
   return sales.some(sale => {
     if (sale.deletedAt || sale.targetType !== '子牛' || sale.status !== '販売済み') return false;
-    if (calvingId && sale.calvingId && String(sale.calvingId).trim() === calvingId) return true;
-    if (sale.calfId && String(sale.calfId) === String(row.id)) {
-      const saleNumber = String(sale.targetNumber || '').trim();
-      return !saleNumber || !earTag || earTag.startsWith('TEMP-') || saleNumber === earTag;
+    // A local numeric calf ID can be reassigned on another device. Never treat it
+    // as proof of a sale, especially for calves without a formal ear tag.
+    if (calvingId && sale.calvingId) {
+      return String(sale.calvingId).trim() === calvingId;
     }
-    return Boolean(earTag && !earTag.startsWith('TEMP-') && String(sale.targetNumber || '').trim() === earTag);
+    const saleNumber = String(sale.targetNumber || '').trim();
+    return Boolean(earTag && !earTag.startsWith('TEMP-') && saleNumber && saleNumber === earTag);
   });
 }
 
