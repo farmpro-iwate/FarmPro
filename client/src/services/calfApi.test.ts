@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, saveRecord } from '../storage/repository';
-import { createCalf, deleteCalf, getCalf, getCalfList, registerCalfEarTag, updateCalf, updateCalfFeedingWeaning } from './calfApi';
+import { createCalf, deleteCalf, getCalf, getCalfList, getCalfListForHomeSummary, registerCalfEarTag, updateCalf, updateCalfFeedingWeaning } from './calfApi';
 import type { CalfInput } from '../types/calf';
 
 function setFixtureUser(farmId = 'farm-calf-api-fixture') {
@@ -573,4 +573,179 @@ describe('calfApi feeding-only updates with pre-existing temporary number duplic
     expect(edited.motherName).toBe('りつか');
     expect(await getCalf(String(duplicate.id))).toEqual(duplicateBefore);
   });
+});
+
+
+describe('calfApi cloud import identity safety', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-calf-cloud-id-conflict');
+    await clearStore('calves');
+  });
+
+  it('異なる正式耳標が同じ旧分娩IDを持ってもクラウドのミルク終了日で別個体を上書きしない', async () => {
+    await saveRecord('calves', {
+      ...etCalfInput(),
+      id: 401, calfNumber: '6613', calvingId: 'shared-old-calving',
+      birthday: '2026-11-11', motherName: '母牛A', milkEndDate: '',
+      updatedAt: '2026-11-20T00:00:00.000Z', cloudSyncPending: false,
+    } as any);
+
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/calves/record-sync' && (init?.method || 'GET') === 'GET') {
+        return { ok: true, status: 200, json: async () => [{
+          id: 'manual-calf:distinct-6967',
+          calfNumber: '6967', calvingId: 'shared-old-calving',
+          birthday: '2026-11-08', motherName: '母牛B',
+          milkEndDate: '2026-11-28',
+          updatedAt: '2026-11-29T00:00:00.000Z',
+          cloudUpdatedAt: '2026-11-29T00:00:00.000Z',
+        }] } as Response;
+      }
+      throw new Error('Unexpected network request');
+    });
+
+    const list = await getCalfList();
+    expect(list.map(row => row.calfNumber).sort()).toEqual(['6613', '6967']);
+    expect((await getCalf('401')).milkEndDate).toBe('');
+    expect(list.find(row => row.calfNumber === '6967')?.milkEndDate).toBe('2026-11-28');
+  });
+});
+
+describe('calfApi Home cloud summary identity regression', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-calf-home-summary-identity');
+    await clearStore('calves');
+  });
+
+  it('異なる分娩IDの仮番号子牛を同じ生年月日・母牛・性別だけで統合しない', async () => {
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    let cloudGets = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/calves/record-sync' && (init?.method || 'GET') === 'GET') {
+        cloudGets += 1;
+        return { ok: true, status: 200, json: async () => [
+          { id: 'calving:temp-one', calfNumber: 'TEMP-calving-one', calvingId: 'temp-one',
+            birthday: '2026-11-11', motherName: '母牛A', sex: '雌',
+            milkEndDate: '', cloudUpdatedAt: '2026-11-29T01:00:00.000Z' },
+          { id: 'calving:temp-two', calfNumber: 'TEMP-calving-two', calvingId: 'temp-two',
+            birthday: '2026-11-11', motherName: '母牛A', sex: '雌',
+            milkEndDate: '2026-11-28', cloudUpdatedAt: '2026-11-29T02:00:00.000Z' },
+        ] } as Response;
+      }
+      throw new Error('Unexpected network request');
+    });
+    const home = await getCalfListForHomeSummary();
+    expect(cloudGets).toBe(1);
+    expect(home.map(row => row.calvingId).sort()).toEqual(['temp-one', 'temp-two']);
+  });
+
+  it('正式耳標が異なる2頭は生年月日・母牛・性別が同じでも両方表示する', async () => {
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/calves/record-sync' && (init?.method || 'GET') === 'GET') {
+        return { ok: true, status: 200, json: async () => [
+          { id: 'manual-calf:summary-a', calfNumber: '6967',
+            birthday: '2026-11-11', motherName: '母牛A', sex: '雌',
+            milkEndDate: '2026-11-28', cloudUpdatedAt: '2026-11-29T01:00:00.000Z' },
+          { id: 'manual-calf:summary-b', calfNumber: '6613',
+            birthday: '2026-11-11', motherName: '母牛A', sex: '雌',
+            milkEndDate: '', cloudUpdatedAt: '2026-11-29T02:00:00.000Z' },
+        ] } as Response;
+      }
+      throw new Error('Unexpected network request');
+    });
+    const home = await getCalfListForHomeSummary();
+    expect(home.map(row => row.calfNumber).sort()).toEqual(['6613', '6967']);
+  });
+});
+
+describe('calfApi resident count and pending records regression', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-calf-count-regression');
+    await clearStore('calves');
+  });
+
+  it('同じ誕生日の仮番号子牛と別の子牛を重複扱いせず保持する', async () => {
+    await saveRecord('calves', {
+      ...etCalfInput(),
+      id: 101,
+      calfNumber: 'TEMP-calving-one',
+      birthday: '2026-11-11',
+      calvingId: 'calving-one',
+      motherName: '母牛A',
+      milkEndDate: '',
+      cloudSyncPending: true,
+      syncRecordId: 'calving:one',
+    } as any);
+    await saveRecord('calves', {
+      ...etCalfInput(),
+      id: 102,
+      calfNumber: 'TEMP-calving-two',
+      birthday: '2026-11-11',
+      calvingId: 'calving-two',
+      motherName: '母牛B',
+      milkEndDate: '2026-11-28',
+      syncRecordId: 'calving:two',
+    } as any);
+    const list = await getCalfList();
+    expect(list).toHaveLength(2);
+    expect(list.find((row) => row.id === 101)).toMatchObject({
+      calfNumber: 'TEMP-calving-one', cloudSyncPending: true, milkEndDate: '',
+    });
+    expect(list.find((row) => row.id === 102)?.milkEndDate).toBe('2026-11-28');
+  });
+
+  it('同期保留1件を含む在籍5頭を一覧から消さない', async () => {
+    const numbers = ['6892', '6891', '6967', '6613', 'TEMP-calving-1111'];
+    for (const [index, calfNumber] of numbers.entries()) {
+      await saveRecord('calves', {
+        ...etCalfInput(),
+        id: 201 + index,
+        calfNumber,
+        birthday: calfNumber.startsWith('TEMP-') ? '2026-11-11' : '2026-11-08',
+        calvingId: `calving-${index}`,
+        motherName: `母牛${index}`,
+        weaningStatus: index === 4 ? '離乳前' : '離乳済み',
+        weaningDate: index === 4 ? '' : '2026-11-25',
+        milkEndDate: calfNumber === '6967' ? '2026-11-28' : '',
+        cloudSyncPending: index === 4,
+        syncRecordId: `calving:${index}`,
+      } as any);
+    }
+    const list = await getCalfList();
+    expect(list).toHaveLength(5);
+    expect(list.filter((row) => row.cloudSyncPending)).toHaveLength(1);
+    expect(list.filter((row) => row.weaningStatus === '離乳前')).toHaveLength(1);
+    expect(list.filter((row) => row.weaningStatus === '離乳済み')).toHaveLength(4);
+    expect(list.filter((row) => Boolean(row.milkEndDate)).map((row) => row.calfNumber)).toEqual(['6967']);
+  });
+  it('異なる耳標の2頭が誤って同じ分娩IDを持っていても台帳から消さない', async () => {
+    await saveRecord('calves', {
+      ...etCalfInput(), id: 301, calfNumber: '6967',
+      calvingId: 'old-shared-calving', syncRecordId: 'calving:6967',
+      birthday: '2026-11-08', motherName: '母牛A',
+      milkEndDate: '2026-11-28', cloudSyncPending: false,
+    } as any);
+    await saveRecord('calves', {
+      ...etCalfInput(), id: 302, calfNumber: '6613',
+      calvingId: 'old-shared-calving', syncRecordId: 'calving:6613',
+      birthday: '2026-11-11', motherName: '母牛B',
+      milkEndDate: '', cloudSyncPending: true,
+    } as any);
+    const list = await getCalfList();
+    expect(list.map(row => row.calfNumber).sort()).toEqual(['6613', '6967']);
+    expect(list.find(row => row.calfNumber === '6967')?.milkEndDate).toBe('2026-11-28');
+    expect(list.find(row => row.calfNumber === '6613')?.milkEndDate).toBe('');
+  });
+
 });
