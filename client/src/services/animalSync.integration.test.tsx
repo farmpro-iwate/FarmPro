@@ -437,11 +437,15 @@ it('two independent devices and real record-sync HTTP: a pending PC calf survive
   // real authenticated /api/calves/record-sync endpoint.
   online = true;
   const phone = await enterBrowser(undefined, users[1]);
-  const phoneCalf = await create(phone, 'calves');
+  const phoneInput = { ...calfInput,
+    identificationNumber: '9999999981', calfNumber: 'FIXTURE-PHONE-CALF',
+    name: 'スマホで保存した別の架空子牛',
+  };
+  const phoneCalf = await phone.calves.createCalf(phoneInput);
   expect(await phone.repository.getRecordById('calves', phoneCalf.id)).toMatchObject({ cloudSyncPending: false });
   const authoritative = await cloudRows('calves');
   expect(authoritative).toHaveLength(1);
-  expect(authoritative[0]).toMatchObject({ identificationNumber: calfInput.identificationNumber });
+  expect(authoritative[0]).toMatchObject({ identificationNumber: phoneInput.identificationNumber });
   expect(authoritative[0]).not.toHaveProperty('cloudSyncPending');
   const phoneSnapshot = await (await import('../storage/backup')).createFarmProBackup('fixture-test');
   snapshotForFixture = {
