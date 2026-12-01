@@ -292,10 +292,32 @@ export async function pushLocalChangesToCloudSafely() {
   return pushLocalToCloud();
 }
 
+/**
+ * Full snapshots do not acknowledge per-record mutations.
+ * Until the two sync protocols share a revision, fail closed when a local
+ * record is still waiting for its own record-sync acknowledgement.
+ */
+function assertSnapshotReceiveHasNoPendingWrites(backup: FarmProBackup): void {
+  for (const storeName of Object.keys(backup.stores) as StoreName[]) {
+    for (const row of backup.stores[storeName] as StoredRecord[]) {
+      const hasPending = row.cloudSyncPending === true ||
+        row.calvingSyncFreeEditPending === true ||
+        row.masterSyncFreeEditPending === true ||
+        Object.entries(row).some(([field, value]) =>
+          (field.endsWith('SyncPending') || field.endsWith('SyncDeletePending')) && value === true,
+        );
+      if (hasPending) {
+        throw new Error('端末に未送信の個別記録があるため、クラウド全体受信を中止しました。');
+      }
+    }
+  }
+}
+
 export async function pullCloudToLocal(backup: FarmProBackup, revision: number): Promise<void> {
   requirePaidFeature('multiDeviceSync');
   const validated = parseFarmProBackupJson(JSON.stringify(backup));
   const local = await createFarmProBackup(__APP_VERSION__);
+  assertSnapshotReceiveHasNoPendingWrites(local);
   const risks = compareBackupRecords(local, validated);
   if (risks.some(diff => diff.localOnly > 0 || diff.changed > 0)) {
     throw new Error('この端末にクラウドと異なる記録があります。全件置換せず、安全な差分照合が必要です。');
