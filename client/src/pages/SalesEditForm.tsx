@@ -18,16 +18,22 @@ async function resolveCalfId(input: SaleInput) {
   if (input.targetType !== '子牛') return '';
 
   const calves = await getCalfList();
-  const storedCalfId = String(input.calfId || '').trim();
-  if (storedCalfId) {
-    const existing = calves.find((calf) => String(calf.id) === storedCalfId);
-    if (existing) return String(existing.id);
-  }
-
   const calvingId = String(input.calvingId || '').trim();
+  // Local numeric calf IDs can differ between devices; a stable calving link takes priority.
   if (calvingId) {
     const matches = calves.filter((calf) => String(calf.calvingId || '').trim() === calvingId);
     if (matches.length === 1) return String(matches[0].id);
+    if (matches.length > 1) return '';
+  }
+
+  const storedCalfId = String(input.calfId || '').trim();
+  if (storedCalfId) {
+    const existing = calves.find((calf) => String(calf.id) === storedCalfId);
+    if (existing && (!calvingId || !existing.calvingId || String(existing.calvingId).trim() === calvingId)) {
+      const savedNumber = String(input.targetNumber || '').trim();
+      const existingNumber = String(existing.calfNumber || '').trim();
+      if (!savedNumber || !existingNumber || savedNumber === existingNumber) return String(existing.id);
+    }
   }
 
   const birthday = dateOnly(input.birthday);
@@ -110,6 +116,11 @@ export function SalesEditForm() {
     setSaving(true);
     try {
       const resolvedCalfId = await resolveCalfId(form);
+      // Imported sales may retain a numeric calfId from a different device. Never
+      // save that stale association or update the wrong calf when resolution fails.
+      if (form.targetType === '子牛' && form.calfId && !resolvedCalfId) {
+        throw new Error('販売記録の子牛を特定できません。耳標番号・分娩記録との紐付けを確認してください。');
+      }
       if (form.targetType === '子牛' && form.status === '取消' && !resolvedCalfId) {
         throw new Error('販売取消の対象子牛を特定できません。対象番号・生年月日などを確認してください。');
       }
