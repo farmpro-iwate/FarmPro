@@ -7,6 +7,7 @@ import { isIosCapacitorRuntime } from '../utils/isIosCapacitorRuntime';
 export function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const isBundledIos = isIosCapacitorRuntime(window.location.protocol);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [running, setRunning] = useState(false);
@@ -15,20 +16,21 @@ export function LoginPage() {
   const [iosNetworkChecking, setIosNetworkChecking] = useState(false);
   const [lineAvailable, setLineAvailable] = useState(false);
   useEffect(() => {
+    if (isBundledIos) return;
     let active = true;
     void fetch('/api/auth/line/availability', { credentials: 'same-origin' })
       .then(async response => response.ok ? response.json() as Promise<{ available?: boolean }> : null)
       .then(result => { if (active) setLineAvailable(result?.available === true); })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [isBundledIos]);
   useEffect(() => {
-    if (!lineAvailable || new URLSearchParams(location.search).get('line') !== 'complete') return;
+    if (isBundledIos || !lineAvailable || new URLSearchParams(location.search).get('line') !== 'complete') return;
     let active = true;
     void finishLineLogin().then(() => { if (active) navigate('/', { replace: true }); })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : 'LINEログインに失敗しました。'); });
     return () => { active = false; };
-  }, [lineAvailable, location.search, navigate]);
+  }, [isBundledIos, lineAvailable, location.search, navigate]);
 
   const [resetOpen, setResetOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
@@ -170,7 +172,7 @@ export function LoginPage() {
     <Stack minHeight="100vh" alignItems="center" justifyContent="center" px={2} py={4}>
       <Card sx={{ width: '100%', maxWidth: 420 }}>
         <CardContent>
-          {lineAvailable && <Stack spacing={1.5} sx={{ mb: 2 }}><Typography fontWeight={800}>LINEでログイン</Typography><Button component="a" href="/api/auth/line/start" variant="contained" fullWidth>LINEでログイン</Button></Stack>}
+          {!isBundledIos && lineAvailable && <Stack spacing={1.5} sx={{ mb: 2 }}><Typography fontWeight={800}>LINEでログイン</Typography><Button component="a" href="/api/auth/line/start" variant="contained" fullWidth>LINEでログイン</Button></Stack>}
           <Stack spacing={2}>
             <Stack component="form" spacing={2} onSubmit={handleSubmit}>
               <Stack spacing={0.5}>
@@ -294,13 +296,17 @@ export function LoginPage() {
               </Card>
             )}
 
-            <Divider>初めての方</Divider>
-            <Button component={RouterLink} to="/register" variant="outlined" size="large" fullWidth>
-              無料で利用登録する
-            </Button>
-            <Typography variant="body2" color="text.secondary" textAlign="center">
-              Freeプランとして登録されます。
-            </Typography>
+            {!isBundledIos && (
+              <>
+                <Divider>初めての方</Divider>
+                <Button component={RouterLink} to="/register" variant="outlined" size="large" fullWidth>
+                  無料で利用登録する
+                </Button>
+                <Typography variant="body2" color="text.secondary" textAlign="center">
+                  Freeプランとして登録されます。
+                </Typography>
+              </>
+            )}
           </Stack>
         </CardContent>
       </Card>
