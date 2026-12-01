@@ -12,6 +12,7 @@ import { AiHelpPage } from './pages/AiHelpPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { isIosCapacitorRuntime } from './utils/isIosCapacitorRuntime';
 import { LogoutPage } from './pages/LogoutPage';
 import { PaidPlanApplicationPage } from './pages/PaidPlanApplicationPage';
 import { OperatorBankTransfersPage } from './pages/OperatorBankTransfersPage';
@@ -120,7 +121,7 @@ function EmbryoTransferPlanWithVideoHelp() {
 export default function App() {
   return (
     <Routes>
-      <Route path="/register" element={<RegisterPage />} />
+      <Route path="/register" element={isIosCapacitorRuntime(window.location.protocol) ? <Navigate to="/login" replace /> : <RegisterPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/logout" element={<LogoutPage />} />
       <Route path="/terms" element={<AppLayout><TermsPage /></AppLayout>} />
