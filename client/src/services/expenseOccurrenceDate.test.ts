@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { clearStore, getAllRecords, saveRecord } from '../storage/repository';
-import { createExpense, emptyExpenseInput, recordToInput, updateExpense } from './expensesApi';
+import { createExpense, emptyExpenseInput, recordToInput, updateExpense, deleteExpense } from './expensesApi';
 import { getMonthlyBalance } from './monthlyBalanceApi';
 
 describe('occurrence-date and unpriced expenses', () => {
@@ -28,6 +28,18 @@ describe('occurrence-date and unpriced expenses', () => {
     expect(final.rows[0].yearMonth).toBe('2026-12');
     expect(final.rows[0].expenseTotalAmount).toBe(50000);
     expect(final.rows[0].expenseAmountPendingCount).toBe(0);
+  });
+
+  it('blocks deletion of inventory-linked expenses while retaining records', async () => {
+    await saveRecord('expenses', {
+      id: 'feed-expense-1', sourceFeedInventoryId: 'feed-1',
+      paymentDate: '2026-12-02', occurrenceDate: '2026-12-02',
+      category: '飼料費', description: '飼料購入', vendor: 'JA',
+      amount: '', paymentMethod: '', target: '農場全体', memo: '',
+      createdAt: '', updatedAt: '',
+    });
+    await expect(deleteExpense('feed-expense-1')).rejects.toThrow('単独で削除');
+    expect(await getAllRecords('expenses')).toHaveLength(1);
   });
 
   it('keeps legacy payment date and historical amount unchanged when read', async () => {
