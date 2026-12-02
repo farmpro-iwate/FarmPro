@@ -83,10 +83,6 @@ export function VaccineForm({ mode }: Props) {
       alert('費用は0以上の数字で入力してください');
       return;
     }
-    if (form.cost && !form.paymentMethod) {
-      alert('費用を登録する場合は支払方法を選択してください');
-      return;
-    }
 
     if (mode === 'create') await createVaccine(form);
     else if (id) await updateVaccine(id, form);
@@ -174,16 +170,8 @@ export function VaccineForm({ mode }: Props) {
               <Grid item xs={12} sm={6}>
                 <TextField label="費用（税込・円）" type="number" value={form.cost ?? ''} onChange={(e) => setValue('cost', e.target.value)} inputProps={{ min: 0, step: 1 }} fullWidth />
               </Grid>
-              <Grid item xs={12} sm={6}>
-                <TextField select label="支払方法" value={form.paymentMethod ?? ''} onChange={(e) => setValue('paymentMethod', e.target.value as VaccinePaymentMethod | '')} fullWidth>
-                  <MenuItem value="">未設定</MenuItem>
-                  <MenuItem value="精算書払い">精算書払い（販売代金から控除）</MenuItem>
-                  <MenuItem value="請求書払い">請求書払い（後日支払い）</MenuItem>
-                  <MenuItem value="現金払い">現金払い</MenuItem>
-                </TextField>
-              </Grid>
             </Grid>
-            <Typography color="text.secondary" variant="body2">費用と支払方法をワクチン記録に保存します。精算書の控除や経費とはまだ自動連動しません。既存の記録は未設定のまま保持します。</Typography>
+            <Typography color="text.secondary" variant="body2">費用は不明なら空欄で保存し、後から修正できます。経費とはまだ自動連動しません。</Typography>
 
             <Typography color="text.secondary">判定：{label}{form.nextDueDate ? ` / あと${daysUntil(form.nextDueDate)}日` : ''}</Typography>
             <TextField label="メモ" value={form.note} onChange={(e) => setValue('note', e.target.value)} multiline minRows={2} fullWidth />
