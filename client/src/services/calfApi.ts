@@ -1,4 +1,5 @@
 import { selectCalfLocalRows, selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
+import { calfIdentityConflict, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
@@ -418,27 +419,6 @@ function normalizeCloudCalf(record: CloudCalfRecord, id: number, local?: StoredC
   };
 }
 
-function calfIdentificationConflicts(local: Partial<StoredCalf>, cloud: CloudCalfRecord) {
-  const left = String(local.identificationNumber || '').trim();
-  const right = String(cloud.identificationNumber || '').trim();
-  return Boolean(left && right && left !== right);
-}
-
-function sameFormalCalfNumber(local: Partial<StoredCalf>, cloud: CloudCalfRecord) {
-  const localNumber = String(local.calfNumber || local.earTag || '').trim();
-  return Boolean(localNumber && !localNumber.startsWith('TEMP-') &&
-    localNumber === String(cloud.calfNumber || cloud.earTag || '').trim());
-}
-
-function sameStrongCalfIdentity(local: Partial<StoredCalf>, cloud: CloudCalfRecord) {
-  if (calfIdentificationConflicts(local, cloud)) return false;
-  const localCalving = String(local.calvingId || '');
-  const identification = String(local.identificationNumber || '').trim();
-  return Boolean((localCalving && localCalving === String(cloud.calvingId || '')) ||
-    (identification && identification === String(cloud.identificationNumber || '').trim()) ||
-    sameFormalCalfNumber(local, cloud));
-}
-
 async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<number> {
   if (!context.cloudEnabled || !context.token) return 0;
   let localRecords = await getAllRecords<StoredCalf>('calves');
@@ -454,16 +434,15 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
     if (cloudRecords.filter(item => item.id === remote.id).length !== 1) continue;
     const exactMatches = localRecords.filter(item => calfSyncId(item) === remote.id);
     if (exactMatches.length > 1) continue;
-    let local = exactMatches[0];
-    if (!local && !remote.deletedAt) {
-      // An old ear tag alone must not attach another animal's stable ID. Do not
-      // insert a second row either: list deduplication would hide this conflict.
-      if (localRecords.some(item => !calfSyncId(item) && sameFormalCalfNumber(item, remote) &&
-          calfIdentificationConflicts(item, remote))) continue;
-      const legacy = localRecords.filter(item => !calfSyncId(item) && sameStrongCalfIdentity(item, remote));
-      if (legacy.length > 1) continue;
-      local = legacy[0];
-    }
+    const local = exactMatches[0];
+    // Never adopt a legacy row by tag/birth/identification hints alone.
+    // If there is a possible legacy association, retain both originals
+    // and wait for explicit identity reconciliation instead of importing.
+    if (!local && !remote.deletedAt && localRecords.some(item =>
+      !calfSyncId(item) && hasLegacyCalfIdentityHint(item, remote))) continue;
+    // Even an exact cloud sync key is not permission to overwrite
+    // contradictory animal details (e.g. 6967 vs provisional 1111).
+    if (local && calfIdentityConflict(local, remote)) continue;
     // Pending records, including copied queues, are never overwritten by a read.
     if (local && hasUnconfirmedCalfChanges(local)) continue;
     if (remote.deletedAt) {
