@@ -1,3 +1,4 @@
+import { selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
 import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
@@ -610,58 +611,9 @@ export async function getCalfListForHomeSummary(): Promise<Calf[]> {
     const cloudRecords = await fetchCloudCalves(context);
     const pending = local.filter(hasUnconfirmedCalfChanges);
     const activeCloudRecords = cloudRecords.filter((record) => !record.deletedAt);
-    const groups: CloudCalfRecord[][] = [];
-
-    const identityValues = (record: CloudCalfRecord) => {
-      const calvingId = String(record.calvingId || '').trim();
-      const identificationNumber = String(record.identificationNumber || '').trim();
-      const calfNumber = String(record.calfNumber || record.earTag || '').trim();
-      const fallback = fallbackKey(record);
-      return {
-        calvingId,
-        identificationNumber,
-        calfNumber: calfNumber && !calfNumber.startsWith('TEMP-') ? calfNumber : '',
-        fallback,
-      };
-    };
-
-    const sameCalf = (a: CloudCalfRecord, b: CloudCalfRecord) => {
-      const left = identityValues(a);
-      const right = identityValues(b);
-      return Boolean(
-        (left.calvingId && left.calvingId === right.calvingId) ||
-        (left.identificationNumber && left.identificationNumber === right.identificationNumber) ||
-        (left.calfNumber && left.calfNumber === right.calfNumber) ||
-        (left.fallback && left.fallback === right.fallback),
-      );
-    };
-
-    for (const record of activeCloudRecords) {
-      const matchingIndexes = groups
-        .map((group, index) => group.some((item) => sameCalf(item, record)) ? index : -1)
-        .filter((index) => index >= 0);
-
-      if (matchingIndexes.length === 0) {
-        groups.push([record]);
-        continue;
-      }
-
-      const firstIndex = matchingIndexes[0];
-      groups[firstIndex].push(record);
-
-      for (let i = matchingIndexes.length - 1; i >= 1; i -= 1) {
-        const mergeIndex = matchingIndexes[i];
-        groups[firstIndex].push(...groups[mergeIndex]);
-        groups.splice(mergeIndex, 1);
-      }
-    }
-
-    const visibleCloud = groups
-      .map((group) => group.reduce((latest, record) =>
-        cloudRecordIsNewer(record, normalizeCloudCalf(latest, 1)) ? record : latest
-      ))
-      .filter(record => !pending.some(item => calfSyncId(item) === record.id ||
-        (!calfSyncId(item) && sameStrongCalfIdentity(item, record))))
+    // Avoid weak-key grouping that may hide distinct animals in a headcount.
+    const pendingCloudKeys = new Set(pending.map(row => calfSyncId(row)).filter((id): id is string => Boolean(id)));
+    const visibleCloud = selectCalfSummaryCloudRows(activeCloudRecords, pendingCloudKeys)
       .map((record, index) => normalizeCloudCalf(record, index + 1));
     assertAnimalSyncContext(context);
     return [...visibleCloud, ...pending];
