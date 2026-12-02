@@ -183,6 +183,20 @@ export async function updateFeedInventory(
             tx.abort();
             return;
           }
+          // The expense screen may have already finalized a price. Never
+          // silently overwrite that amount with a stale feed form value.
+          const expenseAmount = String(oldExpense.amount ?? '').trim();
+          const previousFeedAmount = String(existing.totalPrice ?? '').trim();
+          if (expenseAmount !== previousFeedAmount) {
+            if (input.totalPrice.trim() !== previousFeedAmount) {
+              validationError = new Error('経費側で金額が更新されています。経費管理から金額を修正してください。');
+              tx.abort();
+              return;
+            }
+            // Keep linked expense unchanged when only non-price feed fields change.
+            feedStore.put(saved);
+            return;
+          }
           expenseStore.put({ ...oldExpense, occurrenceDate: input.transactionDate,
             paymentDate: input.transactionDate, amount: input.totalPrice.trim(),
             description: input.feedName + ' 購入', vendor: input.supplier, updatedAt: now });
