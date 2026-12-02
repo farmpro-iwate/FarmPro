@@ -40,8 +40,34 @@ describe('Issue #947 supplied-snapshot audit (no mutation)', () => {
       snapshot('pc', [{ id: 1, calfNumber: '6967', animalUid: 'same-uid' }]),
       snapshot('cloud', [{ id: 'cloud-key', calfNumber: '6967', animalUid: 'same-uid' }]),
     ]);
-    expect(report.matches.map(m => m.kind)).toContain('confirmed-uid');
+    expect(report.matches.map(m => m.kind)).toContain('candidate-uid');
     expect(report.canonicalAnimalCount).toBeNull();
+  });
+
+  it('flags the same UID with contradictory ear tags or birthdays, without auto-approving either', () => {
+    const first = snapshot('pc', [
+      { id: 14, animalUid: 'same-uid', calfNumber: '6967', birthday: '2026-09-01' },
+    ]);
+    const second = snapshot('phone', [
+      { id: 9, animalUid: 'same-uid', calfNumber: '1111', birthday: '2026-10-01' },
+    ]);
+    const before = JSON.stringify([first, second]);
+    const report = auditCrossSnapshots([first, second]);
+    expect(report.matches).toContainEqual(expect.objectContaining({
+      kind: 'uid-attribute-conflict', evidence: 'same-uid',
+      references: ['pc/calf/14', 'phone/calf/9'],
+    }));
+    expect(report.matches.some(m => m.kind === 'candidate-uid')).toBe(false);
+    expect(report.canonicalAnimalCount).toBeNull();
+    expect(JSON.stringify([first, second])).toBe(before);
+  });
+
+  it('flags identical UID with conflicting national identification numbers', () => {
+    const report = auditCrossSnapshots([
+      snapshot('pc', [{ id: 1, animalUid: 'uid-z', identificationNumber: '0000000001' }]),
+      snapshot('cloud', [{ id: 'cloud-id', animalUid: 'uid-z', identificationNumber: '0000000002' }]),
+    ]);
+    expect(report.matches.some(m => m.kind === 'uid-attribute-conflict')).toBe(true);
   });
 
   it('rejects comparing different farm snapshots and duplicated source labels', () => {
