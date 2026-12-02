@@ -99,3 +99,30 @@ test('audit route restricts each owner to their farm and returns only identity f
   }
   assert.deepEqual(await Promise.all(farms.map(bytes)), before);
 });
+
+test('audit route fails closed without creating a missing ledger', async () => {
+  const missing = path.join(temporaryDir, 'farms', farms[0], 'calves-sync.json');
+  const original = await fs.readFile(missing, 'utf8');
+  const cattleBefore = await fs.readFile(path.join(temporaryDir, 'farms', farms[0], 'cattle-record-sync.json'), 'utf8');
+  await fs.unlink(missing);
+  try {
+    assert.equal((await request(publicUser(users[0]))).status, 503);
+    await assert.rejects(fs.stat(missing), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(path.join(temporaryDir, 'farms', farms[0], 'cattle-record-sync.json'), 'utf8'), cattleBefore);
+  } finally {
+    await fs.writeFile(missing, original);
+  }
+});
+
+test('audit route refuses malformed existing ledger without changing the bytes', async () => {
+  const file = path.join(temporaryDir, 'farms', farms[1], 'calves-sync.json');
+  const original = await fs.readFile(file, 'utf8');
+  const invalid = '{"notAnArray":true}';
+  await fs.writeFile(file, invalid);
+  try {
+    assert.equal((await request(publicUser(users[1]))).status, 503);
+    assert.equal(await fs.readFile(file, 'utf8'), invalid);
+  } finally {
+    await fs.writeFile(file, original);
+  }
+});
