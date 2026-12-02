@@ -418,10 +418,6 @@ function normalizeCloudCalf(record: CloudCalfRecord, id: number, local?: StoredC
   };
 }
 
-function fallbackKey(record: { birthday?: string; birthDate?: string; motherName?: string; motherCowName?: string; sex?: string }) {
-  return `${record.birthday || record.birthDate || ''}|${record.motherName || record.motherCowName || ''}|${record.sex || ''}`;
-}
-
 function calfIdentificationConflicts(local: Partial<StoredCalf>, cloud: CloudCalfRecord) {
   const left = String(local.identificationNumber || '').trim();
   const right = String(cloud.identificationNumber || '').trim();
