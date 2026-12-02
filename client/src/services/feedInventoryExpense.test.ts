@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 Object.defineProperty(globalThis, 'window', { value: globalThis, writable: true });
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearStore, getAllRecords } from '../storage/repository';
+import { clearStore, getAllRecords, saveRecord } from '../storage/repository';
 import { createFeedInventory, updateFeedInventory, deleteFeedInventory, type FeedInventoryInput } from './feedInventoryApi';
 
 const example: FeedInventoryInput = {
@@ -42,6 +42,18 @@ describe('feed purchases linked to expenses', () => {
     expect(expenses).toHaveLength(1);
     expect(expenses[0].amount).toBe('50000');
     expect(expenses[0].id).toBe('feed-expense-' + created.id);
+  });
+
+  it('preserves a price corrected directly in expense management', async () => {
+    const created = await createFeedInventory(example, true);
+    const expenses = await getAllRecords('expenses');
+    await saveRecord('expenses', { ...expenses[0], amount: '50000' });
+    await updateFeedInventory(created.id, { ...example, memo: '確認済み' });
+    const after = await getAllRecords('expenses');
+    expect(after).toHaveLength(1);
+    expect(after[0].amount).toBe('50000');
+    await expect(updateFeedInventory(created.id, { ...example, totalPrice: '60000' })).rejects.toThrow('経費側で金額');
+    expect((await getAllRecords('expenses'))[0].amount).toBe('50000');
   });
 
   it('rejects deletion of feed row when an expense is attached', async () => {
