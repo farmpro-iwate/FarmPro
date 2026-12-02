@@ -13,7 +13,7 @@ export type AnimalSnapshot = {
   cattle: readonly AuditAnimalRow[];
 };
 export type SnapshotMatch = {
-  kind: 'confirmed-uid' | 'candidate-identification' | 'candidate-ear-tag' | 'uid-conflict';
+  kind: 'candidate-uid' | 'uid-attribute-conflict' | 'candidate-identification' | 'candidate-ear-tag' | 'uid-conflict';
   references: string[];
   evidence: string;
 };
@@ -48,7 +48,7 @@ export function auditCrossSnapshots(snapshots: readonly AnimalSnapshot[]): Cross
   ]);
   // Never correlate arbitrary numeric local IDs across separate devices.
   const keys: { kind: SnapshotMatch['kind']; value: (r: AuditAnimalRow, k: AuditAnimalKind) => string }[] = [
-    { kind: 'confirmed-uid', value: r => v(r.animalUid) },
+    { kind: 'candidate-uid', value: r => v(r.animalUid) },
     { kind: 'candidate-identification', value: r => v(r.identificationNumber) },
     { kind: 'candidate-ear-tag', value: (r, k) => tag(k === 'calf' ? r.calfNumber ?? r.earTag : r.earTag) },
   ];
@@ -65,7 +65,16 @@ export function auditCrossSnapshots(snapshots: readonly AnimalSnapshot[]): Cross
       if (group.length < 2 || new Set(group.map(g => g.source)).size < 2) continue;
       const refs = [...new Set(group.map(g => g.ref))].sort();
       const uids = [...new Set(group.map(g => v(g.row.animalUid)).filter(Boolean))];
-      const kind = rule.kind === 'confirmed-uid' ? 'confirmed-uid'
+      // Matching UID is evidence to review, not proof of animal identity:
+      // conflicting non-empty identity fields must block automatic adoption.
+      const attributes = [
+        (e: Entry) => v(e.row.identificationNumber),
+        (e: Entry) => v(e.row.birthday),
+        (e: Entry) => tag(e.kind === 'calf' ? e.row.calfNumber ?? e.row.earTag : e.row.earTag),
+      ];
+      const hasAttributeConflict = attributes.some(read => new Set(group.map(read).filter(Boolean)).size > 1);
+      const kind: SnapshotMatch['kind'] = rule.kind === 'candidate-uid'
+        ? (hasAttributeConflict ? 'uid-attribute-conflict' : 'candidate-uid')
         : uids.length > 1 ? 'uid-conflict' : rule.kind;
       const signature = `${kind}|${value}|${refs.join(',')}`;
       if (!seen.has(signature)) { seen.add(signature); matches.push({ kind, evidence: value, references: refs }); }
