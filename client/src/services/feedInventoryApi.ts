@@ -151,20 +151,31 @@ export async function createFeedInventory(
       feedStore.add(record);
       if (recordExpense) tx.objectStore('expenses').add(linkedFeedExpense(id, input, now));
     };
-    if (input.transactionType !== '入庫' || !reference) {
+    if (input.transactionType !== '入庫') {
       save();
     } else {
       const request = feedStore.getAll();
       request.onsuccess = () => {
         const existing = request.result as FeedInventoryRecord[];
-        const duplicate = existing.some(item =>
-          item.transactionType === '入庫' &&
-          item.transactionDate === input.transactionDate &&
-          item.supplier.trim().toLocaleLowerCase() === input.supplier.trim().toLocaleLowerCase() &&
-          item.purchaseReference?.trim().toLocaleLowerCase() === reference
-        );
+        const duplicate = existing.some(item => {
+          if (item.transactionType !== '入庫' ||
+              item.transactionDate !== input.transactionDate ||
+              item.supplier.trim().toLocaleLowerCase() !== input.supplier.trim().toLocaleLowerCase()) return false;
+          const savedReference = item.purchaseReference?.trim().toLocaleLowerCase() || '';
+          if (reference) return savedReference === reference;
+          // An identical entry without an invoice reference is ambiguous.
+          // Do not silently add a second stock movement and expense.
+          return !savedReference &&
+            item.feedName.trim().toLocaleLowerCase() === input.feedName.trim().toLocaleLowerCase() &&
+            item.quantity.trim() === input.quantity.trim() &&
+            item.unit === input.unit &&
+            item.unitPrice.trim() === input.unitPrice.trim() &&
+            item.totalPrice.trim() === input.totalPrice.trim();
+        });
         if (duplicate) {
-          duplicateError = new Error('同じ購入伝票・明細番号の飼料購入が登録済みです。二重登録を防止しました。');
+          duplicateError = new Error(reference
+            ? '同じ購入伝票・明細番号の飼料購入が登録済みです。二重登録を防止しました。'
+            : '同じ日付・仕入先・品名・数量・金額の入庫があります。別の購入なら伝票・明細番号を入力してください。');
           tx.abort();
           return;
         }
