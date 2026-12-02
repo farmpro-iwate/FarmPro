@@ -200,7 +200,9 @@ export async function createSupplyMovement(input: SupplyInput, recordExpense: bo
           }
           expenseStore.add({
           id: 'supply-expense-' + id,
-          paymentDate: '',
+          // Legacy reports still read paymentDate as the accounting event date.
+          // This is NOT an actual payment confirmation.
+          paymentDate: input.date,
           occurrenceDate: input.date,
           category,
           description: input.itemName.trim() + ' 購入（' + input.lotNumber.trim() + '）',
