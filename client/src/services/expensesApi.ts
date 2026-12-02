@@ -161,5 +161,14 @@ export async function updateExpense(
 }
 
 export async function deleteExpense(id: string): Promise<void> {
+  const existing = await getRecordById<ExpenseRecord & {
+    sourceFeedInventoryId?: string;
+    sourceSupplyMovementId?: string;
+  }>('expenses', id);
+  // Linked purchases must retain their expense counterpart. Deleting only
+  // this ledger row would silently orphan an inventory purchase.
+  if (existing?.sourceFeedInventoryId || existing?.sourceSupplyMovementId) {
+    throw new Error('在庫購入から連動した経費は単独で削除できません。元の購入記録を確認してください。');
+  }
   await deleteRecord('expenses', id);
 }
