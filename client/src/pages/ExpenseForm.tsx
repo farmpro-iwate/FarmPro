@@ -14,11 +14,9 @@ import {
 import {
   createExpense,
   emptyExpenseInput,
-  ExpenseInput,
-  paymentMethodOptions
+  ExpenseInput
 } from '../services/expensesApi';
 import { ExpenseCategorySearchField } from '../components/ExpenseCategorySearchField';
-import { MenuItem } from '@mui/material';
 
 export function ExpenseForm() {
   const navigate = useNavigate();
@@ -34,8 +32,8 @@ export function ExpenseForm() {
     e.preventDefault();
     setError('');
 
-    if (!form.paymentDate) {
-      setError('支払日を入力してください。');
+    if (!form.occurrenceDate) {
+      setError('経費発生日を入力してください。');
       return;
     }
 
@@ -49,13 +47,8 @@ export function ExpenseForm() {
       return;
     }
 
-    if (!form.amount.trim()) {
-      setError('金額を入力してください。');
-      return;
-    }
-
     const amountNumber = Number(form.amount);
-    if (Number.isNaN(amountNumber) || amountNumber < 0) {
+    if (form.amount.trim() && (!Number.isFinite(amountNumber) || amountNumber < 0)) {
       setError('金額は数字で入力してください。例：120000');
       return;
     }
@@ -79,7 +72,7 @@ export function ExpenseForm() {
       </Typography>
 
       <Alert severity="info">
-        支払日、経費区分、内容、金額を中心に入力します。金額は円マークやカンマを入れず、数字だけで入力してください。
+        経費発生日、区分、内容を登録します。金額は後から入力できます。金額は円マークやカンマを入れず、数字だけで入力してください。
       </Alert>
 
       {error && <Alert severity="error">{error}</Alert>}
@@ -91,10 +84,10 @@ export function ExpenseForm() {
               <Grid container spacing={2}>
                 <Grid item xs={12} md={4}>
                   <TextField
-                    label="支払日"
+                    label="経費発生日"
                     type="date"
-                    value={form.paymentDate}
-                    onChange={(e) => updateField('paymentDate', e.target.value)}
+                    value={form.occurrenceDate}
+                    onChange={(e) => updateField('occurrenceDate', e.target.value)}
                     fullWidth
                     InputLabelProps={{ shrink: true }}
                     required
@@ -113,19 +106,6 @@ export function ExpenseForm() {
                   />
                 </Grid>
 
-                <Grid item xs={12} md={4}>
-                  <TextField
-                    select
-                    label="支払方法"
-                    value={form.paymentMethod}
-                    onChange={(e) => updateField('paymentMethod', e.target.value)}
-                    fullWidth
-                  >
-                    {paymentMethodOptions.map((item) => (
-                      <MenuItem key={item} value={item}>{item}</MenuItem>
-                    ))}
-                  </TextField>
-                </Grid>
 
                 <Grid item xs={12} md={6}>
                   <TextField
@@ -158,9 +138,9 @@ export function ExpenseForm() {
                     label="金額"
                     placeholder="例：120000"
                     value={form.amount}
+                    helperText="金額が不明なら空欄で保存。後から編集できます。"
                     onChange={(e) => updateField('amount', e.target.value)}
                     fullWidth
-                    required
                   />
                 </Grid>
 

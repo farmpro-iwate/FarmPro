@@ -5,6 +5,8 @@ import {
   Button,
   Card,
   CardContent,
+  Checkbox,
+  FormControlLabel,
   Grid,
   MenuItem,
   Stack,
@@ -28,6 +30,7 @@ export function FeedInventoryForm() {
   const navigate = useNavigate();
   const [form, setForm] = useState<FeedInventoryInput>(emptyFeedInventoryInput);
   const [saving, setSaving] = useState(false);
+  const [recordExpense, setRecordExpense] = useState(false);
   const [error, setError] = useState('');
 
   function updateField<K extends keyof FeedInventoryInput>(key: K, value: FeedInventoryInput[K]) {
@@ -83,7 +86,7 @@ export function FeedInventoryForm() {
 
     setSaving(true);
     try {
-      await createFeedInventory(submitData);
+      await createFeedInventory(submitData, recordExpense && form.transactionType === '入庫');
       navigate('/feed-inventory');
     } catch (err) {
       setError(err instanceof Error ? err.message : '飼料在庫記録を登録できませんでした。');
@@ -170,6 +173,17 @@ export function FeedInventoryForm() {
                   />
                 </Grid>
 
+                {form.transactionType === '入庫' && (
+                  <Grid item xs={12}>
+                    <TextField
+                      label="購入伝票・明細番号（任意）"
+                      value={form.purchaseReference || ''}
+                      onChange={(e) => updateField('purchaseReference', e.target.value)}
+                      helperText="同じ伝票番号の二重登録を防ぎます。異なる購入は明細番号で区別してください。"
+                      fullWidth
+                    />
+                  </Grid>
+                )}
                 <Grid item xs={12} md={4}>
                   <TextField
                     label="数量"
@@ -223,7 +237,13 @@ export function FeedInventoryForm() {
                 </Grid>
               </Grid>
 
-              <Stack direction="row" spacing={1}>
+              {form.transactionType === '入庫' && (
+                <FormControlLabel
+                  control={<Checkbox checked={recordExpense} onChange={(e) => setRecordExpense(e.target.checked)} />}
+                  label="購入費用を経費にも登録する（金額は後から入力可能）"
+                />
+              )}
+                            <Stack direction="row" spacing={1}>
                 <Button type="submit" variant="contained" disabled={saving}>
                   {saving ? '登録中...' : '登録'}
                 </Button>

@@ -30,6 +30,7 @@ const emptyResponse: MonthlyBalanceResponse = {
     balanceAmount: 0,
     salesSoldCount: 0,
     expenseCount: 0,
+    expenseAmountPendingCount: 0,
     expenseFeedAmount: 0,
     expenseMedicalAmount: 0,
     expenseBreedingAmount: 0,
@@ -111,6 +112,7 @@ function downloadCsv(rows: MonthlyBalanceRow[]) {
     '平均販売金額',
     '平均販売体重',
     '経費件数',
+    '金額未確定件数',
     '飼料費',
     '診療・医薬品費',
     '繁殖費',
@@ -126,6 +128,7 @@ function downloadCsv(rows: MonthlyBalanceRow[]) {
     row.salesAverageAmount || rowAverageAmount(row),
     row.salesAverageWeight,
     row.expenseCount,
+    row.expenseAmountPendingCount,
     row.expenseFeedAmount,
     row.expenseMedicalAmount,
     row.expenseBreedingAmount,
@@ -205,7 +208,7 @@ export function MonthlyBalancePage() {
       </Stack>
 
       <Alert severity="info" className="no-print">
-        出荷・販売の売上と経費管理の支出を月別に集計します。スマホでは月ごとのカード、PCでは一覧表で確認できます。
+        出荷・販売の売上と経費管理の支出を月別に集計します。スマホでは月ごとのカード、PCでは一覧表で確認できます。金額未確定の経費がある月の収支は暫定値です。
       </Alert>
 
       {loading && <Typography>読み込み中...</Typography>}
@@ -224,6 +227,7 @@ export function MonthlyBalancePage() {
             <SummaryCard title="販売頭数" value={`${data.totals.salesSoldCount}頭`} />
             <SummaryCard title="平均販売金額" value={yen(averageSalesAmount)} />
             <SummaryCard title="経費件数" value={`${data.totals.expenseCount}件`} />
+            <SummaryCard title="金額未確定" value={`${data.totals.expenseAmountPendingCount}件`} note="該当月の収支は暫定値" />
             <SummaryCard title="飼料費" value={yen(data.totals.expenseFeedAmount)} />
             <SummaryCard title="診療・医薬品費" value={yen(data.totals.expenseMedicalAmount)} />
             <SummaryCard title="繁殖費" value={yen(data.totals.expenseBreedingAmount)} />
@@ -258,6 +262,7 @@ export function MonthlyBalancePage() {
                         <DetailLine label="平均販売金額" value={yen(row.salesAverageAmount || rowAverageAmount(row))} />
                         <DetailLine label="平均販売体重" value={kg(row.salesAverageWeight)} />
                         <DetailLine label="経費件数" value={`${row.expenseCount}件`} />
+                        {row.expenseAmountPendingCount > 0 && <Alert severity="warning">金額未確定：{row.expenseAmountPendingCount}件。収支は暫定値です。</Alert>}
                         <Divider />
                         <DetailLine label="飼料費" value={yen(row.expenseFeedAmount)} />
                         <DetailLine label="診療・医薬品費" value={yen(row.expenseMedicalAmount)} />
@@ -283,6 +288,7 @@ export function MonthlyBalancePage() {
                           <TableCell sx={{ whiteSpace: 'nowrap' }}>平均販売金額</TableCell>
                           <TableCell sx={{ whiteSpace: 'nowrap' }}>平均販売体重</TableCell>
                           <TableCell sx={{ whiteSpace: 'nowrap' }}>経費件数</TableCell>
+                          <TableCell sx={{ whiteSpace: 'nowrap' }}>金額未確定</TableCell>
                           <TableCell sx={{ whiteSpace: 'nowrap' }}>飼料費</TableCell>
                           <TableCell sx={{ whiteSpace: 'nowrap' }}>診療・医薬品費</TableCell>
                           <TableCell sx={{ whiteSpace: 'nowrap' }}>繁殖費</TableCell>
@@ -306,6 +312,7 @@ export function MonthlyBalancePage() {
                             <TableCell sx={{ whiteSpace: 'nowrap' }}>{yen(row.salesAverageAmount || rowAverageAmount(row))}</TableCell>
                             <TableCell sx={{ whiteSpace: 'nowrap' }}>{kg(row.salesAverageWeight)}</TableCell>
                             <TableCell sx={{ whiteSpace: 'nowrap' }}>{row.expenseCount}件</TableCell>
+                            <TableCell sx={{ whiteSpace: 'nowrap' }}>{row.expenseAmountPendingCount > 0 ? `${row.expenseAmountPendingCount}件・暫定` : "なし"}</TableCell>
                             <TableCell sx={{ whiteSpace: 'nowrap' }}>{yen(row.expenseFeedAmount)}</TableCell>
                             <TableCell sx={{ whiteSpace: 'nowrap' }}>{yen(row.expenseMedicalAmount)}</TableCell>
                             <TableCell sx={{ whiteSpace: 'nowrap' }}>{yen(row.expenseBreedingAmount)}</TableCell>

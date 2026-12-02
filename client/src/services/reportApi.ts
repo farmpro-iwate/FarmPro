@@ -89,7 +89,7 @@ export async function getReportSummary(): Promise<Record<string, unknown>> {
     .reduce((sum, row) => sum + numberValue(row.salePrice), 0);
 
   const monthlyExpenseTotal = expenses
-    .filter((row) => isCurrentMonth(row.paymentDate, now))
+    .filter((row) => isCurrentMonth(row.occurrenceDate || row.paymentDate, now))
     .reduce((sum, row) => sum + numberValue(row.amount), 0);
 
   const openSchedules = schedules.filter(

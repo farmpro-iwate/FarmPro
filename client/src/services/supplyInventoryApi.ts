@@ -22,6 +22,8 @@ export type SupplyMovement = {
   cowEarTag: string;
   unitPrice: number;
   amount: number;
+  /** False means price not yet known; existing rows without this field remain known. */
+  amountKnown?: boolean;
   paymentMethod: string;
   note: string;
   expenseRecorded: boolean;
@@ -98,8 +100,8 @@ export function validateSupplyInput(input: SupplyInput, recordExpense: boolean):
   if (!Number.isFinite(input.unitPrice) || input.unitPrice < 0 || !Number.isFinite(input.amount) || input.amount < 0) {
     return '単価と金額は0以上の数字で入力してください。';
   }
-  if (recordExpense && (input.action !== '購入' || input.amount <= 0)) {
-    return '経費登録する場合は購入金額を入力してください。';
+  if (recordExpense && input.action !== '購入') {
+    return '経費を登録できるのは購入時だけです。';
   }
   return '';
 }
@@ -117,6 +119,7 @@ export async function createSupplyMovement(input: SupplyInput, recordExpense: bo
   const now = new Date().toISOString();
   const movement: SupplyMovement = {
     ...input,
+    amountKnown: input.amountKnown !== false,
     itemName: input.itemName.trim(),
     lotNumber: input.lotNumber.trim(),
     purchaseReference: input.purchaseReference?.trim() ?? '',
@@ -173,13 +176,13 @@ export async function createSupplyMovement(input: SupplyInput, recordExpense: bo
         existing.onsuccess = () => {
           const reference = input.purchaseReference?.trim().toLocaleLowerCase() ?? '';
           const candidates = existing.result as Array<{
-            category?: string; paymentDate?: string; amount?: string; vendor?: string;
+            category?: string; occurrenceDate?: string; paymentDate?: string; amount?: string; vendor?: string;
             sourceSupplyPurchaseReference?: string;
           }>;
           const samePayment = candidates.some((expense) => {
             const storedReference = expense.sourceSupplyPurchaseReference?.trim().toLocaleLowerCase() ?? '';
             const sameOrigin = expense.category === category &&
-              expense.paymentDate === input.date &&
+              (expense.occurrenceDate || expense.paymentDate) === input.date &&
               expense.vendor?.trim().toLocaleLowerCase() === input.supplier.trim().toLocaleLowerCase();
             if (!sameOrigin) return false;
             // The same explicit invoice line must not post a second expense,
@@ -187,7 +190,8 @@ export async function createSupplyMovement(input: SupplyInput, recordExpense: bo
             if (reference && storedReference) return reference === storedReference;
             // Existing manual expenses have no invoice-line reference:
             // conservatively block same-day/same-vendor/same-amount posting.
-            return Number(expense.amount) === input.amount;
+            return (input.amountKnown === false && (expense.amount === '' || expense.amount == null)) ||
+              (input.amountKnown !== false && expense.amount !== '' && Number(expense.amount) === input.amount);
           });
           if (samePayment) {
             validationError = new Error('同じ購入伝票、または同じ日付・支払先・金額の経費が見つかりました。二重計上を防ぐため保存を中止しました。経費登録済みならチェックを外して在庫だけ登録してください。');
@@ -196,14 +200,17 @@ export async function createSupplyMovement(input: SupplyInput, recordExpense: bo
           }
           expenseStore.add({
           id: 'supply-expense-' + id,
+          // Legacy reports still read paymentDate as the accounting event date.
+          // This is NOT an actual payment confirmation.
           paymentDate: input.date,
+          occurrenceDate: input.date,
           category,
           description: input.itemName.trim() + ' 購入（' + input.lotNumber.trim() + '）',
           vendor: input.supplier.trim(),
-          amount: String(input.amount),
-          paymentMethod: input.paymentMethod || '現金',
+          amount: input.amountKnown === false ? '' : String(input.amount),
+          paymentMethod: '',
           target: '農場全体',
-          memo: '在庫購入から登録（同じ支払いを再登録しないでください）',
+          memo: '在庫購入から登録（同じ購入を再登録しないでください）',
           sourceSupplyMovementId: id,
           sourceSupplyPurchaseReference: input.purchaseReference?.trim() ?? '',
           createdAt: now,

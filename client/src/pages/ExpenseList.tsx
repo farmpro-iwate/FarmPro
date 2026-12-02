@@ -22,12 +22,10 @@ import {
 import {
   deleteExpense,
   getExpensesList,
-  paymentMethodOptions,
   ExpenseRecord
 } from '../services/expensesApi';
 
 type CategoryFilter = 'すべて' | string;
-type PaymentMethodFilter = 'すべて' | string;
 
 function value(v: unknown) {
   if (v === null || v === undefined || v === '') return '-';
@@ -41,7 +39,7 @@ function rawValue(v: unknown) {
 
 function yen(valueText: string) {
   const n = Number(valueText);
-  if (Number.isNaN(n) || valueText === '') return '-';
+  if (Number.isNaN(n) || valueText === '') return '金額未確定';
   return `${n.toLocaleString('ja-JP')}円`;
 }
 
@@ -72,12 +70,11 @@ function printedAtText() {
 
 function downloadCsv(rows: ExpenseRecord[]) {
   const headers = [
-    '支払日',
+    '経費発生日',
     '経費区分',
     '内容',
     '支払先',
     '金額',
-    '支払方法',
     '対象',
     'メモ',
     '作成日時',
@@ -85,13 +82,12 @@ function downloadCsv(rows: ExpenseRecord[]) {
   ];
 
   const body = rows.map((row) => [
-    row.paymentDate,
+    row.occurrenceDate || row.paymentDate,
     row.category,
     row.description,
     row.vendor,
     row.amount,
-    row.paymentMethod,
-    row.target,
+        row.target,
     row.memo,
     row.createdAt,
     row.updatedAt
@@ -121,7 +117,6 @@ export function ExpenseList() {
   const [error, setError] = useState('');
   const [keyword, setKeyword] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('すべて');
-  const [paymentMethodFilter, setPaymentMethodFilter] = useState<PaymentMethodFilter>('すべて');
 
   async function loadExpenses() {
     setLoading(true);
@@ -163,7 +158,6 @@ export function ExpenseList() {
   function clearFilters() {
     setKeyword('');
     setCategoryFilter('すべて');
-    setPaymentMethodFilter('すべて');
   }
 
   const filteredRows = useMemo(() => {
@@ -171,24 +165,22 @@ export function ExpenseList() {
 
     return rows.filter((row) => {
       if (categoryFilter !== 'すべて' && row.category !== categoryFilter) return false;
-      if (paymentMethodFilter !== 'すべて' && row.paymentMethod !== paymentMethodFilter) return false;
 
       if (!q) return true;
 
       const text = [
-        row.paymentDate,
+        row.occurrenceDate || row.paymentDate,
         row.category,
         row.description,
         row.vendor,
         row.amount,
-        row.paymentMethod,
         row.target,
         row.memo
       ].join(' ').toLowerCase();
 
       return text.includes(q);
     });
-  }, [rows, keyword, categoryFilter, paymentMethodFilter]);
+  }, [rows, keyword, categoryFilter]);
 
   const totalAmount = useMemo(() => {
     return filteredRows.reduce((sum, row) => {
@@ -216,7 +208,7 @@ export function ExpenseList() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'ja'));
   }, [rows]);
 
-  const hasFilters = keyword || categoryFilter !== 'すべて' || paymentMethodFilter !== 'すべて';
+  const hasFilters = keyword || categoryFilter !== 'すべて';
 
   return (
     <Stack spacing={2}>
@@ -240,7 +232,7 @@ export function ExpenseList() {
       <Stack spacing={0.5} className="print-only">
         <Typography variant="h5" fontWeight={800}>経費台帳</Typography>
         <Typography>印刷日時：{printedAtText()}</Typography>
-        <Typography>表示件数：{filteredRows.length}件 / 経費合計：{totalAmount.toLocaleString('ja-JP')}円</Typography>
+        <Typography>表示件数：{filteredRows.length}件 / 確定済み経費合計：{totalAmount.toLocaleString('ja-JP')}円 / 金額未確定：{filteredRows.filter(row => !row.amount?.trim()).length}件</Typography>
       </Stack>
 
       <Alert severity="info" className="no-print">
@@ -320,14 +312,14 @@ export function ExpenseList() {
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                       <Box>
                         <Typography fontWeight={800}>{value(row.description)}</Typography>
-                        <Typography color="text.secondary">{value(row.paymentDate)}</Typography>
+                        <Typography color="text.secondary">{value(row.occurrenceDate || row.paymentDate)}</Typography>
                       </Box>
                       <Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} />
                     </Stack>
                     <Divider />
                     <Typography><b>支払先：</b>{value(row.vendor)}</Typography>
                     <Typography><b>金額：</b>{yen(row.amount)}</Typography>
-                    <Typography><b>支払方法：</b>{value(row.paymentMethod)}</Typography>
+                    
                     <Typography><b>対象：</b>{value(row.target)}</Typography>
                     {row.memo && <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>メモ：</b>{row.memo}</Typography>}
                     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -354,12 +346,11 @@ export function ExpenseList() {
                 <TableHead>
                   <TableRow>
                     <TableCell className="no-print">操作</TableCell>
-                    <TableCell>支払日</TableCell>
+                    <TableCell>経費発生日</TableCell>
                     <TableCell>経費区分</TableCell>
                     <TableCell>内容</TableCell>
                     <TableCell>支払先</TableCell>
                     <TableCell>金額</TableCell>
-                    <TableCell>支払方法</TableCell>
                     <TableCell>対象</TableCell>
                     <TableCell>メモ</TableCell>
                   </TableRow>
@@ -383,14 +374,14 @@ export function ExpenseList() {
                           </Button>
                         </Stack>
                       </TableCell>
-                      <TableCell>{value(row.paymentDate)}</TableCell>
+                      <TableCell>{value(row.occurrenceDate || row.paymentDate)}</TableCell>
                       <TableCell>
                         <Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} />
                       </TableCell>
                       <TableCell>{value(row.description)}</TableCell>
                       <TableCell>{value(row.vendor)}</TableCell>
                       <TableCell>{yen(row.amount)}</TableCell>
-                      <TableCell>{value(row.paymentMethod)}</TableCell>
+                      
                       <TableCell>{value(row.target)}</TableCell>
                       <TableCell sx={{ maxWidth: 260, whiteSpace: 'normal !important', wordBreak: 'break-word' }}>{value(row.memo)}</TableCell>
                     </TableRow>
@@ -410,7 +401,7 @@ export function ExpenseList() {
               <Grid item xs={12} md={6}>
                 <TextField
                   label="検索"
-                  placeholder="日付、区分、内容、支払先、支払方法など"
+                  placeholder="発生日、区分、内容、購入先など"
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
                   fullWidth
@@ -434,21 +425,6 @@ export function ExpenseList() {
                 </TextField>
               </Grid>
 
-              <Grid item xs={12} sm={6} md={3}>
-                <TextField
-                  select
-                  label="支払方法"
-                  value={paymentMethodFilter}
-                  onChange={(e) => setPaymentMethodFilter(e.target.value)}
-                  fullWidth
-                  size="small"
-                >
-                  <MenuItem value="すべて">すべて</MenuItem>
-                  {paymentMethodOptions.map((item) => (
-                    <MenuItem key={item} value={item}>{item}</MenuItem>
-                  ))}
-                </TextField>
-              </Grid>
             </Grid>
 
             {hasFilters && (

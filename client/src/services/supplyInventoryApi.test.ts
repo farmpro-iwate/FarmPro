@@ -32,6 +32,19 @@ describe('medicine and embryo inventory', () => {
     expect(await getSupplyMovements()).toHaveLength(0);
   });
 
+  it('records a purchase with an unknown amount and posts an unpriced expense exactly once', async () => {
+    await createSupplyMovement({ ...example, amountKnown: false, amount: 0, unitPrice: 0, purchaseReference: 'pending-invoice' }, true);
+    const expenses = await getAllRecords('expenses');
+    expect(expenses).toHaveLength(1);
+    expect(expenses[0].amount).toBe('');
+    expect(expenses[0].occurrenceDate).toBe('2026-10-28');
+    expect(expenses[0].paymentDate).toBe('2026-10-28');
+    expect(expenses[0].paymentMethod).toBe('');
+    expect((await getSupplyMovements())[0].amountKnown).toBe(false);
+    await expect(createSupplyMovement({ ...example, amountKnown: false, amount: 0, purchaseReference: 'pending-invoice' }, true)).rejects.toThrow('二重登録');
+    expect(await getAllRecords('expenses')).toHaveLength(1);
+  });
+
   it('adds exactly one matching expense in the same transaction', async () => {
     await createSupplyMovement(example, true);
     const expenses = await getAllRecords('expenses');

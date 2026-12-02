@@ -42,7 +42,7 @@ function numberValue(valueText: string) {
 
 function yen(valueText: string) {
   const n = Number(valueText);
-  if (Number.isNaN(n) || valueText === '') return '-';
+  if (Number.isNaN(n) || valueText === '') return '金額未確定';
   return `${n.toLocaleString('ja-JP')}円`;
 }
 
@@ -273,7 +273,7 @@ export function FeedInventoryList() {
             <Typography>出庫数量合計：{outboundQuantity.toLocaleString('ja-JP')}</Typography>
             <Typography>調整数量合計：{adjustmentQuantity.toLocaleString('ja-JP')}</Typography>
             <Typography>現在在庫の目安：{currentQuantity.toLocaleString('ja-JP')}</Typography>
-            <Typography>金額合計：{totalPrice.toLocaleString('ja-JP')}円</Typography>
+            <Typography>確定金額合計：{totalPrice.toLocaleString('ja-JP')}円 / 金額未確定：{filteredRows.filter(row => row.transactionType === '入庫' && !row.totalPrice?.trim()).length}件</Typography>
           </Stack>
         </CardContent>
       </Card>

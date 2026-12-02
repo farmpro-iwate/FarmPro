@@ -32,7 +32,10 @@ export type PaymentMethod =
 
 export type ExpenseRecord = {
   id: string;
+  /** Legacy payment date, preserved for old records. */
   paymentDate: string;
+  /** Expense occurrence date for new records. */
+  occurrenceDate?: string;
   category: string;
   expenseCategoryMasterId?: number;
   description: string;
@@ -48,8 +51,8 @@ export type ExpenseRecord = {
 
 export type ExpenseInput = Omit<
   ExpenseRecord,
-  'id' | 'createdAt' | 'updatedAt'
->;
+  'id' | 'createdAt' | 'updatedAt' | 'paymentDate' | 'occurrenceDate'
+> & { occurrenceDate: string; paymentDate?: string };
 
 export const expenseCategoryOptions: ExpenseCategory[] = [
   '飼料費',
@@ -79,20 +82,21 @@ export const paymentMethodOptions: PaymentMethod[] = [
 ];
 
 export const emptyExpenseInput: ExpenseInput = {
-  paymentDate: '',
+  occurrenceDate: '',
   category: '',
   expenseCategoryMasterId: undefined,
   description: '',
   vendor: '',
   vendorMasterId: undefined,
   amount: '',
-  paymentMethod: '現金',
+  paymentMethod: '',
   target: '',
   memo: '',
 };
 
 export function recordToInput(record: ExpenseRecord): ExpenseInput {
   return {
+    occurrenceDate: record.occurrenceDate || record.paymentDate || '',
     paymentDate: record.paymentDate || '',
     category: record.category || '',
     expenseCategoryMasterId: record.expenseCategoryMasterId,
@@ -100,7 +104,7 @@ export function recordToInput(record: ExpenseRecord): ExpenseInput {
     vendor: record.vendor || '',
     vendorMasterId: record.vendorMasterId,
     amount: record.amount || '',
-    paymentMethod: record.paymentMethod || '現金',
+    paymentMethod: record.paymentMethod || '',
     target: record.target || '',
     memo: record.memo || '',
   };
@@ -128,6 +132,9 @@ export async function createExpense(
   const record: ExpenseRecord = {
     id: crypto.randomUUID(),
     ...input,
+    // Legacy consumers still read paymentDate as the accounting event date.
+    // For new records it mirrors occurrenceDate; it is NOT a payment status.
+    paymentDate: input.occurrenceDate,
     createdAt: now,
     updatedAt: now,
   };
@@ -148,10 +155,22 @@ export async function updateExpense(
   return saveRecord('expenses', {
     ...existing,
     ...input,
+    // Existing records keep their original date unless the user explicitly edits it.
+    // Old dashboards must follow the corrected expense occurrence date too.
+    paymentDate: input.occurrenceDate,
     id,
   });
 }
 
 export async function deleteExpense(id: string): Promise<void> {
+  const existing = await getRecordById<ExpenseRecord & {
+    sourceFeedInventoryId?: string;
+    sourceSupplyMovementId?: string;
+  }>('expenses', id);
+  // Linked purchases must retain their expense counterpart. Deleting only
+  // this ledger row would silently orphan an inventory purchase.
+  if (existing?.sourceFeedInventoryId || existing?.sourceSupplyMovementId) {
+    throw new Error('在庫購入から連動した経費は単独で削除できません。元の購入記録を確認してください。');
+  }
   await deleteRecord('expenses', id);
 }
