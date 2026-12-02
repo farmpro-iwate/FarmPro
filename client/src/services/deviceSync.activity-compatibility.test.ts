@@ -85,6 +85,25 @@ describe('activity store version-4 compatibility', () => {
     expect(mocks.upload).not.toHaveBeenCalled();
   });
 
+  it('RED: inventory operation outbox is not equivalent to completed snapshot synchronization', async () => {
+    local.stores.metadata = [{
+      id: 'supply-inventory-sync-v1', version: 1,
+      farmId: 'compat-farm', ownerId: 'device-PC', epoch: 'fixture-epoch',
+      revision: 35, baseline: [],
+      pending: [{ operationId: 'fixture-operation-1', before: null, after: {
+        id: 'fixture-medicine', kind: '医薬品', action: '購入', quantity: 1,
+      } }],
+    }];
+    cloud = structuredClone(local);
+    cloud.stores.metadata = [];
+    // Both snapshots have identical business data but the local outbox
+    // contains an unacknowledged inventory operation.
+    const preview = await getDeviceSyncPreview();
+    expect(preview.direction).not.toBe('same');
+    expect(mocks.restore).not.toHaveBeenCalled();
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
   it.each(['changed', 'cloud-only'])('版互換があっても %s の業務差分を自動上書きしない', async difference => {
     if (difference === 'changed') cloud.stores.cattle[0].name = '別端末の修正';
     else cloud.stores.cattle.push({ id: 2, name: '別端末の追加牛' });
