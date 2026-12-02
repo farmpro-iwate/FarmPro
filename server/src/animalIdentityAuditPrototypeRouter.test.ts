@@ -38,6 +38,7 @@ before(async () => {
   temporaryDir = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-947-audit-route-'));
   process.env.FARMPRO_DATA_DIR = temporaryDir;
   process.env.FARMPRO_AUTH_SECRET = 'isolated-fixture-secret';
+  users.push({ ...users[0], id: 'audit-free-user', email: 'audit-free@example.invalid', plan: 'free' });
   await write('users.json', users);
   for (let i = 0; i < farms.length; i++) {
     await write('farms/' + farms[i] + '/calves-sync.json', [
@@ -73,7 +74,7 @@ function request(user?: AuthUser) {
 
 test('audit route denies missing token and a Free plan', async () => {
   assert.equal((await request()).status, 401);
-  assert.equal((await request({ ...publicUser(users[0]), plan: 'free' })).status, 403);
+  assert.equal((await request(publicUser(users[2]))).status, 403);
 });
 
 test('audit route restricts each owner to their farm and returns only identity fields', async () => {
