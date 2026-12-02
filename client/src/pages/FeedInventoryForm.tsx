@@ -173,6 +173,17 @@ export function FeedInventoryForm() {
                   />
                 </Grid>
 
+                {form.transactionType === '入庫' && (
+                  <Grid item xs={12}>
+                    <TextField
+                      label="購入伝票・明細番号（任意）"
+                      value={form.purchaseReference || ''}
+                      onChange={(e) => updateField('purchaseReference', e.target.value)}
+                      helperText="同じ伝票番号の二重登録を防ぎます。異なる購入は明細番号で区別してください。"
+                      fullWidth
+                    />
+                  </Grid>
+                )}
                 <Grid item xs={12} md={4}>
                   <TextField
                     label="数量"
