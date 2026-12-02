@@ -38,6 +38,7 @@ describe('medicine and embryo inventory', () => {
     expect(expenses).toHaveLength(1);
     expect(expenses[0].amount).toBe('');
     expect(expenses[0].occurrenceDate).toBe('2026-10-28');
+    expect(expenses[0].paymentDate).toBe('2026-10-28');
     expect(expenses[0].paymentMethod).toBe('');
     expect((await getSupplyMovements())[0].amountKnown).toBe(false);
     await expect(createSupplyMovement({ ...example, amountKnown: false, amount: 0, purchaseReference: 'pending-invoice' }, true)).rejects.toThrow('二重登録');
