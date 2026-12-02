@@ -1,0 +1,38 @@
+/**
+ * Conservative calf identity guard for cloud-to-device imports.
+ * An explicit cloud key is needed for updates; similar ear tags and birth
+ * details are only review candidates, never permission to overwrite.
+ */
+export type CalfIdentityEvidence = {
+  calfNumber?: string; earTag?: string; identificationNumber?: string;
+  birthday?: string; birthDate?: string; calvingId?: string;
+};
+const clean = (v: unknown) => typeof v === 'string' ? v.trim() : '';
+const formal = (v: string) => v && !v.startsWith('TEMP-') ? v : '';
+export function calfIdentityConflict(
+  local: CalfIdentityEvidence, remote: CalfIdentityEvidence,
+): boolean {
+  const localNumber = formal(clean(local.calfNumber || local.earTag));
+  const remoteNumber = formal(clean(remote.calfNumber || remote.earTag));
+  const localId = clean(local.identificationNumber);
+  const remoteId = clean(remote.identificationNumber);
+  const localBirth = clean(local.birthday || local.birthDate).slice(0, 10);
+  const remoteBirth = clean(remote.birthday || remote.birthDate).slice(0, 10);
+  const localCalving = clean(local.calvingId);
+  const remoteCalving = clean(remote.calvingId);
+  return Boolean(
+    (localId && remoteId && localId !== remoteId) ||
+    (localBirth && remoteBirth && localBirth !== remoteBirth) ||
+    (localNumber && remoteNumber && localNumber !== remoteNumber) ||
+    (localCalving && remoteCalving && localCalving !== remoteCalving)
+  );
+}
+export function hasLegacyCalfIdentityHint(
+  local: CalfIdentityEvidence, remote: CalfIdentityEvidence,
+): boolean {
+  const a = clean(local.calvingId), b = clean(remote.calvingId);
+  const i = clean(local.identificationNumber), j = clean(remote.identificationNumber);
+  const n = formal(clean(local.calfNumber || local.earTag));
+  const m = formal(clean(remote.calfNumber || remote.earTag));
+  return Boolean((a && b && a === b) || (i && j && i === j) || (n && m && n === m));
+}
