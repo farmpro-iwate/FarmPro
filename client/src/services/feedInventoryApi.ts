@@ -227,12 +227,16 @@ export async function updateFeedInventory(
           const expenseAmount = String(oldExpense.amount ?? '').trim();
           const previousFeedAmount = String(existing.totalPrice ?? '').trim();
           if (expenseAmount !== previousFeedAmount) {
-            if (input.totalPrice.trim() !== previousFeedAmount) {
-              validationError = new Error('経費側で金額が更新されています。経費管理から金額を修正してください。');
+            if (input.totalPrice.trim() !== previousFeedAmount ||
+                input.transactionDate !== existing.transactionDate ||
+                input.feedName !== existing.feedName ||
+                input.supplier !== existing.supplier) {
+              validationError = new Error('経費側で金額が更新されています。関連する金額・発生日・品名・購入先は経費管理で確認してください。');
               tx.abort();
               return;
             }
-            // Keep linked expense unchanged when only non-price feed fields change.
+            // Keep independently finalized expense details unchanged when
+            // editing unrelated feed attributes, e.g. a stockroom note.
             feedStore.put(saved);
             return;
           }
