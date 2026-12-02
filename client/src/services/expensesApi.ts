@@ -32,7 +32,10 @@ export type PaymentMethod =
 
 export type ExpenseRecord = {
   id: string;
+  /** Legacy payment date, preserved for old records. */
   paymentDate: string;
+  /** Expense occurrence date for new records. */
+  occurrenceDate?: string;
   category: string;
   expenseCategoryMasterId?: number;
   description: string;
@@ -48,8 +51,8 @@ export type ExpenseRecord = {
 
 export type ExpenseInput = Omit<
   ExpenseRecord,
-  'id' | 'createdAt' | 'updatedAt'
->;
+  'id' | 'createdAt' | 'updatedAt' | 'paymentDate' | 'occurrenceDate'
+> & { occurrenceDate: string; paymentDate?: string };
 
 export const expenseCategoryOptions: ExpenseCategory[] = [
   '飼料費',
@@ -79,20 +82,21 @@ export const paymentMethodOptions: PaymentMethod[] = [
 ];
 
 export const emptyExpenseInput: ExpenseInput = {
-  paymentDate: '',
+  occurrenceDate: '',
   category: '',
   expenseCategoryMasterId: undefined,
   description: '',
   vendor: '',
   vendorMasterId: undefined,
   amount: '',
-  paymentMethod: '現金',
+  paymentMethod: '',
   target: '',
   memo: '',
 };
 
 export function recordToInput(record: ExpenseRecord): ExpenseInput {
   return {
+    occurrenceDate: record.occurrenceDate || record.paymentDate || '',
     paymentDate: record.paymentDate || '',
     category: record.category || '',
     expenseCategoryMasterId: record.expenseCategoryMasterId,
@@ -100,7 +104,7 @@ export function recordToInput(record: ExpenseRecord): ExpenseInput {
     vendor: record.vendor || '',
     vendorMasterId: record.vendorMasterId,
     amount: record.amount || '',
-    paymentMethod: record.paymentMethod || '現金',
+    paymentMethod: record.paymentMethod || '',
     target: record.target || '',
     memo: record.memo || '',
   };
@@ -128,6 +132,7 @@ export async function createExpense(
   const record: ExpenseRecord = {
     id: crypto.randomUUID(),
     ...input,
+    paymentDate: '',
     createdAt: now,
     updatedAt: now,
   };
@@ -148,6 +153,7 @@ export async function updateExpense(
   return saveRecord('expenses', {
     ...existing,
     ...input,
+    paymentDate: existing.paymentDate,
     id,
   });
 }
