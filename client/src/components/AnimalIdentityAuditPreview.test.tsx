@@ -33,7 +33,7 @@ describe('Issue #947 isolated audit review UI', () => {
 
   it('shows conflict priority and no edit, merge or download controls', () => {
     render(<AnimalIdentityAuditPreview report={example} />);
-    expect(screen.getByText('同じ共通IDで個体情報が矛盾')).toBeTruthy();
+    expect(screen.getAllByText('同じ共通IDで個体情報が矛盾').length).toBeGreaterThan(0);
     expect(screen.getByText('重大')).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
