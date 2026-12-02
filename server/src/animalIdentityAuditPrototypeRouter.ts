@@ -1,9 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from './authMiddleware';
-import type { SyncedCalfRecord } from './calfSyncStore';
-import type { SyncedCattleRecord } from './cattleRecordSyncStore';
-import { readExistingAnimalAuditLedger } from './animalAuditReadOnlyLedger';
-import { projectFarmAnimalIdentities } from './animalIdentityAuditProjection';
+import { readObservedStableAnimalIdentities } from './animalAuditObservedStableRead';
 
 /**
  * Issue #947: ISOLATED audit route prototype, intentionally NOT mounted in
@@ -11,7 +8,8 @@ import { projectFarmAnimalIdentities } from './animalIdentityAuditProjection';
  * No user-provided farmId, data writes, imports, repair or reconciliation.
  *
  * Requires pre-existing farm ledgers. Missing or malformed files fail closed.
- * The two reads are not atomic; this prototype is not production approved.
+ * Two-pass identity observation can detect changes but is not atomic.
+ * This prototype is not production approved.
  */
 export const animalIdentityAuditPrototypeRouter = Router();
 
@@ -26,9 +24,7 @@ animalIdentityAuditPrototypeRouter.get('/identity-only', async (_req, res) => {
   }
   try {
     // Separate reads are not an atomic point-in-time snapshot.
-    const calves = await readExistingAnimalAuditLedger<SyncedCalfRecord>('calves-sync.json');
-    const cattle = await readExistingAnimalAuditLedger<SyncedCattleRecord>('cattle-record-sync.json');
-    res.json(projectFarmAnimalIdentities(calves, cattle));
+    res.json(await readObservedStableAnimalIdentities());
   } catch {
     res.status(503).json({ message: '監査情報を安全に取得できませんでした。' });
   }
