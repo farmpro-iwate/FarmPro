@@ -56,6 +56,17 @@ describe('feed purchases linked to expenses', () => {
     expect((await getAllRecords('expenses'))[0].amount).toBe('50000');
   });
 
+  it('blocks a repeated purchase reference without adding stock or expense', async () => {
+    const first = { ...example, purchaseReference: 'invoice-123-line-1' };
+    await createFeedInventory(first, true);
+    await expect(createFeedInventory(first, true)).rejects.toThrow('二重登録');
+    expect(await getAllRecords('feedInventory')).toHaveLength(1);
+    expect(await getAllRecords('expenses')).toHaveLength(1);
+    await createFeedInventory({ ...first, purchaseReference: 'invoice-123-line-2' }, true);
+    expect(await getAllRecords('feedInventory')).toHaveLength(2);
+    expect(await getAllRecords('expenses')).toHaveLength(2);
+  });
+
   it('rejects deletion of feed row when an expense is attached', async () => {
     const created = await createFeedInventory(example, true);
     await expect(deleteFeedInventory(created.id)).rejects.toThrow('経費連動済み');
