@@ -56,6 +56,17 @@ describe('feed purchases linked to expenses', () => {
     expect((await getAllRecords('expenses'))[0].amount).toBe('50000');
   });
 
+  it('blocks conflicting date edits after the linked expense amount was finalized elsewhere', async () => {
+    const created = await createFeedInventory(example, true);
+    const expenses = await getAllRecords('expenses');
+    await saveRecord('expenses', { ...expenses[0], amount: '50000' });
+    await expect(updateFeedInventory(created.id, {
+      ...example, transactionDate: '2026-11-30',
+    })).rejects.toThrow('経費側で金額');
+    expect((await getAllRecords('feedInventory'))[0].transactionDate).toBe('2026-12-02');
+    expect((await getAllRecords('expenses'))[0].occurrenceDate).toBe('2026-12-02');
+  });
+
   it('blocks a repeated purchase reference without adding stock or expense', async () => {
     const first = { ...example, purchaseReference: 'invoice-123-line-1' };
     await createFeedInventory(first, true);
