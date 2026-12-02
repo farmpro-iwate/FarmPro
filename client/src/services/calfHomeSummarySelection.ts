@@ -11,3 +11,11 @@ export function selectCalfSummaryCloudRows<T extends { id: string; deletedAt?: s
 ): T[] {
   return cloud.filter(row => !row.deletedAt && !pendingCloudKeys.has(row.id));
 }
+
+/** Preserve all independent local storage rows, even when legacy identity
+ * fields collide. A visual list must not decide that two animals are one. */
+export function selectCalfLocalRows<T extends { id: string | number }>(
+  rows: readonly T[],
+): T[] {
+  return [...rows];
+}
