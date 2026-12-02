@@ -170,34 +170,10 @@ function waitForTransaction(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+/** Listing calvings is read-only. A calf is registered only by an explicit action. */
 export async function fetchCalvings() {
   const records = await getAllRecords<StoredCalvingRecord>('calvings');
-  let changed = false;
-
-  for (const record of records) {
-    const shouldAutoCreateCalf = Boolean(
-      record.id &&
-      !record.registeredToCalfLedger &&
-      normalizeCalvingResult(record.calvingResult) !== '死産' &&
-      record.actualCalvingDate
-    );
-
-    if (!shouldAutoCreateCalf) continue;
-
-    try {
-      await registerCalvingToCalfLedger(record.id);
-      changed = true;
-    } catch {
-      // If an older record needs manual reconciliation (for example because a duplicate already exists),
-      // leave it untouched rather than blocking the rest of the calving list.
-    }
-  }
-
-  const latestRecords = changed
-    ? await getAllRecords<StoredCalvingRecord>('calvings')
-    : records;
-
-  return latestRecords.map(withComputedFields);
+  return records.map(withComputedFields);
 }
 
 export async function fetchCalving(id: string) {
