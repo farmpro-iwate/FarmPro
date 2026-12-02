@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { VaccineInput, type VaccinePaymentMethod } from '../types/vaccine';
+import { VaccineInput } from '../types/vaccine';
 import { createVaccine, getVaccine, updateVaccine } from '../services/vaccineApi';
 import { daysUntil, judgeVaccineDue } from '../utils/vaccine';
 import { CattlePicker } from '../components/CattlePicker';
