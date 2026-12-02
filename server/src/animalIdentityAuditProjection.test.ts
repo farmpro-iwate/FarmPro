@@ -15,7 +15,7 @@ test('projection retains distinct rows, tombstones and leading zeros', () => {
   assert.equal(result.calves[0].deletedAt, '2026-11-01T00:00:00.000Z');
   assert.equal(result.calves[1].calvingId, 'birth-x');
   assert.equal(result.atomicSnapshot, false);
-  assert.equal(result.cattle[0].name, undefined);
+  assert.equal('name' in result.cattle[0], false);
   assert.equal(JSON.stringify({ calves, cattle }), before);
 });
 
