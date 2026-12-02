@@ -30,6 +30,22 @@ describe('occurrence-date and unpriced expenses', () => {
     expect(final.rows[0].expenseAmountPendingCount).toBe(0);
   });
 
+  it('moves an edited occurrence date into the right month for new and legacy reports', async () => {
+    const original = await createExpense({
+      ...emptyExpenseInput, occurrenceDate: '2026-11-30', category: '飼料費',
+      description: '日付訂正対象', amount: '1000',
+    });
+    await updateExpense(original.id, {
+      ...recordToInput(original), occurrenceDate: '2026-12-02',
+    });
+    const saved = (await getAllRecords('expenses'))[0];
+    expect(saved.paymentDate).toBe('2026-12-02');
+    expect(saved.occurrenceDate).toBe('2026-12-02');
+    const result = await getMonthlyBalance();
+    expect(result.rows.map(row => row.yearMonth)).toEqual(['2026-12']);
+    expect(result.rows[0].expenseTotalAmount).toBe(1000);
+  });
+
   it('blocks deletion of inventory-linked expenses while retaining records', async () => {
     await saveRecord('expenses', {
       id: 'feed-expense-1', sourceFeedInventoryId: 'feed-1',
