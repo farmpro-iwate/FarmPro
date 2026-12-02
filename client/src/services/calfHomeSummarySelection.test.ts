@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
+import { selectCalfLocalRows, selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
 
 const row = (id: string, calfNumber: string, extra: Record<string, string> = {}) =>
   ({ id, calfNumber, ...extra });
@@ -29,6 +29,20 @@ describe('Issue #947 home count preserves distinct cloud rows', () => {
     const cloud = [row('calving:a', '6967'), row('calving:b', '6967')];
     const out = selectCalfSummaryCloudRows(cloud, new Set(['calving:a']));
     expect(out.map(x => x.id)).toEqual(['calving:b']);
+  });
+
+  it('retains all five local rows despite colliding tag and birth references', () => {
+    const rows = [
+      { id: 1, calfNumber: '6967', calvingId: 'birth-a' },
+      { id: 2, calfNumber: '6967', calvingId: 'birth-b' },
+      { id: 3, calfNumber: '1111', calvingId: 'birth-b' },
+      { id: 4, calfNumber: '2222', calvingId: 'birth-c' },
+      { id: 5, calfNumber: '3333', calvingId: 'birth-d' },
+    ];
+    const before = JSON.stringify(rows);
+    const selected = selectCalfLocalRows(rows);
+    expect(selected.map(row => row.id)).toEqual([1, 2, 3, 4, 5]);
+    expect(JSON.stringify(rows)).toBe(before);
   });
 
   it('excludes cloud tombstones but keeps independent live rows', () => {
