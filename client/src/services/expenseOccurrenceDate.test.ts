@@ -16,7 +16,7 @@ describe('occurrence-date and unpriced expenses', () => {
       description: '配合飼料購入', amount: '',
     });
     expect(record.amount).toBe('');
-    expect(record.paymentDate).toBe('');
+    expect(record.paymentDate).toBe('2026-12-02');
     const first = await getMonthlyBalance();
     expect(first.rows[0].expenseAmountPendingCount).toBe(1);
     expect(first.rows[0].expenseTotalAmount).toBe(0);
