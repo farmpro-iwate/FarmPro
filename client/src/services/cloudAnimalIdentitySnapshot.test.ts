@@ -9,7 +9,9 @@ const captured = {
   planId: 'pro',
 };
 vi.mock('./animalRecordSyncSafety', () => ({
-  getAnimalSyncContext: () => captured,
+  // Return a fresh snapshot as the production getAnimalSyncContext does.
+  // A mutable shared reference would mask mid-request account changes.
+  getAnimalSyncContext: () => ({ ...captured }),
   assertAnimalSyncContext: (value: typeof captured) => {
     if (value.farmId !== captured.farmId || value.userId !== captured.userId ||
       value.token !== captured.token) throw new Error('context changed');
