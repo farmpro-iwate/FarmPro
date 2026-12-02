@@ -29,6 +29,7 @@ export type FeedInventoryRecord = {
   unitPrice: string;
   totalPrice: string;
   supplier: string;
+  purchaseReference?: string;
   memo: string;
   /** True if this purchase created an expense in the same transaction. */
   expenseRecorded?: boolean;
@@ -65,6 +66,7 @@ export const emptyFeedInventoryInput: FeedInventoryInput = {
   unitPrice: '',
   totalPrice: '',
   supplier: '',
+  purchaseReference: '',
   memo: '',
 };
 
@@ -80,6 +82,7 @@ export function recordToInput(
     unitPrice: record.unitPrice || '',
     totalPrice: record.totalPrice || '',
     supplier: record.supplier || '',
+    purchaseReference: record.purchaseReference || '',
     memo: record.memo || '',
   };
 }
@@ -141,8 +144,31 @@ export async function createFeedInventory(
     tx.oncomplete = () => resolve(record);
     tx.onerror = () => reject(tx.error || new Error('飼料の登録に失敗しました。'));
     tx.onabort = () => reject(tx.error || new Error('飼料の登録を中止しました。'));
-    tx.objectStore('feedInventory').add(record);
-    if (recordExpense) tx.objectStore('expenses').add(linkedFeedExpense(id, input, now));
+    const feedStore = tx.objectStore('feedInventory');
+    const reference = input.purchaseReference?.trim().toLocaleLowerCase();
+    const save = () => {
+      feedStore.add(record);
+      if (recordExpense) tx.objectStore('expenses').add(linkedFeedExpense(id, input, now));
+    };
+    if (input.transactionType !== '入庫' || !reference) {
+      save();
+    } else {
+      const request = feedStore.getAll();
+      request.onsuccess = () => {
+        const existing = request.result as FeedInventoryRecord[];
+        const duplicate = existing.some(item =>
+          item.transactionType === '入庫' &&
+          item.transactionDate === input.transactionDate &&
+          item.supplier.trim().toLocaleLowerCase() === input.supplier.trim().toLocaleLowerCase() &&
+          item.purchaseReference?.trim().toLocaleLowerCase() === reference
+        );
+        if (duplicate) {
+          tx.abort();
+          return;
+        }
+        save();
+      };
+    }
   });
 }
 
