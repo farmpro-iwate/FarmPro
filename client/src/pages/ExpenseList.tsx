@@ -169,12 +169,11 @@ export function ExpenseList() {
       if (!q) return true;
 
       const text = [
-        row.paymentDate,
+        row.occurrenceDate || row.paymentDate,
         row.category,
         row.description,
         row.vendor,
         row.amount,
-        row.paymentMethod,
         row.target,
         row.memo
       ].join(' ').toLowerCase();
@@ -352,7 +351,6 @@ export function ExpenseList() {
                     <TableCell>内容</TableCell>
                     <TableCell>支払先</TableCell>
                     <TableCell>金額</TableCell>
-                    <TableCell>支払方法</TableCell>
                     <TableCell>対象</TableCell>
                     <TableCell>メモ</TableCell>
                   </TableRow>
@@ -376,7 +374,7 @@ export function ExpenseList() {
                           </Button>
                         </Stack>
                       </TableCell>
-                      <TableCell>{value(row.paymentDate)}</TableCell>
+                      <TableCell>{value(row.occurrenceDate || row.paymentDate)}</TableCell>
                       <TableCell>
                         <Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} />
                       </TableCell>
