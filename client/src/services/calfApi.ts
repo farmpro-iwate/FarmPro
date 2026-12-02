@@ -4,6 +4,7 @@ import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBree
 import { Cattle, CattleSex } from '../types/cattle';
 import { createCattle } from './api';
 import { calfRecordForCloud, syncCalfCreatedFromCalving, type CalfRecordForSync } from './calfRecordSync';
+import { matchesCalfEditTarget, type CalfEditTarget } from './calfEditTargetGuard';
 import { getRetainedCalfProductionCost } from './cattleAcquisitionCost';
 import {
   getAllRecords,
@@ -748,12 +749,20 @@ export type CalfFeedingWeaningInput = Pick<CalfInput,
   'motherSeparationDate'
 >;
 
-export async function updateCalfFeedingWeaning(id: string, input: CalfFeedingWeaningInput) {
+export async function updateCalfFeedingWeaning(
+  id: string, input: CalfFeedingWeaningInput, expectedTarget?: CalfEditTarget,
+) {
   if (input.weaningStatus === '離乳済み' && !input.weaningDate) {
     throw new Error('離乳済みにする場合は、実際の離乳日を入力してください。');
   }
   const weaningDate = input.weaningStatus === '離乳前' ? '' : input.weaningDate;
-  return editCalf(id, async existing => ({
+  return editCalf(id, async existing => {
+    // The regular edit transaction also checks this exact row before saving.
+    // Reject a different calf occupying the editor's old device-local ID.
+    if (expectedTarget && !matchesCalfEditTarget(
+      existing, getAnimalSyncContext().farmId, expectedTarget,
+    )) throw new Error('編集開始時と異なる子牛が選択されています。保存せず、台帳から選び直してください。');
+    return {
     ...existing,
     feedingMethod: input.feedingMethod,
     weaningStatus: input.weaningStatus,
@@ -764,7 +773,8 @@ export async function updateCalfFeedingWeaning(id: string, input: CalfFeedingWea
     starterAmount: input.starterAmount,
     milkEndDate: input.milkEndDate,
     motherSeparationDate: input.motherSeparationDate ?? '',
-  }));
+    };
+  });
 }
 
 /** Lifecycle and the legacy calf status commit in the same source transaction. */

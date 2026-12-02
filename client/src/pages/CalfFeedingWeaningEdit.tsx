@@ -12,12 +12,15 @@ import {
   Typography,
 } from '@mui/material';
 import { getCalf, updateCalfFeedingWeaning } from '../services/calfApi';
+import { getAnimalSyncContext } from '../services/animalRecordSyncSafety';
+import { snapshotCalfEditTarget, type CalfEditTarget } from '../services/calfEditTargetGuard';
 import type { CalfInput, FeedingMethod, WeaningStatus } from '../types/calf';
 
 export function CalfFeedingWeaningEdit() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [form, setForm] = useState<CalfInput | null>(null);
+  const [expectedTarget, setExpectedTarget] = useState<CalfEditTarget | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -29,8 +32,10 @@ export function CalfFeedingWeaningEdit() {
       return;
     }
 
+    setExpectedTarget(null);
     getCalf(id)
       .then((row) => {
+        setExpectedTarget(snapshotCalfEditTarget(row, getAnimalSyncContext().farmId));
         setForm({
           calfNumber: row.calfNumber || '',
           identificationNumber: row.identificationNumber || '',
@@ -65,7 +70,7 @@ export function CalfFeedingWeaningEdit() {
   }
 
   async function handleSave() {
-    if (!id || !form) return;
+    if (!id || !form || !expectedTarget) return;
     setError('');
     if (form.weaningStatus === '離乳済み' && !form.weaningDate) {
       setError('離乳済みにする場合は、実際の離乳日を入力してください。');
@@ -93,7 +98,7 @@ export function CalfFeedingWeaningEdit() {
         starterAmount: form.starterAmount,
         milkEndDate: form.milkEndDate,
         motherSeparationDate: form.motherSeparationDate,
-      });
+      }, expectedTarget);
       navigate(-1);
     } catch (err) {
       setError(err instanceof Error ? err.message : '哺育・離乳情報を保存できませんでした。');
