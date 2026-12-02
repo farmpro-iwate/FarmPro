@@ -155,7 +155,9 @@ export async function updateExpense(
   return saveRecord('expenses', {
     ...existing,
     ...input,
-    paymentDate: existing.paymentDate,
+    // Existing records keep their original date unless the user explicitly edits it.
+    // Old dashboards must follow the corrected expense occurrence date too.
+    paymentDate: input.occurrenceDate,
     id,
   });
 }
