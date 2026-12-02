@@ -54,6 +54,10 @@ describe('CalfFeedingWeaningEdit', () => {
     expect(updateCalf).toHaveBeenCalledWith('c1', expect.objectContaining({
       feedingMethod: '人工哺育', motherSeparationDate: '2026-09-01',
       weaningStatus: '離乳前', weaningDate: '',
+    }), expect.objectContaining({
+      calfNumber: '9131',
+      identificationNumber: '1234567890',
+      birthday: '2026-07-01',
     }));
   });
 
@@ -75,6 +79,10 @@ describe('CalfFeedingWeaningEdit', () => {
     expect(updateCalf).toHaveBeenCalledWith('c1', expect.objectContaining({
       motherSeparationDate: '2026-09-01', milkEndDate: '2026-10-10',
       weaningStatus: '離乳済み', weaningDate: '2026-10-10',
+    }), expect.objectContaining({
+      calfNumber: '9131',
+      identificationNumber: '1234567890',
+      birthday: '2026-07-01',
     }));
   });
 
@@ -150,6 +158,10 @@ describe('CalfFeedingWeaningEdit', () => {
       weaningStarterAmount: 1.5,
       feedingMethod: '人工哺育',
       milkAmount: 6,
+    }), expect.objectContaining({
+      calfNumber: '9131',
+      identificationNumber: '1234567890',
+      birthday: '2026-07-01',
     }));
   });
 
@@ -182,6 +194,10 @@ describe('CalfFeedingWeaningEdit', () => {
       weaningDate: '',
       weaningWeight: 82,
       weaningStarterAmount: 1.5,
+    }), expect.objectContaining({
+      calfNumber: '9131',
+      identificationNumber: '1234567890',
+      birthday: '2026-07-01',
     }));
   });
 });
