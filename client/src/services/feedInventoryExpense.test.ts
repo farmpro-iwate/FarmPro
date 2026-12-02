@@ -67,6 +67,16 @@ describe('feed purchases linked to expenses', () => {
     expect(await getAllRecords('expenses')).toHaveLength(2);
   });
 
+  it('blocks identical unreferenced feed purchase even without expense posting', async () => {
+    await createFeedInventory(example, false);
+    await expect(createFeedInventory(example, true)).rejects.toThrow('別の購入なら');
+    expect(await getAllRecords('feedInventory')).toHaveLength(1);
+    expect(await getAllRecords('expenses')).toHaveLength(0);
+    await createFeedInventory({ ...example, purchaseReference: 'other-purchase' }, true);
+    expect(await getAllRecords('feedInventory')).toHaveLength(2);
+    expect(await getAllRecords('expenses')).toHaveLength(1);
+  });
+
   it('rejects deletion of feed row when an expense is attached', async () => {
     const created = await createFeedInventory(example, true);
     await expect(deleteFeedInventory(created.id)).rejects.toThrow('経費連動済み');
