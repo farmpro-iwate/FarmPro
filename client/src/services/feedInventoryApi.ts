@@ -143,8 +143,9 @@ export async function createFeedInventory(
     const tx = db.transaction(recordExpense ? ['feedInventory', 'expenses'] : ['feedInventory'], 'readwrite');
     tx.oncomplete = () => resolve(record);
     tx.onerror = () => reject(tx.error || new Error('飼料の登録に失敗しました。'));
-    tx.onabort = () => reject(tx.error || new Error('飼料の登録を中止しました。'));
+    tx.onabort = () => reject(duplicateError || tx.error || new Error('飼料の登録を中止しました。'));
     const feedStore = tx.objectStore('feedInventory');
+    let duplicateError: Error | null = null;
     const reference = input.purchaseReference?.trim().toLocaleLowerCase();
     const save = () => {
       feedStore.add(record);
@@ -163,6 +164,7 @@ export async function createFeedInventory(
           item.purchaseReference?.trim().toLocaleLowerCase() === reference
         );
         if (duplicate) {
+          duplicateError = new Error('同じ購入伝票・明細番号の飼料購入が登録済みです。二重登録を防止しました。');
           tx.abort();
           return;
         }
