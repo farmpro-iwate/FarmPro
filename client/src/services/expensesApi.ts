@@ -132,7 +132,9 @@ export async function createExpense(
   const record: ExpenseRecord = {
     id: crypto.randomUUID(),
     ...input,
-    paymentDate: '',
+    // Legacy consumers still read paymentDate as the accounting event date.
+    // For new records it mirrors occurrenceDate; it is NOT a payment status.
+    paymentDate: input.occurrenceDate,
     createdAt: now,
     updatedAt: now,
   };
