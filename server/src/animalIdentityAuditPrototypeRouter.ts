@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { requireAuth } from './authMiddleware';
-import { listSyncedCalves } from './calfSyncStore';
-import { listSyncedCattleRecords } from './cattleRecordSyncStore';
+import type { SyncedCalfRecord } from './calfSyncStore';
+import type { SyncedCattleRecord } from './cattleRecordSyncStore';
+import { readExistingAnimalAuditLedger } from './animalAuditReadOnlyLedger';
 import { projectFarmAnimalIdentities } from './animalIdentityAuditProjection';
 
 /**
@@ -9,9 +10,8 @@ import { projectFarmAnimalIdentities } from './animalIdentityAuditProjection';
  * app.ts. The request-scoped authentication middleware supplies the farm.
  * No user-provided farmId, data writes, imports, repair or reconciliation.
  *
- * WARNING: existing listSynced* invokes readJson(..., []) which can create
- * an empty backing file when it is missing. This prototype is therefore NOT
- * approved as a strictly zero-write production diagnostic endpoint.
+ * Requires pre-existing farm ledgers. Missing or malformed files fail closed.
+ * The two reads are not atomic; this prototype is not production approved.
  */
 export const animalIdentityAuditPrototypeRouter = Router();
 
@@ -26,8 +26,8 @@ animalIdentityAuditPrototypeRouter.get('/identity-only', async (_req, res) => {
   }
   try {
     // Separate reads are not an atomic point-in-time snapshot.
-    const calves = await listSyncedCalves();
-    const cattle = await listSyncedCattleRecords();
+    const calves = await readExistingAnimalAuditLedger<SyncedCalfRecord>('calves-sync.json');
+    const cattle = await readExistingAnimalAuditLedger<SyncedCattleRecord>('cattle-record-sync.json');
     res.json(projectFarmAnimalIdentities(calves, cattle));
   } catch {
     res.status(503).json({ message: '監査情報を安全に取得できませんでした。' });
