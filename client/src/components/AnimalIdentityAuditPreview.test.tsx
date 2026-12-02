@@ -1,5 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { AnimalIdentityAuditPreview } from './AnimalIdentityAuditPreview';
 import type { IdentityAuditReviewReport } from '../services/animalIdentityReviewReport';
 
@@ -21,6 +21,7 @@ const example: IdentityAuditReviewReport = {
 };
 
 describe('Issue #947 isolated audit review UI', () => {
+  afterEach(() => cleanup());
   it('shows source-specific raw counts and clearly marks headcount unknown', () => {
     render(<AnimalIdentityAuditPreview report={example} />);
     expect(screen.getByText('正式な頭数：未確定')).toBeTruthy();
@@ -33,7 +34,7 @@ describe('Issue #947 isolated audit review UI', () => {
 
   it('shows conflict priority and no edit, merge or download controls', () => {
     render(<AnimalIdentityAuditPreview report={example} />);
-    expect(screen.getAllByText('同じ共通IDで個体情報が矛盾').length).toBeGreaterThan(0);
+    expect(screen.getByText('同じ共通IDで個体情報が矛盾')).toBeTruthy();
     expect(screen.getByText('重大')).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
