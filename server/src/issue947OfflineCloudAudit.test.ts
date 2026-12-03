@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { exportIssue947OfflineCloudAudit } from './issue947OfflineCloudAudit';
+import { assertOfflineAuditEnvironment, exportIssue947OfflineCloudAudit } from './issue947OfflineCloudAudit';
 
 async function fixture(action: (root: string) => Promise<void>) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-947-isolated-copy-'));
@@ -62,5 +62,49 @@ test('symlinked farm directory and malformed ledgers are rejected', async () => 
 test('rejects suspicious farm IDs', async () => {
   await fixture(async root => {
     await assert.rejects(exportIssue947OfflineCloudAudit(root, '../farm-A'), /AUDIT_FARM_ID_INVALID/);
+  });
+});
+
+
+test('hard stops in production or Render even when paths look like offline copies', async () => {
+  await fixture(async root => {
+    const previous = { NODE_ENV: process.env.NODE_ENV, RENDER: process.env.RENDER };
+    try {
+      process.env.NODE_ENV = 'production';
+      await assert.rejects(exportIssue947OfflineCloudAudit(root, 'farm-A'), /AUDIT_LIVE_RUNTIME_FORBIDDEN/);
+      process.env.NODE_ENV = 'test';
+      process.env.RENDER = 'true';
+      await assert.rejects(exportIssue947OfflineCloudAudit(root, 'farm-A'), /AUDIT_LIVE_RUNTIME_FORBIDDEN/);
+    } finally {
+      if (previous.NODE_ENV === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous.NODE_ENV;
+      if (previous.RENDER === undefined) delete process.env.RENDER;
+      else process.env.RENDER = previous.RENDER;
+    }
+  });
+});
+
+test('refuses an active data root and its ancestor or child path', async () => {
+  await fixture(async root => {
+    assert.throws(() => assertOfflineAuditEnvironment(root, {
+      NODE_ENV: 'test', FARMPRO_DATA_DIR: root,
+    }, path.join(root, 'server')), /AUDIT_LIVE_DATA_PATH_FORBIDDEN/);
+    assert.throws(() => assertOfflineAuditEnvironment(root, {
+      NODE_ENV: 'test', FARMPRO_DATA_DIR: path.join(root, 'farms'),
+    }, path.join(root, 'server')), /AUDIT_LIVE_DATA_PATH_FORBIDDEN/);
+    assert.throws(() => assertOfflineAuditEnvironment(path.join(root, 'farms'), {
+      NODE_ENV: 'test', FARMPRO_DATA_DIR: root,
+    }, path.join(root, 'server')), /AUDIT_LIVE_DATA_PATH_FORBIDDEN/);
+  });
+});
+
+test('rejects symlink alias of an offline-copy root', async () => {
+  await fixture(async root => {
+    const alias = root + '-symlink';
+    await fs.symlink(root, alias);
+    try {
+      await assert.rejects(exportIssue947OfflineCloudAudit(alias, 'farm-A'),
+        /AUDIT_COPY_SYMLINK_PATH_FORBIDDEN|AUDIT_COPY_DIRECTORY_INVALID/);
+    } finally { await fs.unlink(alias); }
   });
 });
