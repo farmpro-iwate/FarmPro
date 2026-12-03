@@ -106,6 +106,20 @@ describe('offline read-only calf and calving snapshot', () => {
     });
     expect(JSON.stringify({ pc, phone })).toBe(before);
   });
+  it('treats legacy calving-derived and local-number-derived sync keys as unverified', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 12, calfNumber: '6967', syncRecordId: 'calving:duplicate' },
+      { id: 14, calfNumber: 'TEMP-1111', syncRecordId: 'local-calf:14' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 18, calfNumber: 'TEMP-1111', syncRecordId: 'calving:duplicate' },
+      { id: 14, calfNumber: '5755', syncRecordId: 'local-calf:14' },
+    ], []);
+    expect(compareLocalAnimalLinkSnapshots(pc, phone)).toEqual({
+      sameSyncKey: [], contentDifferences: [], identityUnverified: 4,
+    });
+  });
+
   it('does not approve a duplicated calving ID when formal calf numbers conflict', () => {
     const pc = buildLocalAnimalLinkSnapshot([
       { id: 12, calfNumber: '6967', calvingId: 'duplicate' },
