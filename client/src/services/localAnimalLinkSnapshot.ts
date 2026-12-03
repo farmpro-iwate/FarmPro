@@ -1,4 +1,4 @@
-import { FARM_PRO_DB_NAME } from '../storage/db';
+import { getFarmProDatabaseNameForAudit } from '../storage/db';
 import type { CalvingRecord } from './calvingsApi';
 
 /**
@@ -74,7 +74,7 @@ export function buildLocalAnimalLinkSnapshot(
 async function openExistingDatabaseForAudit(): Promise<IDBDatabase> {
   if (!('indexedDB' in window)) throw new Error('この端末では診断用データベースを読み取れません。');
   return new Promise((resolve, reject) => {
-    const request = window.indexedDB.open(FARM_PRO_DB_NAME);
+    const request = window.indexedDB.open(getFarmProDatabaseNameForAudit());
     request.onupgradeneeded = () => {
       // Version 1 would be created by an unversioned open of a missing database.
       // Abort it rather than creating a blank store during diagnostics.
