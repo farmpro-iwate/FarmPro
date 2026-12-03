@@ -61,7 +61,13 @@ export function auditFromFarmProBackup(json: string): OfflineBackupAnimalAudit {
 export function compareTwoFarmProBackups(
   pcJson: string,
   phoneJson: string,
-): { comparison: DeviceAuditComparison; pcExportedAt: string; phoneExportedAt: string } {
+): {
+  comparison: DeviceAuditComparison;
+  pcExportedAt: string;
+  phoneExportedAt: string;
+  pcCalves: LocalAnimalLinkSnapshot['calves'];
+  phoneCalves: LocalAnimalLinkSnapshot['calves'];
+} {
   const pc = auditFromFarmProBackup(pcJson);
   const phone = auditFromFarmProBackup(phoneJson);
   if (!pc.farmId || pc.farmId === 'local-farm' ||
@@ -69,6 +75,8 @@ export function compareTwoFarmProBackups(
     throw new Error('PCとスマホの農場IDが一致しないため、比較を中止しました。');
   return {
     comparison: compareDeviceAuditFiles(pc.snapshot, phone.snapshot),
+    pcCalves: pc.snapshot.calves,
+    phoneCalves: phone.snapshot.calves,
     pcExportedAt: pc.exportedAt,
     phoneExportedAt: phone.exportedAt,
   };
