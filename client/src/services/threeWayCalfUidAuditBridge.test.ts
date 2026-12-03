@@ -6,13 +6,13 @@ import { compareThreeAnimalAuditExports, compareThreeFarmBoundAnimalBackups, par
 const uid = '11111111-1111-4111-8111-111111111111';
 const exportDevice = (id: number, calfNumber: string, animalUid: string) =>
   makeLocalAnimalLinkExport(buildLocalAnimalLinkSnapshot([
-    { id, calfNumber, animalUid, identificationNumber: '0000006967', milkEndDate: '' },
+    { id, calfNumber, animalUid, identificationNumber: '0000006967', milkEndDate: '', managementStatus: '育成中' },
   ], []), '2026-12-03T00:00:00Z');
 const exportCloud = (calfNumber = '6967') => JSON.stringify({
   version: 1, atomicSnapshot: false, farmId: 'farm-test', capturedAt: '2026-12-03T00:00:00Z',
   counts: { calves: 1, cattle: 0 },
   calves: [{ id: 'manual-calf:unique', animalUid: uid, calfNumber,
-    identificationNumber: '0000006967', milkEndDate: '' }],
+    identificationNumber: '0000006967', milkEndDate: '', managementStatus: '育成中' }],
   cattle: [],
 });
 
