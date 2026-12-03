@@ -45,6 +45,7 @@ describe('offline read-only calf and calving snapshot', () => {
       farm('issue947-isolated-b');
       await saveRecord('calves', { id: 17, calfNumber: '6613' });
       expect((await readLocalAnimalLinkSnapshot()).calves.map(row => row.calfNumber)).toEqual(['6613']);
+      expect((await getAllRecords('calves')).map(row => (row as { calfNumber?: string }).calfNumber)).toEqual(['6613']);
       farm('issue947-isolated-a');
       expect((await readLocalAnimalLinkSnapshot()).calves.map(row => row.calfNumber)).toEqual(['6967']);
     } finally {
