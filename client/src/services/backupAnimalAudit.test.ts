@@ -41,4 +41,19 @@ describe('read-only identity audit from existing FarmPro backup', () => {
     expect(result.snapshot.calves[0].calfNumber).toBe('0067');
     expect(result.snapshot.calves[0].milkEndDate).toBe('2026-11-28');
   });
+  it('compares two backups only within the same farm and reports mismatching calving links', async () => {
+    const { compareTwoFarmProBackups } = await import('./backupAnimalAudit');
+    const pc = backup();
+    const phone = backup();
+    phone.stores.calves[0].calfNumber = '仮-1111';
+    phone.stores.calvings[0].calfId = '14';
+    const output = compareTwoFarmProBackups(JSON.stringify(pc), JSON.stringify(phone));
+    expect(output.comparison.pcCount).toBe(1);
+    expect(output.comparison.phoneCount).toBe(1);
+    expect(output.comparison.differing).toHaveLength(0);
+    expect(output.comparison.localLinkWarningsPhone).toHaveLength(2);
+    phone.farm.id = 'other-farm';
+    expect(() => compareTwoFarmProBackups(JSON.stringify(pc), JSON.stringify(phone))).toThrow('農場ID');
+  });
+
 });
