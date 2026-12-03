@@ -46,6 +46,7 @@ export function parseLocalAnimalAudit(text: string): LocalAnimalLinkSnapshot {
       animalUid: isString(c.animalUid) ? c.animalUid : '',
       cloudSyncPending: c.cloudSyncPending,
       milkEndDate: isString(c.milkEndDate) ? c.milkEndDate : '',
+      managementStatus: isString(c.managementStatus) ? c.managementStatus : '',
       cloudUpdatedAt: isString(c.cloudUpdatedAt) ? c.cloudUpdatedAt : '',
       updatedAt: isString(c.updatedAt) ? c.updatedAt : '',
     })),
