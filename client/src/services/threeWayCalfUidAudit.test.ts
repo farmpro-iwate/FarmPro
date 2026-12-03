@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { buildLocalAnimalLinkSnapshot } from './localAnimalLinkSnapshot';
+import { auditThreeWayCalfUids } from './threeWayCalfUidAudit';
+
+const uid1 = '11111111-1111-4111-8111-111111111111';
+const uid2 = '22222222-2222-4222-8222-222222222222';
+
+describe('read-only PC phone cloud UID reconciliation', () => {
+  it('confirms one consistent UID across three sources despite different local IDs', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 3, animalUid: uid1, calfNumber: '6967', identificationNumber: '0000006967',
+        calvingId: 'pc-birth' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 41, animalUid: uid1, calfNumber: '6967', identificationNumber: '0000006967',
+        calvingId: 'phone-birth' },
+    ], []);
+    const cloud = [{ id: 'manual-calf:uid1', animalUid: uid1, calfNumber: '6967',
+      identificationNumber: '0000006967' }];
+    const before = JSON.stringify({ pc, phone, cloud });
+    expect(auditThreeWayCalfUids(pc, phone, cloud)).toEqual({
+      counts: { pc: 1, phone: 1, cloud: 1 },
+      confirmed: [uid1], needsReview: [],
+      unverified: { pc: 0, phone: 0, cloud: 0 },
+      containsLiveDataChanges: false,
+    });
+    expect(JSON.stringify({ pc, phone, cloud })).toBe(before);
+  });
+
+  it('flags the collision when one UID is assigned to different calf identification numbers', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 14, animalUid: uid1, calfNumber: '仮-1111', identificationNumber: '1111' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 2, animalUid: uid1, calfNumber: '5755', identificationNumber: '5755' },
+    ], []);
+    const cloud = [{ id: 'calving:legacy', animalUid: uid1, calfNumber: '5755',
+      identificationNumber: '5755' }];
+    const out = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(out.confirmed).toEqual([]);
+    expect(out.needsReview).toEqual([{
+      animalUid: uid1, reason: 'contradictory-identity', locations: ['pc', 'phone', 'cloud'],
+    }]);
+  });
+
+  it('reports duplicate UID within one device without silently deduplicating headcount', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 2, animalUid: uid1, calfNumber: '5755' },
+      { id: 14, animalUid: uid1, calfNumber: '仮-1111' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([{ id: 50, animalUid: uid1, calfNumber: '5755' }], []);
+    const cloud = [{ id: 'uid', animalUid: uid1, calfNumber: '5755' }];
+    const out = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(out.counts).toEqual({ pc: 2, phone: 1, cloud: 1 });
+    expect(out.confirmed).toEqual([]);
+    expect(out.needsReview[0]).toEqual({
+      animalUid: uid1, reason: 'duplicate-uid', locations: ['pc', 'phone', 'cloud'],
+    });
+  });
+
+  it('does not assume common identity when a UID is missing from one source', () => {
+    const pc = buildLocalAnimalLinkSnapshot([{ id: 3, animalUid: uid1, calfNumber: '6967' }], []);
+    const phone = buildLocalAnimalLinkSnapshot([{ id: 9, calfNumber: '6967' }], []);
+    const cloud = [{ id: 'manual-calf:3', animalUid: uid1, calfNumber: '6967' }];
+    const out = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(out.confirmed).toEqual([]);
+    expect(out.unverified.phone).toBe(1);
+    expect(out.needsReview).toEqual([{ animalUid: uid1,
+      reason: 'missing-device', locations: ['pc', 'cloud'] }]);
+  });
+
+  it('counts invalid and absent UIDs as unverified and excludes cloud tombstones', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 3, animalUid: '', calfNumber: '6967' },
+      { id: 4, animalUid: 'calving:duplicate', calfNumber: '6613' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([{ id: 5, animalUid: uid2 }], []);
+    const cloud = [
+      { id: 'deleted', animalUid: uid2, deletedAt: '2026-12-01' },
+      { id: 'unverified', calfNumber: '6967' },
+    ];
+    const out = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(out.counts).toEqual({ pc: 2, phone: 1, cloud: 1 });
+    expect(out.unverified).toEqual({ pc: 2, phone: 0, cloud: 1 });
+    expect(out.confirmed).toEqual([]);
+  });
+});
