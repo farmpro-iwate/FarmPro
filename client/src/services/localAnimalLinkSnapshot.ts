@@ -185,3 +185,43 @@ export function auditLocalCalfCalvingLinks(snapshot: LocalAnimalLinkSnapshot): {
     mismatchedCalfIds: [...mismatched].sort(),
   };
 }
+
+/**
+ * A shared sync key is not proof of the same animal if formal identification
+ * contradicts it. Report these conflicts separately from simple field drift.
+ * No records are linked, changed or deleted.
+ */
+export function auditCrossDeviceCalfIdentityConflicts(
+  pc: LocalAnimalLinkSnapshot,
+  phone: LocalAnimalLinkSnapshot,
+): { conflictingSyncKeys: string[]; ambiguousSyncKeys: string[] } {
+  const groups = (rows: readonly LocalCalfLink[]) => {
+    const byKey = new Map<string, LocalCalfLink[]>();
+    for (const row of rows) {
+      const key = row.syncRecordId;
+      if (!key || key.startsWith('calving:') || key.startsWith('local-calf:')) continue;
+      byKey.set(key, [...(byKey.get(key) ?? []), row]);
+    }
+    return byKey;
+  };
+  const pcGroups = groups(pc.calves), phoneGroups = groups(phone.calves);
+  const conflicting = new Set<string>(), ambiguous = new Set<string>();
+  for (const [key, first] of pcGroups) {
+    const second = phoneGroups.get(key);
+    if (!second) continue;
+    if (first.length !== 1 || second.length !== 1) {
+      ambiguous.add(key);
+      continue;
+    }
+    const a = first[0], b = second[0];
+    if ((a.identificationNumber && b.identificationNumber &&
+         a.identificationNumber !== b.identificationNumber) ||
+        (a.calvingId && b.calvingId && a.calvingId !== b.calvingId)) {
+      conflicting.add(key);
+    }
+  }
+  return {
+    conflictingSyncKeys: [...conflicting].sort(),
+    ambiguousSyncKeys: [...ambiguous].sort(),
+  };
+}
