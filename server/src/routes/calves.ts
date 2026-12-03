@@ -34,6 +34,14 @@ calvesRouter.put('/record-sync/:id', async (req, res) => {
       res.status(412).json({ message: '子牛台帳の確認条件が一致しないため、保存していません。最新の記録を確認してください' });
       return;
     }
+    if (code === 'CALF_ANIMAL_UID_INVALID') {
+      res.status(400).json({ message: '共通個体IDの形式が不正なため、保存していません。' });
+      return;
+    }
+    if (code === 'CALF_ANIMAL_UID_CONFLICT' || code === 'CALF_ANIMAL_UID_PRECONDITION_REQUIRED') {
+      res.status(409).json({ message: '共通個体IDの重複または確認条件が不十分なため、保存していません。' });
+      return;
+    }
     if (code === 'CALF_SYNC_CONFLICT' || code === 'CALF_RECORD_DELETED') {
       res.status(409).json({ message: '別の端末で子牛台帳が変更または削除されています。最新の記録を確認してください' });
       return;
