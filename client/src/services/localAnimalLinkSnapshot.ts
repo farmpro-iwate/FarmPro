@@ -119,8 +119,9 @@ export function compareLocalAnimalLinkSnapshots(
 ): { sameSyncKey: string[]; contentDifferences: string[]; identityUnverified: number } {
   const pcByKey = new Map<string, LocalCalfLink[]>();
   const phoneByKey = new Map<string, LocalCalfLink[]>();
-  const keyOf = (calf: LocalCalfLink) =>
-    calf.syncRecordId || (calf.calvingId ? `calving:${calf.calvingId}` : '');
+  // A calvingId may be duplicated across device-local records. It is only
+  // reconciliation evidence, never an authoritative cross-device sync key.
+  const keyOf = (calf: LocalCalfLink) => calf.syncRecordId;
   for (const calf of pc.calves) {
     const key = keyOf(calf);
     if (key) pcByKey.set(key, [...(pcByKey.get(key) ?? []), calf]);
