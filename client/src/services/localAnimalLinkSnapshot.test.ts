@@ -101,7 +101,22 @@ describe('offline read-only calf and calving snapshot', () => {
       { id: 11, calfNumber: '1111', calvingId: 'calving-1' },
     ], []);
     const before = JSON.stringify({ pc, phone });
-    expect(compareLocalAnimalLinkSnapshots(pc, phone).sameSyncKey).toEqual(['calving:calving-1']);
+    expect(compareLocalAnimalLinkSnapshots(pc, phone)).toEqual({
+      sameSyncKey: [], contentDifferences: [], identityUnverified: 2,
+    });
     expect(JSON.stringify({ pc, phone })).toBe(before);
   });
+  it('does not approve a duplicated calving ID when formal calf numbers conflict', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 12, calfNumber: '6967', calvingId: 'duplicate' },
+      { id: 14, calfNumber: 'TEMP-1111', calvingId: 'duplicate' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 18, calfNumber: 'TEMP-1111', calvingId: 'duplicate' },
+    ], []);
+    expect(compareLocalAnimalLinkSnapshots(pc, phone)).toEqual({
+      sameSyncKey: [], contentDifferences: [], identityUnverified: 3,
+    });
+  });
+
 });
