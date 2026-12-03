@@ -154,3 +154,30 @@ export function compareLocalAnimalLinkSnapshots(
       phone.calves.filter(c => !keyOf(c)).length,
   };
 }
+
+/** Read-only review of local calf/calving links, never an automatic merge. */
+export function auditLocalCalfCalvingLinks(snapshot: LocalAnimalLinkSnapshot): {
+  duplicateCalvingIds: string[];
+  missingCalvingIds: string[];
+  mismatchedCalfIds: string[];
+} {
+  const calfGroups = new Map<string, LocalCalfLink[]>();
+  const calvingById = new Map(snapshot.calvings.map(c => [c.id, c]));
+  const missing = new Set<string>();
+  const mismatched = new Set<string>();
+  for (const calf of snapshot.calves) {
+    if (!calf.calvingId) continue;
+    calfGroups.set(calf.calvingId, [...(calfGroups.get(calf.calvingId) ?? []), calf]);
+    const calving = calvingById.get(calf.calvingId);
+    if (!calving) {
+      missing.add(calf.calvingId);
+    } else if (calving.calfId && calving.calfId !== String(calf.id)) {
+      mismatched.add(calf.calvingId);
+    }
+  }
+  return {
+    duplicateCalvingIds: [...calfGroups].filter(([, rows]) => rows.length > 1).map(([id]) => id).sort(),
+    missingCalvingIds: [...missing].sort(),
+    mismatchedCalfIds: [...mismatched].sort(),
+  };
+}
