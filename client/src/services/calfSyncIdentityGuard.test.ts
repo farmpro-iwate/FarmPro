@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
+import { calfCloudUidIsAmbiguous, calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 
 describe('Issue #947 conservative calf cloud identity evidence', () => {
   it('never approves conflicting identification numbers even when tags match', () => {
@@ -54,6 +54,16 @@ describe('Issue #947 conservative calf cloud identity evidence', () => {
     expect(calfUidCollidesWithAnotherLocalRow({ id: 'manual-calf:source', animalUid: uid }, rows)).toBe(false);
     expect(calfUidCollidesWithAnotherLocalRow({ id: 'manual-calf:other' }, rows)).toBe(false);
     expect(JSON.stringify(rows)).toBe(before);
+  });
+
+  it('holds every cloud row if its UID is shared with an active or deleted record', () => {
+    const uid = '11111111-1111-4111-8111-111111111111';
+    const live = { id: 'calf:live', animalUid: uid };
+    const deleted = { id: 'calf:deleted', animalUid: uid, deletedAt: '2026-12-03T00:00:00Z' };
+    expect(calfCloudUidIsAmbiguous(live, [live, deleted])).toBe(true);
+    expect(calfCloudUidIsAmbiguous(deleted, [live, deleted])).toBe(true);
+    expect(calfCloudUidIsAmbiguous(live, [live])).toBe(false);
+    expect(calfCloudUidIsAmbiguous({ id: 'calf:legacy' }, [live, deleted])).toBe(false);
   });
 
 });
