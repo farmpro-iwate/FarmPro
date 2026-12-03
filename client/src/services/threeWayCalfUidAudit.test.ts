@@ -116,4 +116,48 @@ describe('read-only PC phone cloud UID reconciliation', () => {
     expect(JSON.stringify({ pc, phone, cloud })).toBe(before);
   });
 
+
+  it('does not confirm matching UID when cloud omits milk-end evidence', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 1, animalUid: uid1, calfNumber: '6967', milkEndDate: '' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 2, animalUid: uid1, calfNumber: '6967', milkEndDate: '' },
+    ], []);
+    const cloud = [{ id: 'cloud-1', animalUid: uid1, calfNumber: '6967' }];
+    const result = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(result.confirmed).toEqual([]);
+    expect(result.needsReview.map(row => row.reason)).toEqual(['feeding-state-difference']);
+  });
+
+  it('never confirms a live calf if a cloud tombstone has the same UID', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 1, animalUid: uid1, calfNumber: '6892', milkEndDate: '' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 2, animalUid: uid1, calfNumber: '6892', milkEndDate: '' },
+    ], []);
+    const cloud = [
+      { id: 'cloud-live', animalUid: uid1, calfNumber: '6892', milkEndDate: '' },
+      { id: 'cloud-deleted', animalUid: uid1, deletedAt: '2026-11-20' },
+    ];
+    const result = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(result.counts.cloud).toBe(1);
+    expect(result.confirmed).toEqual([]);
+    expect(result.needsReview.map(row => row.reason)).toEqual(['duplicate-uid']);
+  });
+
+  it('reports a tombstone-only UID as unresolved instead of omitting it', () => {
+    const result = auditThreeWayCalfUids(
+      buildLocalAnimalLinkSnapshot([], []),
+      buildLocalAnimalLinkSnapshot([], []),
+      [{ id: 'deleted-only', animalUid: uid1, deletedAt: '2026-11-20' }],
+    );
+    expect(result.confirmed).toEqual([]);
+    expect(result.counts.cloud).toBe(0);
+    expect(result.needsReview).toContainEqual({
+      animalUid: uid1, reason: 'missing-device', locations: [],
+    });
+  });
+
 });
