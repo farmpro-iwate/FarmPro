@@ -83,6 +83,30 @@ describe('Free calf local-only data safety', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('isolates each Free farm on the same device and restores its own records on return', async () => {
+    const original = await createCalf(sampleCalf('FREE-FARM-A'));
+    expect((await getCalfList()).map(row => row.calfNumber)).toContain('FREE-FARM-A');
+
+    window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+      id: 'another-free-user', farmId: 'another-free-farm-fixture',
+      name: 'Other Free test', farmName: 'Other Free farm',
+      role: 'owner', active: true, plan: 'free',
+    }));
+    expect((await getCalfList()).some(row => row.calfNumber === 'FREE-FARM-A')).toBe(false);
+    const other = await createCalf(sampleCalf('FREE-FARM-B'));
+    expect((await getCalfList()).some(row => row.calfNumber === 'FREE-FARM-B')).toBe(true);
+
+    window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+      id: 'free-local-user', farmId,
+      name: 'Free test', farmName: 'Free farm',
+      role: 'owner', active: true, plan: 'free',
+    }));
+    expect((await getCalf(String(original.id))).calfNumber).toBe('FREE-FARM-A');
+    expect((await getCalfList()).some(row => row.calfNumber === 'FREE-FARM-B')).toBe(false);
+    expect(other.calfNumber).toBe('FREE-FARM-B');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('deletes only the requested local calf without cloud calls', async () => {
     const one = await createCalf(sampleCalf('FREE-3001'));
     const two = await createCalf(sampleCalf('FREE-3002'));
