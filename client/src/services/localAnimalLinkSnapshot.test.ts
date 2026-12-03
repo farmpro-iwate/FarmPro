@@ -4,6 +4,7 @@ import { clearStore, getAllRecords, saveRecord } from '../storage/repository';
 import {
   buildLocalAnimalLinkSnapshot,
   auditLocalCalfCalvingLinks,
+  auditCrossDeviceCalfIdentityConflicts,
   compareLocalAnimalLinkSnapshots,
   readLocalAnimalLinkSnapshot,
 } from './localAnimalLinkSnapshot';
@@ -96,6 +97,35 @@ describe('offline read-only calf and calving snapshot', () => {
       identityUnverified: 0,
     });
     expect(JSON.stringify([pc, phone])).toBe(before);
+  });
+
+  it('flags contradictory formal IDs under the same cloud key rather than approving the link', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 14, syncRecordId: 'manual-calf:collision', calfNumber: 'TEMP-1111',
+        identificationNumber: '1111111111', calvingId: 'birth-1111' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 2, syncRecordId: 'manual-calf:collision', calfNumber: '5755',
+        identificationNumber: '2222222222', calvingId: 'birth-5755' },
+    ], []);
+    const before = JSON.stringify([pc, phone]);
+    expect(auditCrossDeviceCalfIdentityConflicts(pc, phone)).toEqual({
+      conflictingSyncKeys: ['manual-calf:collision'], ambiguousSyncKeys: [],
+    });
+    expect(JSON.stringify([pc, phone])).toBe(before);
+  });
+
+  it('holds a sync key that resolves to multiple local calves for manual review', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 12, syncRecordId: 'manual-calf:duplicate', calfNumber: '6967' },
+      { id: 14, syncRecordId: 'manual-calf:duplicate', calfNumber: 'TEMP-1111' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 18, syncRecordId: 'manual-calf:duplicate', calfNumber: 'TEMP-1111' },
+    ], []);
+    expect(auditCrossDeviceCalfIdentityConflicts(pc, phone)).toEqual({
+      conflictingSyncKeys: [], ambiguousSyncKeys: ['manual-calf:duplicate'],
+    });
   });
 
   it('does not merge or match two unidentified animals by the same ear tag', () => {
