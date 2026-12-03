@@ -24,7 +24,8 @@ import {
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
 import { deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
-import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
+import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext, isOwnedAnimalSyncPending } from '../services/animalRecordSyncSafety';
+import { explainPendingCalfSync } from '../services/calfSyncPendingDiagnostics';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
 import { displayedCalfStatus, resolvePromotedCattle } from '../services/calfPromotionView';
@@ -479,12 +480,20 @@ export function CalfList() {
         <Stack spacing={0.5}>
           <Typography>クラウド同期を保留している子牛が{pendingCount}件あります。端末の記録は保持されています。</Typography>
           {pendingCalves.map(calf => (
-            <Typography key={calf.id} variant="body2">
-              対象：{calf.calfNumber?.startsWith('TEMP-')
-                ? formatTemporaryCalfNumber(calf.calfNumber, calf.birthday)
-                : `耳標 ${calf.calfNumber || '未登録'}`}
-              {calf.name && calf.name !== '耳標未装着' ? `（${calf.name}）` : ''}
-            </Typography>
+            <Box key={calf.id}>
+              <Typography variant="body2">
+                対象：{calf.calfNumber?.startsWith('TEMP-')
+                  ? formatTemporaryCalfNumber(calf.calfNumber, calf.birthday)
+                  : `耳標 ${calf.calfNumber || '未登録'}`}
+                {calf.name && calf.name !== '耳標未装着' ? `（${calf.name}）` : ''}
+              </Typography>
+              {explainPendingCalfSync(calf, isOwnedAnimalSyncPending(calf, getAnimalSyncContext()))
+                .map((finding, index) => (
+                  <Typography key={index} variant="caption" display="block">
+                    確認事項：{finding}
+                  </Typography>
+                ))}
+            </Box>
           ))}
           <Typography variant="caption">端末内の記録を自動削除・統合するものではありません。保留の原因は別途確認が必要です。</Typography>
         </Stack>
