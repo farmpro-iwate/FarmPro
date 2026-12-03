@@ -92,9 +92,9 @@ export function auditThreeWayCalfUids(
     }
     const rows = groups.map(group => group[0]);
     // A matching UID is not conclusive if there is a SECOND, unreviewed
-    // record using its tag or identification number in any source. This
+    // record using its tag, identification number, or local calving link. This
     // detects 5-source-rows vs 4-visible-calves cases without merging them.
-    const identityFields = ['calfNumber', 'identificationNumber'] as const;
+    const identityFields = ['calfNumber', 'identificationNumber', 'calvingId'] as const;
     const ambiguousSibling = sources.some((source, index) =>
       source.rows.some(other => other !== rows[index] &&
         identityFields.some(field => {
