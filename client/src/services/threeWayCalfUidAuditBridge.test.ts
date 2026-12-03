@@ -67,4 +67,17 @@ describe('offline, read-only authenticated audit export bridge', () => {
       JSON.stringify({ calves: [] }), exportDevice(2, '6967', uid), exportCloud(),
     )).toThrow('診断ファイル');
   });
+  it('round-trips cloud diagnostic with cattle rows without leaking extra fields', () => {
+    const json = JSON.stringify({
+      version: 1, atomicSnapshot: false,
+      counts: { calves: 1, cattle: 1 },
+      calves: [{ id: 'calf-1', calfNumber: '6967', animalUid: uid }],
+      cattle: [{ id: 'cow-1', earTag: '1234', name: 'PRIVATE NAME', acquisitionPrice: 500000 }],
+    });
+    const safe = parseCloudCalfIdentityAudit(json);
+    expect(safe.cattle).toEqual([{ id: 'cow-1', earTag: '1234' }]);
+    expect(JSON.stringify(safe)).not.toContain('PRIVATE NAME');
+    expect(parseCloudCalfIdentityAudit(JSON.stringify(safe)).counts.cattle).toBe(1);
+  });
+
 });
