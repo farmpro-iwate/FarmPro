@@ -121,7 +121,12 @@ export function compareLocalAnimalLinkSnapshots(
   const phoneByKey = new Map<string, LocalCalfLink[]>();
   // A calvingId may be duplicated across device-local records. It is only
   // reconciliation evidence, never an authoritative cross-device sync key.
-  const keyOf = (calf: LocalCalfLink) => calf.syncRecordId;
+  // Legacy-generated sync IDs can be derived from a shared calving ID or
+  // from device-local numeric IDs. Neither proves cross-device identity.
+  const keyOf = (calf: LocalCalfLink) => {
+    const key = calf.syncRecordId;
+    return key.startsWith('calving:') || key.startsWith('local-calf:') ? '' : key;
+  };
   for (const calf of pc.calves) {
     const key = keyOf(calf);
     if (key) pcByKey.set(key, [...(pcByKey.get(key) ?? []), calf]);
