@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildLocalAnimalLinkSnapshot } from './localAnimalLinkSnapshot';
 import { makeLocalAnimalLinkExport } from './localAnimalLinkExport';
-import { compareThreeAnimalAuditExports, parseCloudCalfIdentityAudit } from './threeWayCalfUidAuditBridge';
+import { compareThreeAnimalAuditExports, compareThreeFarmBoundAnimalBackups, parseCloudCalfIdentityAudit } from './threeWayCalfUidAuditBridge';
 
 const uid = '11111111-1111-4111-8111-111111111111';
 const exportDevice = (id: number, calfNumber: string, animalUid: string) =>
@@ -9,7 +9,7 @@ const exportDevice = (id: number, calfNumber: string, animalUid: string) =>
     { id, calfNumber, animalUid, identificationNumber: '0000006967', milkEndDate: '' },
   ], []), '2026-12-03T00:00:00Z');
 const exportCloud = (calfNumber = '6967') => JSON.stringify({
-  version: 1, atomicSnapshot: false,
+  version: 1, atomicSnapshot: false, farmId: 'farm-test', capturedAt: '2026-12-03T00:00:00Z',
   counts: { calves: 1, cattle: 0 },
   calves: [{ id: 'manual-calf:unique', animalUid: uid, calfNumber,
     identificationNumber: '0000006967', milkEndDate: '' }],
@@ -22,7 +22,8 @@ describe('offline, read-only authenticated audit export bridge', () => {
     const phone = exportDevice(41, '6967', uid);
     const cloud = exportCloud();
     const output = compareThreeAnimalAuditExports(pc, phone, cloud);
-    expect(output.confirmed).toEqual([uid]);
+    expect(output.confirmed).toEqual([]);
+    expect(output.needsReview.map(row => row.reason)).toEqual(['unverified-farm-scope']);
     expect(output.counts).toEqual({ pc: 1, phone: 1, cloud: 1 });
     expect(output.containsLiveDataChanges).toBe(false);
   });
@@ -30,7 +31,7 @@ describe('offline, read-only authenticated audit export bridge', () => {
   it('rejects invalid, truncated and mismatched-count cloud responses', () => {
     expect(() => parseCloudCalfIdentityAudit('{')).toThrow('読み取れません');
     expect(() => parseCloudCalfIdentityAudit(JSON.stringify({
-      version: 1, atomicSnapshot: false,
+      version: 1, atomicSnapshot: false, farmId: 'farm-test', capturedAt: '2026-12-03T00:00:00Z',
       counts: { calves: 2, cattle: 0 }, calves: [{ id: 'a' }], cattle: [],
     }))).toThrow('頭数');
     expect(() => parseCloudCalfIdentityAudit(JSON.stringify({
@@ -41,7 +42,7 @@ describe('offline, read-only authenticated audit export bridge', () => {
 
   it('restricts input to identity fields and strips unrelated farm information', () => {
     const withExtra = JSON.stringify({
-      version: 1, atomicSnapshot: false,
+      version: 1, atomicSnapshot: false, farmId: 'farm-test', capturedAt: '2026-12-03T00:00:00Z',
       counts: { calves: 1, cattle: 0 },
       calves: [{ id: 'a', animalUid: uid, calfNumber: '6967',
         note: 'private data', salePrice: 600000 }],
@@ -69,7 +70,7 @@ describe('offline, read-only authenticated audit export bridge', () => {
   });
   it('round-trips cloud diagnostic with cattle rows without leaking extra fields', () => {
     const json = JSON.stringify({
-      version: 1, atomicSnapshot: false,
+      version: 1, atomicSnapshot: false, farmId: 'farm-test', capturedAt: '2026-12-03T00:00:00Z',
       counts: { calves: 1, cattle: 1 },
       calves: [{ id: 'calf-1', calfNumber: '6967', animalUid: uid }],
       cattle: [{ id: 'cow-1', earTag: '1234', name: 'PRIVATE NAME', acquisitionPrice: 500000 }],
@@ -79,5 +80,29 @@ describe('offline, read-only authenticated audit export bridge', () => {
     expect(JSON.stringify(safe)).not.toContain('PRIVATE NAME');
     expect(parseCloudCalfIdentityAudit(JSON.stringify(safe)).counts.cattle).toBe(1);
   });
+
+  it('requires matching authenticated farm on both full backups and cloud diagnostic', () => {
+    const fullBackup = (farmId: string) => JSON.stringify({
+      format: 'farmpro-backup', schemaVersion: 5, appVersion: 'test',
+      exportedAt: '2026-12-03T00:00:00Z', farm: { id: farmId },
+      stores: { calves: [{
+        id: 3, animalUid: uid, calfNumber: '6967',
+        identificationNumber: '0000006967', milkEndDate: '',
+      }], calvings: [], sales: [] },
+    });
+    const cloud = exportCloud();
+    const result = compareThreeFarmBoundAnimalBackups(fullBackup('farm-test'), fullBackup('farm-test'), cloud);
+    expect(result.confirmed).toEqual([uid]);
+    expect(result.containsLiveDataChanges).toBe(false);
+    expect(() => compareThreeFarmBoundAnimalBackups(fullBackup('wrong'), fullBackup('farm-test'), cloud))
+      .toThrow('農場ID');
+  });
+
+  it('rejects a cloud export without authenticated farm binding', () => {
+    const cloud = JSON.parse(exportCloud());
+    delete cloud.farmId;
+    expect(() => parseCloudCalfIdentityAudit(JSON.stringify(cloud))).toThrow('形式');
+  });
+
 
 });
