@@ -1,5 +1,5 @@
 import { selectCalfLocalRows, selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
-import { calfCloudUidIsAmbiguous, calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
+import { calfCloudIdentityHintsAnotherLocalRow, calfCloudUidIsAmbiguous, calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
@@ -441,6 +441,11 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
     const exactMatches = localRecords.filter(item => calfSyncId(item) === remote.id);
     if (exactMatches.length > 1) continue;
     const local = exactMatches[0];
+    // Cloud record with a different sync key but an already present ear tag
+    // or identification number may be the same calf under another key.
+    // Never create a second local calf merely because the key differs.
+    if (!local && !remote.deletedAt &&
+        calfCloudIdentityHintsAnotherLocalRow(remote, localRecords)) continue;
     // An older cloud row without a UID cannot erase a UID already retained
     // on this device. Await explicit cloud identity reconciliation.
     if (local?.animalUid && !remote.animalUid) continue;
