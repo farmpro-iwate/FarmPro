@@ -196,4 +196,12 @@ async function startApp() {
   }
 }
 
-void startApp();
+// Diagnostic-only entry: avoid FarmPro initialization, auth refresh, settings
+// writes, service-worker registration and normal automatic sync handlers.
+// The dedicated route itself reads existing IndexedDB without upgrading it.
+const isLocalAuditRoute = window.location.pathname.replace(/\\/$/, '').endsWith('/animal-link-audit');
+if (isLocalAuditRoute) {
+  renderApp();
+} else {
+  void startApp();
+}
