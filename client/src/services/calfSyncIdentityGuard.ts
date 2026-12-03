@@ -40,3 +40,14 @@ export function hasLegacyCalfIdentityHint(
   const m = formal(clean(remote.calfNumber || remote.earTag));
   return Boolean((a && b && a === b) || (i && j && i === j) || (n && m && n === m));
 }
+
+/** Reject cloud imports that would create two local rows for the same immutable UID. */
+export function calfUidCollidesWithAnotherLocalRow(
+  remote: { id: string; animalUid?: string },
+  localRows: readonly { id: number; animalUid?: string; syncRecordId?: string; calvingId?: string }[],
+): boolean {
+  const uid = clean(remote.animalUid);
+  if (!uid) return false;
+  return localRows.some(row => clean(row.animalUid) === uid &&
+    (row.syncRecordId || (row.calvingId ? `calving:${row.calvingId}` : '')) !== remote.id);
+}
