@@ -43,6 +43,7 @@ export function parseLocalAnimalAudit(text: string): LocalAnimalLinkSnapshot {
     calves: (doc as AuditFile).calves.map(c => ({
       id: c.id, calfNumber: c.calfNumber, identificationNumber: c.identificationNumber,
       calvingId: c.calvingId, syncRecordId: c.syncRecordId,
+      animalUid: isString(c.animalUid) ? c.animalUid : '',
       cloudSyncPending: c.cloudSyncPending,
       milkEndDate: isString(c.milkEndDate) ? c.milkEndDate : '',
       cloudUpdatedAt: isString(c.cloudUpdatedAt) ? c.cloudUpdatedAt : '',
