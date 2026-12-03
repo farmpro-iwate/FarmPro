@@ -87,7 +87,7 @@ describe('offline, read-only authenticated audit export bridge', () => {
       exportedAt: '2026-12-03T00:00:00Z', farm: { id: farmId },
       stores: { calves: [{
         id: 3, animalUid: uid, calfNumber: '6967',
-        identificationNumber: '0000006967', milkEndDate: '',
+        identificationNumber: '0000006967', milkEndDate: '', managementStatus: '育成中',
       }], calvings: [], sales: [] },
     });
     const cloud = exportCloud();
