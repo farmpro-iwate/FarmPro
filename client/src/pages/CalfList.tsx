@@ -26,6 +26,7 @@ import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
 import { deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext, isOwnedAnimalSyncPending } from '../services/animalRecordSyncSafety';
 import { explainPendingCalfSync } from '../services/calfSyncPendingDiagnostics';
+import { isSoldCalfForList } from '../services/soldCalfClassificationGuard';
 import { readLocalAnimalLinkSnapshot } from '../services/localAnimalLinkSnapshot';
 import { makeLocalAnimalLinkExport } from '../services/localAnimalLinkExport';
 import { LocalAnimalLinkComparePanel } from '../components/LocalAnimalLinkComparePanel';
@@ -174,19 +175,7 @@ function parentDisplayName(name: string, cattleId: number | null, cattleRows: Ca
 
 function isSoldCalfRow(row: Calf, sales: ParentSaleRow[] | null): boolean {
   if (isAnimalDeceased(row)) return false;
-  if (row.managementStatus === '販売済み') return true;
-  if (!sales) return false;
-  const earTag = String(row.calfNumber || '').trim();
-  const calvingId = String(row.calvingId || '').trim();
-  return sales.some(sale => {
-    if (sale.deletedAt || sale.targetType !== '子牛' || sale.status !== '販売済み') return false;
-    if (calvingId && sale.calvingId && String(sale.calvingId).trim() === calvingId) return true;
-    if (sale.calfId && String(sale.calfId) === String(row.id)) {
-      const saleNumber = String(sale.targetNumber || '').trim();
-      return !saleNumber || !earTag || earTag.startsWith('TEMP-') || saleNumber === earTag;
-    }
-    return Boolean(earTag && !earTag.startsWith('TEMP-') && String(sale.targetNumber || '').trim() === earTag);
-  });
+  return isSoldCalfForList(row, sales);
 }
 
 function salesNavigationLink(row: Calf) {
