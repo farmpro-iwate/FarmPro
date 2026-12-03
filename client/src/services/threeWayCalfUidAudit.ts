@@ -21,7 +21,7 @@ export type ThreeWayCalfUidAuditResult = {
   confirmed: string[];
   needsReview: {
     animalUid: string;
-    reason: 'missing-device' | 'duplicate-uid' | 'contradictory-identity' | 'feeding-state-difference' | 'ambiguous-calf';
+    reason: 'missing-device' | 'duplicate-uid' | 'contradictory-identity' | 'feeding-state-difference' | 'ambiguous-calf' | 'unverified-farm-scope';
     locations: ('pc' | 'phone' | 'cloud')[];
   }[];
   unverified: { pc: number; phone: number; cloud: number };
