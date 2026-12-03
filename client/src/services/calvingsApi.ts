@@ -601,7 +601,11 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       const calvingStore = transaction.objectStore('calvings');
       const currentCalf = calfStore.get(calf.id);
       const currentCalving = calvingStore.get(id);
-      let remaining = 2;
+      // Check ALL calf rows inside the same transaction that commits the new
+      // calf and birth link. The earlier getAll() is only a preflight check:
+      // two devices or browser tabs may both pass it before one commits.
+      const currentCalves = calfStore.getAll();
+      let remaining = 3;
       let failure: unknown;
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => { failure ??= transaction.error; };
@@ -613,6 +617,15 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
           if (currentCalf.result !== undefined || !sameAnimalSyncRecord(currentCalving.result, record)) {
             throw new Error('登録対象の記録が変更されました。子牛台帳と分娩記録を確認してください。');
           }
+          // Never create a second calf for the same calving or ear tag, even
+          // when that calf arrived after the earlier preflight read.
+          const present = currentCalves.result as StoredCalfRecord[];
+          if (present.some(other =>
+            String(other.calvingId || '') === id ||
+            (calf.calfNumber && String(other.calfNumber || '').trim() === calf.calfNumber.trim())
+          )) {
+            throw new Error('保存直前に同じ分娩IDまたは耳標番号の子牛が見つかりました。二重登録を中止しました。');
+          }
           calfStore.put(calf);
           calvingStore.put(updatedCalving);
         } catch (error) {
@@ -622,6 +635,7 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       };
       currentCalf.onsuccess = commit;
       currentCalving.onsuccess = commit;
+      currentCalves.onsuccess = commit;
     });
     assertAnimalSyncContext(context);
     await syncSavedCalfIfEnabled(calf, context);
