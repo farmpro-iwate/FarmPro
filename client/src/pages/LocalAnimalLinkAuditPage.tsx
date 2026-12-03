@@ -4,6 +4,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { readLocalAnimalLinkSnapshot } from '../services/localAnimalLinkSnapshot';
 import { makeLocalAnimalLinkExport } from '../services/localAnimalLinkExport';
 import { LocalAnimalLinkComparePanel } from '../components/LocalAnimalLinkComparePanel';
+import { BackupAnimalAuditPanel } from '../components/BackupAnimalAuditPanel';
 import { ThreeWayCalfUidAuditPanel } from '../components/ThreeWayCalfUidAuditPanel';
 import { fetchPreviewCloudIdentityAudit } from '../services/previewCloudIdentityAudit';
 
@@ -96,6 +97,7 @@ export function LocalAnimalLinkAuditPage() {
         </Stack>
         {message && <Alert severity="success">{message}</Alert>}
         {error && <Alert severity="warning">{error}</Alert>}
+        <BackupAnimalAuditPanel />
         <LocalAnimalLinkComparePanel />
         <ThreeWayCalfUidAuditPanel />
       </Stack>
