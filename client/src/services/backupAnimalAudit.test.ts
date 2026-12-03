@@ -50,6 +50,9 @@ describe('read-only identity audit from existing FarmPro backup', () => {
     const output = compareTwoFarmProBackups(JSON.stringify(pc), JSON.stringify(phone));
     expect(output.comparison.pcCount).toBe(1);
     expect(output.comparison.phoneCount).toBe(1);
+    expect(output.pcCalves.map(c => c.calfNumber)).toEqual(['5755']);
+    expect(output.phoneCalves.map(c => c.calfNumber)).toEqual(['仮-1111']);
+    expect(output.pcCalves[0].milkEndDate).toBe('');
     expect(output.comparison.differing).toHaveLength(0); // No authoritative sync key was supplied.
     expect(output.comparison.localLinkWarningsPhone).toHaveLength(2);
     phone.farm.id = 'other-farm';
