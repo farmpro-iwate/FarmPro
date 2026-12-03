@@ -14,6 +14,25 @@ import type { SyncedCattleRecord } from './cattleRecordSyncStore';
 
 const MAX_BYTES = 32 * 1024 * 1024;
 const AUDIT_NAMES = ['calves-sync.json', 'cattle-record-sync.json'] as const;
+/** Guard against running the extractor against a live Render filesystem or
+ * an app's runtime data directory. Paths are checked in both directions so
+ * passing an ancestor of live data does not bypass the protection. */
+export function assertOfflineAuditEnvironment(
+  copyRoot: string,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): void {
+  if (env.NODE_ENV === 'production' ||
+      env.RENDER || env.RENDER_SERVICE_ID || env.RENDER_INSTANCE_ID || env.RENDER_EXTERNAL_URL)
+    throw new Error('AUDIT_LIVE_RUNTIME_FORBIDDEN');
+  const source = path.resolve(copyRoot);
+  const runtime = path.resolve(env.FARMPRO_DATA_DIR?.trim() || path.join(cwd, 'data'));
+  const includes = (parent: string, child: string) =>
+    child === parent || child.startsWith(parent + path.sep);
+  if (includes(runtime, source) || includes(source, runtime))
+    throw new Error('AUDIT_LIVE_DATA_PATH_FORBIDDEN');
+}
+
 type CopiedRows = [SyncedCalfRecord[], SyncedCattleRecord[]];
 
 async function assertPlainDir(folder: string) {
@@ -48,6 +67,9 @@ export async function exportIssue947OfflineCloudAudit(
   }
   // Paths are allowlisted. Do not accept arbitrary file names or live URLs.
   const root = path.resolve(copyRoot);
+  assertOfflineAuditEnvironment(root);
+  // Disallow symlinked ancestor directories as well as the final component.
+  if (await fs.realpath(root) !== root) throw new Error('AUDIT_COPY_SYMLINK_PATH_FORBIDDEN');
   await assertPlainDir(root);
   const farms = path.join(root, 'farms');
   const farmDir = path.join(farms, farmId);
