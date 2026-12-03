@@ -13,6 +13,7 @@ export type LocalCalfLink = {
   calvingId: string;
   syncRecordId: string;
   cloudSyncPending: boolean;
+  milkEndDate: string;
   cloudUpdatedAt: string;
   updatedAt: string;
 };
@@ -35,6 +36,7 @@ type LocalCalfRow = {
   calvingId?: string;
   syncRecordId?: string;
   cloudSyncPending?: boolean;
+  milkEndDate?: string;
   cloudUpdatedAt?: string;
   updatedAt?: string;
 };
@@ -53,6 +55,7 @@ export function buildLocalAnimalLinkSnapshot(
       calvingId: str(calf.calvingId),
       syncRecordId: str(calf.syncRecordId),
       cloudSyncPending: calf.cloudSyncPending === true,
+      milkEndDate: str(calf.milkEndDate),
       cloudUpdatedAt: str(calf.cloudUpdatedAt),
       updatedAt: str(calf.updatedAt),
     })).sort((a, b) => a.id - b.id),
@@ -145,7 +148,8 @@ export function compareLocalAnimalLinkSnapshots(
     if (p.calfNumber !== q.calfNumber ||
         p.identificationNumber !== q.identificationNumber ||
         p.calvingId !== q.calvingId ||
-        p.cloudSyncPending !== q.cloudSyncPending) contentDifferences.push(key);
+        p.cloudSyncPending !== q.cloudSyncPending ||
+        p.milkEndDate !== q.milkEndDate) contentDifferences.push(key);
   }
   return {
     sameSyncKey: sameSyncKey.sort(),
