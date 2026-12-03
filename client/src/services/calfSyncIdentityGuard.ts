@@ -65,3 +65,27 @@ export function calfCloudUidIsAmbiguous(
   if (!uid) return false;
   return cloudRows.filter(row => clean(row.animalUid) === uid).length !== 1;
 }
+
+/**
+ * Conservative safeguard for a NEW cloud key: an existing local row sharing
+ * formal calf number or identification number must be reviewed before a
+ * second row is imported. This does not merge the two calves or delete data.
+ */
+export function calfCloudIdentityHintsAnotherLocalRow(
+  remote: { id: string; calfNumber?: string; identificationNumber?: string; animalUid?: string },
+  localRows: readonly { id: number; syncRecordId?: string; calfNumber?: string; identificationNumber?: string; animalUid?: string }[],
+): boolean {
+  const remoteTag = formal(clean(remote.calfNumber));
+  const remoteIdentification = clean(remote.identificationNumber);
+  if (!remoteTag && !remoteIdentification) return false;
+  return localRows.some(local => {
+    const localKey = clean(local.syncRecordId);
+    if (localKey === remote.id) return false;
+    const localTag = formal(clean(local.calfNumber));
+    const localIdentification = clean(local.identificationNumber);
+    return Boolean(
+      remoteTag && localTag && remoteTag === localTag ||
+      remoteIdentification && localIdentification && remoteIdentification === localIdentification
+    );
+  });
+}
