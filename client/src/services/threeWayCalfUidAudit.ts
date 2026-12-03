@@ -12,6 +12,8 @@ export type CloudCalfUidAuditRow = {
   calfNumber?: string;
   identificationNumber?: string;
   calvingId?: string;
+  milkEndDate?: string;
+  managementStatus?: string;
   deletedAt?: string;
 };
 export type ThreeWayCalfUidAuditResult = {
@@ -19,7 +21,7 @@ export type ThreeWayCalfUidAuditResult = {
   confirmed: string[];
   needsReview: {
     animalUid: string;
-    reason: 'missing-device' | 'duplicate-uid' | 'contradictory-identity';
+    reason: 'missing-device' | 'duplicate-uid' | 'contradictory-identity' | 'feeding-state-difference';
     locations: ('pc' | 'phone' | 'cloud')[];
   }[];
   unverified: { pc: number; phone: number; cloud: number };
@@ -31,6 +33,7 @@ type IdentityRow = {
   calfNumber: string;
   identificationNumber: string;
   calvingId: string;
+  milkEndDate?: string;
 };
 const clean = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const validUid = (uid: string) =>
@@ -54,6 +57,7 @@ export function auditThreeWayCalfUids(
       calfNumber: clean(row.calfNumber),
       identificationNumber: clean(row.identificationNumber),
       calvingId: clean(row.calvingId),
+      milkEndDate: clean(row.milkEndDate),
     })) },
   ];
   const bySource = sources.map(source => {
@@ -88,7 +92,16 @@ export function auditThreeWayCalfUids(
     // cross-device identity evidence or as a contradiction by themselves.
     if (contradictory('identificationNumber') || contradictory('calfNumber')) {
       needsReview.push({ animalUid: uid, reason: 'contradictory-identity', locations });
-    } else confirmed.push(uid);
+    } else {
+      // An empty milkEndDate is an explicit "not ended" state, not missing
+      // evidence, for records captured by the current diagnostic format.
+      // Older exports may omit it: never treat omission as a confirmed match.
+      const milkEndValues = rows.map(row => row.milkEndDate);
+      if (milkEndValues.some(v => v === undefined) ||
+          new Set(milkEndValues).size > 1) {
+        needsReview.push({ animalUid: uid, reason: 'feeding-state-difference', locations });
+      } else confirmed.push(uid);
+    }
   }
   return {
     counts: { pc: pc.calves.length, phone: phone.calves.length,
