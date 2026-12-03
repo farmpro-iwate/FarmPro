@@ -61,6 +61,8 @@ export function planPcMasterCalfRepair(pcJson: string, phoneJson: string): PcMas
       }
       if (row.milkEndDate !== phoneRow.milkEndDate)
         issues.push('哺乳終了日に差異（正本を確認）');
+      if (row.managementStatus !== phoneRow.managementStatus)
+        issues.push('管理状態・販売済み状態に差異（正本を確認）');
       if (row.calvingId !== phoneRow.calvingId)
         issues.push('分娩参照に差異（端末内参照のため自動変更禁止）');
       usedPhone.add(phoneRow.id);
@@ -85,6 +87,7 @@ export function planPcMasterCalfRepair(pcJson: string, phoneJson: string): PcMas
       status: (contradiction ? '個体情報矛盾・修正禁止' :
         phoneRow && !relevantFindings.length && !saleDispute &&
         row.milkEndDate === phoneRow.milkEndDate &&
+        row.managementStatus === phoneRow.managementStatus &&
         row.calvingId === phoneRow.calvingId ? '個体UIDで対応候補' :
           '対応未確定・修正禁止') as PcMasterRepairCandidate['status'],
       reasons: issues,
