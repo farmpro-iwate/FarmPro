@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Box, Button, Card, CardContent, Stack, Typography } from '@mui/material';
 import { auditFromFarmProBackup, compareTwoFarmProBackups } from '../services/backupAnimalAudit';
 import { inspectSoldCalvesFromBackup } from '../services/backupSoldCalfReview';
+import { planPcMasterCalfRepair, type PcMasterRepairPlan } from '../services/pcMasterCalfRepairPlan';
 import type { DeviceAuditComparison } from '../services/localAnimalLinkCompare';
 
 type Side = 'pc' | 'phone';
@@ -18,6 +19,7 @@ export function BackupAnimalAuditPanel() {
   const [calfRows, setCalfRows] = useState<{ pc: { id: number; calfNumber: string; animalUid: string; milkEndDate: string; cloudSyncPending: boolean; calvingId: string }[]; phone: { id: number; calfNumber: string; animalUid: string; milkEndDate: string; cloudSyncPending: boolean; calvingId: string }[] } | null>(null);
   const [reviewFindings, setReviewFindings] = useState<{ source: string; reason: string; label: string; localIds: number[] }[]>([]);
   const [saleFindings, setSaleFindings] = useState<{ source: string; kind: string; calfId: string; saleIds: string[] }[]>([]);
+  const [pcMaster, setPcMaster] = useState<PcMasterRepairPlan | null>(null);
   const [error, setError] = useState('');
 
   async function choose(file: File | undefined, side: Side) {
@@ -27,6 +29,7 @@ export function BackupAnimalAuditPanel() {
     setCalfRows(null);
     setReviewFindings([]);
     setSaleFindings([]);
+    setPcMaster(null);
     setFiles(previous => ({ ...previous, [side]: '' }));
     if (!file) return;
     try {
@@ -45,6 +48,7 @@ export function BackupAnimalAuditPanel() {
     setCalfRows(null);
     setReviewFindings([]);
     setSaleFindings([]);
+    setPcMaster(null);
     try {
       if (!files.pc || !files.phone) throw new Error('PCとスマホのバックアップを選択してください。');
       const output = compareTwoFarmProBackups(files.pc, files.phone);
@@ -52,6 +56,7 @@ export function BackupAnimalAuditPanel() {
       setDates({ pc: output.pcExportedAt, phone: output.phoneExportedAt });
       setCalfRows({ pc: output.pcCalves, phone: output.phoneCalves });
       setReviewFindings(output.reviewPlan.findings);
+      setPcMaster(planPcMasterCalfRepair(files.pc, files.phone));
       setSaleFindings([
         ...inspectSoldCalvesFromBackup(files.pc).findings.map(item => ({ ...item, source: 'PC' })),
         ...inspectSoldCalvesFromBackup(files.phone).findings.map(item => ({ ...item, source: 'スマホ' })),
@@ -107,6 +112,29 @@ export function BackupAnimalAuditPanel() {
                 これは正式な在籍頭数の確定ではありません。
               </Alert>
               <Typography variant="body2">取得時刻：PC {dates.pc}／スマホ {dates.phone}</Typography>
+              {pcMaster && (
+                <Box>
+                  <Typography fontWeight={700}>PC正本に基づく修正判断表（自動変更なし）</Typography>
+                  <Typography variant="body2">
+                    原本：PC {pcMaster.pcRawCount}件／スマホ {pcMaster.phoneRawCount}件。
+                    スマホの未対応原本 {pcMaster.phoneUnmatchedLocalIds.length}件。
+                    この結果による削除・付け替えは一切許可していません。
+                  </Typography>
+                  {pcMaster.candidates.map(candidate => (
+                    <Typography key={candidate.pcLocalId} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                      PC耳標 {candidate.pcEarTag || '未登録'}（端末内ID {candidate.pcLocalId}）
+                      ／スマホ {candidate.phoneEarTag || '未確定'}
+                      ／{candidate.status}
+                      {candidate.reasons.length > 0 ? `：${candidate.reasons.join('、')}` : ''}
+                    </Typography>
+                  ))}
+                  {pcMaster.phoneUnmatchedLocalIds.length > 0 && (
+                    <Typography variant="body2">スマホ側の未対応端末内ID：
+                      {pcMaster.phoneUnmatchedLocalIds.join(', ')}（削除禁止）
+                    </Typography>
+                  )}
+                </Box>
+              )}
               <Box>
                 <Typography fontWeight={700}>手動確認が必要な重複・分娩参照（{reviewFindings.length}件）</Typography>
                 {reviewFindings.length === 0 ? (
