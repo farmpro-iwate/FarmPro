@@ -12,6 +12,8 @@ type CloudAuditEnvelope = {
   version: 1;
   farmId: string;
   capturedAt: string;
+  source?: 'isolated-offline-copy';
+  farmIdVerifiedAgainstLiveAccount?: false;
   atomicSnapshot: false;
   counts: { calves: number; cattle: number };
   calves: CloudCalfUidAuditRow[];
@@ -47,7 +49,12 @@ export function parseCloudCalfIdentityAudit(json: string): CloudAuditEnvelope {
   }
   // Keep only allowlisted identity fields; never load medical or sales data.
   return {
-    version: 1, farmId: raw.farmId as string, capturedAt: raw.capturedAt as string, atomicSnapshot: false,
+    version: 1, farmId: raw.farmId as string, capturedAt: raw.capturedAt as string,
+    ...(raw.source === 'isolated-offline-copy' ? {
+      source: 'isolated-offline-copy' as const,
+      farmIdVerifiedAgainstLiveAccount: false as const,
+    } : {}),
+    atomicSnapshot: false,
     counts: { calves: raw.counts.calves as number, cattle: raw.counts.cattle as number },
     calves: raw.calves.map(row => ({
       id: row.id,
@@ -85,9 +92,21 @@ export function compareThreeFarmBoundAnimalBackups(
   if (!pc.farmId || pc.farmId === 'local-farm' ||
       pc.farmId !== phone.farmId || pc.farmId !== cloud.farmId)
     throw new Error('PC・スマホ・クラウドの農場IDが一致しません。照合を中止しました。');
-  // The read was observed stable twice, not transactional. Never claim a
-  // migration-ready atomic snapshot from a three-way comparison.
-  return auditThreeWayCalfUids(pc.snapshot, phone.snapshot, cloud.calves);
+  // An offline copy names the farm via the operator and cannot prove it was
+  // copied from the live authenticated farm. Return findings, but never a
+  // confirmed match until independent source provenance is established.
+  const result = auditThreeWayCalfUids(pc.snapshot, phone.snapshot, cloud.calves);
+  if (cloud.source !== 'isolated-offline-copy') return result;
+  return {
+    ...result, confirmed: [],
+    needsReview: [
+      ...result.needsReview,
+      ...result.confirmed.map(animalUid => ({
+        animalUid, reason: 'unverified-farm-scope' as const,
+        locations: ['pc', 'phone', 'cloud'] as ('pc' | 'phone' | 'cloud')[],
+      })),
+    ].sort((a, b) => a.animalUid.localeCompare(b.animalUid)),
+  };
 }
 
 export function compareThreeAnimalAuditExports(
