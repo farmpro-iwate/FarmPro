@@ -35,6 +35,8 @@ export function parseCloudCalfIdentityAudit(json: string): CloudAuditEnvelope {
       (row.calfNumber === undefined || text(row.calfNumber)) &&
       (row.identificationNumber === undefined || text(row.identificationNumber)) &&
       (row.calvingId === undefined || text(row.calvingId)) &&
+      (row.milkEndDate === undefined || text(row.milkEndDate)) &&
+      (row.managementStatus === undefined || text(row.managementStatus)) &&
       (row.deletedAt === undefined || text(row.deletedAt)))) {
     throw new Error('クラウドの個体ID診断ファイルの形式または頭数が一致しません。');
   }
@@ -48,6 +50,10 @@ export function parseCloudCalfIdentityAudit(json: string): CloudAuditEnvelope {
       ...(text(row.calfNumber) ? { calfNumber: row.calfNumber } : {}),
       ...(text(row.identificationNumber) ? { identificationNumber: row.identificationNumber } : {}),
       ...(text(row.calvingId) ? { calvingId: row.calvingId } : {}),
+      // Keep an empty milkEndDate: empty means the calf is not recorded
+      // as milk-ended, and omitting it loses this vital state.
+      ...(text(row.milkEndDate) ? { milkEndDate: row.milkEndDate } : {}),
+      ...(text(row.managementStatus) ? { managementStatus: row.managementStatus } : {}),
       ...(text(row.deletedAt) ? { deletedAt: row.deletedAt } : {}),
     })),
     // Preserve the source row count when re-exported so the JSON remains
