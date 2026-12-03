@@ -1,5 +1,5 @@
 import { selectCalfLocalRows, selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
-import { calfIdentityConflict, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
+import { calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
@@ -432,6 +432,9 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
   for (const remote of cloudRecords) {
     assertAnimalSyncContext(context);
     if (cloudRecords.filter(item => item.id === remote.id).length !== 1) continue;
+    // A cloud UID already attached to another local row must never cause an
+    // implicit second copy or overwrite under a legacy sync key.
+    if (calfUidCollidesWithAnotherLocalRow(remote, localRecords)) continue;
     const exactMatches = localRecords.filter(item => calfSyncId(item) === remote.id);
     if (exactMatches.length > 1) continue;
     const local = exactMatches[0];
