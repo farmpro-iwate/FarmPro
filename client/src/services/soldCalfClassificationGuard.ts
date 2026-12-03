@@ -39,7 +39,7 @@ export function isSoldCalfForList(
     const saleBirth = isoDay(sale.birthday);
     if (birth && saleBirth && birth !== saleBirth) return false;
     const sameCalving = Boolean(calving && clean(sale.calvingId) === calving);
-    const sameLocalId = Boolean(clean(sale.calfId) && clean(sale.calfId) === clean(calf.id));
+    // Local IDs are not cross-device evidence; ignore them for classification.
     // A sale explicitly naming a DIFFERENT temporary calf is never evidence
     // for this one, even if an old numeric local ID was reused.
     if (isTemporary(number)) {
@@ -54,7 +54,6 @@ export function isSoldCalfForList(
     // A device-local calf ID or a bare calving link must not override an
     // unknown sale target. Require a matching formal ear tag.
     return Boolean(number && target && target === number &&
-      (!sale.calvingId || sameCalving) &&
-      (!sale.calfId || sameLocalId || !sameCalving));
+      (!sale.calvingId || sameCalving));
   });
 }
