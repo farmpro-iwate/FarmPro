@@ -6,12 +6,15 @@
 export type CalfIdentityEvidence = {
   calfNumber?: string; earTag?: string; identificationNumber?: string;
   birthday?: string; birthDate?: string; calvingId?: string;
+  animalUid?: string;
 };
 const clean = (v: unknown) => typeof v === 'string' ? v.trim() : '';
 const formal = (v: string) => v && !v.startsWith('TEMP-') ? v : '';
 export function calfIdentityConflict(
   local: CalfIdentityEvidence, remote: CalfIdentityEvidence,
 ): boolean {
+  const localUid = clean(local.animalUid);
+  const remoteUid = clean(remote.animalUid);
   const localNumber = formal(clean(local.calfNumber || local.earTag));
   const remoteNumber = formal(clean(remote.calfNumber || remote.earTag));
   const localId = clean(local.identificationNumber);
@@ -21,6 +24,7 @@ export function calfIdentityConflict(
   const localCalving = clean(local.calvingId);
   const remoteCalving = clean(remote.calvingId);
   return Boolean(
+    (localUid && remoteUid && localUid !== remoteUid) ||
     (localId && remoteId && localId !== remoteId) ||
     (localBirth && remoteBirth && localBirth !== remoteBirth) ||
     (localNumber && remoteNumber && localNumber !== remoteNumber) ||
