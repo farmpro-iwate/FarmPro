@@ -1,4 +1,5 @@
 import { parseLocalAnimalAudit } from './localAnimalLinkCompare';
+import { auditFromFarmProBackup } from './backupAnimalAudit';
 import { auditThreeWayCalfUids, type CloudCalfUidAuditRow,
   type ThreeWayCalfUidAuditResult } from './threeWayCalfUidAudit';
 
@@ -9,6 +10,8 @@ import { auditThreeWayCalfUids, type CloudCalfUidAuditRow,
  */
 type CloudAuditEnvelope = {
   version: 1;
+  farmId: string;
+  capturedAt: string;
   atomicSnapshot: false;
   counts: { calves: number; cattle: number };
   calves: CloudCalfUidAuditRow[];
@@ -24,6 +27,8 @@ export function parseCloudCalfIdentityAudit(json: string): CloudAuditEnvelope {
   try { raw = JSON.parse(json); }
   catch { throw new Error('クラウドの診断ファイルを読み取れません。'); }
   if (!object(raw) || raw.version !== 1 || raw.atomicSnapshot !== false ||
+    !text(raw.farmId) || !raw.farmId.trim() || raw.farmId === 'local-farm' ||
+    !text(raw.capturedAt) || !Number.isFinite(Date.parse(raw.capturedAt)) ||
     !object(raw.counts) || !Number.isSafeInteger(raw.counts.calves) ||
     !Number.isSafeInteger(raw.counts.cattle) ||
     !Array.isArray(raw.calves) || !Array.isArray(raw.cattle) ||
@@ -42,7 +47,7 @@ export function parseCloudCalfIdentityAudit(json: string): CloudAuditEnvelope {
   }
   // Keep only allowlisted identity fields; never load medical or sales data.
   return {
-    version: 1, atomicSnapshot: false,
+    version: 1, farmId: raw.farmId as string, capturedAt: raw.capturedAt as string, atomicSnapshot: false,
     counts: { calves: raw.counts.calves as number, cattle: raw.counts.cattle as number },
     calves: raw.calves.map(row => ({
       id: row.id,
@@ -69,6 +74,22 @@ export function parseCloudCalfIdentityAudit(json: string): CloudAuditEnvelope {
   };
 }
 
+/** The local-export format predates farm scoping. A farm-bound read-only
+ * comparison must use two existing backup exports carrying the same farm ID. */
+export function compareThreeFarmBoundAnimalBackups(
+  pcBackupJson: string, phoneBackupJson: string, cloudJson: string,
+): ThreeWayCalfUidAuditResult {
+  const pc = auditFromFarmProBackup(pcBackupJson);
+  const phone = auditFromFarmProBackup(phoneBackupJson);
+  const cloud = parseCloudCalfIdentityAudit(cloudJson);
+  if (!pc.farmId || pc.farmId === 'local-farm' ||
+      pc.farmId !== phone.farmId || pc.farmId !== cloud.farmId)
+    throw new Error('PC・スマホ・クラウドの農場IDが一致しません。照合を中止しました。');
+  // The read was observed stable twice, not transactional. Never claim a
+  // migration-ready atomic snapshot from a three-way comparison.
+  return auditThreeWayCalfUids(pc.snapshot, phone.snapshot, cloud.calves);
+}
+
 export function compareThreeAnimalAuditExports(
   pcJson: string,
   phoneJson: string,
@@ -77,5 +98,18 @@ export function compareThreeAnimalAuditExports(
   const pc = parseLocalAnimalAudit(pcJson);
   const phone = parseLocalAnimalAudit(phoneJson);
   const cloud = parseCloudCalfIdentityAudit(cloudJson);
-  return auditThreeWayCalfUids(pc, phone, cloud.calves);
+  // Legacy device audit exports contain no farmId. Without a trustworthy
+  // common farm scope, reporting a confirmed identity is unsafe.
+  const result = auditThreeWayCalfUids(pc, phone, cloud.calves);
+  return {
+    ...result,
+    confirmed: [],
+    needsReview: [
+      ...result.needsReview,
+      ...result.confirmed.map(animalUid => ({
+        animalUid, reason: 'unverified-farm-scope' as const,
+        locations: ['pc', 'phone', 'cloud'] as ('pc' | 'phone' | 'cloud')[],
+      })),
+    ].sort((a, b) => a.animalUid.localeCompare(b.animalUid)),
+  };
 }
