@@ -46,6 +46,8 @@ import { withdrawalRequestsRouter } from './routes/withdrawalRequests';
 import { accountWithdrawalsRouter } from './routes/accountWithdrawals';
 import { resumeAccountWithdrawals } from './accountWithdrawalStore';
 import { requireAuth } from './authMiddleware';
+import { animalIdentityAuditPrototypeRouter } from './animalIdentityAuditPrototypeRouter';
+import { canMountAnimalIdentityAudit } from './animalIdentityAuditGate';
 import { requireOperator } from './operatorAccess';
 import { normalizeLegacyReportFields } from './normalizeLegacyData';
 import { stripeWebhookHandler, getActiveSubscriptionSummary } from './stripeWebhook';
@@ -139,6 +141,10 @@ app.use('/api/cattle-document-ai', cattleDocumentAiRouter);
 
 app.use('/api/account-withdrawals', accountWithdrawalsRouter);
 app.use('/api', requireAuth);
+// Disabled by default. Never exposed in production, even if flags are set.
+if (canMountAnimalIdentityAudit(process.env)) {
+  app.use('/api/diagnostics/animal-identities', animalIdentityAuditPrototypeRouter);
+}
 app.use('/api/sale-statement-document-ai', saleStatementDocumentAiRouter);
 app.use('/api/feed-document-ai', feedDocumentAiRouter);
 app.use('/api/billing', stripePortalRouter);
