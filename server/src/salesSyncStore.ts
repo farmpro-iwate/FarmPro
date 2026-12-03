@@ -160,9 +160,20 @@ export async function syncSale(id: string, input: SyncedSaleRecord, conditions: 
     // payload rather than an If-Match header. Never let a stale declared
     // revision overwrite a newer record. Truly revision-less legacy clients
     // still require a separate, staged retirement decision.
-    if (existing && conditions.ifMatch === undefined && conditions.ifNoneMatch === undefined &&
-        input.cloudUpdatedAt && input.cloudUpdatedAt !== (existing.cloudUpdatedAt || existing.updatedAt)) {
-      throw new Error('SALE_SYNC_PRECONDITION_FAILED');
+    if (existing && conditions.ifMatch === undefined && conditions.ifNoneMatch === undefined) {
+      const currentRevision = existing.cloudUpdatedAt;
+      // Once the server has a confirmed cloud revision, a legacy writer
+      // must carry that exact revision in its payload. No clock means no
+      // evidence that the writer saw the latest sale: fail closed.
+      if (currentRevision && input.cloudUpdatedAt !== currentRevision) {
+        throw new Error('SALE_SYNC_PRECONDITION_FAILED');
+      }
+      // Historical pre-revision rows can still be edited once and gain a
+      // server revision; all subsequent edits require revision evidence.
+      if (!currentRevision && input.cloudUpdatedAt &&
+          input.cloudUpdatedAt !== existing.updatedAt) {
+        throw new Error('SALE_SYNC_PRECONDITION_FAILED');
+      }
     }
     const synced = normalizeRecord({ ...input, id }, existing);
     if (await getCloudSettlement(id)) {
