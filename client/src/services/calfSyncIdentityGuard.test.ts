@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calfCloudUidIsAmbiguous, calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
+import { calfCloudIdentityHintsAnotherLocalRow, calfCloudUidIsAmbiguous, calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 
 describe('Issue #947 conservative calf cloud identity evidence', () => {
   it('never approves conflicting identification numbers even when tags match', () => {
@@ -64,6 +64,23 @@ describe('Issue #947 conservative calf cloud identity evidence', () => {
     expect(calfCloudUidIsAmbiguous(deleted, [live, deleted])).toBe(true);
     expect(calfCloudUidIsAmbiguous(live, [live])).toBe(false);
     expect(calfCloudUidIsAmbiguous({ id: 'calf:legacy' }, [live, deleted])).toBe(false);
+  });
+
+  it('holds a second cloud calf record with ear number 6892 under a new sync key', () => {
+    const local = [{ id: 2, calfNumber: '6892', syncRecordId: 'calving:older-record' }];
+    const remote = { id: 'calving:new-record', calfNumber: '6892' };
+    const before = JSON.stringify(local);
+    expect(calfCloudIdentityHintsAnotherLocalRow(remote, local)).toBe(true);
+    expect(calfCloudIdentityHintsAnotherLocalRow({ ...remote, id: 'calving:older-record' }, local)).toBe(false);
+    expect(calfCloudIdentityHintsAnotherLocalRow({ id: 'other', calfNumber: '6408' }, local)).toBe(false);
+    expect(JSON.stringify(local)).toBe(before);
+  });
+
+  it('rejects a different sync key sharing full identification number even when ear tags differ', () => {
+    const local = [{ id: 2, calfNumber: '5755', identificationNumber: '0000000001', syncRecordId: 'legacy' }];
+    expect(calfCloudIdentityHintsAnotherLocalRow({
+      id: 'new', calfNumber: '仮-1111', identificationNumber: '0000000001',
+    }, local)).toBe(true);
   });
 
 });
