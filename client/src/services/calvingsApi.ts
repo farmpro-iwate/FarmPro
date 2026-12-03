@@ -170,34 +170,10 @@ function waitForTransaction(transaction: IDBTransaction): Promise<void> {
   });
 }
 
+/** Listing calvings is read-only. A calf is registered only by an explicit action. */
 export async function fetchCalvings() {
   const records = await getAllRecords<StoredCalvingRecord>('calvings');
-  let changed = false;
-
-  for (const record of records) {
-    const shouldAutoCreateCalf = Boolean(
-      record.id &&
-      !record.registeredToCalfLedger &&
-      normalizeCalvingResult(record.calvingResult) !== '死産' &&
-      record.actualCalvingDate
-    );
-
-    if (!shouldAutoCreateCalf) continue;
-
-    try {
-      await registerCalvingToCalfLedger(record.id);
-      changed = true;
-    } catch {
-      // If an older record needs manual reconciliation (for example because a duplicate already exists),
-      // leave it untouched rather than blocking the rest of the calving list.
-    }
-  }
-
-  const latestRecords = changed
-    ? await getAllRecords<StoredCalvingRecord>('calvings')
-    : records;
-
-  return latestRecords.map(withComputedFields);
+  return records.map(withComputedFields);
 }
 
 export async function fetchCalving(id: string) {
@@ -320,6 +296,11 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
   const nextCalfId = calves.reduce((max, calf) => Math.max(max, Number(calf.id) || 0), 0) + 1;
   const existingCalfId = Number(record.calfId);
   const calfId = Number.isInteger(existingCalfId) && existingCalfId > 0 ? existingCalfId : nextCalfId;
+  // A stale historical calfId must never become permission to replace another calf.
+  // Existing links are investigated in the read-only audit, not repaired here.
+  if (calves.some(calf => calf.id === calfId || String(calf.calvingId || '') === record.id)) {
+    throw new Error('既存の子牛IDまたは分娩との紐付けが見つかりました。上書きせず紐付け診断で確認してください。');
+  }
   const calfEarTag = (record.calfName || '').trim();
   const temporaryCalfNumber = `TEMP-${record.id}`;
   const calfDisplayName = calfEarTag || '耳標未装着';
@@ -377,7 +358,8 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
   const database = await openFarmProDatabase();
   const transaction = database.transaction(['calves', 'calvings'], 'readwrite');
   await Promise.all([
-    waitForRequest(transaction.objectStore('calves').put(calf)),
+    // add() fails rather than overwriting if another tab created the same calf ID.
+    waitForRequest(transaction.objectStore('calves').add(calf)),
     waitForRequest(transaction.objectStore('calvings').put(updatedCalving)),
   ]);
   await waitForTransaction(transaction);

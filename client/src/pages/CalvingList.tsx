@@ -24,8 +24,8 @@ import {
   registerCalvingToCalfLedger,
   type CalvingRecord
 } from '../services/calvingsApi';
-import { ensureCalvingMotherCattle } from '../services/motherCattleLink';
 import { formatSex } from '../utils/sex';
+import { readCalvingCalfLinkAudit, type CalvingLinkAudit } from '../services/calvingCalfLinkAudit';
 
 function value(v: unknown) {
   if (v === null || v === undefined || v === '') return '-';
@@ -82,9 +82,9 @@ function calfLedgerStatus(row: CalvingRecord) {
 
   if (row.registeredToCalfLedger) {
     return {
-      label: '登録済み',
-      color: 'success' as const,
-      note: row.calfName ? `子牛耳標番号: ${row.calfName}` : '子牛台帳へ登録済みです。'
+      label: '登録済み（未照合）',
+      color: 'default' as const,
+      note: '登録フラグのみの表示です。子牛とのID照合が必要です。'
     };
   }
 
@@ -225,21 +225,19 @@ export function CalvingList() {
   const [keyword, setKeyword] = useState('');
   const [resultFilter, setResultFilter] = useState('');
   const [colostrumFilter, setColostrumFilter] = useState('');
+  const [linkAudit, setLinkAudit] = useState<CalvingLinkAudit | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
 
   async function load() {
+    setLinkAudit(null);
     setLoading(true);
     setError('');
 
     try {
       const data = await fetchCalvings();
-      const sourceRecords = Array.isArray(data) ? data : [];
-      const linkedRecords: CalvingRecord[] = [];
-
-      for (const record of sourceRecords) {
-        linkedRecords.push(await ensureCalvingMotherCattle(record));
-      }
-
-      setRecords(linkedRecords);
+      // Reading the list must not create cattle or update calving records.
+      setRecords(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : '分娩記録を取得できませんでした。');
     } finally {
@@ -250,6 +248,19 @@ export function CalvingList() {
   useEffect(() => {
     load();
   }, []);
+
+  async function handleLinkAudit() {
+    setAuditLoading(true);
+    setAuditError('');
+    setLinkAudit(null);
+    try {
+      setLinkAudit(await readCalvingCalfLinkAudit());
+    } catch (err) {
+      setAuditError(err instanceof Error ? err.message : '紐付け診断に失敗しました。');
+    } finally {
+      setAuditLoading(false);
+    }
+  }
 
   async function handleRegister(row: CalvingRecord) {
     if (!row.id) return;
@@ -368,7 +379,7 @@ export function CalvingList() {
         </Alert>
       ) : (
         <Alert severity="success">
-          子牛台帳未登録の通常分娩記録はありません。
+          登録フラグ上、未登録の通常分娩記録はありません。子牛台帳との実際の紐付けは未確認です。
         </Alert>
       )}
 
@@ -388,7 +399,43 @@ export function CalvingList() {
         <Button onClick={load} variant="outlined">
           再読み込み
         </Button>
+        <Button onClick={handleLinkAudit} variant="outlined" disabled={auditLoading || loading}>
+          {auditLoading ? '照合中...' : '子牛との紐付けを診断（読み取りのみ）'}
+        </Button>
       </Stack>
+
+      {auditError && <Alert severity="warning">診断エラー：{auditError}</Alert>}
+      {linkAudit && (
+        <Card variant="outlined">
+          <CardContent>
+            <Stack spacing={1}>
+              <Typography variant="h6">分娩・子牛 紐付け診断（保存・修正なし）</Typography>
+              <Typography>
+                分娩記録 {linkAudit.calvingCount} 件／子牛台帳 {linkAudit.calfCount} 件／
+                相互ID一致 {linkAudit.findings.filter(item => item.status === 'linked').length} 件／
+                要確認 {linkAudit.findings.filter(item => item.status !== 'linked').length} 件
+              </Typography>
+              <Typography color="text.secondary" variant="body2">
+                生年月日・母牛の一致は候補にすぎません。診断結果から自動統合・削除はしません。
+              </Typography>
+              {linkAudit.findings.map(item => (
+                <Alert key={item.calvingId} severity={item.status === 'linked' ? 'success' : 'warning'}>
+                  分娩ID：{item.calvingId}／子牛ID：{item.calfId || '未設定'}／
+                  {item.note}
+                  {item.candidateCalfIds.length > 0 &&
+                    ` 候補子牛ID：${item.candidateCalfIds.join('、')}`}
+                </Alert>
+              ))}
+              {linkAudit.calvesWithoutCalving.length > 0 && (
+                <Alert severity="warning">
+                  分娩記録と相互ID一致していない子牛：
+                  {linkAudit.calvesWithoutCalving.join('、')}（内部ID）
+                </Alert>
+              )}
+            </Stack>
+          </CardContent>
+        </Card>
+      )}
 
       {loading && <Typography>読み込み中...</Typography>}
 
