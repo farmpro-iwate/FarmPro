@@ -105,4 +105,23 @@ describe('offline, read-only authenticated audit export bridge', () => {
   });
 
 
+  it('never confirms a matching UID from an unverified offline copy of cloud ledgers', () => {
+    const fullBackup = (farmId: string) => JSON.stringify({
+      format: 'farmpro-backup', schemaVersion: 5, appVersion: 'test',
+      exportedAt: '2026-12-03T00:00:00Z', farm: { id: farmId },
+      stores: { calves: [{
+        id: 3, animalUid: uid, calfNumber: '6967', identificationNumber: '0000006967',
+        milkEndDate: '', managementStatus: '育成中',
+      }], calvings: [], sales: [] },
+    });
+    const cloud = JSON.parse(exportCloud());
+    cloud.source = 'isolated-offline-copy';
+    cloud.farmIdVerifiedAgainstLiveAccount = false;
+    const result = compareThreeFarmBoundAnimalBackups(
+      fullBackup('farm-test'), fullBackup('farm-test'), JSON.stringify(cloud),
+    );
+    expect(result.confirmed).toEqual([]);
+    expect(result.needsReview.map(row => row.reason)).toEqual(['unverified-farm-scope']);
+  });
+
 });
