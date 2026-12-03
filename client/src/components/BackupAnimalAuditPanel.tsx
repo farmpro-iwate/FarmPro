@@ -14,12 +14,14 @@ export function BackupAnimalAuditPanel() {
   const [files, setFiles] = useState<Record<Side, string>>({ pc: '', phone: '' });
   const [result, setResult] = useState<DeviceAuditComparison | null>(null);
   const [dates, setDates] = useState<{ pc: string; phone: string } | null>(null);
+  const [calfRows, setCalfRows] = useState<{ pc: { id: number; calfNumber: string; animalUid: string; milkEndDate: string; cloudSyncPending: boolean; calvingId: string }[]; phone: { id: number; calfNumber: string; animalUid: string; milkEndDate: string; cloudSyncPending: boolean; calvingId: string }[] } | null>(null);
   const [error, setError] = useState('');
 
   async function choose(file: File | undefined, side: Side) {
     setError('');
     setResult(null);
     setDates(null);
+    setCalfRows(null);
     setFiles(previous => ({ ...previous, [side]: '' }));
     if (!file) return;
     try {
@@ -35,11 +37,13 @@ export function BackupAnimalAuditPanel() {
     setError('');
     setResult(null);
     setDates(null);
+    setCalfRows(null);
     try {
       if (!files.pc || !files.phone) throw new Error('PCとスマホのバックアップを選択してください。');
       const output = compareTwoFarmProBackups(files.pc, files.phone);
       setResult(output.comparison);
       setDates({ pc: output.pcExportedAt, phone: output.phoneExportedAt });
+      setCalfRows({ pc: output.pcCalves, phone: output.phoneCalves });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'バックアップを比較できません。');
     }
@@ -91,6 +95,20 @@ export function BackupAnimalAuditPanel() {
                 これは正式な在籍頭数の確定ではありません。
               </Alert>
               <Typography variant="body2">取得時刻：PC {dates.pc}／スマホ {dates.phone}</Typography>
+              {calfRows && (['pc', 'phone'] as const).map(side => (
+                <Box key={side}>
+                  <Typography fontWeight={700}>{labels[side]}の子牛原本一覧（{calfRows[side].length}件）</Typography>
+                  {calfRows[side].map(calf => (
+                    <Typography key={calf.id} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                      耳標 {calf.calfNumber || '未登録'} ／
+                      {calf.animalUid ? ' 共通IDあり' : ' 共通ID未設定'} ／
+                      分娩参照 {calf.calvingId ? 'あり' : 'なし'} ／
+                      哺乳終了 {calf.milkEndDate || '未記録'} ／
+                      同期 {calf.cloudSyncPending ? '保留' : '保留なし'}
+                    </Typography>
+                  ))}
+                </Box>
+              ))}
               {result.differing.map(item => (
                 <Typography key={item.key} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
                   異なる同期キー {item.key}：PC {item.pcEarTag}／スマホ {item.phoneEarTag}
