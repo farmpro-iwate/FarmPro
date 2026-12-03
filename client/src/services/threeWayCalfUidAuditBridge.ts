@@ -1,0 +1,66 @@
+import { parseLocalAnimalAudit } from './localAnimalLinkCompare';
+import { auditThreeWayCalfUids, type CloudCalfUidAuditRow,
+  type ThreeWayCalfUidAuditResult } from './threeWayCalfUidAudit';
+
+/**
+ * Pure offline entrypoint for operator-approved three-way identity review.
+ * The cloud JSON must be an authenticated, farm-scoped identity-only audit
+ * export. Nothing is fetched, sent, merged or changed by this module.
+ */
+type CloudAuditEnvelope = {
+  version: 1;
+  atomicSnapshot: false;
+  counts: { calves: number; cattle: number };
+  calves: CloudCalfUidAuditRow[];
+  cattle: unknown[];
+};
+const object = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+const text = (v: unknown): v is string => typeof v === 'string';
+
+export function parseCloudCalfIdentityAudit(json: string): CloudAuditEnvelope {
+  if (json.length > 3_000_000) throw new Error('クラウドの診断ファイルが大きすぎます。');
+  let raw: unknown;
+  try { raw = JSON.parse(json); }
+  catch { throw new Error('クラウドの診断ファイルを読み取れません。'); }
+  if (!object(raw) || raw.version !== 1 || raw.atomicSnapshot !== false ||
+    !object(raw.counts) || !Number.isSafeInteger(raw.counts.calves) ||
+    !Number.isSafeInteger(raw.counts.cattle) ||
+    !Array.isArray(raw.calves) || !Array.isArray(raw.cattle) ||
+    raw.calves.length !== raw.counts.calves ||
+    raw.cattle.length !== raw.counts.cattle ||
+    raw.calves.length > 10_000 || raw.cattle.length > 10_000 ||
+    !raw.calves.every(row => object(row) && text(row.id) &&
+      (row.animalUid === undefined || text(row.animalUid)) &&
+      (row.calfNumber === undefined || text(row.calfNumber)) &&
+      (row.identificationNumber === undefined || text(row.identificationNumber)) &&
+      (row.calvingId === undefined || text(row.calvingId)) &&
+      (row.deletedAt === undefined || text(row.deletedAt)))) {
+    throw new Error('クラウドの個体ID診断ファイルの形式または頭数が一致しません。');
+  }
+  // Keep only allowlisted identity fields; never load medical or sales data.
+  return {
+    version: 1, atomicSnapshot: false,
+    counts: { calves: raw.counts.calves as number, cattle: raw.counts.cattle as number },
+    calves: raw.calves.map(row => ({
+      id: row.id,
+      ...(text(row.animalUid) ? { animalUid: row.animalUid } : {}),
+      ...(text(row.calfNumber) ? { calfNumber: row.calfNumber } : {}),
+      ...(text(row.identificationNumber) ? { identificationNumber: row.identificationNumber } : {}),
+      ...(text(row.calvingId) ? { calvingId: row.calvingId } : {}),
+      ...(text(row.deletedAt) ? { deletedAt: row.deletedAt } : {}),
+    })),
+    cattle: [],
+  };
+}
+
+export function compareThreeAnimalAuditExports(
+  pcJson: string,
+  phoneJson: string,
+  cloudJson: string,
+): ThreeWayCalfUidAuditResult {
+  const pc = parseLocalAnimalAudit(pcJson);
+  const phone = parseLocalAnimalAudit(phoneJson);
+  const cloud = parseCloudCalfIdentityAudit(cloudJson);
+  return auditThreeWayCalfUids(pc, phone, cloud.calves);
+}
