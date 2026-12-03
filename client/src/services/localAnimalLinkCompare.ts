@@ -18,7 +18,8 @@ export type DeviceAuditComparison = {
   localLinkWarningsPhone: string[];
 };
 
-const keyOf = (c: LocalCalfLink): string => c.syncRecordId || (c.calvingId ? `calving:${c.calvingId}` : '');
+const keyOf = (c: LocalCalfLink): string =>
+  c.syncRecordId.startsWith('calving:') || c.syncRecordId.startsWith('local-calf:') ? '' : c.syncRecordId;
 const nameOf = (c: LocalCalfLink): string => c.calfNumber || `内部ID ${c.id}`;
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isString = (v: unknown): v is string => typeof v === 'string';
@@ -43,6 +44,7 @@ export function parseLocalAnimalAudit(text: string): LocalAnimalLinkSnapshot {
       id: c.id, calfNumber: c.calfNumber, identificationNumber: c.identificationNumber,
       calvingId: c.calvingId, syncRecordId: c.syncRecordId,
       cloudSyncPending: c.cloudSyncPending,
+      milkEndDate: isString(c.milkEndDate) ? c.milkEndDate : '',
       cloudUpdatedAt: isString(c.cloudUpdatedAt) ? c.cloudUpdatedAt : '',
       updatedAt: isString(c.updatedAt) ? c.updatedAt : '',
     })),
