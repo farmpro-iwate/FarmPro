@@ -22,5 +22,10 @@ export async function fetchPreviewCloudIdentityAudit(approved: true) {
   const now = getStoredAuthUser();
   if (now?.farmId !== farmId || getAuthToken() !== token)
     throw new Error('ログイン農場が切り替わったため診断を中止しました。');
-  return parseCloudCalfIdentityAudit(body);
+  const audit = parseCloudCalfIdentityAudit(body);
+  // Do not trust a successful HTTP response alone: enforce that the payload's
+  // authenticated farm identity is the same as the initiating session.
+  if (audit.farmId !== farmId)
+    throw new Error('クラウド診断の農場IDがログイン中の農場と一致しません。取得を中止しました。');
+  return audit;
 }
