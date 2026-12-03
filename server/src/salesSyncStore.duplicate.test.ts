@@ -138,3 +138,17 @@ test('two devices racing to edit the same sale revision cannot both overwrite', 
     assert.equal((await listSyncedSales()).length, 1);
   });
 });
+
+test('legacy sale payload revision cannot silently overwrite a newer cloud sale', async () => {
+  await runWithFarm('sales-legacy-revision-fixture', async () => {
+    const first = await syncSale('sale:legacy', sale('sale:legacy'), { ifNoneMatch: '*' });
+    const next = await syncSale('sale:legacy', { ...first, memo: 'PCで更新' }, {
+      ifMatch: JSON.stringify(first.cloudUpdatedAt),
+    });
+    await assert.rejects(syncSale('sale:legacy', { ...first, memo: '古い端末の更新' }),
+      /SALE_SYNC_PRECONDITION_FAILED/);
+    assert.equal((await listSyncedSales())[0].memo, 'PCで更新');
+    assert.notEqual(first.cloudUpdatedAt, next.cloudUpdatedAt);
+  });
+});
+
