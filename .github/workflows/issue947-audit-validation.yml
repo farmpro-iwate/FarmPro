@@ -27,6 +27,12 @@ jobs:
       - name: Run targeted audit tests
         working-directory: client
         run: npm test -- src/services/localAnimalLinkSnapshot.test.ts src/services/soldCalfHistoryAudit.test.ts src/services/localAnimalLinkCompare.test.ts src/services/salesApi.test.ts
+      - name: Run server sale conflict regression
+        working-directory: server
+        run: npx tsx --test src/salesSyncStore.duplicate.test.ts
+      - name: Build server
+        working-directory: server
+        run: npm run build
       - name: Build client
         working-directory: client
         run: npm run build
