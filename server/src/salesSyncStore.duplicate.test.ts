@@ -118,3 +118,23 @@ test('sale conditional deletion rejects outdated revision and preserves the reco
     assert.equal((await listSyncedSales())[0].deletedAt, undefined);
   });
 });
+
+
+test('two devices racing to edit the same sale revision cannot both overwrite', async () => {
+  await runWithFarm('sales-same-revision-race-fixture', async () => {
+    const initial = await syncSale('sale:race', sale('sale:race'), { ifNoneMatch: '*' });
+    const outcomes = await Promise.allSettled([
+      syncSale('sale:race', { ...initial, memo: 'PC' }, {
+        ifMatch: JSON.stringify(initial.cloudUpdatedAt),
+      }),
+      syncSale('sale:race', { ...initial, memo: 'スマホ' }, {
+        ifMatch: JSON.stringify(initial.cloudUpdatedAt),
+      }),
+    ]);
+    assert.equal(outcomes.filter(x => x.status === 'fulfilled').length, 1);
+    assert.equal(outcomes.filter(x => x.status === 'rejected').length, 1);
+    assert.match(String((outcomes.find(x => x.status === 'rejected') as PromiseRejectedResult).reason),
+      /SALE_SYNC_PRECONDITION_FAILED/);
+    assert.equal((await listSyncedSales()).length, 1);
+  });
+});
