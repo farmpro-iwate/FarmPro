@@ -1,0 +1,32 @@
+name: Validate Issue 947 audit PR
+
+on:
+  pull_request:
+    branches:
+      - audit/issue-947-cross-snapshot
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Install server test dependencies
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run targeted audit tests
+        working-directory: client
+        run: npm test -- src/services/localAnimalLinkSnapshot.test.ts
+      - name: Build client
+        working-directory: client
+        run: npm run build
