@@ -160,4 +160,19 @@ describe('read-only PC phone cloud UID reconciliation', () => {
     });
   });
 
+  it('holds UID confirmation when another local calf shares the same birth link', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 2, animalUid: uid1, calfNumber: '6892', calvingId: 'birth-duplicated', milkEndDate: '' },
+      { id: 14, calfNumber: 'TEMP-legacy', calvingId: 'birth-duplicated', milkEndDate: '' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 18, animalUid: uid1, calfNumber: '6892', calvingId: 'birth-other', milkEndDate: '' },
+    ], []);
+    const cloud = [{ id: 'sync-1', animalUid: uid1, calfNumber: '6892', milkEndDate: '' }];
+    const result = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(result.confirmed).toEqual([]);
+    expect(result.needsReview.map(row => row.reason)).toEqual(['ambiguous-calf']);
+    expect(result.counts.pc).toBe(2);
+  });
+
 });
