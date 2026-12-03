@@ -98,4 +98,22 @@ describe('read-only PC phone cloud UID reconciliation', () => {
     expect(out.needsReview.map(item => item.reason)).toEqual(['feeding-state-difference']);
   });
 
+
+  it('does not certify a UID while a separate legacy calf row shares its number', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 2, animalUid: uid1, calfNumber: '5755', milkEndDate: '' },
+      { id: 14, calfNumber: '5755', milkEndDate: '' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 91, animalUid: uid1, calfNumber: '5755', milkEndDate: '' },
+    ], []);
+    const cloud = [{ id: 'manual-calf:uid1', animalUid: uid1, calfNumber: '5755', milkEndDate: '' }];
+    const before = JSON.stringify({ pc, phone, cloud });
+    const result = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(result.confirmed).toEqual([]);
+    expect(result.needsReview.map(row => row.reason)).toEqual(['ambiguous-calf']);
+    expect(result.counts.pc).toBe(2);
+    expect(JSON.stringify({ pc, phone, cloud })).toBe(before);
+  });
+
 });
