@@ -1,5 +1,5 @@
 import { selectCalfLocalRows, selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
-import { calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
+import { calfCloudUidIsAmbiguous, calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
@@ -434,8 +434,7 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
     if (cloudRecords.filter(item => item.id === remote.id).length !== 1) continue;
     // Do not silently import two cloud rows carrying the same UID, including
     // rows with different legacy cloud sync keys.
-    if (remote.animalUid && cloudRecords.filter(item =>
-      !item.deletedAt && item.animalUid === remote.animalUid).length !== 1) continue;
+    if (calfCloudUidIsAmbiguous(remote, cloudRecords)) continue;
     // A cloud UID already attached to another local row must never cause an
     // implicit second copy or overwrite under a legacy sync key.
     if (calfUidCollidesWithAnotherLocalRow(remote, localRecords)) continue;
