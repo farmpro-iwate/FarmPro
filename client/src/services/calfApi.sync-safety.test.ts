@@ -470,9 +470,9 @@ it('does not assign another calf cloud ID to a legacy row when the same ear tag 
   expect(transport).toHaveBeenCalledTimes(1);
 });
 
-it('can receive an ear-tag correction for a legacy row when its nonempty identification number agrees', async () => {
-  // Legacy identity format with a confirmed baseline; unconfirmed edits are
-  // protected by the separate legacy tests above.
+it('holds an ear-tag correction for an unlinked legacy row even when identification number agrees', async () => {
+  // Matching identification numbers are evidence for manual reconciliation,
+  // not permission to adopt an unverified cloud syncRecordId or replace an ear tag.
   const local = await seedCalf({ syncRecordId: undefined, cloudUpdatedAt: beforeTime,
     calfNumber: '6613', identificationNumber: '1111111111' });
   vi.stubGlobal('fetch', vi.fn(async () => Response.json([{
@@ -480,9 +480,9 @@ it('can receive an ear-tag correction for a legacy row when its nonempty identif
   }])));
   await getCalfList();
   const rows = await getAllRecords<StoredCalf>('calves');
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ id: local.id, identificationNumber: local.identificationNumber,
-    syncRecordId: 'manual-calf:matching-identity', calfNumber: '6614' });
+  expect(rows).toEqual([local]);
+  expect(rows[0].syncRecordId).toBeUndefined();
+  expect(rows[0].calfNumber).toBe('6613');
 });
 
 it.each(['wrong-id', 'active-row'] as const)('keeps the original calf when a successful DELETE response contains a %s', async (invalidResponse) => {

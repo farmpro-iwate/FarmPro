@@ -1,3 +1,5 @@
+import { selectCalfLocalRows, selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
+import { calfIdentityConflict, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
@@ -417,31 +419,6 @@ function normalizeCloudCalf(record: CloudCalfRecord, id: number, local?: StoredC
   };
 }
 
-function fallbackKey(record: { birthday?: string; birthDate?: string; motherName?: string; motherCowName?: string; sex?: string }) {
-  return `${record.birthday || record.birthDate || ''}|${record.motherName || record.motherCowName || ''}|${record.sex || ''}`;
-}
-
-function calfIdentificationConflicts(local: Partial<StoredCalf>, cloud: CloudCalfRecord) {
-  const left = String(local.identificationNumber || '').trim();
-  const right = String(cloud.identificationNumber || '').trim();
-  return Boolean(left && right && left !== right);
-}
-
-function sameFormalCalfNumber(local: Partial<StoredCalf>, cloud: CloudCalfRecord) {
-  const localNumber = String(local.calfNumber || local.earTag || '').trim();
-  return Boolean(localNumber && !localNumber.startsWith('TEMP-') &&
-    localNumber === String(cloud.calfNumber || cloud.earTag || '').trim());
-}
-
-function sameStrongCalfIdentity(local: Partial<StoredCalf>, cloud: CloudCalfRecord) {
-  if (calfIdentificationConflicts(local, cloud)) return false;
-  const localCalving = String(local.calvingId || '');
-  const identification = String(local.identificationNumber || '').trim();
-  return Boolean((localCalving && localCalving === String(cloud.calvingId || '')) ||
-    (identification && identification === String(cloud.identificationNumber || '').trim()) ||
-    sameFormalCalfNumber(local, cloud));
-}
-
 async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<number> {
   if (!context.cloudEnabled || !context.token) return 0;
   let localRecords = await getAllRecords<StoredCalf>('calves');
@@ -457,16 +434,15 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
     if (cloudRecords.filter(item => item.id === remote.id).length !== 1) continue;
     const exactMatches = localRecords.filter(item => calfSyncId(item) === remote.id);
     if (exactMatches.length > 1) continue;
-    let local = exactMatches[0];
-    if (!local && !remote.deletedAt) {
-      // An old ear tag alone must not attach another animal's stable ID. Do not
-      // insert a second row either: list deduplication would hide this conflict.
-      if (localRecords.some(item => !calfSyncId(item) && sameFormalCalfNumber(item, remote) &&
-          calfIdentificationConflicts(item, remote))) continue;
-      const legacy = localRecords.filter(item => !calfSyncId(item) && sameStrongCalfIdentity(item, remote));
-      if (legacy.length > 1) continue;
-      local = legacy[0];
-    }
+    const local = exactMatches[0];
+    // Never adopt a legacy row by tag/birth/identification hints alone.
+    // If there is a possible legacy association, retain both originals
+    // and wait for explicit identity reconciliation instead of importing.
+    if (!local && !remote.deletedAt && localRecords.some(item =>
+      !calfSyncId(item) && hasLegacyCalfIdentityHint(item, remote))) continue;
+    // Even an exact cloud sync key is not permission to overwrite
+    // contradictory animal details (e.g. 6967 vs provisional 1111).
+    if (local && calfIdentityConflict(local, remote)) continue;
     // Pending records, including copied queues, are never overwritten by a read.
     if (local && hasUnconfirmedCalfChanges(local)) continue;
     if (remote.deletedAt) {
@@ -532,60 +508,10 @@ async function validateCalfUniqueness(input: CalfInput, currentId?: number) {
   }
 }
 
+/** Local IndexedDB rows already have unique storage keys. Number-based grouping
+ * can hide independent animals and must not be used to derive a headcount. */
 function dedupeLocalCalfList(records: StoredCalf[]): StoredCalf[] {
-  const groups: StoredCalf[][] = [];
-
-  const strongIdentity = (record: StoredCalf) => {
-    const calvingId = String(record.calvingId || '').trim();
-    const identificationNumber = String(record.identificationNumber || '').trim();
-    const calfNumber = String(record.calfNumber || record.earTag || '').trim();
-    return {
-      calvingId,
-      identificationNumber,
-      calfNumber: calfNumber && !calfNumber.startsWith('TEMP-') ? calfNumber : '',
-    };
-  };
-
-  const sameCalf = (a: StoredCalf, b: StoredCalf) => {
-    const left = strongIdentity(a);
-    const right = strongIdentity(b);
-    return Boolean(
-      (left.calvingId && left.calvingId === right.calvingId) ||
-      (left.identificationNumber && left.identificationNumber === right.identificationNumber) ||
-      (left.calfNumber && left.calfNumber === right.calfNumber),
-    );
-  };
-
-  for (const record of records) {
-    const matchingIndexes = groups
-      .map((group, index) => group.some((item) => sameCalf(item, record)) ? index : -1)
-      .filter((index) => index >= 0);
-
-    if (matchingIndexes.length === 0) {
-      groups.push([record]);
-      continue;
-    }
-
-    const firstIndex = matchingIndexes[0];
-    groups[firstIndex].push(record);
-
-    for (let i = matchingIndexes.length - 1; i >= 1; i -= 1) {
-      const mergeIndex = matchingIndexes[i];
-      groups[firstIndex].push(...groups[mergeIndex]);
-      groups.splice(mergeIndex, 1);
-    }
-  }
-
-  return groups.flatMap((group) => group.some(record => record.cloudSyncPending)
-    ? group.filter(record => record.cloudSyncPending)
-    : [group.reduce((latest, record) => {
-      const recordUpdatedAt = parseTimestamp(record.updatedAt);
-      const latestUpdatedAt = parseTimestamp(latest.updatedAt);
-      if (Number.isNaN(latestUpdatedAt)) return record;
-      if (Number.isNaN(recordUpdatedAt)) return latest;
-      return recordUpdatedAt > latestUpdatedAt ? record : latest;
-    })],
-  );
+  return selectCalfLocalRows(records);
 }
 
 export async function getCalfList() {
@@ -610,58 +536,9 @@ export async function getCalfListForHomeSummary(): Promise<Calf[]> {
     const cloudRecords = await fetchCloudCalves(context);
     const pending = local.filter(hasUnconfirmedCalfChanges);
     const activeCloudRecords = cloudRecords.filter((record) => !record.deletedAt);
-    const groups: CloudCalfRecord[][] = [];
-
-    const identityValues = (record: CloudCalfRecord) => {
-      const calvingId = String(record.calvingId || '').trim();
-      const identificationNumber = String(record.identificationNumber || '').trim();
-      const calfNumber = String(record.calfNumber || record.earTag || '').trim();
-      const fallback = fallbackKey(record);
-      return {
-        calvingId,
-        identificationNumber,
-        calfNumber: calfNumber && !calfNumber.startsWith('TEMP-') ? calfNumber : '',
-        fallback,
-      };
-    };
-
-    const sameCalf = (a: CloudCalfRecord, b: CloudCalfRecord) => {
-      const left = identityValues(a);
-      const right = identityValues(b);
-      return Boolean(
-        (left.calvingId && left.calvingId === right.calvingId) ||
-        (left.identificationNumber && left.identificationNumber === right.identificationNumber) ||
-        (left.calfNumber && left.calfNumber === right.calfNumber) ||
-        (left.fallback && left.fallback === right.fallback),
-      );
-    };
-
-    for (const record of activeCloudRecords) {
-      const matchingIndexes = groups
-        .map((group, index) => group.some((item) => sameCalf(item, record)) ? index : -1)
-        .filter((index) => index >= 0);
-
-      if (matchingIndexes.length === 0) {
-        groups.push([record]);
-        continue;
-      }
-
-      const firstIndex = matchingIndexes[0];
-      groups[firstIndex].push(record);
-
-      for (let i = matchingIndexes.length - 1; i >= 1; i -= 1) {
-        const mergeIndex = matchingIndexes[i];
-        groups[firstIndex].push(...groups[mergeIndex]);
-        groups.splice(mergeIndex, 1);
-      }
-    }
-
-    const visibleCloud = groups
-      .map((group) => group.reduce((latest, record) =>
-        cloudRecordIsNewer(record, normalizeCloudCalf(latest, 1)) ? record : latest
-      ))
-      .filter(record => !pending.some(item => calfSyncId(item) === record.id ||
-        (!calfSyncId(item) && sameStrongCalfIdentity(item, record))))
+    // Avoid weak-key grouping that may hide distinct animals in a headcount.
+    const pendingCloudKeys = new Set(pending.map(row => calfSyncId(row)).filter((id): id is string => Boolean(id)));
+    const visibleCloud = selectCalfSummaryCloudRows(activeCloudRecords, pendingCloudKeys)
       .map((record, index) => normalizeCloudCalf(record, index + 1));
     assertAnimalSyncContext(context);
     return [...visibleCloud, ...pending];

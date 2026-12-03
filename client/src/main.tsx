@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { CssBaseline, GlobalStyles, ThemeProvider, createTheme } from '@mui/material';
 import App from './App';
+import { LocalAnimalLinkAuditPage } from './pages/LocalAnimalLinkAuditPage';
 import { PwaInstallPrompt } from './components/PwaInstallPrompt';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { initializeFarmProStorage } from './storage/initialize';
@@ -136,16 +137,20 @@ function renderStatus(title: string, message: string) {
   );
 }
 
-function renderApp() {
+function renderApp(auditOnly = false) {
   root.render(
     <React.StrictMode>
       <ThemeProvider theme={theme}>
         <CssBaseline />
         <GlobalStyles styles={homeCardStyles} />
         <BrowserRouter basename={baseUrl}>
-          <PwaInstallPrompt />
-          <PwaUpdatePrompt />
-          <App />
+          {auditOnly ? <LocalAnimalLinkAuditPage /> : (
+            <>
+              <PwaInstallPrompt />
+              <PwaUpdatePrompt />
+              <App />
+            </>
+          )}
         </BrowserRouter>
       </ThemeProvider>
     </React.StrictMode>,
@@ -196,4 +201,12 @@ async function startApp() {
   }
 }
 
-void startApp();
+// Diagnostic-only entry: avoid FarmPro initialization, auth refresh, settings
+// writes, service-worker registration and normal automatic sync handlers.
+// The dedicated route itself reads existing IndexedDB without upgrading it.
+const isLocalAuditRoute = window.location.pathname.replace(/\/$/, '').endsWith('/animal-link-audit');
+if (isLocalAuditRoute) {
+  renderApp(true);
+} else {
+  void startApp();
+}

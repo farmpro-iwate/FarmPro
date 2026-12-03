@@ -24,7 +24,11 @@ import {
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
 import { deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
-import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
+import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext, isOwnedAnimalSyncPending } from '../services/animalRecordSyncSafety';
+import { explainPendingCalfSync } from '../services/calfSyncPendingDiagnostics';
+import { readLocalAnimalLinkSnapshot } from '../services/localAnimalLinkSnapshot';
+import { makeLocalAnimalLinkExport } from '../services/localAnimalLinkExport';
+import { LocalAnimalLinkComparePanel } from '../components/LocalAnimalLinkComparePanel';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
 import { displayedCalfStatus, resolvePromotedCattle } from '../services/calfPromotionView';
@@ -225,6 +229,8 @@ export function CalfList() {
   const [dismissingCalvingId, setDismissingCalvingId] = useState('');
 
   const [loadError, setLoadError] = useState('');
+  const [exportingAudit, setExportingAudit] = useState(false);
+  const [showDeviceComparison, setShowDeviceComparison] = useState(false);
   const mounted = useRef(false);
   const loading = useRef(false);
   const reloadRequested = useRef(false);
@@ -270,7 +276,8 @@ export function CalfList() {
   }, [load]);
 
   const cloudEnabled = getAnimalSyncContext().cloudEnabled;
-  const pendingCount = cloudEnabled ? rows.filter(row => row.cloudSyncPending).length : 0;
+  const pendingCalves = cloudEnabled ? rows.filter(row => row.cloudSyncPending) : [];
+  const pendingCount = pendingCalves.length;
 
   const residentBreedingIds = useMemo(() => new Set(
     parentSales === null ? [] : cattleRows.filter((cattle) => cattle.stage !== '育成牛' && !isAnimalBreedingInactive(cattle) &&
@@ -367,6 +374,34 @@ export function CalfList() {
     }
   };
 
+  const handleDownloadAudit = async () => {
+    if (exportingAudit) return;
+    setExportingAudit(true);
+    try {
+      // This intentionally bypasses getCalfList() and therefore does not pull cloud
+      // changes, retry pending saves, or update any animal record.
+      const snapshot = await readLocalAnimalLinkSnapshot();
+      const data = makeLocalAnimalLinkExport(snapshot, new Date().toISOString());
+      const blob = new Blob([data], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'farmpro-animal-link-audit.json';
+        document.body.appendChild(link);
+        try { link.click(); }
+        finally { link.remove(); }
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      setMessage('この端末の診断データを保存しました。PCとスマホで別々に保存して比較できます。');
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : '端末内診断データを保存できませんでした。');
+    } finally {
+      setExportingAudit(false);
+    }
+  };
+
   const handleDelete = async (id: number) => {
     if (!confirm('削除しますか？')) return;
     try {
@@ -401,12 +436,19 @@ export function CalfList() {
             {searchOpen ? '検索を閉じる' : hasFilters ? '検索・絞り込み中' : '検索・絞り込み'}
           </Button>
           {!showDeceasedHistory && !showSoldHistory && <Button variant="outlined" onClick={() => setShowPromotedHistory(value => !value)}>{showPromotedHistory ? "移行済み履歴を閉じる" : "移行済み履歴を見る"}</Button>}
+          <Button variant="outlined" onClick={handleDownloadAudit} disabled={exportingAudit}>
+            {exportingAudit ? '診断データ作成中...' : '端末内ID診断を保存'}
+          </Button>
+          <Button variant="outlined" onClick={() => setShowDeviceComparison(value => !value)}>
+            {showDeviceComparison ? '端末間ID比較を閉じる' : 'PC・スマホID比較'}
+          </Button>
           <CalfCertificateEntry calves={rows} />
           <Button component={RouterLink} to="/calves/new" variant="contained">新規登録</Button>
         </Stack>
       </Stack>
 
       <Alert severity="info">「登録証明書から入力」で、写真・PDFから子牛の基本情報を入力できます。</Alert>
+      {showDeviceComparison && <LocalAnimalLinkComparePanel />}
 
       <TextField label="表示対象" select value={showDeceasedHistory ? 'deceased' : showSoldHistory ? 'sold' : 'resident'} size="small" sx={{ maxWidth: { sm: 300 } }}
         onChange={event => {
@@ -475,7 +517,26 @@ export function CalfList() {
       )}
 
       {pendingCount > 0 && <Alert severity="warning">
-        クラウド同期を保留している子牛が{pendingCount}件あります。端末の記録は保持されています。
+        <Stack spacing={0.5}>
+          <Typography>クラウド同期を保留している子牛が{pendingCount}件あります。端末の記録は保持されています。</Typography>
+          {pendingCalves.map(calf => (
+            <Box key={calf.id}>
+              <Typography variant="body2">
+                対象：{calf.calfNumber?.startsWith('TEMP-')
+                  ? formatTemporaryCalfNumber(calf.calfNumber, calf.birthday)
+                  : `耳標 ${calf.calfNumber || '未登録'}`}
+                {calf.name && calf.name !== '耳標未装着' ? `（${calf.name}）` : ''}
+              </Typography>
+              {explainPendingCalfSync(calf, isOwnedAnimalSyncPending(calf, getAnimalSyncContext()))
+                .map((finding, index) => (
+                  <Typography key={index} variant="caption" display="block">
+                    確認事項：{finding}
+                  </Typography>
+                ))}
+            </Box>
+          ))}
+          <Typography variant="caption">端末内の記録を自動削除・統合するものではありません。保留の原因は別途確認が必要です。</Typography>
+        </Stack>
       </Alert>}
       {loadError && <Alert severity="warning">{loadError}</Alert>}
       {message && <Alert severity="success">{message}</Alert>}
