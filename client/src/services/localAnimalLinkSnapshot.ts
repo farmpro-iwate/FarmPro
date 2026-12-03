@@ -1,4 +1,4 @@
-import { openFarmProDatabase } from '../storage/db';
+import { FARM_PRO_DB_NAME } from '../storage/db';
 import type { CalvingRecord } from './calvingsApi';
 
 /**
@@ -66,21 +66,50 @@ export function buildLocalAnimalLinkSnapshot(
   };
 }
 
-export async function readLocalAnimalLinkSnapshot(): Promise<LocalAnimalLinkSnapshot> {
-  const database = await openFarmProDatabase();
-  // Both tables must be read in the SAME readonly transaction. Separate reads
-  // could straddle a legitimate concurrent save and invent an inconsistent link.
-  const transaction = database.transaction(['calves', 'calvings'], 'readonly');
+/**
+ * Open the existing IndexedDB only. Never run normal FarmPro initialization:
+ * if the database does not exist, abort the browser's implicit creation upgrade.
+ * Opening an older existing version without specifying a version does not upgrade it.
+ */
+async function openExistingDatabaseForAudit(): Promise<IDBDatabase> {
+  if (!('indexedDB' in window)) throw new Error('この端末では診断用データベースを読み取れません。');
   return new Promise((resolve, reject) => {
-    const calfRequest = transaction.objectStore('calves').getAll();
-    const calvingRequest = transaction.objectStore('calvings').getAll();
-    transaction.oncomplete = () => resolve(buildLocalAnimalLinkSnapshot(
-      calfRequest.result as LocalCalfRow[],
-      calvingRequest.result as (CalvingRecord & { id: string })[],
+    const request = window.indexedDB.open(FARM_PRO_DB_NAME);
+    request.onupgradeneeded = () => {
+      // Version 1 would be created by an unversioned open of a missing database.
+      // Abort it rather than creating a blank store during diagnostics.
+      request.transaction?.abort();
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error(
+      '端末内データが見つからないか、診断用に読み取れません。新しいデータは作成していません。',
     ));
-    transaction.onabort = transaction.onerror = () =>
-      reject(transaction.error ?? new Error('端末内の個体照合データを読み取れませんでした。'));
+    request.onblocked = () => reject(new Error('別画面がデータベースを使用中です。'));
   });
+}
+
+export async function readLocalAnimalLinkSnapshot(): Promise<LocalAnimalLinkSnapshot> {
+  const database = await openExistingDatabaseForAudit();
+  try {
+    // Both tables must be read in the SAME readonly transaction.
+    if (!database.objectStoreNames.contains('calves') ||
+        !database.objectStoreNames.contains('calvings')) {
+      throw new Error('子牛台帳または分娩記録の保存領域が存在しません。');
+    }
+    const transaction = database.transaction(['calves', 'calvings'], 'readonly');
+    return await new Promise((resolve, reject) => {
+      const calfRequest = transaction.objectStore('calves').getAll();
+      const calvingRequest = transaction.objectStore('calvings').getAll();
+      transaction.oncomplete = () => resolve(buildLocalAnimalLinkSnapshot(
+        calfRequest.result as LocalCalfRow[],
+        calvingRequest.result as (CalvingRecord & { id: string })[],
+      ));
+      transaction.onabort = transaction.onerror = () =>
+        reject(transaction.error ?? new Error('端末内の個体照合データを読み取れませんでした。'));
+    });
+  } finally {
+    database.close();
+  }
 }
 
 /** Only an identical explicit sync key is strong enough for cross-device matching. */
