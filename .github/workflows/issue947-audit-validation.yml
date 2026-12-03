@@ -26,7 +26,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run targeted audit tests
         working-directory: client
-        run: npm test -- src/services/localAnimalLinkSnapshot.test.ts src/services/soldCalfHistoryAudit.test.ts src/services/localAnimalLinkCompare.test.ts src/services/salesApi.test.ts src/services/calfUidMigrationPlan.test.ts src/services/calfUidRelationshipPlan.test.ts src/services/calfUidMigrationCommit.test.ts src/services/threeWayCalfUidAudit.test.ts src/services/threeWayCalfUidAuditBridge.test.ts src/services/calfSyncIdentityGuard.test.ts src/services/backupAnimalAudit.test.ts
+        run: npm test -- src/services/localAnimalLinkSnapshot.test.ts src/services/soldCalfHistoryAudit.test.ts src/services/localAnimalLinkCompare.test.ts src/services/salesApi.test.ts src/services/calfUidMigrationPlan.test.ts src/services/calfUidRelationshipPlan.test.ts src/services/calfUidMigrationCommit.test.ts src/services/threeWayCalfUidAudit.test.ts src/services/threeWayCalfUidAuditBridge.test.ts src/services/calfSyncIdentityGuard.test.ts src/services/backupAnimalAudit.test.ts src/services/calvingsApi.test.ts src/services/calvingSyncNoAutocreate.test.ts
       - name: Run server sale conflict regression
         working-directory: server
         run: npx tsx --test src/salesSyncStore.duplicate.test.ts src/calfSyncStore.animalUid.test.ts src/animalIdentityAuditGate.test.ts src/animalIdentityAuditPrototypeRouter.test.ts
