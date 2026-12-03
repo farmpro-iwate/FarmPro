@@ -139,6 +139,28 @@ test('two devices racing to edit the same sale revision cannot both overwrite', 
   });
 });
 
+test('revision-less legacy writer cannot overwrite a cloud-versioned sale', async () => {
+  await runWithFarm('sales-legacy-missing-clock-fixture', async () => {
+    const first = await syncSale('sale:no-clock', sale('sale:no-clock'), { ifNoneMatch: '*' });
+    await assert.rejects(syncSale('sale:no-clock', sale('sale:no-clock', { memo: '古い端末' })),
+      /SALE_SYNC_PRECONDITION_FAILED/);
+    await assert.rejects(syncSale('sale:no-clock', {
+      id: 'sale:no-clock', deletedAt: '2026-12-03T00:00:00Z',
+    }), /SALE_SYNC_PRECONDITION_FAILED/);
+    assert.equal((await listSyncedSales())[0].cloudUpdatedAt, first.cloudUpdatedAt);
+    assert.equal((await listSyncedSales())[0].deletedAt, undefined);
+  });
+});
+
+test('legacy client carrying current revision can update without header', async () => {
+  await runWithFarm('sales-legacy-current-clock-fixture', async () => {
+    const first = await syncSale('sale:old-client', sale('sale:old-client'), { ifNoneMatch: '*' });
+    const updated = await syncSale('sale:old-client', { ...first, memo: '旧方式から更新' });
+    assert.equal(updated.memo, '旧方式から更新');
+    assert.notEqual(updated.cloudUpdatedAt, first.cloudUpdatedAt);
+  });
+});
+
 test('legacy sale payload revision cannot silently overwrite a newer cloud sale', async () => {
   await runWithFarm('sales-legacy-revision-fixture', async () => {
     const first = await syncSale('sale:legacy', sale('sale:legacy'), { ifNoneMatch: '*' });
