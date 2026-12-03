@@ -40,6 +40,7 @@ export function auditFromFarmProBackup(json: string): OfflineBackupAnimalAudit {
     animalUid: string(row.animalUid),
     cloudSyncPending: row.cloudSyncPending === true,
     milkEndDate: string(row.milkEndDate),
+    managementStatus: string(row.managementStatus),
     cloudUpdatedAt: string(row.cloudUpdatedAt),
     updatedAt: string(row.updatedAt),
   }));
