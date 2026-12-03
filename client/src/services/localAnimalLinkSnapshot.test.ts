@@ -1,0 +1,72 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { clearStore, getAllRecords, saveRecord } from '../storage/repository';
+import {
+  buildLocalAnimalLinkSnapshot,
+  compareLocalAnimalLinkSnapshots,
+  readLocalAnimalLinkSnapshot,
+} from './localAnimalLinkSnapshot';
+
+describe('offline read-only calf and calving snapshot', () => {
+  beforeEach(async () => {
+    await clearStore('calves');
+    await clearStore('calvings');
+  });
+
+  it('does not pull cloud or modify local records when reading the audit snapshot', async () => {
+    await saveRecord('calves', {
+      id: 17, calfNumber: '6967', calvingId: 'c1', cloudSyncPending: true,
+    });
+    await saveRecord('calvings', {
+      id: 'c1', calfId: '17', registeredToCalfLedger: true,
+      actualCalvingDate: '2026-08-29', cowId: '0254',
+    });
+    const beforeCalves = await getAllRecords('calves');
+    const beforeCalvings = await getAllRecords('calvings');
+    const snapshot = await readLocalAnimalLinkSnapshot();
+    expect(snapshot.calves).toHaveLength(1);
+    expect(snapshot.calves[0]).toMatchObject({
+      id: 17, calfNumber: '6967', calvingId: 'c1', cloudSyncPending: true,
+    });
+    expect(snapshot.calvings[0]).toMatchObject({ id: 'c1', calfId: '17' });
+    expect(await getAllRecords('calves')).toEqual(beforeCalves);
+    expect(await getAllRecords('calvings')).toEqual(beforeCalvings);
+  });
+
+  it('compares a strong shared cloud key without assuming matching numeric local IDs', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 1, syncRecordId: 'manual-calf:abc', calfNumber: '6967' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 22, syncRecordId: 'manual-calf:abc', calfNumber: '6968' },
+    ], []);
+    const result = compareLocalAnimalLinkSnapshots(pc, phone);
+    expect(result.sameSyncKey).toEqual(['manual-calf:abc']);
+    expect(result.contentDifferences).toEqual(['manual-calf:abc']);
+    expect(result.identityUnverified).toBe(0);
+  });
+
+  it('does not merge or match two unidentified animals by the same ear tag', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 2, calfNumber: '6613' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 2, calfNumber: '6613' },
+    ], []);
+    expect(compareLocalAnimalLinkSnapshots(pc, phone)).toEqual({
+      sameSyncKey: [], contentDifferences: [], identityUnverified: 2,
+    });
+  });
+
+  it('does not mutate snapshot inputs during comparison', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 9, calfNumber: '1111', calvingId: 'calving-1' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 11, calfNumber: '1111', calvingId: 'calving-1' },
+    ], []);
+    const before = JSON.stringify({ pc, phone });
+    expect(compareLocalAnimalLinkSnapshots(pc, phone).sameSyncKey).toEqual(['calving:calving-1']);
+    expect(JSON.stringify({ pc, phone })).toBe(before);
+  });
+});
