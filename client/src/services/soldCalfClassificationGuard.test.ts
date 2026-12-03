@@ -22,6 +22,29 @@ describe('safe calf-list sale classification, Issue #947', () => {
     const sale = [{ calfId: '8', targetType: '子牛', status: '販売済み' }];
     expect(isSoldCalfForList(calf, sale)).toBe(false);
   });
+  it('keeps 仮-1111 resident when a sold sale only shares calving ID', () => {
+    const calf = { id: 13, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
+      calvingId: 'calving_1794356714728_bx44a9', birthday: '2026-11-11' };
+    const sale = [{ calvingId: calf.calvingId, targetType: '子牛',
+      status: '販売済み', calfId: '13' }];
+    expect(isSoldCalfForList(calf, sale)).toBe(false);
+  });
+
+  it('does not count a sale with only a recycled local numeric ID against a tagged calf', () => {
+    const calf = { id: 13, calfNumber: '5754', birthday: '2026-07-20' };
+    expect(isSoldCalfForList(calf, [{
+      calfId: '13', targetType: '子牛', status: '販売済み',
+    }])).toBe(false);
+  });
+
+  it('does not break a confirmed sale of 5755 or 6408', () => {
+    for (const tag of ['5755', '6408']) {
+      expect(isSoldCalfForList({ id: 9, calfNumber: tag }, [{
+        calfId: '9', targetNumber: tag, targetType: '子牛', status: '販売済み',
+      }])).toBe(true);
+    }
+  });
+
   it('still shows a verified matching sale of the same temporary calf', () => {
     const calf = { id: 8, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
       calvingId: 'calving_1794356714728_bx44a9' };
