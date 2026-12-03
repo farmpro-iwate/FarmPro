@@ -270,7 +270,8 @@ export function CalfList() {
   }, [load]);
 
   const cloudEnabled = getAnimalSyncContext().cloudEnabled;
-  const pendingCount = cloudEnabled ? rows.filter(row => row.cloudSyncPending).length : 0;
+  const pendingCalves = cloudEnabled ? rows.filter(row => row.cloudSyncPending) : [];
+  const pendingCount = pendingCalves.length;
 
   const residentBreedingIds = useMemo(() => new Set(
     parentSales === null ? [] : cattleRows.filter((cattle) => cattle.stage !== '育成牛' && !isAnimalBreedingInactive(cattle) &&
@@ -475,7 +476,18 @@ export function CalfList() {
       )}
 
       {pendingCount > 0 && <Alert severity="warning">
-        クラウド同期を保留している子牛が{pendingCount}件あります。端末の記録は保持されています。
+        <Stack spacing={0.5}>
+          <Typography>クラウド同期を保留している子牛が{pendingCount}件あります。端末の記録は保持されています。</Typography>
+          {pendingCalves.map(calf => (
+            <Typography key={calf.id} variant="body2">
+              対象：{calf.calfNumber?.startsWith('TEMP-')
+                ? formatTemporaryCalfNumber(calf.calfNumber, calf.birthday)
+                : `耳標 ${calf.calfNumber || '未登録'}`}
+              {calf.name && calf.name !== '耳標未装着' ? `（${calf.name}）` : ''}
+            </Typography>
+          ))}
+          <Typography variant="caption">端末内の記録を自動削除・統合するものではありません。保留の原因は別途確認が必要です。</Typography>
+        </Stack>
       </Alert>}
       {loadError && <Alert severity="warning">{loadError}</Alert>}
       {message && <Alert severity="success">{message}</Alert>}
