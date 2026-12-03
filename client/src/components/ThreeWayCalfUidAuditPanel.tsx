@@ -11,6 +11,7 @@ const reasons = {
   'duplicate-uid': '同じ共通IDが重複しています',
   'contradictory-identity': '個体識別情報が矛盾しています',
   'feeding-state-difference': '哺乳終了日が一致しない、または確認できません',
+  'management-status-difference': '販売済み・育成中などの管理状態が異なる、または確認できません',
   'ambiguous-calf': '同じ耳標番号・個体識別番号の別記録があり、個体の対応が未確定です',
   'unverified-farm-scope': '端末側の農場IDを検証できないため一致確定できません',
 } as const;
