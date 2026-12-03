@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { clearStore, getAllRecords, saveRecord } from '../storage/repository';
 import {
   buildLocalAnimalLinkSnapshot,
+  auditLocalCalfCalvingLinks,
   compareLocalAnimalLinkSnapshots,
   readLocalAnimalLinkSnapshot,
 } from './localAnimalLinkSnapshot';
@@ -118,6 +119,21 @@ describe('offline read-only calf and calving snapshot', () => {
     expect(compareLocalAnimalLinkSnapshots(pc, phone)).toEqual({
       sameSyncKey: [], contentDifferences: [], identityUnverified: 4,
     });
+  });
+
+  it('reports duplicate and contradictory calf-to-calving links without mutating records', () => {
+    const snapshot = buildLocalAnimalLinkSnapshot([
+      { id: 12, calfNumber: '6967', calvingId: 'shared' },
+      { id: 14, calfNumber: 'TEMP-1111', calvingId: 'shared' },
+      { id: 22, calfNumber: '6613', calvingId: 'missing' },
+    ], [{ id: 'shared', calfId: '12', registeredToCalfLedger: true } as any]);
+    const original = JSON.stringify(snapshot);
+    expect(auditLocalCalfCalvingLinks(snapshot)).toEqual({
+      duplicateCalvingIds: ['shared'],
+      missingCalvingIds: ['missing'],
+      mismatchedCalfIds: ['shared'],
+    });
+    expect(JSON.stringify(snapshot)).toBe(original);
   });
 
   it('does not approve a duplicated calving ID when formal calf numbers conflict', () => {
