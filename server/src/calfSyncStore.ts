@@ -177,6 +177,35 @@ function assertCalfAnimalUid(
     throw new Error('CALF_ANIMAL_UID_CONFLICT');
 }
 
+/** Reject NEW cross-key overlaps at the same per-farm lock boundary.
+ * Historical duplicates remain readable and editable without silently merging
+ * or forcing existing rows to disappear. An edit cannot introduce a NEW overlap.
+ */
+function assertNoNewCalfIdentityCollision(
+  rows: readonly SyncedCalfRecord[], incoming: SyncedCalfRecord,
+  existing: SyncedCalfRecord | undefined,
+): void {
+  if (incoming.deletedAt) return;
+  const text = (value?: string) => String(value ?? '').trim();
+  const formal = (value?: string) => {
+    const tag = text(value);
+    return tag && !tag.startsWith('TEMP-') ? tag : '';
+  };
+  const fields = [
+    ['calvingId', text(incoming.calvingId), text(existing?.calvingId)],
+    ['calfNumber', formal(incoming.calfNumber), formal(existing?.calfNumber)],
+    ['identificationNumber', text(incoming.identificationNumber), text(existing?.identificationNumber)],
+  ] as const;
+  for (const [field, candidate, previous] of fields) {
+    if (!candidate || candidate === previous) continue;
+    const duplicate = rows.some(row =>
+      row.id !== incoming.id && !row.deletedAt &&
+      (field === 'calfNumber' ? formal(row.calfNumber) : text(row[field])) === candidate
+    );
+    if (duplicate) throw new Error('CALF_SYNC_IDENTITY_COLLISION');
+  }
+}
+
 export async function syncCalf(id: string, input: SyncedCalfRecord, conditions: CalfSyncConditions = {}) {
   return withFarmSyncLock(async () => {
   if (!id.trim()) throw new Error('INVALID_CALF_ID');
@@ -193,6 +222,7 @@ export async function syncCalf(id: string, input: SyncedCalfRecord, conditions: 
   assertCalfAnimalUid(records, { ...input, id }, existing, conditions);
 
   const synced = normalizeRecord({ ...input, id }, existing);
+  assertNoNewCalfIdentityCollision(records, synced, existing);
   // Exact content and updatedAt identify a lost-ACK replay. Return the original
   // result without advancing its revision or rewriting the farm file.
   if (existing && sameRecordContent(synced, normalizeRecord(existing, existing))) {
