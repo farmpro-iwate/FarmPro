@@ -1,4 +1,5 @@
 import { buildLocalAnimalLinkSnapshot, type LocalAnimalLinkSnapshot } from './localAnimalLinkSnapshot';
+import { compareDeviceAuditFiles, type DeviceAuditComparison } from './localAnimalLinkCompare';
 
 /**
  * Offline projection from an EXISTING FarmPro backup. This NEVER restores
@@ -53,5 +54,22 @@ export function auditFromFarmProBackup(json: string): OfflineBackupAnimalAudit {
     farmId: object(data.farm) ? string(data.farm.id).trim() : '',
     exportedAt: data.exportedAt,
     appVersion: data.appVersion,
+  };
+}
+
+/** Both backups must declare the same authenticated farm, never a generic local farm. */
+export function compareTwoFarmProBackups(
+  pcJson: string,
+  phoneJson: string,
+): { comparison: DeviceAuditComparison; pcExportedAt: string; phoneExportedAt: string } {
+  const pc = auditFromFarmProBackup(pcJson);
+  const phone = auditFromFarmProBackup(phoneJson);
+  if (!pc.farmId || pc.farmId === 'local-farm' ||
+      pc.farmId !== phone.farmId)
+    throw new Error('PCとスマホの農場IDが一致しないため、比較を中止しました。');
+  return {
+    comparison: compareDeviceAuditFiles(pc.snapshot, phone.snapshot),
+    pcExportedAt: pc.exportedAt,
+    phoneExportedAt: phone.exportedAt,
   };
 }
