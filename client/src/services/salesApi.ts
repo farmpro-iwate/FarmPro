@@ -345,7 +345,7 @@ async function pullSaleChangesFromCloud() {
   return applied;
 }
 
-function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
+export function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
   if (record.targetType !== '子牛') return [];
 
   const calfId = String(record.calfId || '').trim();
@@ -357,13 +357,26 @@ function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
   const motherName = String(record.motherName || '').trim();
 
   const directMatches = calves.filter((calf) => {
-    if (calvingId && String(calf.calvingId || '') === calvingId) return true;
+    // A device-local calving ID may be duplicated across unrelated calves.
+    // It is evidence for review, not sufficient to attach a sale by itself.
+    if (calvingId && calf.calvingId && String(calf.calvingId) !== calvingId) return false;
 
     const calfNumbers = [calf.calfNumber, calf.earTag, calf.identificationNumber]
       .map((value) => String(value || '').trim())
       .filter(Boolean);
     const calfBirthday = String(calf.birthday || calf.birthDate || '').slice(0, 10);
     const calfName = String(calf.name || '').trim();
+
+    if (calvingId && String(calf.calvingId || '') === calvingId) {
+      // A concrete contradictory number must never be overridden by a
+      // matching birth ID; require independent corroborating identity.
+      if (targetNumber && calfNumbers.length && !calfNumbers.includes(targetNumber)) return false;
+      if (birthday && calfBirthday && birthday !== calfBirthday) return false;
+      if (targetNumber && calfNumbers.includes(targetNumber)) return true;
+      return Boolean(!targetNumber && targetName && birthday &&
+        calfName && calfName !== '耳標未装着' &&
+        targetName === calfName && birthday === calfBirthday);
+    }
 
     if (calfId && String(calf.id) === calfId) {
       const comparableNumber = Boolean(targetNumber && calfNumbers.length > 0);
@@ -386,7 +399,9 @@ function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
   });
 
   if (directMatches.length > 0) return directMatches;
-  if (!birthday) return [];
+  // Do not substitute a weak birth/sex/mother match when an explicit
+  // calving reference exists but could not be independently confirmed.
+  if (calvingId || !birthday) return [];
 
   const legacyMatches = calves.filter((calf) => {
     const calfBirthday = String(calf.birthday || calf.birthDate || '').slice(0, 10);
