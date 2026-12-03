@@ -26,6 +26,8 @@ import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
 import { deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext, isOwnedAnimalSyncPending } from '../services/animalRecordSyncSafety';
 import { explainPendingCalfSync } from '../services/calfSyncPendingDiagnostics';
+import { readLocalAnimalLinkSnapshot } from '../services/localAnimalLinkSnapshot';
+import { makeLocalAnimalLinkExport } from '../services/localAnimalLinkExport';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
 import { displayedCalfStatus, resolvePromotedCattle } from '../services/calfPromotionView';
@@ -226,6 +228,7 @@ export function CalfList() {
   const [dismissingCalvingId, setDismissingCalvingId] = useState('');
 
   const [loadError, setLoadError] = useState('');
+  const [exportingAudit, setExportingAudit] = useState(false);
   const mounted = useRef(false);
   const loading = useRef(false);
   const reloadRequested = useRef(false);
@@ -369,6 +372,34 @@ export function CalfList() {
     }
   };
 
+  const handleDownloadAudit = async () => {
+    if (exportingAudit) return;
+    setExportingAudit(true);
+    try {
+      // This intentionally bypasses getCalfList() and therefore does not pull cloud
+      // changes, retry pending saves, or update any animal record.
+      const snapshot = await readLocalAnimalLinkSnapshot();
+      const data = makeLocalAnimalLinkExport(snapshot, new Date().toISOString());
+      const blob = new Blob([data], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'farmpro-animal-link-audit.json';
+        document.body.appendChild(link);
+        try { link.click(); }
+        finally { link.remove(); }
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      setMessage('この端末の診断データを保存しました。PCとスマホで別々に保存して比較できます。');
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : '端末内診断データを保存できませんでした。');
+    } finally {
+      setExportingAudit(false);
+    }
+  };
+
   const handleDelete = async (id: number) => {
     if (!confirm('削除しますか？')) return;
     try {
@@ -403,6 +434,9 @@ export function CalfList() {
             {searchOpen ? '検索を閉じる' : hasFilters ? '検索・絞り込み中' : '検索・絞り込み'}
           </Button>
           {!showDeceasedHistory && !showSoldHistory && <Button variant="outlined" onClick={() => setShowPromotedHistory(value => !value)}>{showPromotedHistory ? "移行済み履歴を閉じる" : "移行済み履歴を見る"}</Button>}
+          <Button variant="outlined" onClick={handleDownloadAudit} disabled={exportingAudit}>
+            {exportingAudit ? '診断データ作成中...' : '端末内ID診断を保存'}
+          </Button>
           <CalfCertificateEntry calves={rows} />
           <Button component={RouterLink} to="/calves/new" variant="contained">新規登録</Button>
         </Stack>
