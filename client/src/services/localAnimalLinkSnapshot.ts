@@ -12,6 +12,7 @@ export type LocalCalfLink = {
   identificationNumber: string;
   calvingId: string;
   syncRecordId: string;
+  animalUid: string;
   cloudSyncPending: boolean;
   milkEndDate: string;
   cloudUpdatedAt: string;
@@ -35,6 +36,7 @@ type LocalCalfRow = {
   identificationNumber?: string;
   calvingId?: string;
   syncRecordId?: string;
+  animalUid?: string;
   cloudSyncPending?: boolean;
   milkEndDate?: string;
   cloudUpdatedAt?: string;
@@ -54,6 +56,7 @@ export function buildLocalAnimalLinkSnapshot(
       identificationNumber: str(calf.identificationNumber),
       calvingId: str(calf.calvingId),
       syncRecordId: str(calf.syncRecordId),
+      animalUid: str(calf.animalUid),
       cloudSyncPending: calf.cloudSyncPending === true,
       milkEndDate: str(calf.milkEndDate),
       cloudUpdatedAt: str(calf.cloudUpdatedAt),
