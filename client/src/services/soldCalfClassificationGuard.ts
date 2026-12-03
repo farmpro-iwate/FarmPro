@@ -46,10 +46,15 @@ export function isSoldCalfForList(
       if (target && target !== number) return false;
       // A bare numeric ID without the birth link or matching temporary label
       // is not strong enough to classify an untagged living calf as sold.
-      return sameCalving || Boolean(target && target === number);
+      // When a sale has no calf label, even a matching legacy calving link
+      // is insufficient: it could refer to a different child record.
+      return Boolean(target && target === number && (sameCalving || !sale.calvingId));
     }
     if (target && target !== number) return false;
-    if (sameCalving || sameLocalId) return true;
-    return Boolean(target && target === number);
+    // A device-local calf ID or a bare calving link must not override an
+    // unknown sale target. Require a matching formal ear tag.
+    return Boolean(number && target && target === number &&
+      (!sale.calvingId || sameCalving) &&
+      (!sale.calfId || sameLocalId || !sameCalving));
   });
 }
