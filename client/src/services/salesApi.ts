@@ -178,6 +178,7 @@ async function syncSaleRecordToCloud(record: SyncedSaleRecord): Promise<CloudSal
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      ...(record.cloudUpdatedAt ? { 'If-Match': JSON.stringify(record.cloudUpdatedAt) } : { 'If-None-Match': '*' }),
     },
     body: JSON.stringify({ ...record, id: syncRecordId, syncRecordId }),
   });
@@ -186,7 +187,7 @@ async function syncSaleRecordToCloud(record: SyncedSaleRecord): Promise<CloudSal
   return response.json() as Promise<CloudSaleRecord>;
 }
 
-async function syncSaleDeletionToCloud(syncRecordId: string) {
+async function syncSaleDeletionToCloud(syncRecordId: string, cloudUpdatedAt?: string) {
   if (!shouldUseCloudSync()) return;
 
   const token = getAuthToken();
@@ -194,7 +195,10 @@ async function syncSaleDeletionToCloud(syncRecordId: string) {
 
   const response = await fetch(`/api/sales/record-sync/${encodeURIComponent(syncRecordId)}`, {
     method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(cloudUpdatedAt ? { 'If-Match': JSON.stringify(cloudUpdatedAt) } : {}),
+    },
   });
 
   if (!response.ok) throw new Error(await readSyncError(response));
@@ -663,7 +667,7 @@ export async function deleteSale(id: string): Promise<void> {
   if (shouldUseCloudSync() && (existing?.cloudUpdatedAt || existing?.status === '販売済み' ||
       (existing?.syncRecordId && existing.cloudSyncPending !== true))) {
     if (!getAuthToken()) throw new Error('販売記録の確認のため、再ログインしてください。');
-    await syncSaleDeletionToCloud(syncRecordId);
+    await syncSaleDeletionToCloud(syncRecordId, existing?.cloudUpdatedAt);
     await deleteRecord('sales', id);
     return;
   }
