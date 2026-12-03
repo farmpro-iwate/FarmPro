@@ -72,13 +72,20 @@ export function planPcMasterCalfRepair(pcJson: string, phoneJson: string): PcMas
       item.localIds.includes(item.source === 'PC' ? row.id : (phoneRow?.id ?? -1)) ||
       suspiciousTags.includes(item.label));
     if (relevantFindings.length) issues.push('子牛・分娩の重複または相互参照を要確認');
+    // Sale review findings on either device are evidence that the calf
+    // must not be treated as ready for migration, even with matching UID.
+    const saleDispute = pcSales.findings.some(f => f.calfId === String(row.id)) ||
+      (phoneRow && phoneSales.findings.some(f => f.calfId === String(phoneRow.id)));
+    if (saleDispute) issues.push('販売記録との関連付けに要確認事項あり');
     return {
       pcLocalId: row.id,
       ...(phoneRow ? { phoneLocalId: phoneRow.id } : {}),
       pcEarTag: row.calfNumber,
       ...(phoneRow ? { phoneEarTag: phoneRow.calfNumber } : {}),
       status: (contradiction ? '個体情報矛盾・修正禁止' :
-        phoneRow && !relevantFindings.length ? '個体UIDで対応候補' :
+        phoneRow && !relevantFindings.length && !saleDispute &&
+        row.milkEndDate === phoneRow.milkEndDate &&
+        row.calvingId === phoneRow.calvingId ? '個体UIDで対応候補' :
           '対応未確定・修正禁止') as PcMasterRepairCandidate['status'],
       reasons: issues,
     };
