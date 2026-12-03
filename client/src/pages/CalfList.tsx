@@ -28,6 +28,7 @@ import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext
 import { explainPendingCalfSync } from '../services/calfSyncPendingDiagnostics';
 import { readLocalAnimalLinkSnapshot } from '../services/localAnimalLinkSnapshot';
 import { makeLocalAnimalLinkExport } from '../services/localAnimalLinkExport';
+import { LocalAnimalLinkComparePanel } from '../components/LocalAnimalLinkComparePanel';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
 import { displayedCalfStatus, resolvePromotedCattle } from '../services/calfPromotionView';
@@ -443,6 +444,7 @@ export function CalfList() {
       </Stack>
 
       <Alert severity="info">「登録証明書から入力」で、写真・PDFから子牛の基本情報を入力できます。</Alert>
+      <LocalAnimalLinkComparePanel />
 
       <TextField label="表示対象" select value={showDeceasedHistory ? 'deceased' : showSoldHistory ? 'sold' : 'resident'} size="small" sx={{ maxWidth: { sm: 300 } }}
         onChange={event => {
