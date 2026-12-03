@@ -86,12 +86,14 @@ test('audit route restricts each owner to their farm and returns only identity f
     const output = await response.json() as {
       counts: { calves: number; cattle: number };
       calves: Array<Record<string, unknown>>; cattle: Array<Record<string, unknown>>;
-      atomicSnapshot: boolean;
+      atomicSnapshot: boolean; farmId: string; capturedAt: string;
     };
     assert.deepEqual(output.counts, { calves: 1, cattle: 1 });
     assert.equal(output.calves[0].calfNumber, i ? '1111' : '6967');
     assert.equal(output.cattle[0].earTag, i ? '1111' : '6967');
     assert.equal(output.atomicSnapshot, false);
+    assert.equal(output.farmId, farms[i]);
+    assert.ok(Number.isFinite(Date.parse(output.capturedAt)));
     assert.equal(output.calves[0].deletedAt, '2026-12-01T00:00:00.000Z');
     assert.equal('note' in output.calves[0], false);
     assert.equal('name' in output.cattle[0], false);
