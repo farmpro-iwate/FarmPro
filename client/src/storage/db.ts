@@ -58,6 +58,11 @@ function resolveDatabaseName(): string {
   return `${SCOPED_DB_PREFIX}${safeDatabasePart(farmId)}`;
 }
 
+/** Resolve the active farm's storage name without opening or modifying its database. */
+export function getFarmProDatabaseNameForAudit(): string {
+  return resolveDatabaseName();
+}
+
 function resetOpenDatabase() {
   if (openedDatabase) {
     openedDatabase.close();
