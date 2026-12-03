@@ -4,6 +4,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { readLocalAnimalLinkSnapshot } from '../services/localAnimalLinkSnapshot';
 import { makeLocalAnimalLinkExport } from '../services/localAnimalLinkExport';
 import { LocalAnimalLinkComparePanel } from '../components/LocalAnimalLinkComparePanel';
+import { ThreeWayCalfUidAuditPanel } from '../components/ThreeWayCalfUidAuditPanel';
 
 /** Dedicated audit route. Do not mount the ordinary calf list or AppLayout. */
 export function LocalAnimalLinkAuditPage() {
@@ -60,6 +61,7 @@ export function LocalAnimalLinkAuditPage() {
         {message && <Alert severity="success">{message}</Alert>}
         {error && <Alert severity="warning">{error}</Alert>}
         <LocalAnimalLinkComparePanel />
+        <ThreeWayCalfUidAuditPanel />
       </Stack>
     </Box>
   );
