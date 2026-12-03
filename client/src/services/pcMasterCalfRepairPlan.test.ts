@@ -22,12 +22,12 @@ describe('PC master calf repair review plan (never applies changes)', () => {
     expect(JSON.stringify(plan)).not.toContain('999999');
   });
 
-  it('marks same unique UID as candidate but refuses to edit differing milk-end history', () => {
+  it('holds same unique UID when PC and phone milk-end history differs', () => {
     const pc = make([{ id: 3, calfNumber: '6967', animalUid: uid, milkEndDate: '2026-11-28' }]);
     const phone = make([{ id: 81, calfNumber: '6967', animalUid: uid, milkEndDate: '' }]);
     const plan = planPcMasterCalfRepair(pc, phone);
     expect(plan.candidates[0]).toMatchObject({
-      pcLocalId: 3, phoneLocalId: 81, status: '個体UIDで対応候補',
+      pcLocalId: 3, phoneLocalId: 81, status: '対応未確定・修正禁止',
     });
     expect(plan.candidates[0].reasons).toContain('哺乳終了日に差異（正本を確認）');
     expect(plan.automaticChangesPermitted).toBe(false);
@@ -47,6 +47,26 @@ describe('PC master calf repair review plan (never applies changes)', () => {
     const plan = planPcMasterCalfRepair(pc, phone);
     expect(plan.candidates[0].status).toBe('対応未確定・修正禁止');
     expect(plan.phoneUnmatchedLocalIds).toEqual([14]);
+  });
+
+  it('accepts only a unique UID with matching fields and no sale disputes as review candidate', () => {
+    const pc = make([{ id: 3, calfNumber: '6967', animalUid: uid, milkEndDate: '' }]);
+    const phone = make([{ id: 81, calfNumber: '6967', animalUid: uid, milkEndDate: '' }]);
+    const plan = planPcMasterCalfRepair(pc, phone);
+    expect(plan.candidates[0].status).toBe('個体UIDで対応候補');
+    expect(plan.automaticChangesPermitted).toBe(false);
+  });
+
+  it('holds even matching UID when a sold calf has ambiguous sale links', () => {
+    const calves = [
+      { id: 2, calfNumber: '5755', animalUid: uid, calvingId: 'birth-shared' },
+      { id: 14, calfNumber: '仮-1111', calvingId: 'birth-shared' },
+    ];
+    const sale = [{ id: 'sale-5755', targetType: '子牛', status: '販売済み',
+      calvingId: 'birth-shared', targetNumber: '5755', calfId: '2' }];
+    const plan = planPcMasterCalfRepair(make(calves, [], sale), make(calves, [], sale));
+    expect(plan.candidates[0].status).toBe('対応未確定・修正禁止');
+    expect(plan.candidates[0].reasons).toContain('販売記録との関連付けに要確認事項あり');
   });
 
   it('rejects backups from different farms', () => {
