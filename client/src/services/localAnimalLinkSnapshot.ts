@@ -1,4 +1,4 @@
-import { getAllRecords } from '../storage/repository';
+import { openFarmProDatabase } from '../storage/db';
 import type { CalvingRecord } from './calvingsApi';
 
 /**
@@ -67,11 +67,20 @@ export function buildLocalAnimalLinkSnapshot(
 }
 
 export async function readLocalAnimalLinkSnapshot(): Promise<LocalAnimalLinkSnapshot> {
-  const [calves, calvings] = await Promise.all([
-    getAllRecords<LocalCalfRow>('calves'),
-    getAllRecords<CalvingRecord & { id: string }>('calvings'),
-  ]);
-  return buildLocalAnimalLinkSnapshot(calves, calvings);
+  const database = await openFarmProDatabase();
+  // Both tables must be read in the SAME readonly transaction. Separate reads
+  // could straddle a legitimate concurrent save and invent an inconsistent link.
+  const transaction = database.transaction(['calves', 'calvings'], 'readonly');
+  return new Promise((resolve, reject) => {
+    const calfRequest = transaction.objectStore('calves').getAll();
+    const calvingRequest = transaction.objectStore('calvings').getAll();
+    transaction.oncomplete = () => resolve(buildLocalAnimalLinkSnapshot(
+      calfRequest.result as LocalCalfRow[],
+      calvingRequest.result as (CalvingRecord & { id: string })[],
+    ));
+    transaction.onabort = transaction.onerror = () =>
+      reject(transaction.error ?? new Error('端末内の個体照合データを読み取れませんでした。'));
+  });
 }
 
 /** Only an identical explicit sync key is strong enough for cross-device matching. */
