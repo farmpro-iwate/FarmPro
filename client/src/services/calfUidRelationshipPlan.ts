@@ -69,12 +69,17 @@ export function planCalfUidRelationships(
     const sameNumber = !!saleNumber && !!calfNumber && saleNumber === calfNumber;
     const contradictoryCalving = !!sale.calvingId && !!calf?.calvingId &&
       value(sale.calvingId) !== value(calf.calvingId);
+    // A sale cannot inherit a UID through a birth event that is already
+    // linked to multiple local calves, even if the number appears to match.
+    const ambiguousCalving = !!calf?.calvingId &&
+      (calves.filter(row => value(row.calvingId) === value(calf.calvingId)).length !== 1 ||
+       calvingById.get(value(calf.calvingId))?.length !== 1);
     const duplicateSaleCalfId = sales.filter(other =>
       other.targetType === '子牛' && !other.deletedAt && value(other.calfId) === value(sale.calfId)).length > 1;
     const duplicateNumber = calves.filter(row => value(row.calfNumber) === saleNumber).length > 1;
     const storedUid = value(sale.animalUid);
     if (!id || !calf || !known.has(localId) || !sameNumber ||
-        contradictoryCalving || duplicateSaleCalfId || duplicateNumber ||
+        contradictoryCalving || ambiguousCalving || duplicateSaleCalfId || duplicateNumber ||
         !!storedUid && storedUid !== known.get(localId)) {
       review.push({ type: 'sale', id, reason: '販売先の子牛と固有IDを一意に確認できない' });
       continue;
