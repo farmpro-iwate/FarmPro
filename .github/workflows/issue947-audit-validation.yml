@@ -26,7 +26,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run targeted audit tests
         working-directory: client
-        run: npm test -- src/services/localAnimalLinkSnapshot.test.ts src/services/soldCalfHistoryAudit.test.ts src/services/localAnimalLinkCompare.test.ts
+        run: npm test -- src/services/localAnimalLinkSnapshot.test.ts src/services/soldCalfHistoryAudit.test.ts src/services/localAnimalLinkCompare.test.ts src/services/salesApi.test.ts
       - name: Build client
         working-directory: client
         run: npm run build
