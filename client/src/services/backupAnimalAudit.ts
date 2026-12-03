@@ -1,5 +1,6 @@
 import { buildLocalAnimalLinkSnapshot, type LocalAnimalLinkSnapshot } from './localAnimalLinkSnapshot';
 import { compareDeviceAuditFiles, type DeviceAuditComparison } from './localAnimalLinkCompare';
+import { createCalfRecordReviewPlan, type CalfRecordReviewPlan } from './calfRecordReviewPlan';
 
 /**
  * Offline projection from an EXISTING FarmPro backup. This NEVER restores
@@ -67,6 +68,7 @@ export function compareTwoFarmProBackups(
   phoneExportedAt: string;
   pcCalves: LocalAnimalLinkSnapshot['calves'];
   phoneCalves: LocalAnimalLinkSnapshot['calves'];
+  reviewPlan: CalfRecordReviewPlan;
 } {
   const pc = auditFromFarmProBackup(pcJson);
   const phone = auditFromFarmProBackup(phoneJson);
@@ -75,6 +77,7 @@ export function compareTwoFarmProBackups(
     throw new Error('PCとスマホの農場IDが一致しないため、比較を中止しました。');
   return {
     comparison: compareDeviceAuditFiles(pc.snapshot, phone.snapshot),
+    reviewPlan: createCalfRecordReviewPlan(pc.snapshot, phone.snapshot),
     pcCalves: pc.snapshot.calves,
     phoneCalves: phone.snapshot.calves,
     pcExportedAt: pc.exportedAt,
