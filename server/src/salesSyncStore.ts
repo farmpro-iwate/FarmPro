@@ -40,7 +40,8 @@ function normalizeRecord(
   input: SyncedSaleRecord,
   existing?: SyncedSaleRecord,
 ): SyncedSaleRecord {
-  const now = new Date().toISOString();
+  const previous = Date.parse(existing?.cloudUpdatedAt || existing?.updatedAt || '');
+  const now = new Date(Number.isFinite(previous) ? Math.max(Date.now(), previous + 1) : Date.now()).toISOString();
 
   return {
     ...existing,
@@ -128,7 +129,24 @@ export async function listSyncedSales() {
   );
 }
 
-export async function syncSale(id: string, input: SyncedSaleRecord) {
+export type SaleSyncConditions = { ifMatch?: string; ifNoneMatch?: string };
+
+function checkSaleSyncConditions(existing: SyncedSaleRecord | undefined, conditions: SaleSyncConditions) {
+  const match = conditions.ifMatch?.trim();
+  const none = conditions.ifNoneMatch?.trim();
+  if ((match !== undefined && (!match || match === '*' || match.includes(','))) ||
+      (none !== undefined && none !== '*') || (match && none)) {
+    throw new Error('INVALID_SALE_SYNC_CONDITION');
+  }
+  if (none === '*' && existing) throw new Error('SALE_SYNC_PRECONDITION_FAILED');
+  if (match !== undefined) {
+    const expected = match.startsWith('"') && match.endsWith('"') ? match.slice(1, -1) : match;
+    const current = existing?.cloudUpdatedAt || existing?.updatedAt;
+    if (!existing || !expected || expected !== current) throw new Error('SALE_SYNC_PRECONDITION_FAILED');
+  }
+}
+
+export async function syncSale(id: string, input: SyncedSaleRecord, conditions: SaleSyncConditions = {}) {
   if (!id.trim()) throw new Error('INVALID_SALE_ID');
 
   const farmId = currentFarmId();
@@ -137,6 +155,26 @@ export async function syncSale(id: string, input: SyncedSaleRecord) {
     const records = await readJson<SyncedSaleRecord[]>(fileName, []);
     const index = records.findIndex((record) => String(record.id) === id);
     const existing = index >= 0 ? records[index] : undefined;
+    checkSaleSyncConditions(existing, conditions);
+    // Transitional guard: older clients may send a cloud revision in the
+    // payload rather than an If-Match header. Never let a stale declared
+    // revision overwrite a newer record. Truly revision-less legacy clients
+    // still require a separate, staged retirement decision.
+    if (existing && conditions.ifMatch === undefined && conditions.ifNoneMatch === undefined) {
+      const currentRevision = existing.cloudUpdatedAt;
+      // Once the server has a confirmed cloud revision, a legacy writer
+      // must carry that exact revision in its payload. No clock means no
+      // evidence that the writer saw the latest sale: fail closed.
+      if (currentRevision && input.cloudUpdatedAt !== currentRevision) {
+        throw new Error('SALE_SYNC_PRECONDITION_FAILED');
+      }
+      // Historical pre-revision rows can still be edited once and gain a
+      // server revision; all subsequent edits require revision evidence.
+      if (!currentRevision && input.cloudUpdatedAt &&
+          input.cloudUpdatedAt !== existing.updatedAt) {
+        throw new Error('SALE_SYNC_PRECONDITION_FAILED');
+      }
+    }
     const synced = normalizeRecord({ ...input, id }, existing);
     if (await getCloudSettlement(id)) {
       const locked = ['targetType', 'targetNumber', 'targetName', 'birthday', 'saleDate', 'calfId', 'cattleId', 'salePrice', 'status', 'deletedAt'] as const;

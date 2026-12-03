@@ -1,4 +1,4 @@
-import { FARM_PRO_DB_NAME } from '../storage/db';
+import { getFarmProDatabaseNameForAudit } from '../storage/db';
 import type { CalvingRecord } from './calvingsApi';
 
 /**
@@ -12,7 +12,10 @@ export type LocalCalfLink = {
   identificationNumber: string;
   calvingId: string;
   syncRecordId: string;
+  animalUid: string;
   cloudSyncPending: boolean;
+  milkEndDate: string;
+  managementStatus: string;
   cloudUpdatedAt: string;
   updatedAt: string;
 };
@@ -34,7 +37,10 @@ type LocalCalfRow = {
   identificationNumber?: string;
   calvingId?: string;
   syncRecordId?: string;
+  animalUid?: string;
   cloudSyncPending?: boolean;
+  milkEndDate?: string;
+  managementStatus?: string;
   cloudUpdatedAt?: string;
   updatedAt?: string;
 };
@@ -52,7 +58,10 @@ export function buildLocalAnimalLinkSnapshot(
       identificationNumber: str(calf.identificationNumber),
       calvingId: str(calf.calvingId),
       syncRecordId: str(calf.syncRecordId),
+      animalUid: str(calf.animalUid),
       cloudSyncPending: calf.cloudSyncPending === true,
+      milkEndDate: str(calf.milkEndDate),
+      managementStatus: str(calf.managementStatus),
       cloudUpdatedAt: str(calf.cloudUpdatedAt),
       updatedAt: str(calf.updatedAt),
     })).sort((a, b) => a.id - b.id),
@@ -74,7 +83,7 @@ export function buildLocalAnimalLinkSnapshot(
 async function openExistingDatabaseForAudit(): Promise<IDBDatabase> {
   if (!('indexedDB' in window)) throw new Error('この端末では診断用データベースを読み取れません。');
   return new Promise((resolve, reject) => {
-    const request = window.indexedDB.open(FARM_PRO_DB_NAME);
+    const request = window.indexedDB.open(getFarmProDatabaseNameForAudit());
     request.onupgradeneeded = () => {
       // Version 1 would be created by an unversioned open of a missing database.
       // Abort it rather than creating a blank store during diagnostics.
@@ -119,8 +128,14 @@ export function compareLocalAnimalLinkSnapshots(
 ): { sameSyncKey: string[]; contentDifferences: string[]; identityUnverified: number } {
   const pcByKey = new Map<string, LocalCalfLink[]>();
   const phoneByKey = new Map<string, LocalCalfLink[]>();
-  const keyOf = (calf: LocalCalfLink) =>
-    calf.syncRecordId || (calf.calvingId ? `calving:${calf.calvingId}` : '');
+  // A calvingId may be duplicated across device-local records. It is only
+  // reconciliation evidence, never an authoritative cross-device sync key.
+  // Legacy-generated sync IDs can be derived from a shared calving ID or
+  // from device-local numeric IDs. Neither proves cross-device identity.
+  const keyOf = (calf: LocalCalfLink) => {
+    const key = calf.syncRecordId;
+    return key.startsWith('calving:') || key.startsWith('local-calf:') ? '' : key;
+  };
   for (const calf of pc.calves) {
     const key = keyOf(calf);
     if (key) pcByKey.set(key, [...(pcByKey.get(key) ?? []), calf]);
@@ -139,12 +154,81 @@ export function compareLocalAnimalLinkSnapshots(
     if (p.calfNumber !== q.calfNumber ||
         p.identificationNumber !== q.identificationNumber ||
         p.calvingId !== q.calvingId ||
-        p.cloudSyncPending !== q.cloudSyncPending) contentDifferences.push(key);
+        p.cloudSyncPending !== q.cloudSyncPending ||
+        p.milkEndDate !== q.milkEndDate ||
+        p.managementStatus !== q.managementStatus) contentDifferences.push(key);
   }
   return {
     sameSyncKey: sameSyncKey.sort(),
     contentDifferences: contentDifferences.sort(),
     identityUnverified: pc.calves.filter(c => !keyOf(c)).length +
       phone.calves.filter(c => !keyOf(c)).length,
+  };
+}
+
+/** Read-only review of local calf/calving links, never an automatic merge. */
+export function auditLocalCalfCalvingLinks(snapshot: LocalAnimalLinkSnapshot): {
+  duplicateCalvingIds: string[];
+  missingCalvingIds: string[];
+  mismatchedCalfIds: string[];
+} {
+  const calfGroups = new Map<string, LocalCalfLink[]>();
+  const calvingById = new Map(snapshot.calvings.map(c => [c.id, c]));
+  const missing = new Set<string>();
+  const mismatched = new Set<string>();
+  for (const calf of snapshot.calves) {
+    if (!calf.calvingId) continue;
+    calfGroups.set(calf.calvingId, [...(calfGroups.get(calf.calvingId) ?? []), calf]);
+    const calving = calvingById.get(calf.calvingId);
+    if (!calving) {
+      missing.add(calf.calvingId);
+    } else if (calving.calfId && calving.calfId !== String(calf.id)) {
+      mismatched.add(calf.calvingId);
+    }
+  }
+  return {
+    duplicateCalvingIds: [...calfGroups].filter(([, rows]) => rows.length > 1).map(([id]) => id).sort(),
+    missingCalvingIds: [...missing].sort(),
+    mismatchedCalfIds: [...mismatched].sort(),
+  };
+}
+
+/**
+ * A shared sync key is not proof of the same animal if formal identification
+ * contradicts it. Report these conflicts separately from simple field drift.
+ * No records are linked, changed or deleted.
+ */
+export function auditCrossDeviceCalfIdentityConflicts(
+  pc: LocalAnimalLinkSnapshot,
+  phone: LocalAnimalLinkSnapshot,
+): { conflictingSyncKeys: string[]; ambiguousSyncKeys: string[] } {
+  const groups = (rows: readonly LocalCalfLink[]) => {
+    const byKey = new Map<string, LocalCalfLink[]>();
+    for (const row of rows) {
+      const key = row.syncRecordId;
+      if (!key || key.startsWith('calving:') || key.startsWith('local-calf:')) continue;
+      byKey.set(key, [...(byKey.get(key) ?? []), row]);
+    }
+    return byKey;
+  };
+  const pcGroups = groups(pc.calves), phoneGroups = groups(phone.calves);
+  const conflicting = new Set<string>(), ambiguous = new Set<string>();
+  for (const [key, first] of pcGroups) {
+    const second = phoneGroups.get(key);
+    if (!second) continue;
+    if (first.length !== 1 || second.length !== 1) {
+      ambiguous.add(key);
+      continue;
+    }
+    const a = first[0], b = second[0];
+    if ((a.identificationNumber && b.identificationNumber &&
+         a.identificationNumber !== b.identificationNumber) ||
+        (a.calvingId && b.calvingId && a.calvingId !== b.calvingId)) {
+      conflicting.add(key);
+    }
+  }
+  return {
+    conflictingSyncKeys: [...conflicting].sort(),
+    ambiguousSyncKeys: [...ambiguous].sort(),
   };
 }

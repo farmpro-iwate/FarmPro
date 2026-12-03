@@ -14,6 +14,8 @@ export type AuditIdentityRow = {
   earTag?: string;
   birthday?: string;
   calvingId?: string;
+  milkEndDate?: string;
+  managementStatus?: string;
   sourceCalfId?: number;
   cloudUpdatedAt?: string;
   deletedAt?: string;
@@ -48,6 +50,9 @@ function projectCalf(row: SyncedCalfRecord): AuditIdentityRow {
   pickText(result, 'calfNumber', row.calfNumber);
   pickText(result, 'birthday', row.birthday);
   pickText(result, 'calvingId', row.calvingId);
+  // Empty is a meaningful not-ended state; preserve it rather than omit.
+  if (typeof row.milkEndDate === 'string') result.milkEndDate = row.milkEndDate.trim();
+  pickText(result, 'managementStatus', row.managementStatus);
   pickText(result, 'cloudUpdatedAt', row.cloudUpdatedAt);
   pickText(result, 'deletedAt', row.deletedAt);
   return result;

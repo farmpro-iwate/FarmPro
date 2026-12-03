@@ -24,7 +24,13 @@ animalIdentityAuditPrototypeRouter.get('/identity-only', async (_req, res) => {
   }
   try {
     // Separate reads are not an atomic point-in-time snapshot.
-    res.json(await readObservedStableAnimalIdentities());
+    const farmId = String(user.farmId || '').trim();
+    if (!farmId) {
+      res.status(503).json({ message: '農場IDを確認できませんでした。' });
+      return;
+    }
+    const payload = await readObservedStableAnimalIdentities();
+    res.json({ ...payload, farmId, capturedAt: new Date().toISOString() });
   } catch {
     res.status(503).json({ message: '監査情報を安全に取得できませんでした。' });
   }

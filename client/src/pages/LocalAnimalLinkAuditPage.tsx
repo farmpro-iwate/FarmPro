@@ -4,10 +4,17 @@ import { Link as RouterLink } from 'react-router-dom';
 import { readLocalAnimalLinkSnapshot } from '../services/localAnimalLinkSnapshot';
 import { makeLocalAnimalLinkExport } from '../services/localAnimalLinkExport';
 import { LocalAnimalLinkComparePanel } from '../components/LocalAnimalLinkComparePanel';
+import { BackupAnimalAuditPanel } from '../components/BackupAnimalAuditPanel';
+import { ThreeWayCalfUidAuditPanel } from '../components/ThreeWayCalfUidAuditPanel';
+import { fetchPreviewCloudIdentityAudit } from '../services/previewCloudIdentityAudit';
 
 /** Dedicated audit route. Do not mount the ordinary calf list or AppLayout. */
 export function LocalAnimalLinkAuditPage() {
   const [exporting, setExporting] = useState(false);
+  const [cloudExporting, setCloudExporting] = useState(false);
+  // Compile-time opt-in is only for isolated previews. The server independently
+  // rejects this API in production, regardless of build flags.
+  const cloudPreviewEnabled = import.meta.env.DEV && import.meta.env.VITE_FARMPRO_IDENTITY_AUDIT_PREVIEW === 'true';
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -40,6 +47,32 @@ export function LocalAnimalLinkAuditPage() {
     }
   }
 
+  async function downloadCloudIdentity() {
+    if (cloudExporting || !cloudPreviewEnabled) return;
+    setCloudExporting(true);
+    setError('');
+    setMessage('');
+    try {
+      const data = await fetchPreviewCloudIdentityAudit(true);
+      const json = JSON.stringify(data, null, 2);
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json;charset=utf-8' }));
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'farmpro-cloud-animal-identity-audit.json';
+        document.body.appendChild(link);
+        try { link.click(); } finally { link.remove(); }
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      setMessage('隔離検証環境のクラウド診断ファイルを保存しました。公開・共有しないでください。');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'クラウド診断データを取得できませんでした。');
+    } finally {
+      setCloudExporting(false);
+    }
+  }
+
   return (
     <Box sx={{ maxWidth: 850, mx: 'auto', p: { xs: 2, sm: 3 } }}>
       <Stack spacing={2}>
@@ -53,13 +86,20 @@ export function LocalAnimalLinkAuditPage() {
           <Button variant="contained" onClick={download} disabled={exporting}>
             {exporting ? '診断データ作成中...' : 'この端末のID診断を保存'}
           </Button>
+          {cloudPreviewEnabled && (
+            <Button variant="outlined" onClick={() => void downloadCloudIdentity()} disabled={cloudExporting}>
+              {cloudExporting ? 'クラウド診断を取得中...' : '隔離環境のクラウドID診断を保存'}
+            </Button>
+          )}
           <Button component={RouterLink} to="/calves" variant="outlined">
             子牛台帳に戻る（通常の同期処理あり）
           </Button>
         </Stack>
         {message && <Alert severity="success">{message}</Alert>}
         {error && <Alert severity="warning">{error}</Alert>}
+        <BackupAnimalAuditPanel />
         <LocalAnimalLinkComparePanel />
+        <ThreeWayCalfUidAuditPanel />
       </Stack>
     </Box>
   );

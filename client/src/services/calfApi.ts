@@ -1,5 +1,5 @@
 import { selectCalfLocalRows, selectCalfSummaryCloudRows } from './calfHomeSummarySelection';
-import { calfIdentityConflict, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
+import { calfCloudIdentityHintsAnotherLocalRow, calfCloudUidIsAmbiguous, calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
@@ -432,9 +432,23 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
   for (const remote of cloudRecords) {
     assertAnimalSyncContext(context);
     if (cloudRecords.filter(item => item.id === remote.id).length !== 1) continue;
+    // Do not silently import two cloud rows carrying the same UID, including
+    // rows with different legacy cloud sync keys.
+    if (calfCloudUidIsAmbiguous(remote, cloudRecords)) continue;
+    // A cloud UID already attached to another local row must never cause an
+    // implicit second copy or overwrite under a legacy sync key.
+    if (calfUidCollidesWithAnotherLocalRow(remote, localRecords)) continue;
     const exactMatches = localRecords.filter(item => calfSyncId(item) === remote.id);
     if (exactMatches.length > 1) continue;
     const local = exactMatches[0];
+    // Cloud record with a different sync key but an already present ear tag
+    // or identification number may be the same calf under another key.
+    // Never create a second local calf merely because the key differs.
+    if (!local && !remote.deletedAt &&
+        calfCloudIdentityHintsAnotherLocalRow(remote, localRecords)) continue;
+    // An older cloud row without a UID cannot erase a UID already retained
+    // on this device. Await explicit cloud identity reconciliation.
+    if (local?.animalUid && !remote.animalUid) continue;
     // Never adopt a legacy row by tag/birth/identification hints alone.
     // If there is a possible legacy association, retain both originals
     // and wait for explicit identity reconciliation instead of importing.

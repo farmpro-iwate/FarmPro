@@ -135,6 +135,30 @@ describe('calvingsApi registration, edit, calf linkage and delete', () => {
     expect(await getRecordById('calvings', String(created.id))).toMatchObject({ registeredToCalfLedger: false });
   });
 
+  it('登録準備後に同じ分娩IDの別子牛が保存されても、原子取引で二重登録を防ぐ', async () => {
+    const created = await createCalving({
+      cowId: 'FIXTURE-MOTHER-2', actualCalvingDate: '2026-10-31',
+      calfName: 'FIXTURE-NEW-TAG', calvingResult: '自然分娩',
+      registeredToCalfLedger: false,
+    });
+    const originalGetAll = repository.getAllRecords;
+    vi.spyOn(repository, 'getAllRecords').mockImplementationOnce(async store => {
+      const before = await originalGetAll(store);
+      await saveRecord('calves', {
+        id: 99, calfNumber: 'EXISTING-CALF', birthday: '2026-01-01',
+        calvingId: String(created.id),
+      });
+      return before;
+    });
+    await expect(registerCalvingToCalfLedger(String(created.id)))
+      .rejects.toThrow('保存直前に同じ分娩ID');
+    const calves = await originalGetAll('calves');
+    expect(calves).toHaveLength(1);
+    expect(calves[0]).toMatchObject({ id: 99, calfNumber: 'EXISTING-CALF' });
+    expect(await getRecordById('calvings', String(created.id)))
+      .toMatchObject({ registeredToCalfLedger: false });
+  });
+
   it('繁殖記録に連携した分娩を削除すると繁殖記録を受胎へ戻し、子牛は自動削除しない', async () => {
     await saveRecord('breedings', {
       id: 'breed-1',
