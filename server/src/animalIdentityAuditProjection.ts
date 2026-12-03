@@ -50,7 +50,8 @@ function projectCalf(row: SyncedCalfRecord): AuditIdentityRow {
   pickText(result, 'calfNumber', row.calfNumber);
   pickText(result, 'birthday', row.birthday);
   pickText(result, 'calvingId', row.calvingId);
-  pickText(result, 'milkEndDate', row.milkEndDate);
+  // Empty is a meaningful not-ended state; preserve it rather than omit.
+  if (typeof row.milkEndDate === 'string') result.milkEndDate = row.milkEndDate.trim();
   pickText(result, 'managementStatus', row.managementStatus);
   pickText(result, 'cloudUpdatedAt', row.cloudUpdatedAt);
   pickText(result, 'deletedAt', row.deletedAt);
