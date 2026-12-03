@@ -51,3 +51,17 @@ export function calfUidCollidesWithAnotherLocalRow(
   return localRows.some(row => clean(row.animalUid) === uid &&
     (row.syncRecordId || (row.calvingId ? `calving:${row.calvingId}` : '')) !== remote.id);
 }
+
+/**
+ * Reject ambiguous cloud batches before any record is imported.
+ * Count even deleted rows carrying the same UID: a tombstone and live record
+ * sharing an identity must be examined, not silently chosen by arrival order.
+ */
+export function calfCloudUidIsAmbiguous(
+  remote: { id: string; animalUid?: string },
+  cloudRows: readonly { id: string; animalUid?: string; deletedAt?: string }[],
+): boolean {
+  const uid = clean(remote.animalUid);
+  if (!uid) return false;
+  return cloudRows.filter(row => clean(row.animalUid) === uid).length !== 1;
+}
