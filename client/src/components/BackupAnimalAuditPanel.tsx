@@ -15,6 +15,7 @@ export function BackupAnimalAuditPanel() {
   const [result, setResult] = useState<DeviceAuditComparison | null>(null);
   const [dates, setDates] = useState<{ pc: string; phone: string } | null>(null);
   const [calfRows, setCalfRows] = useState<{ pc: { id: number; calfNumber: string; animalUid: string; milkEndDate: string; cloudSyncPending: boolean; calvingId: string }[]; phone: { id: number; calfNumber: string; animalUid: string; milkEndDate: string; cloudSyncPending: boolean; calvingId: string }[] } | null>(null);
+  const [reviewFindings, setReviewFindings] = useState<{ source: string; reason: string; label: string; localIds: number[] }[]>([]);
   const [error, setError] = useState('');
 
   async function choose(file: File | undefined, side: Side) {
@@ -22,6 +23,7 @@ export function BackupAnimalAuditPanel() {
     setResult(null);
     setDates(null);
     setCalfRows(null);
+    setReviewFindings([]);
     setFiles(previous => ({ ...previous, [side]: '' }));
     if (!file) return;
     try {
@@ -38,12 +40,14 @@ export function BackupAnimalAuditPanel() {
     setResult(null);
     setDates(null);
     setCalfRows(null);
+    setReviewFindings([]);
     try {
       if (!files.pc || !files.phone) throw new Error('PCとスマホのバックアップを選択してください。');
       const output = compareTwoFarmProBackups(files.pc, files.phone);
       setResult(output.comparison);
       setDates({ pc: output.pcExportedAt, phone: output.phoneExportedAt });
       setCalfRows({ pc: output.pcCalves, phone: output.phoneCalves });
+      setReviewFindings(output.reviewPlan.findings);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'バックアップを比較できません。');
     }
@@ -95,6 +99,16 @@ export function BackupAnimalAuditPanel() {
                 これは正式な在籍頭数の確定ではありません。
               </Alert>
               <Typography variant="body2">取得時刻：PC {dates.pc}／スマホ {dates.phone}</Typography>
+              <Box>
+                <Typography fontWeight={700}>手動確認が必要な重複・分娩参照（{reviewFindings.length}件）</Typography>
+                {reviewFindings.length === 0 ? (
+                  <Typography variant="body2">自動検出された不一致なし。ただし同期完了の証明ではありません。</Typography>
+                ) : reviewFindings.map((item, index) => (
+                  <Typography key={index} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                    {item.source}：{item.reason}／{item.label}／端末内ID [{item.localIds.join(', ')}]（自動変更なし）
+                  </Typography>
+                ))}
+              </Box>
               {calfRows && (['pc', 'phone'] as const).map(side => (
                 <Box key={side}>
                   <Typography fontWeight={700}>{labels[side]}の子牛原本一覧（{calfRows[side].length}件）</Typography>
