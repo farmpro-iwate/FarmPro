@@ -11,6 +11,7 @@ const reasons = {
   'duplicate-uid': '同じ共通IDが重複しています',
   'contradictory-identity': '個体識別情報が矛盾しています',
   'feeding-state-difference': '哺乳終了日が一致しない、または確認できません',
+  'ambiguous-calf': '同じ耳標番号・個体識別番号の別記録があり、個体の対応が未確定です',
 } as const;
 
 /** Browser-only comparison of manually selected audit exports. No network or data writes. */
