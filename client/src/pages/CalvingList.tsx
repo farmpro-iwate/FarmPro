@@ -437,7 +437,7 @@ export function CalvingList() {
         </Card>
       )}
 
-      {loading && <Typography>読み込み中...</Typography>
+      {loading && <Typography>読み込み中...</Typography>}
 
       {!loading && (
         <>
