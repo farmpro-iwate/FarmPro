@@ -79,3 +79,62 @@ test('invalid UUID is refused for new calf and no record is created', async () =
     assert.deepEqual(await listSyncedCalves(), []);
   });
 });
+
+test('new different cloud sync key cannot create a second calf 6892 with the same formal tag', async () => {
+  await runWithFarm('calf-key-duplicate-tag', async () => {
+    await syncCalf('calving:original', { ...input('calving:original'), calfNumber: '6892' },
+      { ifNoneMatch: '*' });
+    const before = await listSyncedCalves();
+    await assert.rejects(
+      syncCalf('calving:new', { ...input('calving:new'), calfNumber: '6892' },
+        { ifNoneMatch: '*' }),
+      /CALF_SYNC_IDENTITY_COLLISION/,
+    );
+    assert.deepEqual(await listSyncedCalves(), before);
+  });
+});
+
+test('new different sync key cannot create a second calf linked to same calving', async () => {
+  await runWithFarm('calf-key-duplicate-calving', async () => {
+    await syncCalf('manual-calf:a',
+      { ...input('manual-calf:a'), calfNumber: '6001', calvingId: 'birth-1' },
+      { ifNoneMatch: '*' });
+    const before = await listSyncedCalves();
+    await assert.rejects(
+      syncCalf('manual-calf:b',
+        { ...input('manual-calf:b'), calfNumber: '6002', calvingId: 'birth-1' },
+        { ifNoneMatch: '*' }),
+      /CALF_SYNC_IDENTITY_COLLISION/,
+    );
+    assert.deepEqual(await listSyncedCalves(), before);
+  });
+});
+
+test('legacy records sharing a tag stay editable but cannot create new conflicts', async () => {
+  await runWithFarm('calf-existing-duplicate-tag', async () => {
+    const first = await syncCalf('manual-calf:a',
+      { ...input('manual-calf:a'), calfNumber: '6892' }, { ifNoneMatch: '*' });
+    // Simulate pre-existing duplicate history. Never delete or merge this row.
+    const { readJson, writeJson } = await import('./jsonStore');
+    const rows = await readJson('calves-sync.json', []);
+    await writeJson('calves-sync.json', [
+      ...rows, { ...first, id: 'manual-calf:legacy', animalUid: undefined,
+        calfNumber: '6892', cloudUpdatedAt: '2026-11-01T00:00:00.000Z' },
+    ]);
+    const edited = await syncCalf(first.id,
+      { ...first, name: 'Legitimate note correction' }, { ifMatch: first.cloudUpdatedAt });
+    assert.equal(edited.name, 'Legitimate note correction');
+    assert.equal((await listSyncedCalves()).length, 2);
+    await assert.rejects(syncCalf('manual-calf:third',
+      { ...input('manual-calf:third'), calfNumber: '6892' }, { ifNoneMatch: '*' }),
+      /CALF_SYNC_IDENTITY_COLLISION/);
+  });
+});
+
+test('new calf with different tag and calving remains allowed', async () => {
+  await runWithFarm('calf-key-distinct', async () => {
+    await syncCalf('manual-calf:a', { ...input('manual-calf:a'), calfNumber: '6892' }, { ifNoneMatch: '*' });
+    await syncCalf('manual-calf:b', { ...input('manual-calf:b'), calfNumber: '6967' }, { ifNoneMatch: '*' });
+    assert.equal((await listSyncedCalves()).length, 2);
+  });
+});
