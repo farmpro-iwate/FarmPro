@@ -24,7 +24,6 @@ import {
   registerCalvingToCalfLedger,
   type CalvingRecord
 } from '../services/calvingsApi';
-import { ensureCalvingMotherCattle } from '../services/motherCattleLink';
 import { formatSex } from '../utils/sex';
 
 function value(v: unknown) {
@@ -232,14 +231,8 @@ export function CalvingList() {
 
     try {
       const data = await fetchCalvings();
-      const sourceRecords = Array.isArray(data) ? data : [];
-      const linkedRecords: CalvingRecord[] = [];
-
-      for (const record of sourceRecords) {
-        linkedRecords.push(await ensureCalvingMotherCattle(record));
-      }
-
-      setRecords(linkedRecords);
+      // Reading the list must not create cattle or update calving records.
+      setRecords(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : '分娩記録を取得できませんでした。');
     } finally {
