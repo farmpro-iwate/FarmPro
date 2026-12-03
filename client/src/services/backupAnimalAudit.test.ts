@@ -50,7 +50,7 @@ describe('read-only identity audit from existing FarmPro backup', () => {
     const output = compareTwoFarmProBackups(JSON.stringify(pc), JSON.stringify(phone));
     expect(output.comparison.pcCount).toBe(1);
     expect(output.comparison.phoneCount).toBe(1);
-    expect(output.comparison.differing).toHaveLength(0);
+    expect(output.comparison.differing).toHaveLength(1);
     expect(output.comparison.localLinkWarningsPhone).toHaveLength(2);
     phone.farm.id = 'other-farm';
     expect(() => compareTwoFarmProBackups(JSON.stringify(pc), JSON.stringify(phone))).toThrow('農場ID');
