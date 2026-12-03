@@ -229,9 +229,13 @@ export function CalvingList() {
             if (!mutatingRef.current && mutationVersion.current === version) {
               const calfRecords = Array.isArray(calves) ? calves : [];
               const linkedRecords = (Array.isArray(data) ? data : []).map(record => {
+                // A one-way link is not proof of identity. Require reciprocal
+                // references before showing the reassuring "registered" status.
                 const linkedCalf = calfRecords.find(calf =>
+                  Boolean(record.calfId) &&
+                  String(calf.id) === String(record.calfId) &&
                   String(calf.calvingId || '').trim() === String(record.id || '').trim()
-                ) || calfRecords.find(calf => Boolean(record.calfId) && String(calf.id) === String(record.calfId));
+                );
                 return {
                   ...record, linkedCalfExists: Boolean(linkedCalf),
                   linkedCalfNumber: linkedCalf ? String(linkedCalf.calfNumber || linkedCalf.earTag || '') : '',
