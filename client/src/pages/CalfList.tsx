@@ -230,6 +230,7 @@ export function CalfList() {
 
   const [loadError, setLoadError] = useState('');
   const [exportingAudit, setExportingAudit] = useState(false);
+  const [showDeviceComparison, setShowDeviceComparison] = useState(false);
   const mounted = useRef(false);
   const loading = useRef(false);
   const reloadRequested = useRef(false);
@@ -438,13 +439,16 @@ export function CalfList() {
           <Button variant="outlined" onClick={handleDownloadAudit} disabled={exportingAudit}>
             {exportingAudit ? '診断データ作成中...' : '端末内ID診断を保存'}
           </Button>
+          <Button variant="outlined" onClick={() => setShowDeviceComparison(value => !value)}>
+            {showDeviceComparison ? '端末間ID比較を閉じる' : 'PC・スマホID比較'}
+          </Button>
           <CalfCertificateEntry calves={rows} />
           <Button component={RouterLink} to="/calves/new" variant="contained">新規登録</Button>
         </Stack>
       </Stack>
 
       <Alert severity="info">「登録証明書から入力」で、写真・PDFから子牛の基本情報を入力できます。</Alert>
-      <LocalAnimalLinkComparePanel />
+      {showDeviceComparison && <LocalAnimalLinkComparePanel />}
 
       <TextField label="表示対象" select value={showDeceasedHistory ? 'deceased' : showSoldHistory ? 'sold' : 'resident'} size="small" sx={{ maxWidth: { sm: 300 } }}
         onChange={event => {
