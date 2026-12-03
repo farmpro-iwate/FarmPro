@@ -82,6 +82,22 @@ describe('offline read-only calf and calving snapshot', () => {
     expect(result.identityUnverified).toBe(0);
   });
 
+  it('reports differing milk-end dates for an explicitly linked calf without overwriting either device', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 12, calfNumber: '6967', syncRecordId: 'manual-calf:6967', milkEndDate: '2026-11-28' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 18, calfNumber: '6967', syncRecordId: 'manual-calf:6967', milkEndDate: '' },
+    ], []);
+    const before = JSON.stringify([pc, phone]);
+    expect(compareLocalAnimalLinkSnapshots(pc, phone)).toEqual({
+      sameSyncKey: ['manual-calf:6967'],
+      contentDifferences: ['manual-calf:6967'],
+      identityUnverified: 0,
+    });
+    expect(JSON.stringify([pc, phone])).toBe(before);
+  });
+
   it('does not merge or match two unidentified animals by the same ear tag', () => {
     const pc = buildLocalAnimalLinkSnapshot([
       { id: 2, calfNumber: '6613' },
