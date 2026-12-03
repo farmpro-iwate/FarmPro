@@ -9,14 +9,14 @@ describe('read-only PC phone cloud UID reconciliation', () => {
   it('confirms one consistent UID across three sources despite different local IDs', () => {
     const pc = buildLocalAnimalLinkSnapshot([
       { id: 3, animalUid: uid1, calfNumber: '6967', identificationNumber: '0000006967',
-        calvingId: 'pc-birth', milkEndDate: '2026-11-28' },
+        calvingId: 'pc-birth', milkEndDate: '2026-11-28', managementStatus: '育成中' },
     ], []);
     const phone = buildLocalAnimalLinkSnapshot([
       { id: 41, animalUid: uid1, calfNumber: '6967', identificationNumber: '0000006967',
-        calvingId: 'phone-birth', milkEndDate: '2026-11-28' },
+        calvingId: 'phone-birth', milkEndDate: '2026-11-28', managementStatus: '育成中' },
     ], []);
     const cloud = [{ id: 'manual-calf:uid1', animalUid: uid1, calfNumber: '6967',
-      identificationNumber: '0000006967', milkEndDate: '2026-11-28' }];
+      identificationNumber: '0000006967', milkEndDate: '2026-11-28', managementStatus: '育成中' }];
     const before = JSON.stringify({ pc, phone, cloud });
     expect(auditThreeWayCalfUids(pc, phone, cloud)).toEqual({
       counts: { pc: 1, phone: 1, cloud: 1 },
@@ -173,6 +173,29 @@ describe('read-only PC phone cloud UID reconciliation', () => {
     expect(result.confirmed).toEqual([]);
     expect(result.needsReview.map(row => row.reason)).toEqual(['ambiguous-calf']);
     expect(result.counts.pc).toBe(2);
+  });
+
+  it('holds identical UIDs when sale or management state disagrees', () => {
+    const pc = buildLocalAnimalLinkSnapshot([{ id: 2, animalUid: uid1, calfNumber: '5755',
+      milkEndDate: '', managementStatus: '販売済み' }], []);
+    const phone = buildLocalAnimalLinkSnapshot([{ id: 4, animalUid: uid1, calfNumber: '5755',
+      milkEndDate: '', managementStatus: '育成中' }], []);
+    const cloud = [{ id: 'manual-calf:uid', animalUid: uid1, calfNumber: '5755',
+      milkEndDate: '', managementStatus: '販売済み' }];
+    const out = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(out.confirmed).toEqual([]);
+    expect(out.needsReview.map(r => r.reason)).toEqual(['management-status-difference']);
+  });
+
+  it('holds legacy status omissions rather than assuming unsold', () => {
+    const pc = buildLocalAnimalLinkSnapshot([{ id: 2, animalUid: uid1, calfNumber: '5755',
+      milkEndDate: '', managementStatus: '販売済み' }], []);
+    const phone = buildLocalAnimalLinkSnapshot([{ id: 4, animalUid: uid1, calfNumber: '5755',
+      milkEndDate: '', managementStatus: '販売済み' }], []);
+    const cloud = [{ id: 'manual-calf:uid', animalUid: uid1, calfNumber: '5755', milkEndDate: '' }];
+    const out = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(out.confirmed).toEqual([]);
+    expect(out.needsReview.map(r => r.reason)).toEqual(['management-status-difference']);
   });
 
 });
