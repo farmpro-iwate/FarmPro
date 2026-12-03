@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Box, Button, Card, CardContent, Stack, Typography } from '@mui/material';
-import { parseLocalAnimalAudit } from '../services/localAnimalLinkCompare';
-import { compareThreeAnimalAuditExports, parseCloudCalfIdentityAudit } from '../services/threeWayCalfUidAuditBridge';
+import { auditFromFarmProBackup } from '../services/backupAnimalAudit';
+import { compareThreeFarmBoundAnimalBackups, parseCloudCalfIdentityAudit } from '../services/threeWayCalfUidAuditBridge';
 import type { ThreeWayCalfUidAuditResult } from '../services/threeWayCalfUidAudit';
 
 type Source = 'pc' | 'phone' | 'cloud';
@@ -27,10 +27,10 @@ export function ThreeWayCalfUidAuditPanel() {
     setFiles(previous => ({ ...previous, [source]: '' }));
     if (!file) return;
     try {
-      if (file.size > 3_000_000) throw new Error('診断ファイルが大きすぎます。');
+      if (file.size > (source === 'cloud' ? 3_000_000 : 50_000_000)) throw new Error('診断ファイルが大きすぎます。');
       const contents = await file.text();
       if (source === 'cloud') parseCloudCalfIdentityAudit(contents);
-      else parseLocalAnimalAudit(contents);
+      else auditFromFarmProBackup(contents);
       setFiles(previous => ({ ...previous, [source]: contents }));
     } catch (e) {
       setError(e instanceof Error ? e.message : '診断ファイルを読み取れません。');
@@ -42,8 +42,8 @@ export function ThreeWayCalfUidAuditPanel() {
     setError('');
     try {
       if (!files.pc || !files.phone || !files.cloud)
-        throw new Error('PC・スマホ・クラウドの3つの診断ファイルを選択してください。');
-      setResult(compareThreeAnimalAuditExports(files.pc, files.phone, files.cloud));
+        throw new Error('PC・スマホのバックアップとクラウド診断ファイルを選択してください。');
+      setResult(compareThreeFarmBoundAnimalBackups(files.pc, files.phone, files.cloud));
     } catch (e) {
       setError(e instanceof Error ? e.message : '診断ファイルを比較できません。');
     }
@@ -55,15 +55,15 @@ export function ThreeWayCalfUidAuditPanel() {
         <Stack spacing={1.5}>
           <Typography variant="h6" fontWeight={800}>PC・スマホ・クラウド共通ID照合（診断のみ）</Typography>
           <Alert severity="warning">
-            3つの診断ファイルを、このブラウザのメモリ内だけで比較します。
+            PCとスマホの既存バックアップJSON、および隔離検証環境で取得したクラウド診断JSONを、ブラウザのメモリ内だけで比較します。
             送信・同期・保存・個体統合は行いません。
-            クラウドファイルは認証された隔離検証環境の診断機能で取得してください。
+            3ファイルの農場IDが一致しない場合は照合を中止します。バックアップには販売・治療情報も含まれるため、ファイル全体をGitHub等へ送らないでください。クラウドファイルは認証された隔離検証環境の診断機能で取得してください。
             共通IDが未付与の個体は一致と判定できません。
           </Alert>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap">
             {(['pc', 'phone', 'cloud'] as const).map(source => (
               <Button key={source} component="label" variant="outlined">
-                {sourceLabels[source]}：{files[source] ? '選択済み' : 'JSONを選択'}
+                {sourceLabels[source]}：{files[source] ? '選択済み' : source === 'cloud' ? '診断JSONを選択' : 'バックアップJSONを選択'}
                 <input type="file" accept=".json,application/json" hidden
                   onChange={event => void selectFile(event.currentTarget.files?.[0], source)} />
               </Button>
@@ -81,7 +81,7 @@ export function ThreeWayCalfUidAuditPanel() {
                 クラウド {result.counts.cloud}件。
                 共通IDで一致候補 {result.confirmed.length}件、
                 要確認 {result.needsReview.length}件。
-                これは正式な在籍頭数ではありません。
+                これは正式な在籍頭数でも、移行可能な原子的スナップショットでもありません。
               </Alert>
               <Typography variant="body2">
                 共通ID未確認：PC {result.unverified.pc}件／スマホ {result.unverified.phone}件／
