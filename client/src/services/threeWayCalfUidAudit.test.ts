@@ -9,14 +9,14 @@ describe('read-only PC phone cloud UID reconciliation', () => {
   it('confirms one consistent UID across three sources despite different local IDs', () => {
     const pc = buildLocalAnimalLinkSnapshot([
       { id: 3, animalUid: uid1, calfNumber: '6967', identificationNumber: '0000006967',
-        calvingId: 'pc-birth' },
+        calvingId: 'pc-birth', milkEndDate: '2026-11-28' },
     ], []);
     const phone = buildLocalAnimalLinkSnapshot([
       { id: 41, animalUid: uid1, calfNumber: '6967', identificationNumber: '0000006967',
-        calvingId: 'phone-birth' },
+        calvingId: 'phone-birth', milkEndDate: '2026-11-28' },
     ], []);
     const cloud = [{ id: 'manual-calf:uid1', animalUid: uid1, calfNumber: '6967',
-      identificationNumber: '0000006967' }];
+      identificationNumber: '0000006967', milkEndDate: '2026-11-28' }];
     const before = JSON.stringify({ pc, phone, cloud });
     expect(auditThreeWayCalfUids(pc, phone, cloud)).toEqual({
       counts: { pc: 1, phone: 1, cloud: 1 },
@@ -84,4 +84,18 @@ describe('read-only PC phone cloud UID reconciliation', () => {
     expect(out.unverified).toEqual({ pc: 2, phone: 0, cloud: 1 });
     expect(out.confirmed).toEqual([]);
   });
+  it('does not call 6967 synchronized when the PC and phone disagree on milk-end date', () => {
+    const pc = buildLocalAnimalLinkSnapshot([
+      { id: 3, animalUid: uid1, calfNumber: '6967', milkEndDate: '2026-11-28' },
+    ], []);
+    const phone = buildLocalAnimalLinkSnapshot([
+      { id: 14, animalUid: uid1, calfNumber: '6967', milkEndDate: '' },
+    ], []);
+    const cloud = [{ id: 'manual-calf:uid', animalUid: uid1, calfNumber: '6967',
+      milkEndDate: '2026-11-28' }];
+    const out = auditThreeWayCalfUids(pc, phone, cloud);
+    expect(out.confirmed).toEqual([]);
+    expect(out.needsReview.map(item => item.reason)).toEqual(['feeding-state-difference']);
+  });
+
 });
