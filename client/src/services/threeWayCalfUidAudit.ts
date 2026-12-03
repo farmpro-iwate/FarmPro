@@ -21,7 +21,7 @@ export type ThreeWayCalfUidAuditResult = {
   confirmed: string[];
   needsReview: {
     animalUid: string;
-    reason: 'missing-device' | 'duplicate-uid' | 'contradictory-identity' | 'feeding-state-difference';
+    reason: 'missing-device' | 'duplicate-uid' | 'contradictory-identity' | 'feeding-state-difference' | 'ambiguous-calf';
     locations: ('pc' | 'phone' | 'cloud')[];
   }[];
   unverified: { pc: number; phone: number; cloud: number };
@@ -84,6 +84,20 @@ export function auditThreeWayCalfUids(
       continue;
     }
     const rows = groups.map(group => group[0]);
+    // A matching UID is not conclusive if there is a SECOND, unreviewed
+    // record using its tag or identification number in any source. This
+    // detects 5-source-rows vs 4-visible-calves cases without merging them.
+    const identityFields = ['calfNumber', 'identificationNumber'] as const;
+    const ambiguousSibling = sources.some((source, index) =>
+      source.rows.some(other => other !== rows[index] &&
+        identityFields.some(field => {
+          const value = clean(rows[index][field]);
+          return Boolean(value && value === clean(other[field]));
+        })));
+    if (ambiguousSibling) {
+      needsReview.push({ animalUid: uid, reason: 'ambiguous-calf', locations });
+      continue;
+    }
     const contradictory = (field: 'identificationNumber' | 'calfNumber' | 'calvingId') => {
       const known = rows.map(row => clean(row[field])).filter(Boolean);
       return new Set(known).size > 1;
