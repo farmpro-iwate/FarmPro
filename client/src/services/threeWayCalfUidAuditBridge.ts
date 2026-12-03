@@ -50,7 +50,16 @@ export function parseCloudCalfIdentityAudit(json: string): CloudAuditEnvelope {
       ...(text(row.calvingId) ? { calvingId: row.calvingId } : {}),
       ...(text(row.deletedAt) ? { deletedAt: row.deletedAt } : {}),
     })),
-    cattle: [],
+    // Preserve the source row count when re-exported so the JSON remains
+    // parseable. Drop everything except identity-only cattle fields.
+    cattle: raw.cattle.map(row => object(row) ? {
+      ...(text(row.id) ? { id: row.id } : {}),
+      ...(text(row.animalUid) ? { animalUid: row.animalUid } : {}),
+      ...(text(row.identificationNumber) ? { identificationNumber: row.identificationNumber } : {}),
+      ...(text(row.earTag) ? { earTag: row.earTag } : {}),
+      ...(text(row.birthday) ? { birthday: row.birthday } : {}),
+      ...(text(row.deletedAt) ? { deletedAt: row.deletedAt } : {}),
+    } : {}),
   };
 }
 
