@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calfIdentityConflict, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
+import { calfIdentityConflict, calfUidCollidesWithAnotherLocalRow, hasLegacyCalfIdentityHint } from './calfSyncIdentityGuard';
 
 describe('Issue #947 conservative calf cloud identity evidence', () => {
   it('never approves conflicting identification numbers even when tags match', () => {
@@ -40,4 +40,20 @@ describe('Issue #947 conservative calf cloud identity evidence', () => {
     expect(calfIdentityConflict(local, remote)).toBe(true);
     expect(JSON.stringify([local, remote])).toBe(before);
   });
+  it('detects different immutable animal UIDs even when calf numbers match', () => {
+    expect(calfIdentityConflict(
+      { calfNumber: '6967', animalUid: '11111111-1111-4111-8111-111111111111' },
+      { calfNumber: '6967', animalUid: '22222222-2222-4222-8222-222222222222' },
+    )).toBe(true);
+  });
+  it('blocks a cloud UID from becoming a second local calf even under a different sync key', () => {
+    const uid = '11111111-1111-4111-8111-111111111111';
+    const rows = [{ id: 14, animalUid: uid, syncRecordId: 'manual-calf:source', calfNumber: '仮-1111' }];
+    const before = JSON.stringify(rows);
+    expect(calfUidCollidesWithAnotherLocalRow({ id: 'manual-calf:other', animalUid: uid }, rows)).toBe(true);
+    expect(calfUidCollidesWithAnotherLocalRow({ id: 'manual-calf:source', animalUid: uid }, rows)).toBe(false);
+    expect(calfUidCollidesWithAnotherLocalRow({ id: 'manual-calf:other' }, rows)).toBe(false);
+    expect(JSON.stringify(rows)).toBe(before);
+  });
+
 });
