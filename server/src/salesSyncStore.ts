@@ -156,6 +156,14 @@ export async function syncSale(id: string, input: SyncedSaleRecord, conditions: 
     const index = records.findIndex((record) => String(record.id) === id);
     const existing = index >= 0 ? records[index] : undefined;
     checkSaleSyncConditions(existing, conditions);
+    // Transitional guard: older clients may send a cloud revision in the
+    // payload rather than an If-Match header. Never let a stale declared
+    // revision overwrite a newer record. Truly revision-less legacy clients
+    // still require a separate, staged retirement decision.
+    if (existing && conditions.ifMatch === undefined && conditions.ifNoneMatch === undefined &&
+        input.cloudUpdatedAt && input.cloudUpdatedAt !== (existing.cloudUpdatedAt || existing.updatedAt)) {
+      throw new Error('SALE_SYNC_PRECONDITION_FAILED');
+    }
     const synced = normalizeRecord({ ...input, id }, existing);
     if (await getCloudSettlement(id)) {
       const locked = ['targetType', 'targetNumber', 'targetName', 'birthday', 'saleDate', 'calfId', 'cattleId', 'salePrice', 'status', 'deletedAt'] as const;
