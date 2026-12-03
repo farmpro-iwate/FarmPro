@@ -21,7 +21,7 @@ export type ThreeWayCalfUidAuditResult = {
   confirmed: string[];
   needsReview: {
     animalUid: string;
-    reason: 'missing-device' | 'duplicate-uid' | 'contradictory-identity' | 'feeding-state-difference' | 'ambiguous-calf' | 'unverified-farm-scope';
+    reason: 'missing-device' | 'duplicate-uid' | 'contradictory-identity' | 'feeding-state-difference' | 'management-status-difference' | 'ambiguous-calf' | 'unverified-farm-scope';
     locations: ('pc' | 'phone' | 'cloud')[];
   }[];
   unverified: { pc: number; phone: number; cloud: number };
@@ -34,6 +34,7 @@ type IdentityRow = {
   identificationNumber: string;
   calvingId: string;
   milkEndDate?: string;
+  managementStatus?: string;
 };
 const clean = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const validUid = (uid: string) =>
@@ -58,6 +59,7 @@ export function auditThreeWayCalfUids(
       identificationNumber: clean(row.identificationNumber),
       calvingId: clean(row.calvingId),
       milkEndDate: typeof row.milkEndDate === 'string' ? clean(row.milkEndDate) : undefined,
+      managementStatus: typeof row.managementStatus === 'string' ? clean(row.managementStatus) : undefined,
     })) },
   ];
   // A live cloud row is not conclusively unique when a tombstone carries
@@ -121,7 +123,14 @@ export function auditThreeWayCalfUids(
       if (milkEndValues.some(v => v === undefined) ||
           new Set(milkEndValues).size > 1) {
         needsReview.push({ animalUid: uid, reason: 'feeding-state-difference', locations });
-      } else confirmed.push(uid);
+      } else {
+        const statuses = rows.map(row => row.managementStatus);
+        // A missing status in old diagnostics is unknown, not "育成中".
+        if (statuses.some(status => status === undefined || status === '') ||
+            new Set(statuses).size > 1) {
+          needsReview.push({ animalUid: uid, reason: 'management-status-difference', locations });
+        } else confirmed.push(uid);
+      }
     }
   }
   return {
