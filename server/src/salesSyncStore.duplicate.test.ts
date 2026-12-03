@@ -55,7 +55,9 @@ test('legacy duplicate sale history survives unchanged edits but new activations
     await writeJson('sales-sync.json', [original, sold]);
     const edited = await syncSale(original.id, { ...original, memo: '検証のための履歴注記' });
     assert.equal(edited.memo, '検証のための履歴注記');
-    await assert.rejects(syncSale(original.id, { ...original, status: '販売済み', saleDate: '2026-11-18', salePrice: '865000' }), /SALE_ANIMAL_DUPLICATE/);
+    await assert.rejects(syncSale(original.id, { ...edited, status: '販売済み', saleDate: '2026-11-18', salePrice: '865000' }, {
+      ifMatch: JSON.stringify(edited.cloudUpdatedAt),
+    }), /SALE_ANIMAL_DUPLICATE/);
     await assert.rejects(syncSale('third', sale('third')), /SALE_ANIMAL_DUPLICATE/);
     assert.equal((await listSyncedSales()).length, 2);
   });
