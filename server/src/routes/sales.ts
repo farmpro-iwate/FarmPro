@@ -148,7 +148,9 @@ router.delete('/record-sync/:id', async (req, res) => {
       deletedAt: new Date().toISOString(),
     }, { ifMatch: req.get('If-Match') }));
   } catch (error) {
-    if (error instanceof Error && error.message === 'SETTLED_SALE_IMMUTABLE') {
+    if (error instanceof Error && error.message === 'SALE_SYNC_PRECONDITION_FAILED') {
+      res.status(412).json({ code: error.message, message: '別端末で販売記録が更新されています。削除せず最新の記録を確認してください。' });
+    } else if (error instanceof Error && error.message === 'SETTLED_SALE_IMMUTABLE') {
       res.status(409).json({ code: error.message, message: '精算確定済みの販売記録は削除できません' });
     } else res.status(400).json({ message: '出荷・販売記録の削除同期に失敗しました' });
   }
