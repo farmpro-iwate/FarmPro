@@ -11,7 +11,7 @@ type SaleRow = { id: string | number; targetType?: string; status?: string;
   targetNumber?: string; targetName?: string; birthday?: string };
 export type SoldHistoryFinding = {
   kind: 'list-detail-match-divergence' | 'ambiguous-sold-sale' |
-    'sold-status-without-sale';
+    'sold-status-without-sale' | 'one-sale-matches-multiple-calves';
   calfId: string;
   saleIds: string[];
 };
@@ -73,6 +73,18 @@ export function auditSoldCalfHistoryMatches(
     if (calf.managementStatus === '販売済み' && byDetail.length === 0) findings.push({
       kind: 'sold-status-without-sale', calfId: label(calf.id), saleIds: [],
     });
+  }
+  // The inverse relationship matters: one sold sale can be attached to
+  // multiple different calves through a duplicated legacy calving ID.
+  // Flag candidates for review; never choose a calf or change sale status.
+  for (const sale of sales.filter(sold)) {
+    const matched = calves.filter(calf => listMatch(calf, sale) || detailMatch(calf, sale));
+    if (matched.length > 1) {
+      for (const calf of matched) findings.push({
+        kind: 'one-sale-matches-multiple-calves',
+        calfId: label(calf.id), saleIds: [label(sale.id)],
+      });
+    }
   }
   findings.sort((a,b)=>a.calfId.localeCompare(b.calfId)||a.kind.localeCompare(b.kind));
   return { findings, rawCounts: { calves: calves.length, sales: sales.length },
