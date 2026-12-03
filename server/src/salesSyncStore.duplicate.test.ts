@@ -73,3 +73,48 @@ test('canceled and deleted records do not block new records; separate farms are 
     assert.equal((await listSyncedSales()).length, 1);
   });
 });
+
+
+test('sale revision precondition rejects stale edits without changing the stored sale', async () => {
+  await runWithFarm('sales-cas-fixture', async () => {
+    const first = await syncSale('sale:cas', sale('sale:cas'), { ifNoneMatch: '*' });
+    const second = await syncSale('sale:cas', { ...first, memo: 'PC編集' }, {
+      ifMatch: JSON.stringify(first.cloudUpdatedAt),
+    });
+    await assert.rejects(
+      syncSale('sale:cas', { ...first, memo: 'スマホの古い編集' }, {
+        ifMatch: JSON.stringify(first.cloudUpdatedAt),
+      }),
+      /SALE_SYNC_PRECONDITION_FAILED/,
+    );
+    const rows = await listSyncedSales();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].memo, 'PC編集');
+    assert.equal(rows[0].cloudUpdatedAt, second.cloudUpdatedAt);
+    assert.notEqual(first.cloudUpdatedAt, second.cloudUpdatedAt);
+  });
+});
+
+test('sale create-only cannot overwrite an existing sale with the same ID', async () => {
+  await runWithFarm('sales-create-only-fixture', async () => {
+    await syncSale('sale:one', sale('sale:one'), { ifNoneMatch: '*' });
+    await assert.rejects(
+      syncSale('sale:one', sale('sale:one', { memo: '不正な上書き' }), { ifNoneMatch: '*' }),
+      /SALE_SYNC_PRECONDITION_FAILED/,
+    );
+    assert.equal((await listSyncedSales())[0].memo || '', '');
+  });
+});
+
+test('sale conditional deletion rejects outdated revision and preserves the record', async () => {
+  await runWithFarm('sales-stale-delete-fixture', async () => {
+    const initial = await syncSale('sale:delete', sale('sale:delete'), { ifNoneMatch: '*' });
+    await syncSale('sale:delete', { ...initial, memo: '他端末の編集' }, {
+      ifMatch: JSON.stringify(initial.cloudUpdatedAt),
+    });
+    await assert.rejects(syncSale('sale:delete', {
+      id: 'sale:delete', deletedAt: '2026-12-03T00:00:00Z',
+    }, { ifMatch: JSON.stringify(initial.cloudUpdatedAt) }), /SALE_SYNC_PRECONDITION_FAILED/);
+    assert.equal((await listSyncedSales())[0].deletedAt, undefined);
+  });
+});
