@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Box, Button, Card, CardContent, Stack, Typography } from '@mui/material';
 import { auditFromFarmProBackup, compareTwoFarmProBackups } from '../services/backupAnimalAudit';
+import { inspectSoldCalvesFromBackup } from '../services/backupSoldCalfReview';
 import type { DeviceAuditComparison } from '../services/localAnimalLinkCompare';
 
 type Side = 'pc' | 'phone';
@@ -16,6 +17,7 @@ export function BackupAnimalAuditPanel() {
   const [dates, setDates] = useState<{ pc: string; phone: string } | null>(null);
   const [calfRows, setCalfRows] = useState<{ pc: { id: number; calfNumber: string; animalUid: string; milkEndDate: string; cloudSyncPending: boolean; calvingId: string }[]; phone: { id: number; calfNumber: string; animalUid: string; milkEndDate: string; cloudSyncPending: boolean; calvingId: string }[] } | null>(null);
   const [reviewFindings, setReviewFindings] = useState<{ source: string; reason: string; label: string; localIds: number[] }[]>([]);
+  const [saleFindings, setSaleFindings] = useState<{ source: string; kind: string; calfId: string; saleIds: string[] }[]>([]);
   const [error, setError] = useState('');
 
   async function choose(file: File | undefined, side: Side) {
@@ -24,6 +26,7 @@ export function BackupAnimalAuditPanel() {
     setDates(null);
     setCalfRows(null);
     setReviewFindings([]);
+    setSaleFindings([]);
     setFiles(previous => ({ ...previous, [side]: '' }));
     if (!file) return;
     try {
@@ -41,6 +44,7 @@ export function BackupAnimalAuditPanel() {
     setDates(null);
     setCalfRows(null);
     setReviewFindings([]);
+    setSaleFindings([]);
     try {
       if (!files.pc || !files.phone) throw new Error('PCとスマホのバックアップを選択してください。');
       const output = compareTwoFarmProBackups(files.pc, files.phone);
@@ -48,6 +52,10 @@ export function BackupAnimalAuditPanel() {
       setDates({ pc: output.pcExportedAt, phone: output.phoneExportedAt });
       setCalfRows({ pc: output.pcCalves, phone: output.phoneCalves });
       setReviewFindings(output.reviewPlan.findings);
+      setSaleFindings([
+        ...inspectSoldCalvesFromBackup(files.pc).findings.map(item => ({ ...item, source: 'PC' })),
+        ...inspectSoldCalvesFromBackup(files.phone).findings.map(item => ({ ...item, source: 'スマホ' })),
+      ]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'バックアップを比較できません。');
     }
@@ -106,6 +114,16 @@ export function BackupAnimalAuditPanel() {
                 ) : reviewFindings.map((item, index) => (
                   <Typography key={index} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
                     {item.source}：{item.reason}／{item.label}／端末内ID [{item.localIds.join(', ')}]（自動変更なし）
+                  </Typography>
+                ))}
+              </Box>
+              <Box>
+                <Typography fontWeight={700}>販売・子牛の関連付けで要確認（{saleFindings.length}件）</Typography>
+                {saleFindings.length === 0 ? (
+                  <Typography variant="body2">既存の診断ルールで検出された販売関連の不一致なし（同期済みとは限りません）。</Typography>
+                ) : saleFindings.map((item, index) => (
+                  <Typography key={index} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                    {item.source}：{item.kind}／端末内子牛ID {item.calfId}／販売記録ID {item.saleIds.join(', ') || 'なし'}
                   </Typography>
                 ))}
               </Box>
