@@ -33,6 +33,40 @@ describe('offline read-only calf and calving snapshot', () => {
     expect(await getAllRecords('calvings')).toEqual(beforeCalvings);
   });
 
+  it('reads only the signed-in farm scoped database', async () => {
+    const previousUser = window.localStorage.getItem('farmpro.authUser');
+    const farm = (farmId: string) => window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+      id: 'audit-user', farmId, farmName: farmId, name: 'Audit', role: 'owner',
+      active: true, plan: 'free',
+    }));
+    try {
+      farm('issue947-isolated-a');
+      await saveRecord('calves', { id: 17, calfNumber: '6967' });
+      farm('issue947-isolated-b');
+      await saveRecord('calves', { id: 17, calfNumber: '6613' });
+      expect((await readLocalAnimalLinkSnapshot()).calves.map(row => row.calfNumber)).toEqual(['6613']);
+      farm('issue947-isolated-a');
+      expect((await readLocalAnimalLinkSnapshot()).calves.map(row => row.calfNumber)).toEqual(['6967']);
+    } finally {
+      if (previousUser === null) window.localStorage.removeItem('farmpro.authUser');
+      else window.localStorage.setItem('farmpro.authUser', previousUser);
+    }
+  });
+
+  it('refuses to create a missing farm database while auditing', async () => {
+    const previousUser = window.localStorage.getItem('farmpro.authUser');
+    try {
+      window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+        id: 'audit-user', farmId: 'issue947-never-created-db',
+        farmName: 'Missing', name: 'Audit', role: 'owner', active: true, plan: 'free',
+      }));
+      await expect(readLocalAnimalLinkSnapshot()).rejects.toThrow('診断用に読み取れません');
+    } finally {
+      if (previousUser === null) window.localStorage.removeItem('farmpro.authUser');
+      else window.localStorage.setItem('farmpro.authUser', previousUser);
+    }
+  });
+
   it('compares a strong shared cloud key without assuming matching numeric local IDs', () => {
     const pc = buildLocalAnimalLinkSnapshot([
       { id: 1, syncRecordId: 'manual-calf:abc', calfNumber: '6967' },
