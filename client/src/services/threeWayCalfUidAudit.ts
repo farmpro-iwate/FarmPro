@@ -57,9 +57,16 @@ export function auditThreeWayCalfUids(
       calfNumber: clean(row.calfNumber),
       identificationNumber: clean(row.identificationNumber),
       calvingId: clean(row.calvingId),
-      milkEndDate: clean(row.milkEndDate),
+      milkEndDate: typeof row.milkEndDate === 'string' ? clean(row.milkEndDate) : undefined,
     })) },
   ];
+  // A live cloud row is not conclusively unique when a tombstone carries
+  // the same UID. Tombstones remain in the source evidence but not headcount.
+  const cloudUidCounts = new Map<string, number>();
+  for (const row of cloud) {
+    const uid = clean(row.animalUid).toLowerCase();
+    if (validUid(uid)) cloudUidCounts.set(uid, (cloudUidCounts.get(uid) ?? 0) + 1);
+  }
   const bySource = sources.map(source => {
     const groups = new Map<string, IdentityRow[]>();
     for (const row of source.rows) {
@@ -69,13 +76,13 @@ export function auditThreeWayCalfUids(
     }
     return groups;
   });
-  const all = new Set(bySource.flatMap(groups => [...groups.keys()]));
+  const all = new Set([...bySource.flatMap(groups => [...groups.keys()]), ...cloudUidCounts.keys()]);
   const confirmed: string[] = [];
   const needsReview: ThreeWayCalfUidAuditResult['needsReview'] = [];
   for (const uid of [...all].sort()) {
     const groups = bySource.map(source => source.get(uid) ?? []);
     const locations = sources.filter((_, i) => groups[i].length > 0).map(source => source.name);
-    if (groups.some(rows => rows.length > 1)) {
+    if (groups.some(rows => rows.length > 1) || (cloudUidCounts.get(uid) ?? 0) > 1) {
       needsReview.push({ animalUid: uid, reason: 'duplicate-uid', locations });
       continue;
     }
