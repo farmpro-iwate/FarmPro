@@ -29,7 +29,7 @@ jobs:
         run: npm test -- src/services/localAnimalLinkSnapshot.test.ts src/services/soldCalfHistoryAudit.test.ts src/services/localAnimalLinkCompare.test.ts src/services/salesApi.test.ts src/services/calfUidMigrationPlan.test.ts src/services/calfUidRelationshipPlan.test.ts src/services/calfUidMigrationCommit.test.ts src/services/threeWayCalfUidAudit.test.ts src/services/threeWayCalfUidAuditBridge.test.ts
       - name: Run server sale conflict regression
         working-directory: server
-        run: npx tsx --test src/salesSyncStore.duplicate.test.ts src/calfSyncStore.animalUid.test.ts
+        run: npx tsx --test src/salesSyncStore.duplicate.test.ts src/calfSyncStore.animalUid.test.ts src/animalIdentityAuditGate.test.ts src/animalIdentityAuditPrototypeRouter.test.ts
       - name: Build server
         working-directory: server
         run: npm run build
