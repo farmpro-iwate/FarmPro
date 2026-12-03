@@ -374,38 +374,9 @@ export async function fetchCalvingsReadOnly(): Promise<CalvingRecord[]> {
   return records.filter(record => !record.deletedAt).map(withComputedFields);
 }
 
+/** Existing callers, including Home, must never mutate calf or calving records on read. */
 export async function fetchCalvings() {
-  const records = (await getAllRecords<StoredCalvingRecord>('calvings'))
-    .filter((record) => !record.deletedAt);
-  let changed = false;
-
-  for (const record of records) {
-    const canCreateCalf = Boolean(
-      record.id &&
-      normalizeCalvingResult(record.calvingResult) !== '死産' &&
-      record.actualCalvingDate
-    );
-    const shouldAutoCreateCalf = canCreateCalf && !record.registeredToCalfLedger;
-
-    // Once a calving has been registered to the calf ledger, do not recreate the calf automatically
-    // if the linked calf is later missing. The user may have intentionally deleted that calf.
-    // Recreating it here caused deleted calves to return when Home loaded fetchCalvings().
-    if (!shouldAutoCreateCalf) continue;
-
-    try {
-      await registerCalvingToCalfLedger(record.id);
-      changed = true;
-    } catch {
-      // If an older record needs manual reconciliation (for example because a duplicate already exists),
-      // leave it untouched rather than blocking the rest of the calving list.
-    }
-  }
-
-  const latestRecords = changed
-    ? await getAllRecords<StoredCalvingRecord>('calvings')
-    : records;
-
-  return latestRecords.filter((record) => !record.deletedAt).map(withComputedFields);
+  return fetchCalvingsReadOnly();
 }
 
 export async function fetchCalving(id: string) {
@@ -539,8 +510,15 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
     const calves = await getAllRecords<StoredCalfRecord>('calves');
     assertAnimalSyncContext(context);
     const linkedCalf = calves.find((calf) => String(calf.calvingId || '') === record.id);
-    if (record.registeredToCalfLedger && linkedCalf) {
-      throw new Error('この分娩記録はすでに子牛台帳へ登録済みです。');
+    // A stale registered flag is evidence of an unresolved relationship, not
+    // authorization to recreate a deleted or temporarily missing calf.
+    if (record.registeredToCalfLedger) {
+      throw new Error(linkedCalf
+        ? 'この分娩記録はすでに子牛台帳へ登録済みです。'
+        : '登録済みですが子牛が見つかりません。自動再作成せず紐付けを確認してください。');
+    }
+    if (linkedCalf) {
+      throw new Error('分娩IDを参照する子牛が既に存在します。二重登録せず紐付けを確認してください。');
     }
     if (isDuplicateCalf(calves, record)) {
       throw new Error('同じ子牛耳標番号、または同じ分娩母・生年月日の子牛がすでに子牛台帳にある可能性があります。重複を確認してください。');
