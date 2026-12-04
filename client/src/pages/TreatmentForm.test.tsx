@@ -511,7 +511,7 @@ describe('TreatmentForm', () => {
 
     await user.type(screen.getByLabelText('投薬日', { exact: false }), '2026-12-04');
     await user.type(screen.getByLabelText('薬剤'), '試験薬');
-    await user.type(screen.getByLabelText('投薬量'), '15mL');
+    await user.type(screen.getByLabelText('投薬量', { exact: false }), '15mL');
     await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
     await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
     await user.click(screen.getByRole('button', { name: '保存' }));
