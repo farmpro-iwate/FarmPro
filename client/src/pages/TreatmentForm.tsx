@@ -281,7 +281,7 @@ export function TreatmentForm({ mode }: Props) {
   // without calfId. Resolve it only by exact, unique identity in this farm.
   // Never choose a calf by the ambiguous display number such as 仮-1111.
   useEffect(() => {
-    if (mode !== 'create' || linkedCalfId || getCurrentFarmProPlanId() !== 'free' ||
+    if (mode !== 'create' || linkedCalfId ||
         initialRecordType !== '投薬' || !initialTargetNumber.startsWith('TEMP-')) return;
     let active = true;
     const context = treatmentFormContext();
