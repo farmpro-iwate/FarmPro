@@ -201,10 +201,7 @@ describe('納品書・請求書の候補から飼料入庫を確認して登録�
     await user.click(screen.getByRole('checkbox', { name: '経費にも登録する' }));
     expect(screen.queryByLabelText(/^支払日/)).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: /^支払方法/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
-    expect(inventoryApi.createFeedInventory).not.toHaveBeenCalled();
-    expect(feedPurchaseExpenses.prepareFeedPurchaseExpense).not.toHaveBeenCalled();
-
+    // 支払方法は入力しないため、1回目の操作で保存を開始する。
     const form = screen.getByRole('button', { name: '入庫と経費を登録' }).closest('form')!;
     fireEvent.submit(form);
     fireEvent.submit(form);
