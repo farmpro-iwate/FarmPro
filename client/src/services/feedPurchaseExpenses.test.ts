@@ -145,7 +145,7 @@ describe('preflight for inline stock registration', () => {
     const expenses = await getExpensesList();
     expect(expenses).toHaveLength(1);
     expect(expenses[0].sourceType).toBe('feed-purchase');
-    expect((await getMonthlyBalance()).totals.expenseAmountPendingCount).toBe(1);
+    expect((await getMonthlyBalance()).totals.expenseFeedAmount).toBe(0);
     const again = await createFeedPurchaseExpense(review, prepared.input);
     expect(again.id).toBe(savedExpense.id);
     expect(await getExpensesList()).toHaveLength(1);
