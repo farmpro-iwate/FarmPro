@@ -59,7 +59,7 @@ describe('Free expense entry with unknown amount', () => {
   it('keeps payment method on legacy records when edited via existing input mapping', async () => {
     const created = await createExpense({ ...fixture, amount: '1200', paymentMethod: 'JA精算' });
     await updateExpense(created.id, { ...recordToInput(created), amount: '1300' });
-    const records = await getAllRecords<{paymentMethod: string}>('expenses');
+    const records = await getAllRecords<{id: string; paymentMethod: string}>('expenses');
     expect(records[0].paymentMethod).toBe('JA精算');
   });
 });
