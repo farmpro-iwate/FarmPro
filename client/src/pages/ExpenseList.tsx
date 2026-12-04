@@ -148,7 +148,7 @@ export function ExpenseList() {
     }
   }
 
-  function clearFilters() { setKeyword(''); setCategoryFilter('すべて'); setPaymentMethodFilter('すべて'); }
+  function clearFilters() { setKeyword(''); setCategoryFilter('すべて'); }
 
   const filteredRows = useMemo(() => {
     const q = keyword.trim().toLowerCase();
@@ -200,7 +200,7 @@ export function ExpenseList() {
     {searchOpen && <Card className="no-print"><CardContent sx={{ py: 1.5 }}><Stack spacing={1}>
       <Typography fontWeight={700} color="text.secondary">検索・絞り込み</Typography>
       <Grid container spacing={1}>
-        <Grid item xs={12} md={6}><TextField label="検索" placeholder="日付、区分、内容、支払先、支払方法など" value={keyword} onChange={(e) => setKeyword(e.target.value)} fullWidth size="small" /></Grid>
+        <Grid item xs={12} md={6}><TextField label="検索" placeholder="日付、区分、内容、支払先など" value={keyword} onChange={(e) => setKeyword(e.target.value)} fullWidth size="small" /></Grid>
         <Grid item xs={12} sm={6} md={3}><TextField select label="経費区分" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} fullWidth size="small"><MenuItem value="すべて">すべて</MenuItem>{categoryOptions.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
 
       </Grid>
@@ -246,7 +246,7 @@ export function ExpenseList() {
         </Stack></CardContent></Card>)}
       </Stack>
 
-      <Card className="print-card" sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}><CardContent><Table size="small" className="print-table"><TableHead><TableRow><TableCell className="no-print">操作</TableCell><TableCell>経費発生日</TableCell><TableCell>経費区分</TableCell><TableCell>内容</TableCell><TableCell>支払先</TableCell><TableCell>金額</TableCell><TableCell>支払方法</TableCell><TableCell>対象区分</TableCell><TableCell>対象</TableCell><TableCell>メモ</TableCell></TableRow></TableHead><TableBody>
+      <Card className="print-card" sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}><CardContent><Table size="small" className="print-table"><TableHead><TableRow><TableCell className="no-print">操作</TableCell><TableCell>経費発生日</TableCell><TableCell>経費区分</TableCell><TableCell>内容</TableCell><TableCell>支払先</TableCell><TableCell>金額</TableCell><TableCell>対象区分</TableCell><TableCell>対象</TableCell><TableCell>メモ</TableCell></TableRow></TableHead><TableBody>
         {filteredRows.map((row) => <TableRow key={row.id}><TableCell className="no-print"><Stack direction="row" spacing={1}><Button component={RouterLink} to={`/expenses/${row.id}/edit`} variant="outlined" size="small" disabled={Boolean(deletingId)}>編集</Button><Button variant="outlined" color="error" size="small" disabled={Boolean(deletingId)} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack></TableCell><TableCell>{value(row.paymentDate)}</TableCell><TableCell><Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} /></TableCell><TableCell>{value(row.description)}</TableCell><TableCell>{value(row.vendor)}</TableCell><TableCell>{yen(row.amount)}</TableCell><TableCell>{displayTargetScope(row)}</TableCell><TableCell>{value(row.target)}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important', wordBreak: 'break-word' }}>{displayMemo(row)}</TableCell></TableRow>)}
       </TableBody></Table></CardContent></Card>
     </>}
