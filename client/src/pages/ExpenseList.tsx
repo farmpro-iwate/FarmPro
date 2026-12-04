@@ -1,18 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Chip, Divider, Grid, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
-import { assertExpenseSyncContext, deleteExpense, expenseSyncContext, EXPENSE_SYNC_STATUS_EVENT, getExpensesList, paymentMethodOptions, ExpenseRecord } from '../services/expensesApi';
+import { assertExpenseSyncContext, deleteExpense, expenseSyncContext, EXPENSE_SYNC_STATUS_EVENT, getExpensesList, ExpenseRecord } from '../services/expensesApi';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 
 type CategoryFilter = 'すべて' | string;
-type PaymentMethodFilter = 'すべて' | string;
 type TargetScopeFilter = 'すべて' | '農場全体' | '個体';
 
 const materialEquipmentCategories = ['水道光熱費','電気代','燃料費','修繕費','機械・資材費','車両費','消耗品費'];
 
 function value(v: unknown) { if (v === null || v === undefined || v === '') return '-'; return String(v); }
 function rawValue(v: unknown) { if (v === null || v === undefined) return ''; return String(v); }
-function yen(valueText: string) { const n = Number(valueText); if (Number.isNaN(n) || valueText === '') return '-'; return `${n.toLocaleString('ja-JP')}円`; }
+function yen(valueText: string) { const n = Number(valueText); if (Number.isNaN(n) || valueText === '') return '金額未確定'; return `${n.toLocaleString('ja-JP')}円`; }
 function categoryColor(category: string) { if (category === '飼料費') return 'success'; if (category === '診療費' || category === '医薬品費') return 'error'; if (category === '種付け・繁殖費') return 'info'; if (materialEquipmentCategories.includes(category)) return 'warning'; return 'default'; }
 function displayMemo(row: ExpenseRecord) { if (row.sourceType === 'treatment') return '治療記録から自動反映'; if (row.sourceType === 'breeding') return '繁殖記録から自動反映'; if (row.sourceType === 'feed-purchase') return row.memo ? `飼料購入に関連付け ／ ${row.memo}` : '飼料購入に関連付け'; return value(row.memo); }
 function isIndividualExpense(row: ExpenseRecord) { return Boolean(row.animalType && (String(row.animalId || '').trim() || String(row.animalEarTag || '').trim())); }
@@ -21,8 +20,8 @@ function csvEscape(valueText: string) { return `"${valueText.replace(/"/g, '""')
 function todayText() { const today = new Date(); return `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`; }
 function printedAtText() { return new Date().toLocaleString('ja-JP'); }
 function downloadCsv(rows: ExpenseRecord[]) {
-  const headers = ['経費発生日','経費区分','内容','支払先','金額','支払方法','対象区分','対象','メモ','作成日時','更新日時'];
-  const body = rows.map((row) => [row.paymentDate,row.category,row.description,row.vendor,row.amount,row.paymentMethod,displayTargetScope(row),row.target,row.memo,row.createdAt,row.updatedAt]);
+  const headers = ['経費発生日','経費区分','内容','支払先','金額','対象区分','対象','メモ','作成日時','更新日時'];
+  const body = rows.map((row) => [row.paymentDate,row.category,row.description,row.vendor,row.amount,displayTargetScope(row),row.target,row.memo,row.createdAt,row.updatedAt]);
   const lines = [headers.map(csvEscape).join(','), ...body.map((line) => line.map((item) => csvEscape(rawValue(item))).join(','))];
   const csv = '\ufeff' + lines.join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -39,7 +38,6 @@ export function ExpenseList() {
   const [loadError, setLoadError] = useState('');
   const [keyword, setKeyword] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('すべて');
-  const [paymentMethodFilter, setPaymentMethodFilter] = useState<PaymentMethodFilter>('すべて');
   const [targetScopeFilter, setTargetScopeFilter] = useState<TargetScopeFilter>('すべて');
   const [searchOpen, setSearchOpen] = useState(false);
   const deletingRef = useRef(false);
@@ -168,13 +166,12 @@ export function ExpenseList() {
         row.category === '人件費'
       )) return false;
       if (categoryFilter !== 'すべて' && row.category !== categoryFilter) return false;
-      if (paymentMethodFilter !== 'すべて' && row.paymentMethod !== paymentMethodFilter) return false;
       if (targetScopeFilter === '個体' && !isIndividualExpense(row)) return false;
       if (targetScopeFilter === '農場全体' && isIndividualExpense(row)) return false;
       if (!q) return true;
-      return [row.paymentDate,row.category,row.description,row.vendor,row.amount,row.paymentMethod,displayTargetScope(row),row.target,row.memo].join(' ').toLowerCase().includes(q);
+      return [row.paymentDate,row.category,row.description,row.vendor,row.amount,displayTargetScope(row),row.target,row.memo].join(' ').toLowerCase().includes(q);
     });
-  }, [rows, keyword, categoryFilter, paymentMethodFilter, targetScopeFilter, groupFilter]);
+  }, [rows, keyword, categoryFilter, targetScopeFilter, groupFilter]);
 
   const totalAmount = useMemo(() => filteredRows.reduce((sum, row) => { const n = Number(row.amount); return Number.isNaN(n) ? sum : sum + n; }, 0), [filteredRows]);
   const counts = useMemo(() => ({
@@ -185,7 +182,7 @@ export function ExpenseList() {
     materialEquipment: rows.filter((row) => materialEquipmentCategories.includes(row.category)).length
   }), [rows]);
   const categoryOptions = useMemo(() => Array.from(new Set(rows.map((row) => (row.category || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ja')), [rows]);
-  const hasFilters = Boolean(keyword || categoryFilter !== 'すべて' || paymentMethodFilter !== 'すべて' || groupFilter);
+  const hasFilters = Boolean(keyword || categoryFilter !== 'すべて' || groupFilter);
   const pendingSyncCount = rows.filter((row) => row.cloudSyncPending === true).length;
 
   return <Stack spacing={2}>
@@ -205,7 +202,7 @@ export function ExpenseList() {
       <Grid container spacing={1}>
         <Grid item xs={12} md={6}><TextField label="検索" placeholder="日付、区分、内容、支払先、支払方法など" value={keyword} onChange={(e) => setKeyword(e.target.value)} fullWidth size="small" /></Grid>
         <Grid item xs={12} sm={6} md={3}><TextField select label="経費区分" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} fullWidth size="small"><MenuItem value="すべて">すべて</MenuItem>{categoryOptions.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
-        <Grid item xs={12} sm={6} md={3}><TextField select label="支払方法" value={paymentMethodFilter} onChange={(e) => setPaymentMethodFilter(e.target.value)} fullWidth size="small"><MenuItem value="すべて">すべて</MenuItem>{paymentMethodOptions.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
+
       </Grid>
       {hasFilters && <Button variant="outlined" onClick={clearFilters} size="small">検索条件をクリア</Button>}
     </Stack></CardContent></Card>}
@@ -244,13 +241,13 @@ export function ExpenseList() {
         {filteredRows.map((row) => <Card key={row.id}><CardContent><Stack spacing={1.25}>
           <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}><Box><Typography fontWeight={800}>{value(row.description)}</Typography><Typography color="text.secondary">{value(row.paymentDate)}</Typography></Box><Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} /></Stack>
           <Divider />
-          <Typography><b>支払先：</b>{value(row.vendor)}</Typography><Typography><b>金額：</b>{yen(row.amount)}</Typography><Typography><b>支払方法：</b>{value(row.paymentMethod)}</Typography><Typography><b>対象区分：</b>{displayTargetScope(row)}</Typography><Typography><b>対象：</b>{value(row.target)}</Typography>{row.memo && <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>メモ：</b>{displayMemo(row)}</Typography>}
+          <Typography><b>支払先：</b>{value(row.vendor)}</Typography><Typography><b>金額：</b>{yen(row.amount)}</Typography><Typography><b>対象区分：</b>{displayTargetScope(row)}</Typography><Typography><b>対象：</b>{value(row.target)}</Typography>{row.memo && <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>メモ：</b>{displayMemo(row)}</Typography>}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Button component={RouterLink} to={`/expenses/${row.id}/edit`} variant="contained" disabled={Boolean(deletingId)} fullWidth>編集</Button><Button variant="outlined" color="error" fullWidth disabled={Boolean(deletingId)} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack>
         </Stack></CardContent></Card>)}
       </Stack>
 
       <Card className="print-card" sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}><CardContent><Table size="small" className="print-table"><TableHead><TableRow><TableCell className="no-print">操作</TableCell><TableCell>経費発生日</TableCell><TableCell>経費区分</TableCell><TableCell>内容</TableCell><TableCell>支払先</TableCell><TableCell>金額</TableCell><TableCell>支払方法</TableCell><TableCell>対象区分</TableCell><TableCell>対象</TableCell><TableCell>メモ</TableCell></TableRow></TableHead><TableBody>
-        {filteredRows.map((row) => <TableRow key={row.id}><TableCell className="no-print"><Stack direction="row" spacing={1}><Button component={RouterLink} to={`/expenses/${row.id}/edit`} variant="outlined" size="small" disabled={Boolean(deletingId)}>編集</Button><Button variant="outlined" color="error" size="small" disabled={Boolean(deletingId)} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack></TableCell><TableCell>{value(row.paymentDate)}</TableCell><TableCell><Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} /></TableCell><TableCell>{value(row.description)}</TableCell><TableCell>{value(row.vendor)}</TableCell><TableCell>{yen(row.amount)}</TableCell><TableCell>{value(row.paymentMethod)}</TableCell><TableCell>{displayTargetScope(row)}</TableCell><TableCell>{value(row.target)}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important', wordBreak: 'break-word' }}>{displayMemo(row)}</TableCell></TableRow>)}
+        {filteredRows.map((row) => <TableRow key={row.id}><TableCell className="no-print"><Stack direction="row" spacing={1}><Button component={RouterLink} to={`/expenses/${row.id}/edit`} variant="outlined" size="small" disabled={Boolean(deletingId)}>編集</Button><Button variant="outlined" color="error" size="small" disabled={Boolean(deletingId)} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack></TableCell><TableCell>{value(row.paymentDate)}</TableCell><TableCell><Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} /></TableCell><TableCell>{value(row.description)}</TableCell><TableCell>{value(row.vendor)}</TableCell><TableCell>{yen(row.amount)}</TableCell><TableCell>{displayTargetScope(row)}</TableCell><TableCell>{value(row.target)}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important', wordBreak: 'break-word' }}>{displayMemo(row)}</TableCell></TableRow>)}
       </TableBody></Table></CardContent></Card>
     </>}
   </Stack>;
