@@ -174,6 +174,17 @@ describe('preflight for inline stock registration', () => {
     expect(put).toBeDefined();
     expect(put!.headers.get('If-None-Match')).toBe('*');
     expect(put!.body).toMatchObject({ amount: '', paymentMethod: '', sourceType: 'feed-purchase' });
+    intercept = request => {
+      if (request.method !== 'PUT' || !request.path.startsWith('/api/expenses/record-sync/')) return;
+      if (request.headers.get('If-None-Match') === '*') return;
+      const remoteId = decodeURIComponent(request.path.split('/').pop()!);
+      const current = cloud.get(remoteId);
+      if (!current) return json({ message: '更新元がありません' }, 404);
+      const updatedCloud = { ...current, ...request.body, id: remoteId,
+        cloudUpdatedAt: '2026-11-04T00:00:00.000Z' } as CloudExpense;
+      cloud.set(remoteId, updatedCloud);
+      return json(updatedCloud);
+    };
     const updated = await updateExpense(saved.id, { ...recordToInput(saved),
       amount: '5500', paymentDate: source.transactionDate });
     expect(updated.id).toBe(saved.id);
