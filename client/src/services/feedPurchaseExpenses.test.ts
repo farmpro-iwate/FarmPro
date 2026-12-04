@@ -118,13 +118,39 @@ describe('preflight for inline stock registration', () => {
     expect((await getMonthlyBalance()).totals.expenseFeedAmount).toBe(1100);
   });
 
-  it.each([{ paymentDate: '' }, { paymentMethod: '' }, { amount: '0' }])(
+  it.each([{ paymentDate: '' }, { amount: '0' }])(
     'rejects required new-payment inputs before creating stock: %o', async patch => {
       await expect(prepareFeedPurchaseExpense({ ...input, ...patch }, expenseSyncContext())).rejects.toThrow();
       expect(await repository.getAllRecords('feedInventory')).toEqual([]);
       expect(await getExpensesList()).toEqual([]);
       expect(writes()).toEqual([]);
     });
+
+  it('Freeなら支払方法と金額が空欄でも入庫・経費を一度だけ保存し、未確定として扱う', async () => {
+    const unknown = { ...input, paymentDate: source.transactionDate,
+      amount: '', paymentMethod: '' };
+    const prepared = await prepareFeedPurchaseExpense(unknown, expenseSyncContext());
+    expect(prepared.ready).toBe(true);
+    const savedStock = await createFeedInventory({
+      transactionDate: source.transactionDate, feedName: source.feedName,
+      transactionType: source.transactionType, sourceType: 'purchased',
+      quantity: source.quantity, unit: source.unit, bagWeightKg: '',
+      totalWeightKg: '', unitPrice: '', totalPrice: '', supplier: source.supplier,
+      taxRate: '10', taxExcludedPrice: '', taxAmount: '', memo: source.memo,
+    }, { farmId: environment.user!.farmId, userId: environment.user!.id });
+    const review = await bindFeedPurchaseExpenseReview(prepared, savedStock);
+    const savedExpense = await createFeedPurchaseExpense(review, prepared.input);
+    expect(savedExpense.amount).toBe('');
+    expect(savedExpense.paymentMethod).toBe('');
+    const expenses = await getExpensesList();
+    expect(expenses).toHaveLength(1);
+    expect(expenses[0].sourceType).toBe('feed-purchase');
+    expect((await getMonthlyBalance()).totals.expenseAmountPendingCount).toBe(1);
+    const again = await createFeedPurchaseExpense(review, prepared.input);
+    expect(again.id).toBe(savedExpense.id);
+    expect(await getExpensesList()).toHaveLength(1);
+    expect(writes()).toEqual([]);
+  });
 
   it('requires displayed evidence before a similar payment can be confirmed as separate', async () => {
     await saveManual();
