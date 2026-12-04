@@ -578,6 +578,47 @@ describe('stock-dependent record delivery', () => {
   });
 });
 
+describe('Standard unpriced medicine and embryo expense delivery', () => {
+  it.each(['医薬品', '受精卵'] as const)(
+    'keeps the %s unknown amount as blank through cloud acknowledgement and does not duplicate on retry',
+    async kind => {
+      await readyStock();
+      const row = purchaseExpense({
+        category: kind === '医薬品' ? '医薬品費' : '種付け・繁殖費',
+        description: `${kind} 購入（金額未確定）`,
+        amount: '', paymentMethod: '',
+      });
+      await saveQueued('expenses', row);
+      let remote: StoredRecord | undefined;
+      let puts = 0;
+      vi.mocked(fetch).mockImplementation(async (url, options) => {
+        if (url === '/api/expenses/record-sync') {
+          return Response.json(remote ? [remote] : []);
+        }
+        expect(options?.method).toBe('PUT');
+        expect(new Headers(options?.headers).get('If-None-Match')).toBe('*');
+        const payload = JSON.parse(String(options?.body)) as StoredRecord;
+        expect(payload.amount).toBe('');
+        expect(payload.paymentMethod).toBe('');
+        puts += 1;
+        remote = cloudExpense(payload);
+        throw new TypeError('response lost after cloud create');
+      });
+      expect(await retrySupplyLinkedRecords()).toBe(false);
+      expect(await read('expenses', row.id)).toEqual(row);
+      expect(await retrySupplyLinkedRecords()).toBe(true);
+      expect(puts).toBe(1);
+      expect(remote).toMatchObject({ amount: '', paymentMethod: '' });
+      expect(await read('expenses', row.id)).toEqual({
+        ...row, cloudSyncPending: false, cloudUpdatedAt: remote!.cloudUpdatedAt,
+      });
+      expect(await hasPendingSupplyLinkedRecord('expenses', cloudId('expenses', row))).toBe(false);
+      expect(await retrySupplyLinkedRecords()).toBe(false);
+      expect(puts).toBe(1);
+    },
+  );
+});
+
 describe('initial stock-purchase expense delivery', () => {
   it('acknowledges the exact raw cloud expense after response loss without another PUT or field normalization', async () => {
     await readyStock();
