@@ -35,6 +35,7 @@ const emptyResponse: MonthlyBalanceResponse = {
     adjustedBalanceAmount: 0,
     salesSoldCount: 0,
     expenseCount: 0,
+    expenseAmountPendingCount: 0,
     expenseFeedAmount: 0,
     expenseMedicalAmount: 0,
     expenseBreedingAmount: 0,
@@ -143,6 +144,7 @@ function downloadCsv(rows: MonthlyBalanceRow[]) {
     '平均販売金額',
     '平均販売体重',
     '経費件数',
+    '金額未確定件数',
     '飼料費',
     '診療・医薬品費',
     '繁殖費',
@@ -163,6 +165,7 @@ function downloadCsv(rows: MonthlyBalanceRow[]) {
     row.salesAverageAmount || rowAverageAmount(row),
     row.salesAverageWeight,
     row.expenseCount,
+    row.expenseAmountPendingCount,
     row.expenseFeedAmount,
     row.expenseMedicalAmount,
     row.expenseBreedingAmount,
@@ -276,6 +279,7 @@ export function MonthlyBalancePage() {
         販売利益は、販売時生産費と販売精算手数料を一度ずつ差し引いた金額です。売上－経費は売上から経費を差し引いた値です。精算調整額は正式保存済みの販売精算から別途集計し、調整後収支に加算します（販売日が属する月）。
       </Alert>
 
+      {data.totals.expenseAmountPendingCount > 0 && <Alert severity="warning">金額未確定の経費が{data.totals.expenseAmountPendingCount}件あります。表示中の収支は暫定値です。</Alert>}
       {loading && <Typography>読み込み中...</Typography>}
       {error && <Alert severity="error">{error}</Alert>}
       {data.totals.salesProfitNeedsReview && <Alert severity="warning">販売時の生産費が未確定、または既存経費が生産費に含まれるか確認できない記録があります。該当月の販売利益と利益合計は「要確認」です。</Alert>}
@@ -297,6 +301,7 @@ export function MonthlyBalancePage() {
             <SummaryCard title="販売頭数" value={`${data.totals.salesSoldCount}頭`} to="/sales" />
             <SummaryCard title="平均販売金額" value={yen(averageSalesAmount)} to="/sales" />
             <SummaryCard title="経費件数" value={`${data.totals.expenseCount}件`} to="/expenses" />
+            <SummaryCard title="金額未確定" value={`${data.totals.expenseAmountPendingCount}件`} note="収支は暫定値です" to="/expenses" />
             <SummaryCard title="飼料費" value={yen(data.totals.expenseFeedAmount)} to="/expenses?group=feed" />
             <SummaryCard title="診療・医薬品費" value={yen(data.totals.expenseMedicalAmount)} to="/expenses?group=medical" />
             <SummaryCard title="繁殖費" value={yen(data.totals.expenseBreedingAmount)} to="/expenses?group=breeding" />

@@ -149,7 +149,7 @@ export const emptyExpenseInput: ExpenseInput = {
   vendor: '',
   vendorMasterId: undefined,
   amount: '',
-  paymentMethod: '現金',
+  paymentMethod: '',
   target: '',
   animalType: undefined,
   animalId: undefined,

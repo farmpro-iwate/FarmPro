@@ -20,6 +20,7 @@ export type MonthlyBalanceRow = {
   salesAverageAmount: number;
   salesAverageWeight: number;
   expenseCount: number;
+  expenseAmountPendingCount: number;
   expenseFeedAmount: number;
   expenseMedicalAmount: number;
   expenseBreedingAmount: number;
@@ -38,6 +39,7 @@ export type MonthlyBalanceTotals = {
   adjustedBalanceAmount: number;
   salesSoldCount: number;
   expenseCount: number;
+  expenseAmountPendingCount: number;
   expenseFeedAmount: number;
   expenseMedicalAmount: number;
   expenseBreedingAmount: number;
@@ -61,6 +63,7 @@ type MonthlyAccumulator = {
   expenseTotalAmount: number;
   settlementAdjustmentAmount: number;
   expenseCount: number;
+  expenseAmountPendingCount: number;
   expenseFeedAmount: number;
   expenseMedicalAmount: number;
   expenseBreedingAmount: number;
@@ -92,6 +95,7 @@ function createAccumulator(): MonthlyAccumulator {
     expenseTotalAmount: 0,
     settlementAdjustmentAmount: 0,
     expenseCount: 0,
+    expenseAmountPendingCount: 0,
     expenseFeedAmount: 0,
     expenseMedicalAmount: 0,
     expenseBreedingAmount: 0,
@@ -201,6 +205,7 @@ export async function getMonthlyBalance(): Promise<MonthlyBalanceResponse> {
 
     row.expenseTotalAmount += amount;
     row.expenseCount += 1;
+    if (expense.amount === '' || expense.amount == null) row.expenseAmountPendingCount += 1;
 
     switch (expenseGroup(expense.category)) {
       case 'feed':
@@ -256,6 +261,7 @@ export async function getMonthlyBalance(): Promise<MonthlyBalanceResponse> {
           ? Math.round((row.salesWeightTotal / row.salesWeightCount) * 10) / 10
           : 0,
       expenseCount: row.expenseCount,
+      expenseAmountPendingCount: row.expenseAmountPendingCount,
       expenseFeedAmount: row.expenseFeedAmount,
       expenseMedicalAmount: row.expenseMedicalAmount,
       expenseBreedingAmount: row.expenseBreedingAmount,
@@ -284,6 +290,7 @@ export async function getMonthlyBalance(): Promise<MonthlyBalanceResponse> {
         result.salesSoldCount + row.salesSoldCount,
       expenseCount:
         result.expenseCount + row.expenseCount,
+      expenseAmountPendingCount: result.expenseAmountPendingCount + row.expenseAmountPendingCount,
       expenseFeedAmount:
         result.expenseFeedAmount + row.expenseFeedAmount,
       expenseMedicalAmount:
@@ -306,6 +313,7 @@ export async function getMonthlyBalance(): Promise<MonthlyBalanceResponse> {
       adjustedBalanceAmount: 0,
       salesSoldCount: 0,
       expenseCount: 0,
+    expenseAmountPendingCount: 0,
       expenseFeedAmount: 0,
       expenseMedicalAmount: 0,
       expenseBreedingAmount: 0,
