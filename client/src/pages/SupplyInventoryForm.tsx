@@ -30,6 +30,8 @@ export function SupplyInventoryForm() {
     expiryDate: '', supplier: '', storageLocation: '', donorCow: '', sire: '',
     grade: '', cowEarTag: '', unitPrice: 0, amount: 0, amountKnown: false, paymentMethod: '', purchaseReference: '', note: '',
     ...getAiRecordFormValues<SupplyInput>(aiDraft.draft),
+    // An AI draft may provide a known price. Do not display that as unknown.
+    amountKnown: getAiRecordFormValues<SupplyInput>(aiDraft.draft).amount !== undefined,
   }));
   const [recordExpense, setRecordExpense] = useState(false);
   const [saving, setSaving] = useState(false);
