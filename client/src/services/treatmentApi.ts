@@ -708,6 +708,55 @@ export async function updateTreatment(id: string | number, input: TreatmentInput
   });
 }
 
+/**
+ * Add a verified on-device calf identity to an old unnamed-calf treatment.
+ * This is an explicit user action, not an automatic guess by displayed number.
+ * No treatment business fields, costs, inventory or cloud record are modified.
+ */
+export async function linkLegacyTreatmentToCalf(
+  id: string | number,
+  calfId: string | number,
+  expected: Pick<Treatment, 'targetNumber' | 'targetName' | 'treatmentDate' | 'medicine' | 'dosage'>,
+): Promise<Treatment> {
+  return withTreatmentSync(async context => {
+    const record = await getRecordById<SyncedTreatment>(STORE_NAME, Number(id));
+    assertTreatmentSyncContext(context);
+    if (!record || record.recordType !== '投薬' || record.deletedAt ||
+        record.treatmentSyncDeletePending || record.cloudSyncPending ||
+        record.targetCalfId || record.targetCalfNumber) {
+      throw new Error('この記録は紐付けできない状態です。記録を読み直してください。');
+    }
+    const presented = await presentTreatment(record);
+    if (presented.targetNumber !== expected.targetNumber ||
+        record.targetName !== expected.targetName || record.treatmentDate !== expected.treatmentDate ||
+        record.medicine !== expected.medicine || record.dosage !== expected.dosage) {
+      throw new Error('投薬記録が変更されました。内容を読み直してください。');
+    }
+    // Identity is checked by the actual calf database key, never by the
+    // shared public display number (仮-1111) alone.
+    const calves = await getAllRecords<Calf>('calves');
+    assertTreatmentSyncContext(context);
+    const matches = calves.filter(calf => String(calf.id) === String(calfId) &&
+      !calf.deletedAt && Boolean(calf.calfNumber) &&
+      formatTemporaryCalfNumber(calf.calfNumber, calf.birthday) === presented.targetNumber);
+    if (matches.length !== 1) {
+      throw new Error('選択した子牛と元の投薬記録の仮番号が一致しません。保存していません。');
+    }
+    if (await hasPendingSupplyLinkedRecord('treatments', record.syncRecordId || `treatment:${record.id}`)) {
+      throw new Error('在庫との同期確認中の記録は紐付けできません。');
+    }
+    const calf = matches[0];
+    const linked = { ...record, targetCalfId: String(calf.id),
+      targetCalfNumber: calf.calfNumber };
+    // Preserve all economic and cloud state, including timestamps, since the
+    // new identifiers are device-local view metadata (excluded from cloud).
+    if (!await changeMatchingTreatment(context, record.id, record, linked)) {
+      throw new Error('記録が変更されたため、紐付けを中止しました。');
+    }
+    return presentTreatment(linked);
+  });
+}
+
 export async function deleteTreatment(id: number): Promise<void> {
   return withTreatmentSync(async context => {
     const existing = await getRecordById<SyncedTreatment>(STORE_NAME, id);
