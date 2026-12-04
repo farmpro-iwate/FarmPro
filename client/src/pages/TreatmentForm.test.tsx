@@ -511,6 +511,7 @@ describe('TreatmentForm', () => {
       expect(await screen.findByText('Standard版で保存した')).toBeInTheDocument();
       expect(save).toHaveBeenCalledWith(expect.objectContaining({
         targetNumber: calf.calfNumber, targetName: '',
+        targetCalfId: '57', targetCalfNumber: calf.calfNumber,
         recordType: '投薬', treatmentDate: '2026-12-03',
       }), expect.anything());
     } finally {
