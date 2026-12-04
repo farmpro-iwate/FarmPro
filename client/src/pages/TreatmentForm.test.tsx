@@ -484,6 +484,40 @@ describe('TreatmentForm', () => {
     expect(scheduleApi.updateSchedule).not.toHaveBeenCalled();
     expect(screen.queryByText('古い保存後の画面')).not.toBeInTheDocument();
   });
+  it('Standard版の旧導線でも元のTEMP番号と子牛台帳が一意に一致すれば投薬を保存する', async () => {
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    try {
+      const calf = { id: 57, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
+        name: '', birthday: '' };
+      vi.spyOn(calfApi, 'getCalf').mockResolvedValue(calf as any);
+      vi.mocked(calfApi.getCalfList).mockResolvedValue([calf] as any);
+      const save = vi.spyOn(treatmentApi, 'createTreatment')
+        .mockImplementation(async input => ({ ...input, id: 909 }));
+      vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([]);
+      const query = new URLSearchParams({ targetNumber: calf.calfNumber,
+        targetName: '', recordType: '投薬', treatmentDate: '2026-12-03',
+        returnTo: '/finished' });
+      const user = userEvent.setup();
+      render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}><Routes>
+        <Route path="/treatments/new" element={<TreatmentForm mode="create" />} />
+        <Route path="/finished" element={<div>Standard版で保存した</div>} />
+      </Routes></MemoryRouter>);
+      expect(await screen.findByText('名号未登録')).toBeInTheDocument();
+      await user.type(screen.getByLabelText('薬剤'), '試験薬');
+      await user.type(screen.getByLabelText('投薬量', { exact: false }), '15');
+      await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
+      await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
+      await user.click(screen.getByRole('button', { name: '保存' }));
+      expect(await screen.findByText('Standard版で保存した')).toBeInTheDocument();
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({
+        targetNumber: calf.calfNumber, targetName: '',
+        recordType: '投薬', treatmentDate: '2026-12-03',
+      }), expect.anything());
+    } finally {
+      window.localStorage.removeItem('farmpro.plan');
+    }
+  });
+
   it('旧導線でcalfIdなしのTEMP番号子牛でも一意なら名号未登録で投薬を保存できる', async () => {
     const calf = { id: 43, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
       name: '', birthday: '' };
