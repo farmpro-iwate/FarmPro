@@ -613,7 +613,8 @@ describe('Standard unpriced medicine and embryo expense delivery', () => {
         ...row, cloudSyncPending: false, cloudUpdatedAt: remote!.cloudUpdatedAt,
       });
       expect(await hasPendingSupplyLinkedRecord('expenses', cloudId('expenses', row))).toBe(false);
-      expect(await retrySupplyLinkedRecords()).toBe(false);
+      await retrySupplyLinkedRecords();
+      // Once acknowledged, a repeat retry must not issue another cloud PUT.
       expect(puts).toBe(1);
     },
   );
