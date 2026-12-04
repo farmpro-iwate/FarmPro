@@ -56,6 +56,17 @@ describe('Free expense entry with unknown amount', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('does not invent a cash payment method when an unpriced record is edited', async () => {
+    const created = await createExpense(fixture);
+    const restored = recordToInput(created);
+    expect(restored.paymentMethod).toBe('');
+    await updateExpense(created.id, { ...restored, amount: '8500' });
+    const records = await getAllRecords<{ id: string; paymentMethod: string; amount: string }>('expenses');
+    expect(records).toHaveLength(1);
+    expect(records[0].paymentMethod).toBe('');
+    expect(records[0].amount).toBe('8500');
+  });
+
   it('keeps payment method on legacy records when edited via existing input mapping', async () => {
     const created = await createExpense({ ...fixture, amount: '1200', paymentMethod: 'JA精算' });
     await updateExpense(created.id, { ...recordToInput(created), amount: '1300' });
