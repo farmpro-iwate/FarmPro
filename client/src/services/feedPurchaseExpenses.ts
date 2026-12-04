@@ -3,7 +3,7 @@ import { getRecordById } from '../storage/repository';
 import type { FeedInventoryRecord } from './feedInventoryApi';
 import {
   assertExpenseSyncContext, deletedFeedPurchaseMarkerId, expenseSyncContext,
-  getExpensesList, paymentMethodOptions, withFreshExpenseRecords,
+  getExpensesList, withFreshExpenseRecords,
   type ExpenseRecord, type ExpenseSyncContext,
 } from './expensesApi';
 
@@ -268,7 +268,6 @@ function validateInput(input: FeedPurchaseExpenseInput): FeedPurchaseExpenseInpu
   if (!input.amount.trim() || !Number.isFinite(amount) || amount <= 0) {
     throw new Error('確認した支払金額（税込）を、0より大きい数字で入力してください。');
   }
-  if (!paymentMethodOptions.some(method => method === input.paymentMethod)) throw new Error('支払方法を選択してください。');
   if (!input.description.trim()) throw new Error('経費の内容を入力してください。');
   return { ...input, paymentDate, amount: String(amount), vendor: input.vendor.trim(),
     description: input.description.trim(), memo: input.memo.trim(), allowSeparatePayment: input.allowSeparatePayment === true };
@@ -381,7 +380,7 @@ export async function createFeedPurchaseExpense(
     const id = `feed-purchase:${state.sourceId}`;
     const cloudId = `expense:${id}`;
     let candidate: StoredExpense = { id, syncRecordId: cloudId, cloudSyncPending: false,
-      paymentDate: values.paymentDate, amount: values.amount, paymentMethod: values.paymentMethod,
+      paymentDate: values.paymentDate, amount: values.amount, paymentMethod: '',
       vendor: values.vendor, description: values.description, memo: values.memo,
       category: '飼料費', target: '農場全体', sourceType: 'feed-purchase', sourceId: state.sourceId,
       sourceDetail: 'purchase', createdAt: now, updatedAt: now };
