@@ -614,7 +614,8 @@ describe('Standard unpriced medicine and embryo expense delivery', () => {
       });
       expect(await hasPendingSupplyLinkedRecord('expenses', cloudId('expenses', row))).toBe(false);
       await retrySupplyLinkedRecords();
-      // Once acknowledged, a repeat retry must not issue another cloud PUT.
+      // A retry's boolean indicates work was processed, not that an extra PUT was sent.
+      // Verify the externally observable invariant: exactly one cloud create.
       expect(puts).toBe(1);
     },
   );
