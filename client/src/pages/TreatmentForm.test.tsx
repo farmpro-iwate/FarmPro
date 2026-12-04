@@ -509,7 +509,7 @@ describe('TreatmentForm', () => {
     expect(screen.getByText('名号未登録')).toBeInTheDocument();
     expect(screen.queryByText(/TEMP-calving_/)).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('投薬日'), '2026-12-04');
+    await user.type(screen.getByLabelText('投薬日', { exact: false }), '2026-12-04');
     await user.type(screen.getByLabelText('薬剤'), '試験薬');
     await user.type(screen.getByLabelText('投薬量'), '15mL');
     await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
