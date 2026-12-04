@@ -393,7 +393,7 @@ export function CalfDetail() {
   const isSold = Boolean(soldSale);
   const canRegisterActivity = !isSold && !isDeceased;
   const lifecycleQuery = new URLSearchParams({ animalKind: 'calf', animalId: calfId, returnTo: `/calves/${calfId}` });
-  const treatmentQuery = new URLSearchParams({ targetNumber: calf?.calfNumber || '', targetName: calf?.name || '', returnTo: `/calves/${calfId}` });
+  const treatmentQuery = new URLSearchParams({ calfId, targetNumber: calf?.calfNumber || '', targetName: calf?.name || '', returnTo: `/calves/${calfId}` });
   const medicationQuery = new URLSearchParams({ ...Object.fromEntries(treatmentQuery), recordType: '投薬' });
   const isWeaned = calf?.weaningStatus === '離乳済み' || Boolean(calf?.weaningDate);
   const usesMilk = calf?.feedingMethod === '人工哺育' || calf?.feedingMethod === '混合哺育';

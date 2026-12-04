@@ -4,7 +4,7 @@ import * as repository from '../storage/repository';
 import { createFeedPurchaseExpense, findMatchingFeedPurchaseExpenses, isLinkableFeedPurchaseExpense,
   linkFeedPurchaseExpense, loadFeedPurchaseExpenseReview, prepareFeedPurchaseExpense,
   bindFeedPurchaseExpenseReview, type FeedPurchaseExpenseInput } from './feedPurchaseExpenses';
-import { deleteExpense, expenseSyncContext, getExpensesList, type ExpenseRecord } from './expensesApi';
+import { deleteExpense, expenseSyncContext, getExpensesList, recordToInput, updateExpense, type ExpenseRecord } from './expensesApi';
 import { createFeedInventory, type FeedInventoryRecord } from './feedInventoryApi';
 import { getMonthlyBalance } from './monthlyBalanceApi';
 
@@ -118,13 +118,66 @@ describe('preflight for inline stock registration', () => {
     expect((await getMonthlyBalance()).totals.expenseFeedAmount).toBe(1100);
   });
 
-  it.each([{ paymentDate: '' }, { paymentMethod: '' }, { amount: '0' }])(
+  it.each([{ paymentDate: '' }, { amount: '0' }])(
     'rejects required new-payment inputs before creating stock: %o', async patch => {
       await expect(prepareFeedPurchaseExpense({ ...input, ...patch }, expenseSyncContext())).rejects.toThrow();
       expect(await repository.getAllRecords('feedInventory')).toEqual([]);
       expect(await getExpensesList()).toEqual([]);
       expect(writes()).toEqual([]);
     });
+
+  it('Freeなら支払方法と金額が空欄でも入庫・経費を一度だけ保存し、未確定として扱う', async () => {
+    const unknown = { ...input, paymentDate: source.transactionDate,
+      amount: '', paymentMethod: '' };
+    const prepared = await prepareFeedPurchaseExpense(unknown, expenseSyncContext());
+    expect(prepared.ready).toBe(true);
+    const savedStock = await createFeedInventory({
+      transactionDate: source.transactionDate, feedName: source.feedName,
+      transactionType: source.transactionType, sourceType: 'purchased',
+      quantity: source.quantity, unit: source.unit, bagWeightKg: '',
+      totalWeightKg: '', unitPrice: '', totalPrice: '', supplier: source.supplier,
+      taxRate: '10', taxExcludedPrice: '', taxAmount: '', memo: source.memo,
+    }, { farmId: environment.user!.farmId, userId: environment.user!.id });
+    const review = await bindFeedPurchaseExpenseReview(prepared, savedStock);
+    const savedExpense = await createFeedPurchaseExpense(review, prepared.input);
+    expect(savedExpense.amount).toBe('');
+    expect(savedExpense.paymentMethod).toBe('');
+    const expenses = await getExpensesList();
+    expect(expenses).toHaveLength(1);
+    expect(expenses[0].sourceType).toBe('feed-purchase');
+    expect((await getMonthlyBalance()).totals.expenseFeedAmount).toBe(0);
+    const again = await createFeedPurchaseExpense(review, prepared.input);
+    expect(again.id).toBe(savedExpense.id);
+    expect(await getExpensesList()).toHaveLength(1);
+    expect(writes()).toEqual([]);
+  });
+
+  it('金額未確定の飼料経費を後日同じIDで修正し、収支へ一度だけ計上する', async () => {
+    const unknown = { ...input, paymentDate: source.transactionDate, amount: '', paymentMethod: '' };
+    const prepared = await prepareFeedPurchaseExpense(unknown, expenseSyncContext());
+    const savedStock = await createFeedInventory({
+      transactionDate: source.transactionDate, feedName: source.feedName,
+      transactionType: '入庫', sourceType: 'purchased', quantity: source.quantity,
+      unit: source.unit, bagWeightKg: '', totalWeightKg: '', unitPrice: '',
+      totalPrice: '', supplier: source.supplier, taxRate: '10',
+      taxExcludedPrice: '', taxAmount: '', memo: source.memo,
+    }, { farmId: environment.user!.farmId, userId: environment.user!.id });
+    const linked = await bindFeedPurchaseExpenseReview(prepared, savedStock);
+    const original = await createFeedPurchaseExpense(linked, prepared.input);
+    const sourceId = original.sourceId;
+    const corrected = await updateExpense(original.id, { ...recordToInput(original),
+      amount: '5500', paymentDate: source.transactionDate });
+    expect(corrected.id).toBe(original.id);
+    expect(corrected.sourceId).toBe(sourceId);
+    const rows = await getExpensesList();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: original.id, amount: '5500', sourceId });
+    expect((await getMonthlyBalance()).totals.expenseFeedAmount).toBe(5500);
+    expect(await repository.getAllRecords('feedInventory')).toHaveLength(1);
+    await expect(createFeedPurchaseExpense(linked, prepared.input)).rejects.toThrow(/登録済み/);
+    expect(await getExpensesList()).toHaveLength(1);
+    expect(writes()).toEqual([]);
+  });
 
   it('requires displayed evidence before a similar payment can be confirmed as separate', async () => {
     await saveManual();
@@ -270,7 +323,7 @@ describe('reviewed feed purchase expenses', () => {
 
   it.each([
     { paymentDate: '' }, { paymentDate: '2026-02-30' }, { amount: '' }, { amount: 'Infinity' },
-    { amount: '-1' }, { paymentMethod: '' }, { description: ' ' },
+    { amount: '-1' }, { description: ' ' },
   ])('does not invent missing/invalid payment values: %o', async patch => {
     const review = await loadFeedPurchaseExpenseReview(source.id);
     await expect(createFeedPurchaseExpense(review, { ...input, ...patch })).rejects.toThrow();

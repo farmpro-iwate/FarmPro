@@ -20,7 +20,7 @@ const optionalFields = [
  * synchronization metadata is removed; explicit null clears optional links. */
 export function toCloudTreatment(record: StoredRecord): CloudTreatmentRecord {
   const business = Object.fromEntries(Object.entries(record).filter(([key]) =>
-    !['id', 'syncRecordId', 'syncWarning', 'cloudUpdatedAt', 'deletedAt'].includes(key) &&
+    !['id', 'syncRecordId', 'syncWarning', 'cloudUpdatedAt', 'deletedAt', 'targetCalfId', 'targetCalfNumber'].includes(key) &&
     !key.startsWith('cloudSync') && !key.startsWith('treatmentSync')));
   const result: CloudTreatmentRecord = {
     ...business,

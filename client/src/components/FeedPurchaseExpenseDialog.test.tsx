@@ -63,11 +63,6 @@ function view(record: FeedInventoryRecord | null, onClose = vi.fn(), onSaved = v
   </MemoryRouter>;
 }
 
-async function fillPayment(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('combobox', { name: /^支払方法/ }));
-  await user.click(screen.getByRole('option', { name: '銀行振込' }));
-}
-
 let fetchSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   api.load.mockReset().mockResolvedValue(review());
@@ -91,16 +86,16 @@ describe('FeedPurchaseExpenseDialog', () => {
     expect(api.load).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     rerender(view(purchase(), onClose));
-    await screen.findByRole('combobox', { name: /^支払方法/ });
+    await screen.findByLabelText(/^金額/);
     expect(screen.queryByLabelText(/^支払日/)).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: /^支払方法/ })).toHaveTextContent('選択してください');
+    expect(screen.queryByRole('combobox', { name: /^支払方法/ })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/^金額/)).toHaveValue('2200');
     expect(screen.getByLabelText('支払先')).toHaveValue('確認用仕入先');
     expect(screen.getByText('2026-10-20')).toBeInTheDocument();
     expect(api.create).not.toHaveBeenCalled();
     expect(api.link).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '経費を登録' }));
-    expect(screen.getByText('支払方法を選択してください。')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '経費を登録' })).toBeEnabled();
+    expect(screen.queryByLabelText(/^支払方法/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '閉じる' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(api.create).not.toHaveBeenCalled();
@@ -116,13 +111,12 @@ describe('FeedPurchaseExpenseDialog', () => {
     const onClose = vi.fn();
     const onSaved = vi.fn();
     render(view(purchase(), onClose, onSaved));
-    await screen.findByRole('combobox', { name: /^支払方法/ });
-    await fillPayment(user);
+    await screen.findByLabelText(/^金額/);
     await user.type(screen.getByLabelText('メモ（任意）'), '明細を確認');
     await user.dblClick(screen.getByRole('button', { name: '経費を登録' }));
     expect(api.create).toHaveBeenCalledTimes(1);
     expect(api.create).toHaveBeenCalledWith(currentReview, {
-      paymentDate: '2026-10-20', paymentMethod: '銀行振込', amount: '2200',
+      paymentDate: '2026-10-20', paymentMethod: '', amount: '2200',
       vendor: '確認用仕入先', description: '確認用配合飼料 購入', memo: '明細を確認',
       allowSeparatePayment: false,
     });
@@ -148,8 +142,7 @@ describe('FeedPurchaseExpenseDialog', () => {
       input.paymentDate === existing.paymentDate && input.vendor === existing.vendor && input.amount === existing.amount
         ? [existing] : []);
     render(view(purchase()));
-    await screen.findByRole('combobox', { name: /^支払方法/ });
-    await fillPayment(user);
+    await screen.findByLabelText(/^金額/);
     const save = () => screen.getByRole('button', { name: '経費を登録' });
     const confirmation = () => screen.getByRole('checkbox', { name: '表示された経費とは別の支払いです' });
     expect(save()).toBeDisabled();
@@ -177,7 +170,7 @@ describe('FeedPurchaseExpenseDialog', () => {
     api.linkable.mockImplementation((value: ExpenseRecord) => value.id !== excluded.id);
     const onSaved = vi.fn();
     render(view(purchase(), vi.fn(), onSaved));
-    await screen.findByRole('combobox', { name: /^支払方法/ });
+    await screen.findByLabelText(/^金額/);
     await user.click(screen.getByRole('radio', { name: '登録済みの経費を選ぶ' }));
     const linkButton = () => screen.getByRole('button', { name: 'この経費と関連付ける' });
     expect(linkButton()).toBeDisabled();
@@ -239,8 +232,7 @@ describe('FeedPurchaseExpenseDialog', () => {
     }));
     api.create.mockRejectedValue(new Error('入庫内容が更新されています。画面を開き直してください。'));
     render(view(purchase(), vi.fn(), onSaved));
-    await screen.findByRole('combobox', { name: /^支払方法/ });
-    await fillPayment(user);
+    await screen.findByLabelText(/^金額/);
     await user.type(screen.getByLabelText('メモ（任意）'), '保存前の確認内容');
     await user.click(screen.getByRole('button', { name: '経費を登録' }));
     expect(await screen.findByText('入庫内容が更新されています。画面を開き直してください。')).toBeInTheDocument();
@@ -262,9 +254,8 @@ describe('FeedPurchaseExpenseDialog', () => {
     const currentPurchase = purchase({ totalPrice: '', taxExcludedPrice: '2000' });
     api.load.mockResolvedValue(review({ purchase: currentPurchase }));
     render(view(currentPurchase));
-    await screen.findByRole('combobox', { name: /^支払方法/ });
+    await screen.findByLabelText(/^金額/);
     expect(screen.getByLabelText(/^金額/)).toHaveValue('');
-    await fillPayment(user);
     await user.click(screen.getByRole('button', { name: '経費を登録' }));
     expect(screen.getByText('金額は0より大きい数字で入力してください。')).toBeInTheDocument();
     expect(api.create).not.toHaveBeenCalled();

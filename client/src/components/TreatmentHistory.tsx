@@ -10,6 +10,15 @@ const text = (value: unknown) => String(value ?? '').trim();
 /** A treatment target is an ear/temporary/public number, not a device-local ID. */
 export function resolveTreatmentAnimal(row: Row, ledger: LifecycleAnimalLedger): { kind: 'cattle' | 'calf'; animal: Row } | null {
   if (row.deletedAt || row.treatmentSyncDeletePending) return null;
+  // Exact calf identity captured after verifying the calf card. Never infer
+  // an unnamed temporary calf from a shared display number or birthday.
+  if (text(row.targetCalfId) && text(row.targetCalfNumber)) {
+    const matches = ledger.calves.filter(calf => !calf.deletedAt &&
+      text(calf.id) === text(row.targetCalfId) &&
+      [calf.calfNumber, calf.temporaryCalfNumber].some(number => text(number) === text(row.targetCalfNumber)) &&
+      formatTemporaryCalfNumber(text(row.targetCalfNumber), text(calf.birthday)) === text(row.targetNumber));
+    return matches.length === 1 ? { kind: 'calf', animal: matches[0] } : null;
+  }
   let animal = findLifecycleAlertAnimal(row, ledger);
   // Older saves replaced TEMP-* with a display number. A shared birthday alone
   // cannot identify a calf; require its recorded name and a unique ledger match.
