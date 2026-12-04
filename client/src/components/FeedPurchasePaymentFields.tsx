@@ -5,14 +5,12 @@ import {
   FormControl,
   FormControlLabel,
   FormLabel,
-  MenuItem,
   Radio,
   RadioGroup,
   Stack,
-  TextField,
   Typography,
 } from '@mui/material';
-import { paymentMethodOptions, type ExpenseRecord } from '../services/expensesApi';
+import { type ExpenseRecord } from '../services/expensesApi';
 import { isLinkableFeedPurchaseExpense } from '../services/feedPurchaseExpenses';
 
 export type FeedPurchasePaymentFieldsProps = {
@@ -50,8 +48,6 @@ function yen(value: string) {
 export function FeedPurchasePaymentFields({
   enabled,
   onEnabledChange,
-  paymentMethod,
-  onPaymentMethodChange,
   transactionDate,
   amount,
   supplier,
@@ -92,9 +88,9 @@ export function FeedPurchasePaymentFields({
         <Typography id={id + '-enabled-help'} variant="body2" color="text.secondary">
           {enabled
             ? locked
-              ? '入庫は登録済みです。支払内容を確認してください。'
+              ? '入庫は登録済みです。関連経費を確認してください。'
               : '入庫日を経費発生日として登録します。入庫だけの場合はチェックを外してください。'
-            : '入庫だけ登録します。経費は支払後に登録できます。'}
+            : '入庫だけ登録します。経費は後から登録できます。'}
         </Typography>
       </Box>
 
@@ -115,27 +111,6 @@ export function FeedPurchasePaymentFields({
           </Box>
         </Box>
 
-        <Box sx={fieldGrid}>
-          <TextField
-            id={id + '-payment-method'}
-            select
-            label="支払方法"
-            value={paymentMethod}
-            onChange={event => onPaymentMethodChange(event.target.value)}
-            required={!selectedExpense}
-            disabled={disabled}
-            fullWidth
-            InputLabelProps={{ shrink: true }}
-            SelectProps={{
-              displayEmpty: true,
-              SelectDisplayProps: { 'aria-required': selectedExpense ? undefined : true },
-            }}
-          >
-            <MenuItem value="" sx={{ minHeight: 44 }}>選択してください</MenuItem>
-            {paymentMethodOptions.map(method => <MenuItem key={method} value={method} sx={{ minHeight: 44 }}>{method}</MenuItem>)}
-          </TextField>
-        </Box>
-
         {candidates.length > 0 && <FormControl component="fieldset" disabled={disabled} sx={{ minWidth: 0 }}>
           <FormLabel id={id + '-choice-title'} component="legend" sx={{ fontWeight: 600, color: 'text.primary' }}>
             登録済みの経費を確認
@@ -143,7 +118,7 @@ export function FeedPurchasePaymentFields({
           <Typography id={id + '-choice-help'} variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1 }}>
             {candidateMode === 'link-existing'
               ? '同じ金額・仕入先の経費です。この入庫に対応する登録済みのものを選んでください。'
-              : '同じ発生日・金額・仕入先の経費があります。同じ支払いか選んでください。'}
+              : '同じ発生日・金額・仕入先の経費があります。同じ購入経費か選んでください。'}
           </Typography>
           <RadioGroup
             name={id + '-expense-choice'}
@@ -173,7 +148,6 @@ export function FeedPurchasePaymentFields({
                   <Typography component="span" variant="body2">経費発生日：{expense.paymentDate || '未入力'}</Typography>
                   <Typography component="span" variant="body2">金額：{yen(expense.amount)}</Typography>
                   <Typography component="span" variant="body2">支払先：{expense.vendor || '未入力'}</Typography>
-                  <Typography component="span" variant="body2">支払方法：{expense.paymentMethod || '未入力'}</Typography>
                   <Typography component="span" variant="body2" sx={{ gridColumn: '1 / -1' }}>内容：{expense.description || '未入力'}</Typography>
                 </Box>
                 {!linkable && <Typography component="span" variant="body2" sx={{ display: 'block', mt: 0.5 }}>
@@ -191,12 +165,12 @@ export function FeedPurchasePaymentFields({
               value="new-payment"
               control={<Radio disabled={disabled} sx={{ minWidth: 44, minHeight: 44 }} />}
               disabled={disabled}
-              label="別の支払いとして新しく登録"
+              label="別の購入経費として新しく登録"
               sx={{ m: 0, minHeight: 44, overflowWrap: 'anywhere' }}
             />
           </RadioGroup>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            登録済み経費を選んでも、元の支払内容は変わりません。
+            登録済み経費を選んでも、元の記録は変わりません。
           </Typography>
         </FormControl>}
       </>}
