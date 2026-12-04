@@ -28,8 +28,12 @@ export function SupplyInventoryForm() {
     kind: initialKind, action: '購入', date: aiDraft.draft ? '' : today(), itemName: '', lotNumber: '',
     quantity: aiDraft.draft ? 0 : 1, unit: aiDraft.draft ? '' : initialKind === '受精卵' ? '個' : '本',
     expiryDate: '', supplier: '', storageLocation: '', donorCow: '', sire: '',
-    grade: '', cowEarTag: '', unitPrice: 0, amount: 0, paymentMethod: '現金', purchaseReference: '', note: '',
+    grade: '', cowEarTag: '', unitPrice: 0, amount: 0, amountKnown: false, paymentMethod: '', purchaseReference: '', note: '',
     ...getAiRecordFormValues<SupplyInput>(aiDraft.draft),
+    amountKnown: getAiRecordFormValues<SupplyInput>(aiDraft.draft).amountKnown ??
+      (getAiRecordFormValues<SupplyInput>(aiDraft.draft).amount !== undefined),
+    // An AI draft may provide a known price. Do not display that as unknown.
+
   }));
   const [recordExpense, setRecordExpense] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -97,15 +101,13 @@ export function SupplyInventoryForm() {
         <Typography component="h2" variant="subtitle1" fontWeight={800} sx={{ pt: 2, borderTop: 1, borderColor: 'divider' }}>購入情報</Typography>
         <Box sx={formGridSx}>
           <TextField fullWidth label="購入先" value={form.supplier} onChange={(e) => set('supplier', e.target.value)} />
-          <TextField fullWidth label="単価（円）" type="number" inputProps={{ min: 0 }} value={form.unitPrice} onChange={(e) => { const unitPrice = Number(e.target.value); setForm((prev) => ({ ...prev, unitPrice, amount: Math.round(unitPrice * prev.quantity) })); }} />
-          <TextField fullWidth label="購入金額（円）" type="number" inputProps={{ min: 0 }} value={form.amount} onChange={(e) => set('amount', Number(e.target.value))} />
+          <TextField fullWidth label="単価（円）" type="number" inputProps={{ min: 0 }} value={form.amountKnown === false ? '' : form.unitPrice} onChange={(e) => { const unitPrice = Number(e.target.value); setForm((prev) => ({ ...prev, unitPrice, amountKnown: e.target.value !== '', amount: Math.round(unitPrice * prev.quantity) })); }} />
+          <TextField fullWidth label="購入金額（円）" type="number" inputProps={{ min: 0 }} value={form.amountKnown === false ? '' : form.amount} helperText="未確定の場合は空欄のまま登録できます。金額は経費管理から後日修正できます。" onChange={(e) => setForm(prev => ({ ...prev, amount: Number(e.target.value), amountKnown: e.target.value !== '' }))} />
         </Box>
-        {!editId && <FormControlLabel control={<Checkbox checked={recordExpense} onChange={(e) => setRecordExpense(e.target.checked)} />} label="購入費用を経費にも登録する（未登録の場合のみ）" />}
+        {!editId && <FormControlLabel control={<Checkbox checked={recordExpense} onChange={(e) => setRecordExpense(e.target.checked)} />} label="購入費用を経費にも登録する（金額未確定でも可）" />}
         <Box sx={formGridSx}>
           <TextField fullWidth label="購入伝票・明細番号（任意）" value={form.purchaseReference || ''} onChange={(e) => set('purchaseReference', e.target.value)} helperText="同日・同額でも異なる購入を区別します。すでに経費登録済みならチェックを外してください。" sx={{ gridColumn: { xs: 'auto', sm: 'span 2' } }} />
-          {recordExpense && !editId && <TextField select fullWidth label="支払方法" value={form.paymentMethod} onChange={(e) => set('paymentMethod', e.target.value)}>
-            {['現金', '口座振替', '銀行振込', 'クレジットカード', 'JA精算', 'その他'].map((method) => <MenuItem key={method} value={method}>{method}</MenuItem>)}
-          </TextField>}
+
         </Box>
       </>}
       <TextField fullWidth label="メモ" multiline minRows={2} value={form.note} onChange={(e) => set('note', e.target.value)} />
