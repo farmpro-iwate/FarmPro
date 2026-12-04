@@ -277,6 +277,43 @@ export function TreatmentForm({ mode }: Props) {
     return () => { active = false; };
   }, [mode, linkedCalfId, initialTargetNumber]);
 
+  // An older calf-card recording route may carry the raw temporary number
+  // without calfId. Resolve it only by exact, unique identity in this farm.
+  // Never choose a calf by the ambiguous display number such as 仮-1111.
+  useEffect(() => {
+    if (mode !== 'create' || linkedCalfId || initialRecordType !== '投薬' ||
+        !initialTargetNumber.startsWith('TEMP-')) return;
+    let active = true;
+    const context = treatmentFormContext();
+    setLinkedCalfLoading(true);
+    setLinkedCalfError('');
+    setVerifiedCalf(null);
+    getCalfList().then(calves => {
+      if (!active) return;
+      const current = treatmentFormContext();
+      if (current.farmId !== context.farmId || current.userId !== context.userId ||
+          current.planId !== context.planId || current.token !== context.token) {
+        setLinkedCalfError('農場情報が変わりました。子牛カルテから開き直してください。');
+        return;
+      }
+      const matches = calves.filter(calf => calf.calfNumber === initialTargetNumber && !calf.deletedAt);
+      if (matches.length !== 1) {
+        setLinkedCalfError('対象の子牛を一意に確認できません。子牛カルテから開き直してください。');
+        return;
+      }
+      const calf = matches[0];
+      setVerifiedCalf({ id: String(calf.id), number: calf.calfNumber,
+        name: calf.name || '', birthday: calf.birthday || '' });
+      setTargetKind('calf');
+      setForm(prev => ({ ...prev, targetNumber: calf.calfNumber, targetName: calf.name || '' }));
+    }).catch(() => {
+      if (active) setLinkedCalfError('子牛台帳を確認できません。子牛カルテから開き直してください。');
+    }).finally(() => {
+      if (active) setLinkedCalfLoading(false);
+    });
+    return () => { active = false; };
+  }, [mode, linkedCalfId, initialRecordType, initialTargetNumber]);
+
   const setValue = (key: keyof TreatmentInput, value: string) => {
     if (key === 'progress') progressEditedRef.current = true;
     setForm((prev) => ({
@@ -594,7 +631,8 @@ export function TreatmentForm({ mode }: Props) {
   const handleSubmit = async () => {
     if (savingRef.current) return;
     setSaveError('');
-    if (linkedCalfId && (linkedCalfLoading || linkedCalfError || !verifiedCalf)) {
+    if ((linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) &&
+        (linkedCalfLoading || linkedCalfError || !verifiedCalf)) {
       setSaveError(linkedCalfError || '子牛台帳との照合が完了していません。');
       return;
     }
@@ -615,10 +653,11 @@ export function TreatmentForm({ mode }: Props) {
     const assertCurrent = () => assertSaveAttempt(attempt);
     try {
       aiDraft.assertCurrent();
-      if (linkedCalfId) {
+      if (linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) {
         // Re-read the source of truth immediately before writing: stale links,
         // changed records and ambiguous displayed temporary numbers must fail closed.
-        const calf = await getCalf(linkedCalfId);
+        if (!verifiedCalf) throw new Error('子牛台帳との照合が完了していません。');
+        const calf = await getCalf(verifiedCalf.id);
         assertCurrent();
         const calves = await getCalfList();
         assertCurrent();
@@ -626,7 +665,7 @@ export function TreatmentForm({ mode }: Props) {
             (calf.name || '') !== verifiedCalf.name || (calf.birthday || '') !== verifiedCalf.birthday) {
           throw new Error('子牛台帳の内容が変更されました。誤記録を防ぐため保存していません。');
         }
-        assertSafeLinkedCalfMedication(linkedCalfId, calf, initialTargetNumber,
+        assertSafeLinkedCalfMedication(verifiedCalf.id, calf, initialTargetNumber,
           form.targetNumber, form.targetName, calves);
       }
       const savedTreatment = await saveTreatment(attempt);
@@ -1119,7 +1158,8 @@ export function TreatmentForm({ mode }: Props) {
             ) : detailFields}
 
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent={isMedication ? 'flex-end' : undefined}>
-              <Button variant="contained" size="large" onClick={handleSubmit} disabled={saving || Boolean(linkedCalfId && (linkedCalfLoading || linkedCalfError || !verifiedCalf))} fullWidth
+              <Button variant="contained" size="large" onClick={handleSubmit} disabled={saving || Boolean((linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) &&
+                (linkedCalfLoading || linkedCalfError || !verifiedCalf))} fullWidth
                 sx={isMedication ? { width: { xs: '100%', sm: 200 }, minHeight: 48 } : undefined}>
                 {saving
                   ? '保存中...'
