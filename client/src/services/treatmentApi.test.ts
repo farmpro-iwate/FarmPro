@@ -390,4 +390,34 @@ describe('treatment deletion sync', () => {
     expect(rows).toEqual([expect.objectContaining({ syncRecordId: 'treatment:456', treatmentCourseId: 'treatment:123' })]);
     expect(await getAllRecords('treatments')).toEqual(rows);
   });
+  it('Freeで名号未登録の仮番号子牛への投薬を保存し、再読込後も正しい個体に表示する', async () => {
+    syncContext.planId = 'free';
+    syncContext.token = null;
+    syncContext.user = farmA;
+    const first = { id: 41, calfNumber: 'TEMP-calving_first', name: '', birthday: '2026-11-11' };
+    const second = { id: 42, calfNumber: 'TEMP-calving_second', name: '', birthday: '2026-11-11' };
+    await saveRecordPreservingTimestamps('calves', first);
+    await saveRecordPreservingTimestamps('calves', second);
+    const saved = await createTreatment({
+      recordType: '投薬',
+      targetNumber: second.calfNumber, targetName: '',
+      targetCalfId: String(second.id), targetCalfNumber: second.calfNumber,
+      treatmentDate: '2026-12-04', medicine: '試験薬', dosage: '15mL',
+      symptom: '', diagnosis: '', veterinarian: '', withdrawalEndDate: '',
+      progress: '', note: '',
+    });
+    expect(saved.targetCalfId).toBe('42');
+    expect(saved.targetCalfNumber).toBe(second.calfNumber);
+    const stored = await getAllRecords<Treatment>('treatments');
+    expect(stored).toHaveLength(1);
+    expect(stored[0].targetNumber).toBe('仮-1111');
+    const { resolveTreatmentAnimal } = await import('../components/TreatmentHistory');
+    const rows = await getTreatmentList();
+    expect(rows).toHaveLength(1);
+    expect(resolveTreatmentAnimal(rows[0], { cattle: [], calves: [first, second] }))
+      .toEqual({ kind: 'calf', animal: second });
+    expect(resolveTreatmentAnimal(rows[0], { cattle: [], calves: [first] })).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
 });
