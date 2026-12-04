@@ -520,6 +520,8 @@ describe('TreatmentForm', () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({
       targetNumber: calf.calfNumber,
       targetName: '',
+      targetCalfId: '42',
+      targetCalfNumber: calf.calfNumber,
       recordType: '投薬',
       medicine: '試験薬',
       dosage: '15mL',
