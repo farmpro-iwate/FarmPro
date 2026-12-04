@@ -416,7 +416,7 @@ export function TreatmentForm({ mode }: Props) {
       return false;
     }
     if (!form.targetNumber || (!form.targetName && !verifiedCalf) || !form.treatmentDate) {
-      alert(`耳標番号、名号（子牛カルテから確認された個体は省略可）、${form.recordType === '投薬' ? '投薬日' : openedFromBreedingCheck ? '検診日' : '治療日'}を確認してください`);
+      alert(`耳標番号、名号、${form.recordType === '投薬' ? '投薬日' : openedFromBreedingCheck ? '検診日' : '治療日'}は必須です`);
       return false;
     }
 
