@@ -152,6 +152,46 @@ describe('preflight for inline stock registration', () => {
     expect(writes()).toEqual([]);
   });
 
+  it('Standardでも金額未確定の飼料入庫と経費をクラウド登録し、後日同一IDへ金額を反映する', async () => {
+    environment.plan = 'standard';
+    const unknown = { ...input, paymentDate: source.transactionDate,
+      amount: '', paymentMethod: '' };
+    const prepared = await prepareFeedPurchaseExpense(unknown, expenseSyncContext());
+    expect(prepared.ready).toBe(true);
+    await repository.clearStore('feedInventory');
+    const savedStock = await createFeedInventory({
+      transactionDate: source.transactionDate, feedName: source.feedName,
+      transactionType: source.transactionType, sourceType: 'purchased',
+      quantity: source.quantity, unit: source.unit, bagWeightKg: '',
+      totalWeightKg: '', unitPrice: '', totalPrice: '', supplier: source.supplier,
+      taxRate: '10', taxExcludedPrice: '', taxAmount: '', memo: source.memo,
+    }, { farmId: environment.user!.farmId, userId: environment.user!.id });
+    const review = await bindFeedPurchaseExpenseReview(prepared, savedStock);
+    const saved = await createFeedPurchaseExpense(review, prepared.input);
+    expect(saved.amount).toBe('');
+    expect(saved.paymentMethod).toBe('');
+    const put = writes().find(row => row.method === 'PUT' && row.path.startsWith('/api/expenses/'));
+    expect(put).toBeDefined();
+    expect(put!.headers.get('If-None-Match')).toBe('*');
+    expect(put!.body).toMatchObject({ amount: '', paymentMethod: '', sourceType: 'feed-purchase' });
+    intercept = request => {
+      if (request.method !== 'PUT' || !request.path.startsWith('/api/expenses/record-sync/')) return;
+      if (request.headers.get('If-None-Match') === '*') return;
+      const remoteId = decodeURIComponent(request.path.split('/').pop()!);
+      const current = cloud.get(remoteId);
+      if (!current) return json({ message: '更新元がありません' }, 404);
+      const updatedCloud = { ...current, ...request.body, id: remoteId,
+        cloudUpdatedAt: '2026-11-04T00:00:00.000Z' } as CloudExpense;
+      cloud.set(remoteId, updatedCloud);
+      return json(updatedCloud);
+    };
+    const updated = await updateExpense(saved.id, { ...recordToInput(saved),
+      amount: '5500', paymentDate: source.transactionDate });
+    expect(updated.id).toBe(saved.id);
+    expect((await getExpensesList()).filter(row => row.sourceType === 'feed-purchase')).toHaveLength(1);
+    expect((await getMonthlyBalance()).totals.expenseFeedAmount).toBe(5500);
+  });
+
   it('金額未確定の飼料経費を後日同じIDで修正し、収支へ一度だけ計上する', async () => {
     const unknown = { ...input, paymentDate: source.transactionDate, amount: '', paymentMethod: '' };
     const prepared = await prepareFeedPurchaseExpense(unknown, expenseSyncContext());

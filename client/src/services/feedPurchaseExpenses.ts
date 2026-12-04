@@ -171,8 +171,8 @@ export async function prepareFeedPurchaseExpense(
   const values = linkExpenseId || reviewOnly ? { ...input,
     amount: input.amount.trim() && Number.isFinite(Number(input.amount)) ? String(Number(input.amount)) : input.amount.trim(),
     vendor: input.vendor.trim(), description: input.description.trim(), memo: input.memo.trim(),
-    allowSeparatePayment: false } : validateInput(input, !expectedOwner.cloudEnabled);
-  if (!reviewOnly && ((input.amount.trim() === '' && (expectedOwner.cloudEnabled || Boolean(linkExpenseId))) ||
+    allowSeparatePayment: false } : validateInput(input, true);
+  if (!reviewOnly && ((input.amount.trim() === '' && Boolean(linkExpenseId)) ||
       (input.amount.trim() !== '' && (!Number.isFinite(Number(input.amount)) || Number(input.amount) <= 0)))) {
     throw new Error('確認した購入金額（税込）を、0より大きい数字で入力してください。');
   }
@@ -371,7 +371,7 @@ export async function createFeedPurchaseExpense(
   review: FeedPurchaseExpenseReview, input: FeedPurchaseExpenseInput,
 ): Promise<ExpenseRecord> {
   const state = stateFor(review);
-  const values = validateInput(input, !state.owner.cloudEnabled);
+  const values = validateInput(input, true);
   if (state.preparedInput && (state.preparedLinkExpenseId ||
       JSON.stringify(stable(values)) !== JSON.stringify(stable(state.preparedInput)))) {
     throw new Error('事前に確認した支払い内容と異なります。経費の内容を確認し直してください。');

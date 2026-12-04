@@ -190,7 +190,10 @@ export async function syncExpense(
       throw new Error('EXPENSE_SYNC_SOURCE_EXISTS');
     }
     if (options.createOnly && isFeedPurchase(synced)) {
-      const amount = Number(synced.amount);
+      // Empty means price not yet known, not a confirmed zero-yen purchase.
+      // Never match it against zero-valued or unpriced manual expenses.
+      const hasKnownAmount = String(synced.amount ?? '').trim() !== '';
+      const amount = hasKnownAmount ? Number(synced.amount) : NaN;
       const vendor = String(synced.vendor ?? '').trim().toLocaleLowerCase();
       // Use the same projection as the review GET, including settlement-owned
       // expenses, rather than counting linked settlement snapshots twice.
