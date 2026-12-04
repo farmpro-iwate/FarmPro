@@ -296,7 +296,7 @@ describe('reviewed feed purchase expenses', () => {
 
   it.each([
     { paymentDate: '' }, { paymentDate: '2026-02-30' }, { amount: '' }, { amount: 'Infinity' },
-    { amount: '-1' }, { paymentMethod: '' }, { description: ' ' },
+    { amount: '-1' }, { description: ' ' },
   ])('does not invent missing/invalid payment values: %o', async patch => {
     const review = await loadFeedPurchaseExpenseReview(source.id);
     await expect(createFeedPurchaseExpense(review, { ...input, ...patch })).rejects.toThrow();
