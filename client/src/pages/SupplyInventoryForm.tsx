@@ -28,7 +28,7 @@ export function SupplyInventoryForm() {
     kind: initialKind, action: '購入', date: aiDraft.draft ? '' : today(), itemName: '', lotNumber: '',
     quantity: aiDraft.draft ? 0 : 1, unit: aiDraft.draft ? '' : initialKind === '受精卵' ? '個' : '本',
     expiryDate: '', supplier: '', storageLocation: '', donorCow: '', sire: '',
-    grade: '', cowEarTag: '', unitPrice: 0, amount: 0, amountKnown: false, paymentMethod: '', purchaseReference: '', note: '',
+    grade: '', cowEarTag: '', unitPrice: 0, amount: 0, paymentMethod: '', purchaseReference: '', note: '',
     ...getAiRecordFormValues<SupplyInput>(aiDraft.draft),
     amountKnown: getAiRecordFormValues<SupplyInput>(aiDraft.draft).amountKnown ??
       (getAiRecordFormValues<SupplyInput>(aiDraft.draft).amount !== undefined),
