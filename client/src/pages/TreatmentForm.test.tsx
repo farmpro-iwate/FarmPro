@@ -484,4 +484,48 @@ describe('TreatmentForm', () => {
     expect(scheduleApi.updateSchedule).not.toHaveBeenCalled();
     expect(screen.queryByText('古い保存後の画面')).not.toBeInTheDocument();
   });
+  it('子牛カルテから名号未登録の仮番号子牛を投薬でき、別個体の番号に変換せず保存する', async () => {
+    const calf = {
+      id: 42, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
+      name: '', birthday: '2026-11-11',
+    };
+    vi.spyOn(calfApi, 'getCalf').mockResolvedValue(calf as any);
+    vi.mocked(calfApi.getCalfList).mockResolvedValue([calf] as any);
+    const save = vi.spyOn(treatmentApi, 'createTreatment')
+      .mockImplementation(async input => ({ ...input, id: 908 }));
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([]);
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const query = new URLSearchParams({
+      calfId: '42', targetNumber: calf.calfNumber, targetName: '',
+      recordType: '投薬', returnTo: '/finished',
+    });
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}><Routes>
+      <Route path="/treatments/new" element={<TreatmentForm mode="create" />} />
+      <Route path="/finished" element={<div>投薬記録を保存した</div>} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText('耳標番号：仮-1111')).toBeInTheDocument();
+    expect(screen.getByText('名号未登録')).toBeInTheDocument();
+    expect(screen.queryByText(/TEMP-calving_/)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('投薬日'), '2026-12-04');
+    await user.type(screen.getByLabelText('薬剤'), '試験薬');
+    await user.type(screen.getByLabelText('投薬量'), '15mL');
+    await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
+    await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByText('投薬記録を保存した')).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      targetNumber: calf.calfNumber,
+      targetName: '',
+      recordType: '投薬',
+      medicine: '試験薬',
+      dosage: '15mL',
+      treatmentDate: '2026-12-04',
+    }), expect.anything());
+    expect(alertSpy).not.toHaveBeenCalledWith('耳標番号、名号、投薬日は必須です');
+  });
+
 });
