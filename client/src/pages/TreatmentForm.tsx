@@ -461,7 +461,7 @@ export function TreatmentForm({ mode }: Props) {
     if (mode === 'create') {
       const input = {
       ...form,
-      ...(verifiedCalf ? { targetCalfId: verifiedCalf.id, targetCalfNumber: verifiedCalf.number } : {}),
+      ...(verifiedCalf && getCurrentFarmProPlanId() === 'free' ? { targetCalfId: verifiedCalf.id, targetCalfNumber: verifiedCalf.number } : {}),
       // A new prevention record has no treatment course to track by default.
       // Keep explicit input, AI candidates and existing/continued records intact.
       progress: form.recordType === '投薬' ? '' : form.recordType === '予防' && form.progress === initialForm.progress
