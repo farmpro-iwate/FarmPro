@@ -94,7 +94,7 @@ describe('ExpenseForm', () => {
       description: '配合飼料 9月分',
       vendor: 'JA',
       vendorMasterId: 20,
-      paymentMethod: '現金',
+      paymentMethod: '',
       memo: '請求書あり',
     }));
 
