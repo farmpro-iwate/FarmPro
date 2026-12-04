@@ -15,10 +15,8 @@ import {
   createExpense,
   emptyExpenseInput,
   ExpenseInput,
-  paymentMethodOptions
 } from '../services/expensesApi';
 import { ExpenseCategorySearchField } from '../components/ExpenseCategorySearchField';
-import { MenuItem } from '@mui/material';
 import { useAiRecordFormDraft } from '../ai/useAiRecordFormDraft';
 import { getAiRecordFormValues } from '../ai/recordFormDraft';
 import { AiRecordDraftNotice } from '../components/AiRecordDraftNotice';
@@ -56,13 +54,8 @@ export function ExpenseForm() {
       return;
     }
 
-    if (!form.amount.trim()) {
-      setError('金額を入力してください。');
-      return;
-    }
-
     const amountNumber = Number(form.amount);
-    if (Number.isNaN(amountNumber) || amountNumber < 0) {
+    if (form.amount.trim() && (!Number.isFinite(amountNumber) || amountNumber < 0)) {
       setError('金額は数字で入力してください。例：120000');
       return;
     }
@@ -89,7 +82,7 @@ export function ExpenseForm() {
       <AiRecordDraftNotice draft={aiDraft.draft} />
 
       <Alert severity="info">
-        経費発生日、経費区分、内容、金額を中心に入力します。金額は円マークやカンマを入れず、数字だけで入力してください。
+        経費発生日、経費区分、内容を登録します。金額が未確定なら空欄で保存し、後から編集できます。
       </Alert>
 
       {error && <Alert severity="error">{error}</Alert>}
@@ -123,19 +116,6 @@ export function ExpenseForm() {
                   />
                 </Grid>
 
-                <Grid item xs={12} md={4}>
-                  <TextField
-                    select
-                    label="支払方法"
-                    value={form.paymentMethod}
-                    onChange={(e) => updateField('paymentMethod', e.target.value)}
-                    fullWidth
-                  >
-                    {paymentMethodOptions.map((item) => (
-                      <MenuItem key={item} value={item}>{item}</MenuItem>
-                    ))}
-                  </TextField>
-                </Grid>
 
                 <Grid item xs={12} md={3}>
                   <TextField
@@ -144,7 +124,6 @@ export function ExpenseForm() {
                     value={form.amount}
                     onChange={(e) => updateField('amount', e.target.value)}
                     fullWidth
-                    required
                   />
                 </Grid>
 
