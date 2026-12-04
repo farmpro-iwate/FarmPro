@@ -16,8 +16,6 @@ import { isLinkableFeedPurchaseExpense } from '../services/feedPurchaseExpenses'
 export type FeedPurchasePaymentFieldsProps = {
   enabled: boolean;
   onEnabledChange: (enabled: boolean) => void;
-  paymentMethod: string;
-  onPaymentMethodChange: (paymentMethod: string) => void;
   transactionDate: string;
   amount: string;
   supplier: string;
