@@ -3,7 +3,7 @@ import { getRecordById } from '../storage/repository';
 import type { FeedInventoryRecord } from './feedInventoryApi';
 import {
   assertExpenseSyncContext, deletedFeedPurchaseMarkerId, expenseSyncContext,
-  getExpensesList, paymentMethodOptions, withFreshExpenseRecords,
+  getExpensesList, withFreshExpenseRecords,
   type ExpenseRecord, type ExpenseSyncContext,
 } from './expensesApi';
 
@@ -171,8 +171,9 @@ export async function prepareFeedPurchaseExpense(
   const values = linkExpenseId || reviewOnly ? { ...input,
     amount: input.amount.trim() && Number.isFinite(Number(input.amount)) ? String(Number(input.amount)) : input.amount.trim(),
     vendor: input.vendor.trim(), description: input.description.trim(), memo: input.memo.trim(),
-    allowSeparatePayment: false } : validateInput(input);
-  if (!reviewOnly && (!input.amount.trim() || !Number.isFinite(Number(input.amount)) || Number(input.amount) <= 0)) {
+    allowSeparatePayment: false } : validateInput(input, !expectedOwner.cloudEnabled);
+  if (!reviewOnly && ((input.amount.trim() === '' && (expectedOwner.cloudEnabled || Boolean(linkExpenseId))) ||
+      (input.amount.trim() !== '' && (!Number.isFinite(Number(input.amount)) || Number(input.amount) <= 0)))) {
     throw new Error('確認した購入金額（税込）を、0より大きい数字で入力してください。');
   }
   const records = await getExpensesList({ requireCloudSync: true });
@@ -191,7 +192,7 @@ export async function prepareFeedPurchaseExpense(
     if (!expectedOwner.cloudEnabled && (current[0] as StoredExpense).cloudUpdatedAt) {
       throw new Error('クラウドに保存済みの経費です。同期を利用できるプランで確認してから紐付けてください。');
     }
-    if (Number(current[0].amount) !== Number(values.amount)) {
+    if (!values.amount.trim() || Number(current[0].amount) !== Number(values.amount)) {
       throw new Error('購入金額と同額の経費を1件だけ紐付けできます。まとめ払いは既存経費を確認してください。');
     }
   } else {
@@ -209,7 +210,7 @@ export async function prepareFeedPurchaseExpense(
     matchingExpenses: matchingExpenses(expenses, values),
     linkableExpenses: expenses.filter(row => isLinkableFeedPurchaseExpense(row) &&
       (expectedOwner.cloudEnabled || !(row as StoredExpense).cloudUpdatedAt) &&
-      Number(row.amount) === Number(values.amount) && row.vendor.trim().toLocaleLowerCase() === values.vendor.toLocaleLowerCase()),
+      values.amount.trim() !== '' && Number(row.amount) === Number(values.amount) && row.vendor.trim().toLocaleLowerCase() === values.vendor.toLocaleLowerCase()),
     ready, linkExpenseId, message };
   preflights.set(prepared, { owner: { ...expectedOwner }, input: { ...values },
     expenses: records.map(row => ({ ...row })), ready, linkExpenseId });
@@ -231,7 +232,7 @@ export async function bindFeedPurchaseExpenseReview(
   if (purchaseSnapshot(purchase) !== purchaseSnapshot(savedPurchase)) {
     throw new Error('保存後に飼料の入庫内容が変わりました。経費だけを登録せず、元の記録を確認してください。');
   }
-  if (Number(purchase.totalPrice) !== Number(prepared.input.amount)) {
+  if (purchase.totalPrice.trim() !== prepared.input.amount.trim()) {
     throw new Error('保存した購入金額と事前に確認した経費金額が異なります。入庫内容を確認してください。');
   }
   const sourceId = sourceIdFor(purchase);
@@ -259,18 +260,18 @@ async function assertReviewedPurchase(state: ReviewState): Promise<PurchaseRecor
   return purchase;
 }
 
-function validateInput(input: FeedPurchaseExpenseInput): FeedPurchaseExpenseInput {
+function validateInput(input: FeedPurchaseExpenseInput, allowUnknownAmount = false): FeedPurchaseExpenseInput {
   const paymentDate = input.paymentDate.trim();
   const date = new Date(`${paymentDate}T00:00:00.000Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate) || Number.isNaN(date.getTime()) ||
       date.toISOString().slice(0, 10) !== paymentDate) throw new Error('経費発生日を入力してください。');
   const amount = Number(input.amount.trim());
-  if (!input.amount.trim() || !Number.isFinite(amount) || amount <= 0) {
+  if ((!input.amount.trim() && !allowUnknownAmount) ||
+      (input.amount.trim() && (!Number.isFinite(amount) || amount <= 0))) {
     throw new Error('確認した支払金額（税込）を、0より大きい数字で入力してください。');
   }
-  if (!paymentMethodOptions.some(method => method === input.paymentMethod)) throw new Error('支払方法を選択してください。');
   if (!input.description.trim()) throw new Error('経費の内容を入力してください。');
-  return { ...input, paymentDate, amount: String(amount), vendor: input.vendor.trim(),
+  return { ...input, paymentDate, amount: input.amount.trim() ? String(amount) : '', vendor: input.vendor.trim(),
     description: input.description.trim(), memo: input.memo.trim(), allowSeparatePayment: input.allowSeparatePayment === true };
 }
 
@@ -370,18 +371,18 @@ export async function createFeedPurchaseExpense(
   review: FeedPurchaseExpenseReview, input: FeedPurchaseExpenseInput,
 ): Promise<ExpenseRecord> {
   const state = stateFor(review);
-  const values = validateInput(input);
+  const values = validateInput(input, !state.owner.cloudEnabled);
   if (state.preparedInput && (state.preparedLinkExpenseId ||
       JSON.stringify(stable(values)) !== JSON.stringify(stable(state.preparedInput)))) {
     throw new Error('事前に確認した支払い内容と異なります。経費の内容を確認し直してください。');
   }
   return withFreshExpenseRecords(state.owner, async records => {
-    await assertReviewedPurchase(state);
+    const purchase = await assertReviewedPurchase(state);
     const now = new Date().toISOString();
     const id = `feed-purchase:${state.sourceId}`;
     const cloudId = `expense:${id}`;
     let candidate: StoredExpense = { id, syncRecordId: cloudId, cloudSyncPending: false,
-      paymentDate: values.paymentDate, amount: values.amount, paymentMethod: values.paymentMethod,
+      paymentDate: values.paymentDate, amount: values.amount, paymentMethod: '',
       vendor: values.vendor, description: values.description, memo: values.memo,
       category: '飼料費', target: '農場全体', sourceType: 'feed-purchase', sourceId: state.sourceId,
       sourceDetail: 'purchase', createdAt: now, updatedAt: now };
@@ -389,6 +390,10 @@ export async function createFeedPurchaseExpense(
     if (existing) {
       if (sameCreatedExpense(existing, candidate)) return existing;
       throw new Error('この購入の経費は登録済みです。金額や支払日を変更せず、経費管理で確認してください。');
+    }
+    // Preserve existing-link collision checks before validating the new expense.
+    if (purchase.totalPrice.trim() !== values.amount.trim()) {
+      throw new Error('保存した購入金額と経費金額が一致しません。入庫記録を確認してください。');
     }
     const reviewedExpenses = [...state.expenses.values()];
     assertNoSimilarExpense(records, values, reviewedExpenses);

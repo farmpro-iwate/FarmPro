@@ -45,10 +45,6 @@ function fillPurchase() {
   fireEvent.change(screen.getByLabelText(/単価（税込）/), { target: { value: '1100' } });
   fireEvent.change(screen.getByLabelText('メモ'), { target: { value: '検証用メモ' } });
 }
-async function fillPayment(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('combobox', { name: /支払方法/ }));
-  await user.click(screen.getByRole('option', { name: '銀行振込' }));
-}
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(finish => { resolve = finish; });
@@ -77,20 +73,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); });
 
 describe('飼料在庫の新規登録で支払いもまとめて登録する', () => {
-  it('支払日と方法は推測せず、入力が揃うまで入庫を保存しない', async () => {
+  it('支払方法を求めず、購入内容が揃えば入庫と経費を1件ずつ保存する', async () => {
     const user = userEvent.setup(); mount(); fillPurchase();
     expect(screen.getByRole('checkbox', { name: '経費にも登録する' })).toBeChecked();
-    expect(screen.queryByLabelText(/支払日/)).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: /支払方法/ })).toHaveTextContent('選択してください');
+    expect(screen.queryByLabelText(/支払日|支払方法/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
-    expect(paymentApi.prepareFeedPurchaseExpense).not.toHaveBeenCalled();
-    expect(inventoryApi.createFeedInventory).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
-    expect(inventoryApi.createFeedInventory).not.toHaveBeenCalled();
+    await screen.findByText('飼料一覧に移動');
+    expect(inventoryApi.createFeedInventory).toHaveBeenCalledTimes(1);
+    expect(paymentApi.createFeedPurchaseExpense).toHaveBeenCalledTimes(1);
   });
 
   it('購入金額と仕入先を再入力せず1回の保存で入庫と経費を登録し、追加dialogを開かない', async () => {
-    const user = userEvent.setup(); mount(); fillPurchase(); await fillPayment(user);
+    const user = userEvent.setup(); mount(); fillPurchase();
     await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
     await screen.findByText('飼料一覧に移動');
     expect(inventoryApi.createFeedInventory).toHaveBeenCalledTimes(1);
@@ -98,7 +92,7 @@ describe('飼料在庫の新規登録で支払いもまとめて登録する', (
       totalPrice: '2200', taxExcludedPrice: '2000', taxAmount: '200', supplier: '検証用飼料店',
     }), { farmId: owner.farmId, userId: owner.id });
     expect(paymentApi.prepareFeedPurchaseExpense).toHaveBeenCalledWith(expect.objectContaining({
-      paymentDate: '2026-11-07', amount: '2200', vendor: '検証用飼料店', paymentMethod: '銀行振込',
+      paymentDate: '2026-11-07', amount: '2200', vendor: '検証用飼料店', paymentMethod: '',
       description: '検証用配合飼料 購入', memo: '検証用メモ',
     }), expect.objectContaining({ farmId: owner.farmId, userId: owner.id }), expect.anything());
     expect(paymentApi.createFeedPurchaseExpense).toHaveBeenCalledTimes(1);
@@ -120,7 +114,7 @@ describe('飼料在庫の新規登録で支払いもまとめて登録する', (
 
   it('経費の金額チェックで止まった場合は入庫も保存しない', async () => {
     vi.mocked(paymentApi.prepareFeedPurchaseExpense).mockRejectedValueOnce(new Error('支払金額を確認してください。'));
-    const user = userEvent.setup(); mount(); fillPurchase(); await fillPayment(user);
+    const user = userEvent.setup(); mount(); fillPurchase();
     fireEvent.change(screen.getByLabelText(/金額（税込）/), { target: { value: '0' } });
     await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
     await screen.findByText('支払金額を確認してください。');
@@ -132,12 +126,12 @@ describe('飼料在庫の新規登録で支払いもまとめて登録する', (
     vi.mocked(paymentApi.prepareFeedPurchaseExpense).mockImplementationOnce(async input => ({
       input, expenses: [expense], matchingExpenses: [expense], linkableExpenses: [expense], ready: false, message: '似た支払いを確認してください。',
     }));
-    const user = userEvent.setup(); mount(); fillPurchase(); await fillPayment(user);
+    const user = userEvent.setup(); mount(); fillPurchase();
     await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
     await screen.findByText('似た支払いを確認してください。');
     expect(inventoryApi.createFeedInventory).not.toHaveBeenCalled();
     expect(screen.getByRole('radio', { name: /この登録済み経費を使う/ })).not.toBeChecked();
-    await user.click(screen.getByRole('radio', { name: choice === 'existing' ? /この登録済み経費を使う/ : '別の支払いとして新しく登録' }));
+    await user.click(screen.getByRole('radio', { name: choice === 'existing' ? /この登録済み経費を使う/ : '別の購入経費として新しく登録' }));
     await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
     await screen.findByText('飼料一覧に移動');
     expect(inventoryApi.createFeedInventory).toHaveBeenCalledTimes(1);
@@ -156,7 +150,7 @@ describe('飼料在庫の新規登録で支払いもまとめて登録する', (
 
   it('経費保存の通信失敗後は入庫を固定し、同じ確認内容で経費だけ再試行する', async () => {
     vi.mocked(paymentApi.createFeedPurchaseExpense).mockRejectedValueOnce(new Error('経費の応答を確認できませんでした。'));
-    const user = userEvent.setup(); mount(); fillPurchase(); await fillPayment(user);
+    const user = userEvent.setup(); mount(); fillPurchase();
     await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
     await screen.findByText('経費の応答を確認できませんでした。');
     expect(screen.getByText(/入庫は保存済みです/)).toBeInTheDocument();
@@ -202,7 +196,7 @@ describe('飼料在庫の新規登録で支払いもまとめて登録する', (
   it('保存中に連続submitされても入庫と経費は1件ずつ登録する', async () => {
     const pending = deferred<ExpenseRecord>();
     vi.mocked(paymentApi.createFeedPurchaseExpense).mockReturnValueOnce(pending.promise);
-    const user = userEvent.setup(); mount(); fillPurchase(); await fillPayment(user);
+    const user = userEvent.setup(); mount(); fillPurchase();
     const form = screen.getByRole('button', { name: '入庫と経費を登録' }).closest('form')!;
     fireEvent.submit(form); fireEvent.submit(form);
     await waitFor(() => expect(paymentApi.createFeedPurchaseExpense).toHaveBeenCalledTimes(1));
@@ -216,7 +210,7 @@ describe('飼料在庫の新規登録で支払いもまとめて登録する', (
   it('入庫保存中に農場が切り替わっても保存済み記録を保持し、別農場で再登録しない', async () => {
     const pending = deferred<inventoryApi.FeedInventoryRecord>();
     vi.mocked(inventoryApi.createFeedInventory).mockReturnValueOnce(pending.promise);
-    const user = userEvent.setup(); mount(); fillPurchase(); await fillPayment(user);
+    const user = userEvent.setup(); mount(); fillPurchase();
     await user.click(screen.getByRole('button', { name: '入庫と経費を登録' }));
     await waitFor(() => expect(inventoryApi.createFeedInventory).toHaveBeenCalledTimes(1));
     localStorage.setItem('farmpro.authUser', JSON.stringify({ ...owner, farmId: 'different-farm' }));

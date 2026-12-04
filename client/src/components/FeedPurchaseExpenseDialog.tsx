@@ -20,7 +20,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { FeedInventoryRecord } from '../services/feedInventoryApi';
-import { paymentMethodOptions, type ExpenseRecord } from '../services/expensesApi';
+import { type ExpenseRecord } from '../services/expensesApi';
 import {
   createFeedPurchaseExpense,
   findMatchingFeedPurchaseExpenses,
@@ -81,7 +81,6 @@ function ExpenseDetails({ expense }: { expense: ExpenseRecord }) {
     <Detail label="経費発生日" value={expense.paymentDate} />
     <Detail label="金額" value={yen(expense.amount)} />
     <Detail label="支払先" value={expense.vendor} />
-    <Detail label="支払方法" value={expense.paymentMethod} />
     <Box sx={{ gridColumn: '1 / -1' }}><Detail label="内容" value={expense.description} /></Box>
     {expense.memo && <Box sx={{ gridColumn: '1 / -1' }}><Detail label="メモ" value={expense.memo} /></Box>}
   </Box>;
@@ -184,7 +183,6 @@ function PurchaseExpenseDialog({ record, onClose, onSaved }: Props & { record: F
     setError('');
     if (mode === 'new') {
       if (!form.paymentDate) { setError('入庫日を確認してください。'); return; }
-      if (!form.paymentMethod) { setError('支払方法を選択してください。'); return; }
       if (!form.amount.trim() || !Number.isFinite(Number(form.amount)) || Number(form.amount) <= 0) {
         setError('金額は0より大きい数字で入力してください。'); return;
       }
@@ -285,12 +283,7 @@ function PurchaseExpenseDialog({ record, onClose, onSaved }: Props & { record: F
                 <Typography variant="body2">経費科目：飼料費 ／ 対象：農場全体</Typography>
                 <Box sx={fieldGrid}>
                   <Typography variant="body2">経費発生日：{form.paymentDate || '入庫日未入力'}（入庫日を使用）</Typography>
-                  <TextField label="支払方法" select value={form.paymentMethod}
-                    onChange={event => updateField('paymentMethod', event.target.value)}
-                    InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }} fullWidth required disabled={saving}>
-                    <MenuItem value="" disabled>選択してください</MenuItem>
-                    {paymentMethodOptions.map(method => <MenuItem key={method} value={method} sx={{ minHeight: 44 }}>{method}</MenuItem>)}
-                  </TextField>
+
                   <TextField label="金額（税込・円）" value={form.amount}
                     onChange={event => updateField('amount', event.target.value)}
                     inputProps={{ inputMode: 'decimal' }} helperText="請求書などの支払金額を確認してください" fullWidth required disabled={saving} />
