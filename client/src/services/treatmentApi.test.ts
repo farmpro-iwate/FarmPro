@@ -28,7 +28,7 @@ vi.mock('./supplyInventoryLinkedSync', async (importOriginal) => ({
   hasPendingSupplyLinkedRecord: async () => false,
 }));
 
-import { createTreatment, deleteTreatment, getTreatmentList, updateTreatment } from './treatmentApi';
+import { createTreatment, deleteTreatment, getTreatmentList, linkLegacyTreatmentToCalf, updateTreatment } from './treatmentApi';
 
 const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
 const farmA = { id: 'user-a', farmId: 'farm-a' };
@@ -430,6 +430,44 @@ describe('treatment deletion sync', () => {
     const { resolveTreatmentAnimal } = await import('../components/TreatmentHistory');
     expect(resolveTreatmentAnimal(pulled[0], { cattle: [], calves: [calf] }))
       .toEqual({ kind: 'calf', animal: calf });
+  });
+
+  it('Standardの旧投薬を利用者選択で子牛に紐付けても日付・名号・薬品・費用・クラウド内容を変更しない', async () => {
+    syncContext.planId = 'standard';
+    syncContext.user = farmA;
+    syncContext.token = 'test-token';
+    const calf = { id: 101, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
+      name: '', birthday: '2026-11-11' };
+    await saveRecordPreservingTimestamps('calves', calf);
+    const record = {
+      id: 555, syncRecordId: 'treatment:555', cloudSyncPending: false,
+      cloudUpdatedAt: '2026-12-04T05:00:00.000Z',
+      targetNumber: '仮-1111', targetName: 'Asss', recordType: '投薬',
+      treatmentDate: '2026-12-04', medicine: 'バイコックス', dosage: '15',
+      medicineCost: '1500', medicalFee: '100',
+      symptom: '', diagnosis: '', veterinarian: '', withdrawalEndDate: '',
+      progress: '', note: '', createdAt: '2026-12-04T04:30:00.000Z',
+      updatedAt: '2026-12-04T04:30:00.000Z',
+    };
+    await saveRecordPreservingTimestamps('treatments', record);
+    const before = await getRecordById<Treatment>('treatments', 555);
+    const other = { ...calf, id: 102, calfNumber: 'TEMP-other', birthday: '2026-11-12' };
+    await saveRecordPreservingTimestamps('calves', other);
+    const expected = { targetNumber: '仮-1111', targetName: 'Asss',
+      treatmentDate: '2026-12-04', medicine: 'バイコックス', dosage: '15' };
+    await expect(linkLegacyTreatmentToCalf(555, other.id, expected)).rejects.toThrow(/一致しません/);
+    expect(await getRecordById('treatments', 555)).toEqual(before);
+    const linked = await linkLegacyTreatmentToCalf(555, calf.id, expected);
+    expect(linked).toMatchObject({ ...expected, targetCalfId: '101',
+      targetCalfNumber: calf.calfNumber });
+    const after = await getRecordById<Treatment>('treatments', 555);
+    expect(after).toEqual({ ...before, targetCalfId: '101', targetCalfNumber: calf.calfNumber });
+    const { resolveTreatmentAnimal } = await import('../components/TreatmentHistory');
+    expect(resolveTreatmentAnimal(linked, { cattle: [], calves: [calf, other] }))
+      .toEqual({ kind: 'calf', animal: calf });
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(linkLegacyTreatmentToCalf(555, calf.id, expected)).rejects.toThrow(/紐付けできない/);
+    expect(await getAllRecords<Treatment>('treatments')).toHaveLength(1);
   });
 
   it('Freeで名号未登録の仮番号子牛への投薬を保存し、再読込後も正しい個体に表示する', async () => {
