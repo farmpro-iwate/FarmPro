@@ -567,7 +567,7 @@ export function recordToInput(record: ExpenseRecord): ExpenseInput {
     vendor: record.vendor || '',
     vendorMasterId: record.vendorMasterId,
     amount: record.amount || '',
-    paymentMethod: record.paymentMethod || '現金',
+    paymentMethod: record.paymentMethod ?? '',
     target: record.target || '',
     animalType: record.animalType,
     animalId: record.animalId,
