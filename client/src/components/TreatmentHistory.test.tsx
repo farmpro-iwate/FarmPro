@@ -51,6 +51,21 @@ describe('治療・投薬の個体照合', () => {
       .toMatchObject({ kind: 'calf', animal: { id: calf.id, calfNumber: '0456' } });
   });
 
+  it('名号のない仮番号子牛は保存時に確認した個体IDと元番号で照合する', () => {
+    const first = { id: 41, calfNumber: 'TEMP-calving_first', name: '', birthday: '2026-11-11' };
+    const sibling = { id: 42, calfNumber: 'TEMP-calving_second', name: '', birthday: '2026-11-11' };
+    const temporaryLedger = { cattle: [], calves: [first, sibling] };
+    const recorded = {
+      ...medication, targetNumber: '仮-1111', targetName: '',
+      targetCalfId: '42', targetCalfNumber: sibling.calfNumber,
+    };
+    expect(resolveTreatmentAnimal(recorded, temporaryLedger))
+      .toEqual({ kind: 'calf', animal: sibling });
+    expect(resolveTreatmentAnimal({ ...recorded, targetCalfId: '41' }, temporaryLedger)).toBeNull();
+    expect(resolveTreatmentAnimal({ ...recorded, targetCalfNumber: first.calfNumber }, temporaryLedger)).toBeNull();
+    expect(resolveTreatmentAnimal({ ...recorded, targetCalfId: undefined, targetCalfNumber: undefined }, temporaryLedger)).toBeNull();
+  });
+
   it('削除済み記録・削除確認待ち記録を履歴へ含めない', () => {
     expect(resolveTreatmentAnimal({ ...medication, deletedAt: '2026-11-03' }, ledger)).toBeNull();
     expect(resolveTreatmentAnimal({ ...medication, treatmentSyncDeletePending: true }, ledger)).toBeNull();
