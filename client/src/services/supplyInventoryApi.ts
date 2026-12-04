@@ -28,6 +28,8 @@ export type SupplyMovement = {
   cowEarTag: string;
   unitPrice: number;
   amount: number;
+  /** false is an unknown amount; missing field on legacy records remains known. */
+  amountKnown?: boolean;
   paymentMethod: string;
   note: string;
   expenseRecorded: boolean;
@@ -105,8 +107,8 @@ export function validateSupplyInput(input: SupplyInput, recordExpense: boolean):
   if (!Number.isFinite(input.unitPrice) || input.unitPrice < 0 || !Number.isFinite(input.amount) || input.amount < 0) {
     return '単価と金額は0以上の数字で入力してください。';
   }
-  if (recordExpense && (input.action !== '購入' || input.amount <= 0)) {
-    return '経費登録する場合は購入金額を入力してください。';
+  if (recordExpense && input.action !== '購入') {
+    return '経費を登録できるのは購入時だけです。';
   }
   return '';
 }
@@ -124,6 +126,7 @@ export async function createSupplyMovement(input: SupplyInput, recordExpense: bo
   const now = new Date().toISOString();
   const movement: SupplyMovement = {
     ...input,
+    amountKnown: input.amountKnown !== false,
     itemName: input.itemName.trim(),
     lotNumber: input.lotNumber.trim(),
     purchaseReference: input.purchaseReference?.trim() ?? '',
@@ -195,7 +198,8 @@ export async function createSupplyMovement(input: SupplyInput, recordExpense: bo
             if (reference && storedReference) return reference === storedReference;
             // Existing manual expenses have no invoice-line reference:
             // conservatively block same-day/same-vendor/same-amount posting.
-            return Number(expense.amount) === input.amount;
+            // An unknown amount is not a confirmed zero-cost purchase.
+            return expense.amount === (input.amountKnown === false ? '' : String(input.amount));
           });
           if (samePayment) {
             validationError = new Error('同じ購入伝票、または同じ日付・支払先・金額の経費が見つかりました。二重計上を防ぐため保存を中止しました。経費登録済みならチェックを外して在庫だけ登録してください。');
@@ -210,8 +214,8 @@ export async function createSupplyMovement(input: SupplyInput, recordExpense: bo
             category,
             description: input.itemName.trim() + ' 購入' + (input.lotNumber.trim() ? '（' + input.lotNumber.trim() + '）' : ''),
             vendor: input.supplier.trim(),
-            amount: String(input.amount),
-            paymentMethod: input.paymentMethod || '現金',
+            amount: input.amountKnown === false ? '' : String(input.amount),
+            paymentMethod: input.paymentMethod || '',
             target: '農場全体',
             memo: '在庫購入から登録（同じ支払いを再登録しないでください）',
             sourceSupplyMovementId: id,
