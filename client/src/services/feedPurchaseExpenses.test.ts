@@ -4,7 +4,7 @@ import * as repository from '../storage/repository';
 import { createFeedPurchaseExpense, findMatchingFeedPurchaseExpenses, isLinkableFeedPurchaseExpense,
   linkFeedPurchaseExpense, loadFeedPurchaseExpenseReview, prepareFeedPurchaseExpense,
   bindFeedPurchaseExpenseReview, type FeedPurchaseExpenseInput } from './feedPurchaseExpenses';
-import { deleteExpense, expenseSyncContext, getExpensesList, type ExpenseRecord } from './expensesApi';
+import { deleteExpense, expenseSyncContext, getExpensesList, recordToInput, updateExpense, type ExpenseRecord } from './expensesApi';
 import { createFeedInventory, type FeedInventoryRecord } from './feedInventoryApi';
 import { getMonthlyBalance } from './monthlyBalanceApi';
 
@@ -148,6 +148,33 @@ describe('preflight for inline stock registration', () => {
     expect((await getMonthlyBalance()).totals.expenseFeedAmount).toBe(0);
     const again = await createFeedPurchaseExpense(review, prepared.input);
     expect(again.id).toBe(savedExpense.id);
+    expect(await getExpensesList()).toHaveLength(1);
+    expect(writes()).toEqual([]);
+  });
+
+  it('金額未確定の飼料経費を後日同じIDで修正し、収支へ一度だけ計上する', async () => {
+    const unknown = { ...input, paymentDate: source.transactionDate, amount: '', paymentMethod: '' };
+    const prepared = await prepareFeedPurchaseExpense(unknown, expenseSyncContext());
+    const savedStock = await createFeedInventory({
+      transactionDate: source.transactionDate, feedName: source.feedName,
+      transactionType: '入庫', sourceType: 'purchased', quantity: source.quantity,
+      unit: source.unit, bagWeightKg: '', totalWeightKg: '', unitPrice: '',
+      totalPrice: '', supplier: source.supplier, taxRate: '10',
+      taxExcludedPrice: '', taxAmount: '', memo: source.memo,
+    }, { farmId: environment.user!.farmId, userId: environment.user!.id });
+    const linked = await bindFeedPurchaseExpenseReview(prepared, savedStock);
+    const original = await createFeedPurchaseExpense(linked, prepared.input);
+    const sourceId = original.sourceId;
+    const corrected = await updateExpense(original.id, { ...recordToInput(original),
+      amount: '5500', paymentDate: source.transactionDate });
+    expect(corrected.id).toBe(original.id);
+    expect(corrected.sourceId).toBe(sourceId);
+    const rows = await getExpensesList();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: original.id, amount: '5500', sourceId });
+    expect((await getMonthlyBalance()).totals.expenseFeedAmount).toBe(5500);
+    expect(await repository.getAllRecords('feedInventory')).toHaveLength(1);
+    await expect(createFeedPurchaseExpense(linked, prepared.input)).rejects.toThrow(/登録済み/);
     expect(await getExpensesList()).toHaveLength(1);
     expect(writes()).toEqual([]);
   });
