@@ -378,11 +378,6 @@ export async function createFeedPurchaseExpense(
   }
   return withFreshExpenseRecords(state.owner, async records => {
     const purchase = await assertReviewedPurchase(state);
-    // Never reinterpret a known purchase price as an unknown expense. This also
-    // guards the standalone post-save expense dialog from bypassing preflight.
-    if (purchase.totalPrice.trim() !== values.amount.trim()) {
-      throw new Error('保存した購入金額と経費金額が一致しません。入庫記録を確認してください。');
-    }
     const now = new Date().toISOString();
     const id = `feed-purchase:${state.sourceId}`;
     const cloudId = `expense:${id}`;
@@ -395,6 +390,10 @@ export async function createFeedPurchaseExpense(
     if (existing) {
       if (sameCreatedExpense(existing, candidate)) return existing;
       throw new Error('この購入の経費は登録済みです。金額や支払日を変更せず、経費管理で確認してください。');
+    }
+    // Preserve existing-link collision checks before validating the new expense.
+    if (purchase.totalPrice.trim() !== values.amount.trim()) {
+      throw new Error('保存した購入金額と経費金額が一致しません。入庫記録を確認してください。');
     }
     const reviewedExpenses = [...state.expenses.values()];
     assertNoSimilarExpense(records, values, reviewedExpenses);
