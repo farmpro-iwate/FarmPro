@@ -390,6 +390,48 @@ describe('treatment deletion sync', () => {
     expect(rows).toEqual([expect.objectContaining({ syncRecordId: 'treatment:456', treatmentCourseId: 'treatment:123' })]);
     expect(await getAllRecords('treatments')).toEqual(rows);
   });
+  it('Standardで仮番号子牛の投薬をクラウド保存・再取得しても同じ端末の個体紐付けを保つ', async () => {
+    syncContext.planId = 'standard';
+    syncContext.token = 'test-token';
+    syncContext.user = farmA;
+    const calf = { id: 42, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
+      name: '', birthday: '2026-11-11' };
+    await saveRecordPreservingTimestamps('calves', calf);
+    let remote: any = null;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        expect(body).not.toHaveProperty('targetCalfId');
+        expect(body).not.toHaveProperty('targetCalfNumber');
+        remote = { ...body, cloudUpdatedAt: '2026-12-04T04:00:00.000Z' };
+        return Response.json(remote);
+      }
+      if (path.endsWith('/record-sync')) return Response.json(
+        remote ? [{ ...remote, cloudUpdatedAt: '2026-12-04T05:00:00.000Z' }] : [],
+      );
+      return remote ? Response.json(remote) : new Response(null, { status: 404 });
+    });
+    const saved = await createTreatment({
+      recordType: '投薬', targetNumber: calf.calfNumber, targetName: '',
+      targetCalfId: String(calf.id), targetCalfNumber: calf.calfNumber,
+      treatmentDate: '2026-12-04', medicine: '試験薬', dosage: '15mL',
+      symptom: '', diagnosis: '', veterinarian: '', withdrawalEndDate: '',
+      progress: '', note: '',
+    });
+    expect(saved.targetCalfId).toBe('42');
+    expect(saved.cloudSyncPending).toBe(false);
+    const pulled = await getTreatmentList();
+    expect(pulled).toHaveLength(1);
+    expect(pulled[0]).toMatchObject({
+      targetCalfId: '42', targetCalfNumber: calf.calfNumber, targetNumber: '仮-1111',
+    });
+    expect((await getAllRecords<Treatment>('treatments'))[0].targetCalfId).toBe('42');
+    const { resolveTreatmentAnimal } = await import('../components/TreatmentHistory');
+    expect(resolveTreatmentAnimal(pulled[0], { cattle: [], calves: [calf] }))
+      .toEqual({ kind: 'calf', animal: calf });
+  });
+
   it('Freeで名号未登録の仮番号子牛への投薬を保存し、再読込後も正しい個体に表示する', async () => {
     syncContext.planId = 'free';
     syncContext.token = null;
