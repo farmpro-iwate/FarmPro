@@ -484,6 +484,51 @@ describe('TreatmentForm', () => {
     expect(scheduleApi.updateSchedule).not.toHaveBeenCalled();
     expect(screen.queryByText('古い保存後の画面')).not.toBeInTheDocument();
   });
+  it('旧導線でcalfIdなしのTEMP番号子牛でも一意なら名号未登録で投薬を保存できる', async () => {
+    const calf = { id: 43, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
+      name: '', birthday: '' };
+    vi.spyOn(calfApi, 'getCalf').mockResolvedValue(calf as any);
+    vi.mocked(calfApi.getCalfList).mockResolvedValue([calf] as any);
+    const save = vi.spyOn(treatmentApi, 'createTreatment')
+      .mockImplementation(async input => ({ ...input, id: 909 }));
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([]);
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const query = new URLSearchParams({ targetNumber: calf.calfNumber, targetName: '',
+      recordType: '投薬', treatmentDate: '2026-12-03', returnTo: '/finished' });
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}><Routes>
+      <Route path="/treatments/new" element={<TreatmentForm mode="create" />} />
+      <Route path="/finished" element={<div>保存できた</div>} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByText('名号未登録')).toBeInTheDocument();
+    expect(screen.getByText('耳標番号：仮番号')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('薬剤'), '試験薬');
+    await user.type(screen.getByLabelText('投薬量', { exact: false }), '15');
+    await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
+    await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('保存できた')).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      targetCalfId: '43', targetCalfNumber: calf.calfNumber,
+      targetNumber: calf.calfNumber, targetName: '', treatmentDate: '2026-12-03',
+    }), expect.anything());
+    expect(alertSpy).not.toHaveBeenCalledWith('耳標番号、名号、投薬日は必須です');
+  });
+
+  it('旧導線のTEMP番号が複数個体に一致する場合は保存せず誤登録を防ぐ', async () => {
+    const calf = { id: 43, calfNumber: 'TEMP-collision', name: '', birthday: '' };
+    vi.mocked(calfApi.getCalfList).mockResolvedValue([calf, { ...calf, id: 44 }] as any);
+    const create = vi.spyOn(treatmentApi, 'createTreatment').mockResolvedValue({ id: 999 } as any);
+    const query = new URLSearchParams({ targetNumber: calf.calfNumber, recordType: '投薬',
+      treatmentDate: '2026-12-03' });
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}>
+      <TreatmentForm mode="create" />
+    </MemoryRouter>);
+    expect(await screen.findByText(/対象の子牛を一意に確認できません/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('子牛カルテから名号未登録の仮番号子牛を投薬でき、別個体の番号に変換せず保存する', async () => {
     const calf = {
       id: 42, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
