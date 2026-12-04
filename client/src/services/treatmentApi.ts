@@ -737,7 +737,7 @@ export async function linkLegacyTreatmentToCalf(
     const calves = await getAllRecords<Calf>('calves');
     assertTreatmentSyncContext(context);
     const matches = calves.filter(calf => String(calf.id) === String(calfId) &&
-      !calf.deletedAt && Boolean(calf.calfNumber) &&
+      !('deletedAt' in calf && calf.deletedAt) && Boolean(calf.calfNumber) &&
       formatTemporaryCalfNumber(calf.calfNumber, calf.birthday) === presented.targetNumber);
     if (matches.length !== 1) {
       throw new Error('選択した子牛と元の投薬記録の仮番号が一致しません。保存していません。');
