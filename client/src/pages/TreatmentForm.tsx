@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'rea
 import { Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { Treatment, TreatmentInput } from '../types/treatment';
 import { getSupplyBatches, getSupplyMovements, type SupplyBatch } from '../services/supplyInventoryApi';
-import { createTreatment, getTreatment, getTreatmentList, updateTreatment } from '../services/treatmentApi';
+import { createTreatment, getTreatment, getTreatmentList, linkLegacyTreatmentToCalf, updateTreatment } from '../services/treatmentApi';
 import { deleteExpenseBySource, upsertExpenseBySource } from '../services/expensesApi';
 import { getCattleList } from '../services/api';
 import { getCalf, getCalfList } from '../services/calfApi';
@@ -107,6 +107,10 @@ export function TreatmentForm({ mode }: Props) {
   const [aiInitialValues] = useState(() => getAiRecordFormValues<TreatmentInput>(aiDraft.draft));
   const [verifiedCalf, setVerifiedCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
   const [linkedCalfError, setLinkedCalfError] = useState('');
+  const [legacyLinkRecord, setLegacyLinkRecord] = useState<Treatment | null>(null);
+  const [legacyLinkCalf, setLegacyLinkCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
+  const [legacyLinkBusy, setLegacyLinkBusy] = useState(false);
+  const [legacyLinkNotice, setLegacyLinkNotice] = useState('');
   const [linkedCalfLoading, setLinkedCalfLoading] = useState(Boolean(linkedCalfId));
   const [targetKind, setTargetKind] = useState<'cattle' | 'calf' | ''>(() =>
     aiDraft.draft?.fields.targetType === '子牛' ? 'calf' : aiDraft.draft?.fields.targetType === '成牛' ? 'cattle' : '');
@@ -167,7 +171,11 @@ export function TreatmentForm({ mode }: Props) {
     }
 
     if (mode === 'edit' && id) {
+      setLegacyLinkRecord(null);
+      setLegacyLinkCalf(null);
+      setLegacyLinkNotice('');
       getTreatment(id).then((data) => {
+        setLegacyLinkRecord(data);
         setForm({
           recordType: data.recordType || '治療',
           breedingTreatmentType: data.breedingTreatmentType || '',
@@ -624,6 +632,39 @@ export function TreatmentForm({ mode }: Props) {
       synchronizationStep: schedule.synchronizationStep,
     });
     assertCurrent();
+  };
+
+  const handleLegacyLink = async () => {
+    if (!id || !legacyLinkRecord || !legacyLinkCalf || legacyLinkBusy || savingRef.current) return;
+    const original = legacyLinkRecord;
+    if (form.targetNumber !== original.targetNumber || form.targetName !== original.targetName ||
+        form.treatmentDate !== original.treatmentDate || form.medicine !== original.medicine ||
+        form.dosage !== original.dosage) {
+      setSaveError('投薬内容が編集中です。紐付け前に画面を開き直してください。');
+      return;
+    }
+    if (!window.confirm(`既存の${original.treatmentDate}の投薬記録を、子牛台帳の${legacyLinkCalf.number}（${legacyLinkCalf.name || '名号未登録'}）に紐付けます。投薬内容・日付・費用・在庫は変更しません。続けますか？`)) return;
+    const context = treatmentFormContext();
+    setLegacyLinkBusy(true);
+    setSaveError('');
+    setLegacyLinkNotice('');
+    try {
+      const updated = await linkLegacyTreatmentToCalf(id, legacyLinkCalf.id, {
+        targetNumber: original.targetNumber, targetName: original.targetName,
+        treatmentDate: original.treatmentDate, medicine: original.medicine, dosage: original.dosage,
+      });
+      const current = treatmentFormContext();
+      if (current.farmId !== context.farmId || current.userId !== context.userId ||
+          current.planId !== context.planId || current.token !== context.token) {
+        throw new Error('農場またはログイン状態が変わりました。画面を開き直して確認してください。');
+      }
+      setLegacyLinkRecord(updated);
+      setLegacyLinkNotice('子牛台帳への紐付けが完了しました。既存の投薬内容は変更していません。');
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : '個体の紐付けを確認できませんでした。');
+    } finally {
+      setLegacyLinkBusy(false);
+    }
   };
 
   const continueToSynchronization = openedFromBreedingCheck && String(form.breedingTreatmentType || '').includes('同期化');
@@ -1156,6 +1197,36 @@ export function TreatmentForm({ mode }: Props) {
                 {detailsOpen && detailFields}
               </>
             ) : detailFields}
+
+            {mode === 'edit' && legacyLinkRecord?.recordType === '投薬' &&
+              !legacyLinkRecord.targetCalfId && !legacyLinkRecord.targetCalfNumber &&
+              !legacyLinkRecord.cloudSyncPending && !legacyLinkRecord.treatmentSyncDeletePending &&
+              /^仮-\\d{4}$/.test(legacyLinkRecord.targetNumber) && (
+              <Stack spacing={1.25} sx={{ mt: 1.5, p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
+                <Typography fontWeight={800}>過去の投薬記録を子牛台帳に紐付ける</Typography>
+                <Alert severity="info">
+                  元の記録「{legacyLinkRecord.targetNumber} {legacyLinkRecord.targetName || '名号未登録'}」を残したまま、
+                  対象の子牛を台帳から選んでください。選択しただけでは保存されません。
+                </Alert>
+                <CalfPicker label="紐付け先の子牛を選択" onSelect={calf => {
+                  setLegacyLinkCalf({ id: String(calf.id), number: calf.calfNumber,
+                    name: calf.name || '', birthday: calf.birthday || '' });
+                  setLegacyLinkNotice('');
+                }} />
+                {legacyLinkCalf && <Typography variant="body2">
+                  選択：{formatTemporaryCalfNumber(legacyLinkCalf.number, legacyLinkCalf.birthday)} /
+                  {legacyLinkCalf.name || '名号未登録'} （生年月日：{legacyLinkCalf.birthday || '未登録'}）
+                </Typography>}
+                <Button variant="outlined" onClick={handleLegacyLink}
+                  disabled={saving || legacyLinkBusy || !legacyLinkCalf ||
+                    formatTemporaryCalfNumber(legacyLinkCalf.number, legacyLinkCalf.birthday) !== legacyLinkRecord.targetNumber}>
+                  {legacyLinkBusy ? '照合中...' : '選択した子牛にこの記録を紐付ける'}
+                </Button>
+                {legacyLinkCalf && formatTemporaryCalfNumber(legacyLinkCalf.number, legacyLinkCalf.birthday) !== legacyLinkRecord.targetNumber &&
+                  <Alert severity="warning">元の仮番号と選択した子牛が一致しません。他の子牛を選択してください。</Alert>}
+              </Stack>
+            )}
+            {legacyLinkNotice && <Alert severity="success">{legacyLinkNotice}</Alert>}
 
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent={isMedication ? 'flex-end' : undefined}>
               <Button variant="contained" size="large" onClick={handleSubmit} disabled={saving || Boolean((linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) &&
