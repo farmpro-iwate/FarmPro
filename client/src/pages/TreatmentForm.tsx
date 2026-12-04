@@ -1200,7 +1200,7 @@ export function TreatmentForm({ mode }: Props) {
 
             {mode === 'edit' && legacyLinkRecord?.recordType === '投薬' &&
               !legacyLinkRecord.targetCalfId && !legacyLinkRecord.targetCalfNumber &&
-              !legacyLinkRecord.cloudSyncPending && !legacyLinkRecord.treatmentSyncDeletePending &&
+              !legacyLinkRecord.cloudSyncPending &&
               /^仮-\d{4}$/.test(legacyLinkRecord.targetNumber) && (
               <Stack spacing={1.25} sx={{ mt: 1.5, p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
                 <Typography fontWeight={800}>過去の投薬記録を子牛台帳に紐付ける</Typography>
