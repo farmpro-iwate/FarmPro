@@ -24,6 +24,7 @@ import { getAiRecordFormValues } from '../ai/recordFormDraft';
 import { AiRecordDraftNotice } from '../components/AiRecordDraftNotice';
 import { TreatmentMedicineStockFields } from '../components/TreatmentMedicineStockFields';
 import { getSupplyInventorySyncStatus } from '../services/supplyInventorySync';
+import { assertSafeLinkedCalfMedication } from '../services/calfMedicationIdentity';
 
 type Props = { mode: 'create' | 'edit' };
 
@@ -618,18 +619,14 @@ export function TreatmentForm({ mode }: Props) {
         // changed records and ambiguous displayed temporary numbers must fail closed.
         const calf = await getCalf(linkedCalfId);
         assertCurrent();
-        if (!verifiedCalf || String(calf.id) !== verifiedCalf.id ||
-            calf.calfNumber !== verifiedCalf.number || (calf.name || '') !== verifiedCalf.name ||
-            calf.calfNumber !== form.targetNumber || (calf.name || '') !== form.targetName) {
-          throw new Error('子牛台帳の内容が変更されました。誤記録を防ぐため保存していません。');
-        }
-        const displayed = formatTemporaryCalfNumber(calf.calfNumber, calf.birthday);
         const calves = await getCalfList();
         assertCurrent();
-        if (calves.some(other => String(other.id) !== String(calf.id) &&
-            formatTemporaryCalfNumber(other.calfNumber, other.birthday) === displayed)) {
-          throw new Error('同じ表示番号の子牛が複数あります。誤登録を防ぐため保存していません。');
+        if (!verifiedCalf || calf.calfNumber !== verifiedCalf.number ||
+            (calf.name || '') !== verifiedCalf.name || (calf.birthday || '') !== verifiedCalf.birthday) {
+          throw new Error('子牛台帳の内容が変更されました。誤記録を防ぐため保存していません。');
         }
+        assertSafeLinkedCalfMedication(linkedCalfId, calf, initialTargetNumber,
+          form.targetNumber, form.targetName, calves);
       }
       const savedTreatment = await saveTreatment(attempt);
       assertCurrent();
