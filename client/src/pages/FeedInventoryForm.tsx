@@ -167,7 +167,6 @@ export function FeedInventoryForm() {
     setExpensePending(false);
     setExpenseComplete(false);
     setExpenseEnabled(false);
-    setPaymentMethod('');
     resetExpenseReview();
     setPossibleDuplicates([]); setDuplicateKey(''); setConfirmedDuplicateKey(null);
     setError('');
