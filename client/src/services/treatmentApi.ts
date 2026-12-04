@@ -487,7 +487,14 @@ function normalizeCloudTreatment(record: CloudTreatment, localId: number, local?
     'medicineInventoryMovementId', 'medicineInventoryBatchKey', 'medicineInventoryQuantity']) {
     if (business[key] === null) business[key] = undefined;
   }
-  return { ...business, id: localId, syncRecordId: record.id,
+  // These keys identify a calf only on the original device and must never
+  // travel to another device. Keep them during an unchanged cloud readback,
+  // but discard them if the cloud content was changed elsewhere.
+  const localCalfIdentity = local?.targetCalfId && local.targetCalfNumber &&
+    sameTreatmentContent(local, record)
+    ? { targetCalfId: local.targetCalfId, targetCalfNumber: local.targetCalfNumber }
+    : {};
+  return { ...business, ...localCalfIdentity, id: localId, syncRecordId: record.id,
     cloudUpdatedAt: record.cloudUpdatedAt, cloudSyncPending: false } as SyncedTreatment;
 }
 

@@ -281,7 +281,7 @@ export function TreatmentForm({ mode }: Props) {
   // without calfId. Resolve it only by exact, unique identity in this farm.
   // Never choose a calf by the ambiguous display number such as 仮-1111.
   useEffect(() => {
-    if (mode !== 'create' || linkedCalfId || getCurrentFarmProPlanId() !== 'free' ||
+    if (mode !== 'create' || linkedCalfId ||
         initialRecordType !== '投薬' || !initialTargetNumber.startsWith('TEMP-')) return;
     let active = true;
     const context = treatmentFormContext();
@@ -498,7 +498,7 @@ export function TreatmentForm({ mode }: Props) {
     if (mode === 'create') {
       const input = {
       ...form,
-      ...(verifiedCalf && getCurrentFarmProPlanId() === 'free' ? { targetCalfId: verifiedCalf.id, targetCalfNumber: verifiedCalf.number } : {}),
+      ...(verifiedCalf ? { targetCalfId: verifiedCalf.id, targetCalfNumber: verifiedCalf.number } : {}),
       // A new prevention record has no treatment course to track by default.
       // Keep explicit input, AI candidates and existing/continued records intact.
       progress: form.recordType === '投薬' ? '' : form.recordType === '予防' && form.progress === initialForm.progress
