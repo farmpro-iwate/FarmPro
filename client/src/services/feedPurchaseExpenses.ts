@@ -377,7 +377,12 @@ export async function createFeedPurchaseExpense(
     throw new Error('事前に確認した支払い内容と異なります。経費の内容を確認し直してください。');
   }
   return withFreshExpenseRecords(state.owner, async records => {
-    await assertReviewedPurchase(state);
+    const purchase = await assertReviewedPurchase(state);
+    // Never reinterpret a known purchase price as an unknown expense. This also
+    // guards the standalone post-save expense dialog from bypassing preflight.
+    if (purchase.totalPrice.trim() !== values.amount.trim()) {
+      throw new Error('保存した購入金額と経費金額が一致しません。入庫記録を確認してください。');
+    }
     const now = new Date().toISOString();
     const id = `feed-purchase:${state.sourceId}`;
     const cloudId = `expense:${id}`;
