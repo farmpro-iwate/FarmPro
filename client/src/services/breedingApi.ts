@@ -104,6 +104,24 @@ export async function updateBreeding(
     throw new Error('更新する繁殖記録が見つかりません。');
   }
 
+  const linkedDiagnosisExpense = await getRecordById<{ id: string; sourceType?: string; sourceRecordId?: string }>(
+    'expenses', 'pregnancy-check:' + String(id),
+  );
+  if (linkedDiagnosisExpense) {
+    // Diagnosis cost is authoritative in PregnancyCheckEdit. Other breeding
+    // editors must not change the diagnosis date/result without updating the
+    // linked expense in the same transaction.
+    if (linkedDiagnosisExpense.sourceType !== 'pregnancy-check' ||
+        linkedDiagnosisExpense.sourceRecordId !== String(id)) {
+      throw new Error('妊娠鑑定費用の連携情報が一致しません。記録は変更せず、経費一覧を確認してください。');
+    }
+    if ((input.pregnancyCheckDate || '') !== ((existing as Breeding).pregnancyCheckDate || '') ||
+        (input.pregnancyResult || '') !== ((existing as Breeding).pregnancyResult || '') ||
+        (input.pregnancyCheckCost || '') !== ((existing as Breeding).pregnancyCheckCost || '')) {
+      throw new Error('経費と連動した妊娠鑑定は、妊娠鑑定の編集画面から変更してください。');
+    }
+  }
+
   const resolvedInput = await withResolvedBreedingMasters(input);
 
   if ((existing as Breeding).embryoInventoryMovementId ||
