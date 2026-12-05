@@ -44,6 +44,19 @@ describe('pregnancy diagnosis expense linkage', () => {
     });
     await put('breedings', { id: BREEDING_ID, recordKind: 'standard', cowEarTag: '1234', cowName: 'テスト牛', pregnancyResult: '未鑑定' });
   });
+  it('supports legacy numeric breeding keys without creating a second record', async () => {
+    await put('breedings', { id: 12345, recordKind: 'standard', cowEarTag: '5678', cowName: '旧データ', pregnancyResult: '未鑑定' });
+    await savePregnancyCheckWithExpense(12345, input('1800'));
+    const db = await openFarmProDatabase();
+    const requestResult = await new Promise<any>((resolve, reject) => {
+      const req = db.transaction('breedings', 'readonly').objectStore('breedings').get(12345);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    expect(requestResult.pregnancyCheckCost).toBe('1800');
+    expect((await get('expenses', 'pregnancy-check:12345')).amount).toBe('1800');
+    expect(await get('breedings', '12345')).toBeUndefined();
+  });
   it('allows empty cost without creating an expense', async () => {
     await savePregnancyCheckWithExpense(BREEDING_ID, input(''));
     expect((await get('breedings', BREEDING_ID)).pregnancyResult).toBe('受胎');
