@@ -109,10 +109,11 @@ export async function deleteBreedingWithEmbryoInventory(id: string | number): Pr
   return new Promise<void>((resolve, reject) => {
     // Check linked diagnosis fees in the same transaction as deleting the
     // breeding and any associated embryo-stock movement.
-    const tx = db.transaction(['breedings', 'supplyInventory', 'expenses'], 'readwrite');
+    const tx = db.transaction(['breedings', 'supplyInventory', 'expenses', 'calvings'], 'readwrite');
     const breedings = tx.objectStore('breedings');
     const inventory = tx.objectStore('supplyInventory');
     const expenses = tx.objectStore('expenses');
+    const calvings = tx.objectStore('calvings');
     let failure: Error | undefined;
     const abort = (message: string) => {
       failure = new Error(message);
@@ -128,7 +129,24 @@ export async function deleteBreedingWithEmbryoInventory(id: string | number): Pr
         abort('削除する繁殖記録が見つかりません。');
         return;
       }
-      const linkedFee = expenses.get('pregnancy-check:' + String(id));
+      // A calving can point to this breeding even when an older breeding
+      // record lacks its calvingId. Check the reverse link before deleting.
+      const linkedCalvings = calvings.getAll();
+      linkedCalvings.onsuccess = () => {
+        const hasLinkedCalving = (linkedCalvings.result as Array<{ breedingId?: string | number }>).some(
+          (calving) => calving.breedingId != null && String(calving.breedingId) === String(id),
+        );
+        if (hasLinkedCalving) {
+          abort('分娩記録がこの繁殖記録に連携しています。分娩記録を確認してから削除してください。');
+          return;
+        }
+        // Also protect a forward link on historical breeding data. Do not
+        // infer any link from the cow name or date.
+        if ('calvingId' in previous && previous.calvingId) {
+          abort('分娩記録との連携情報が残っています。分娩記録を確認してください。');
+          return;
+        }
+        const linkedFee = expenses.get('pregnancy-check:' + String(id));
       linkedFee.onsuccess = () => {
         if (linkedFee.result) {
           abort('妊娠鑑定と連動する経費が残っています。妊娠鑑定の編集画面で費用を確認してから削除してください。');
@@ -153,6 +171,7 @@ export async function deleteBreedingWithEmbryoInventory(id: string | number): Pr
           inventory.delete(movementId);
           breedings.delete(id);
         };
+      };
       };
     };
   });
