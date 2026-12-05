@@ -34,7 +34,7 @@ export async function saveBreedingWithEmbryoInventory(
       const linkedCalvingsRead = calvingsStore.getAll();
       linkedCalvingsRead.onsuccess = () => {
         if (previous && input.breedingStatus !== previous.breedingStatus &&
-            (Boolean(previous.calvingId) ||
+            (Boolean((previous as Breeding & { calvingId?: string }).calvingId) ||
               (linkedCalvingsRead.result as Array<{ breedingId?: string | number }>).some(
                 (calving) => calving.breedingId != null && String(calving.breedingId) === String(id)
               ))) {
