@@ -20,6 +20,7 @@ import {
 } from '@mui/material';
 import { getBreedingList } from '../services/breedingApi';
 import type { Breeding } from '../types/breeding';
+import { isActivePregnancyCheck } from '../utils/pregnancyCheckVisibility';
 
 function value(v: unknown) {
   if (v === null || v === undefined || v === '') return '-';
@@ -202,13 +203,8 @@ export function PregnancyCheckList() {
 
   useEffect(() => { load(); }, []);
 
-  // Completed calvings remain in the breeding ledger and cattle story.
-  // Hide only records explicitly marked as calved or linked to a calving.
-  // Never infer completion from the cow name or ear tag alone: one cow can have multiple cycles.
-  const activeRecords = useMemo(() => records.filter((row) => {
-    const linked = row as Breeding & { calvingId?: string | number; status?: string };
-    return row.breedingStatus !== '分娩済み' && linked.status !== '分娩済み' && !linked.calvingId;
-  }), [records]);
+  // Keep all records in storage; only hide completed cycles from this working list.
+  const activeRecords = useMemo(() => records.filter(isActivePregnancyCheck), [records]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
