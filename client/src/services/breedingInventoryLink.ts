@@ -12,9 +12,10 @@ export async function saveBreedingWithEmbryoInventory(
   const linkedId = 'embryo-stock-' + String(id);
   const now = new Date().toISOString();
   return new Promise<Breeding>((resolve, reject) => {
-    const tx = db.transaction(['breedings', 'supplyInventory'], 'readwrite');
+    const tx = db.transaction(['breedings', 'supplyInventory', 'expenses'], 'readwrite');
     const breedingStore = tx.objectStore('breedings');
     const stockStore = tx.objectStore('supplyInventory');
+    const expenseStore = tx.objectStore('expenses');
     let output: Breeding | undefined;
     let failure: Error | null = null;
     const abort = (message: string) => { failure = new Error(message); tx.abort(); };
@@ -27,6 +28,21 @@ export async function saveBreedingWithEmbryoInventory(
         abort(options?.create ? '同じIDの繁殖記録がすでにあります。' : '繁殖記録が見つかりません。');
         return;
       }
+      const linkedFeeRead = expenseStore.get('pregnancy-check:' + String(id));
+      linkedFeeRead.onsuccess = () => {
+        const linkedFee = linkedFeeRead.result as { sourceType?: string; sourceRecordId?: string } | undefined;
+        if (linkedFee) {
+          if (linkedFee.sourceType !== 'pregnancy-check' || linkedFee.sourceRecordId !== String(id)) {
+            abort('妊娠鑑定費用の連携情報が一致しません。経費一覧を確認してください。');
+            return;
+          }
+          if ((input.pregnancyCheckDate || '') !== (previous?.pregnancyCheckDate || '') ||
+              (input.pregnancyResult || '') !== (previous?.pregnancyResult || '') ||
+              (input.pregnancyCheckCost || '') !== (previous?.pregnancyCheckCost || '')) {
+            abort('経費と連動した妊娠鑑定は、妊娠鑑定の編集画面から変更してください。');
+            return;
+          }
+        }
       const oldMovementId = previous?.embryoInventoryMovementId;
       const stockRead = stockStore.getAll();
       stockRead.onsuccess = () => {
@@ -99,6 +115,7 @@ export async function saveBreedingWithEmbryoInventory(
           createdAt: previous?.createdAt ?? now, updatedAt: now,
         } as Breeding;
         breedingStore.put(output);
+      };
       };
     };
   });
