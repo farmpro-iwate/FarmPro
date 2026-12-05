@@ -29,6 +29,12 @@ import {
 type CategoryFilter = 'すべて' | string;
 type PaymentMethodFilter = 'すべて' | string;
 
+function pregnancyEditPath(row: ExpenseRecord): string | null {
+  return row.sourceType === 'pregnancy-check' && row.sourceRecordId
+    ? `/pregnancy-checks/${encodeURIComponent(row.sourceRecordId)}/edit`
+    : null;
+}
+
 function value(v: unknown) {
   if (v === null || v === undefined || v === '') return '-';
   return String(v);
@@ -331,8 +337,8 @@ export function ExpenseList() {
                     <Typography><b>対象：</b>{value(row.target)}</Typography>
                     {row.memo && <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>メモ：</b>{row.memo}</Typography>}
                     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                      <Button component={RouterLink} to={`/expenses/${row.id}/edit`} variant="contained" fullWidth>編集</Button>
-                      <Button
+                      <Button component={RouterLink} to={pregnancyEditPath(row) || `/expenses/${row.id}/edit`} variant="contained" fullWidth>{pregnancyEditPath(row) ? '妊娠鑑定を編集' : '編集'}</Button>
+                      {!pregnancyEditPath(row) && <Button
                         variant="outlined"
                         color="error"
                         fullWidth
@@ -340,7 +346,7 @@ export function ExpenseList() {
                         onClick={() => handleDelete(row)}
                       >
                         {deletingId === row.id ? '削除中' : '削除'}
-                      </Button>
+                      </Button>}
                     </Stack>
                   </Stack>
                 </CardContent>
@@ -369,10 +375,10 @@ export function ExpenseList() {
                     <TableRow key={row.id}>
                       <TableCell className="no-print">
                         <Stack direction="row" spacing={1}>
-                          <Button component={RouterLink} to={`/expenses/${row.id}/edit`} variant="outlined" size="small">
-                            編集
+                          <Button component={RouterLink} to={pregnancyEditPath(row) || `/expenses/${row.id}/edit`} variant="outlined" size="small">
+                            {pregnancyEditPath(row) ? '妊娠鑑定を編集' : '編集'}
                           </Button>
-                          <Button
+                          {!pregnancyEditPath(row) && <Button
                             variant="outlined"
                             color="error"
                             size="small"
@@ -380,7 +386,7 @@ export function ExpenseList() {
                             onClick={() => handleDelete(row)}
                           >
                             {deletingId === row.id ? '削除中' : '削除'}
-                          </Button>
+                          </Button>}
                         </Stack>
                       </TableCell>
                       <TableCell>{value(row.paymentDate)}</TableCell>
