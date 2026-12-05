@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, getAllRecords } from '../storage/repository';
 import { createBreeding, updateBreeding } from './breedingApi';
 import type { BreedingInput } from '../types/breeding';
-import type { ExpenseRecord } from './expensesApi';
+import { updateExpense, type ExpenseRecord } from './expensesApi';
 
 vi.mock('./authClient', () => ({
   getAuthToken: () => '',
@@ -65,5 +65,62 @@ describe('ET費用と経費同期の回帰テスト', () => {
     const expenses = await expensesByDetail();
     expect(expenses.get('transfer')?.amount).toBe('11000');
     expect(expenses.has('embryo')).toBe(false);
+  });
+});
+
+describe('妊娠鑑定費を経費管理で後日確定する回帰テスト', () => {
+  const diagnosis = (changes: Partial<BreedingInput> = {}): BreedingInput =>
+    input({
+      pregnancyCheckExpectedDate: '2026-11-03',
+      pregnancyCheckDate: '2026-11-05',
+      pregnancyCheckCost: '',
+      pregnancyResult: '受胎',
+      ...changes,
+    });
+
+  const fees = async () => (await getAllRecords<ExpenseRecord>('expenses'))
+    .filter(row => row.sourceDetail === 'pregnancy-check' && row.category === '診療費');
+
+  it('鑑定予定日だけでは経費を作らず、実施後に金額未確定の1件を登録する', async () => {
+    const saved = await createBreeding(diagnosis({ pregnancyCheckDate: '', pregnancyResult: '未鑑定' }));
+    expect(await fees()).toHaveLength(0);
+    await updateBreeding(saved.id, diagnosis());
+    expect(await fees()).toMatchObject([{
+      sourceType: 'breeding', sourceId: String(saved.id),
+      amount: '', paymentDate: '2026-11-05', description: '妊娠鑑定（診療費）',
+    }]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('経費管理で後日確定した金額・経費IDを繁殖の再保存でも保持し、重複作成しない', async () => {
+    const saved = await createBreeding(diagnosis());
+    const originalFee = (await fees())[0];
+    expect(originalFee.amount).toBe('');
+    await updateExpense(originalFee.id, { ...originalFee, amount: '3000' });
+    await updateBreeding(saved.id, diagnosis({ note: '後日の結果確認' }));
+    await updateBreeding(saved.id, diagnosis({ note: '再度確認' }));
+    expect(await fees()).toMatchObject([{
+      id: originalFee.id, amount: '3000', sourceId: String(saved.id),
+    }]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('確定0円も未確定と混同せず、鑑定結果の再保存で変更しない', async () => {
+    const saved = await createBreeding(diagnosis());
+    const originalFee = (await fees())[0];
+    await updateExpense(originalFee.id, { ...originalFee, amount: '0' });
+    await updateBreeding(saved.id, diagnosis({ pregnancyResult: '不受胎' }));
+    expect(await fees()).toMatchObject([{ id: originalFee.id, amount: '0' }]);
+  });
+
+  it('既存の経費を鑑定取消で勝手に削除せず、元の繁殖記録を保持する', async () => {
+    const saved = await createBreeding(diagnosis());
+    const originalFee = (await fees())[0];
+    await updateExpense(originalFee.id, { ...originalFee, amount: '2500' });
+    await updateBreeding(saved.id, diagnosis({ pregnancyCheckDate: '', pregnancyResult: '未鑑定' }));
+    expect(await fees()).toMatchObject([{ id: originalFee.id, amount: '2500' }]);
+    expect((await getAllRecords('breedings')).find(row => row.id === saved.id)).toMatchObject({
+      cowEarTag: 'TEST-001', pregnancyCheckDate: '', pregnancyResult: '未鑑定',
+    });
   });
 });
