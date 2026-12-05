@@ -1,0 +1,83 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import 'fake-indexeddb/auto';
+import { openFarmProDatabase } from '../storage/db';
+import { savePregnancyCheckWithExpense } from './pregnancyCheckExpenseApi';
+
+const BREEDING_ID = 'test-pregnancy-01';
+async function get(store: string, id: string): Promise<any> {
+  const db = await openFarmProDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).get(id);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function put(store: string, row: Record<string, unknown>) {
+  const db = await openFarmProDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(row);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+const input = (cost: string) => ({
+  pregnancyCheckDate: '2026-12-05',
+  pregnancyResult: '受胎',
+  recheckExpectedDate: '',
+  note: 'test',
+  pregnancyCheckCost: cost,
+});
+
+describe('pregnancy diagnosis expense linkage', () => {
+  beforeEach(async () => {
+    const db = await openFarmProDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(['breedings', 'expenses'], 'readwrite');
+      tx.objectStore('breedings').clear();
+      tx.objectStore('expenses').clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    await put('breedings', { id: BREEDING_ID, recordKind: 'standard', cowEarTag: '1234', cowName: 'テスト牛', pregnancyResult: '未鑑定' });
+  });
+  it('allows empty cost without creating an expense', async () => {
+    await savePregnancyCheckWithExpense(BREEDING_ID, input(''));
+    expect((await get('breedings', BREEDING_ID)).pregnancyResult).toBe('受胎');
+    expect(await get('expenses', 'pregnancy-check:' + BREEDING_ID)).toBeUndefined();
+  });
+  it('creates one linked expense and updates the same record on repeat/edit', async () => {
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1000'));
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1000'));
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1500'));
+    const expense = await get('expenses', 'pregnancy-check:' + BREEDING_ID);
+    expect(expense.amount).toBe('1500');
+    expect(expense.paymentDate).toBe('2026-12-05');
+    expect(expense.sourceRecordId).toBe(BREEDING_ID);
+    const db = await openFarmProDatabase();
+    const count = await new Promise<number>((resolve, reject) => {
+      const req = db.transaction('expenses', 'readonly').objectStore('expenses').count();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    expect(count).toBe(1);
+  });
+  it('clearing cost removes only its linked expense and keeps the pregnancy story data', async () => {
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('2000'));
+    await savePregnancyCheckWithExpense(BREEDING_ID, input(''));
+    expect(await get('expenses', 'pregnancy-check:' + BREEDING_ID)).toBeUndefined();
+    expect((await get('breedings', BREEDING_ID)).pregnancyCheckDate).toBe('2026-12-05');
+  });
+  it('rejects invalid cost and preserves existing records', async () => {
+    await expect(savePregnancyCheckWithExpense(BREEDING_ID, input('-100'))).rejects.toThrow();
+    await expect(savePregnancyCheckWithExpense(BREEDING_ID, input('12.5'))).rejects.toThrow();
+    expect((await get('breedings', BREEDING_ID)).pregnancyResult).toBe('未鑑定');
+  });
+  it('does not overwrite a colliding expense from a different source', async () => {
+    await put('expenses', { id: 'pregnancy-check:' + BREEDING_ID, description: '既存経費', amount: '9000' });
+    await expect(savePregnancyCheckWithExpense(BREEDING_ID, input('1000'))).rejects.toThrow('重複');
+    expect((await get('expenses', 'pregnancy-check:' + BREEDING_ID)).amount).toBe('9000');
+    expect((await get('breedings', BREEDING_ID)).pregnancyResult).toBe('未鑑定');
+  });
+});
