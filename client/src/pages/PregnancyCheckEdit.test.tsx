@@ -119,7 +119,7 @@ describe('PregnancyCheckEdit', () => {
 
     await screen.findByRole('heading', { name: '妊娠鑑定を編集' });
     expect(screen.queryByLabelText('妊娠鑑定費（円）')).not.toBeInTheDocument();
-    expect(screen.getByText(/経費管理/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '経費管理を開く' })).toHaveAttribute('href', '/expenses');
     await user.click(screen.getByRole('button', { name: '受胎' }));
     await user.click(screen.getByRole('button', { name: '妊娠鑑定を保存' }));
     expect(updateBreeding).toHaveBeenCalledWith('breed-1', expect.objectContaining({
