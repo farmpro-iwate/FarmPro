@@ -19,8 +19,14 @@ function assert(value, message) {
 
 try {
   // Never contact the deployed service; all testing stays on local Vite preview.
+  await page.route('**/api/auth/me', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({
+      user: { id: 'synthetic-user', farmId: 'isolated-browser-smoke',
+        farmName: 'テスト農場', name: 'テスト担当', role: 'owner', active: true, plan: 'free' },
+    }),
+  }));
   await page.route('**/api/**', route => route.fulfill({
-    status: 401, contentType: 'application/json', body: '{}',
+    status: 404, contentType: 'application/json', body: '{}',
   }));
   await page.goto(url + '/login', { waitUntil: 'domcontentloaded' });
   const before = await page.evaluate(async (names) => {
@@ -63,7 +69,12 @@ try {
     return { breedings, calvings };
   }, stores);
   await page.goto(url + '/pregnancy-checks', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('heading', { name: '妊娠鑑定一覧' }).waitFor();
+  try {
+    await page.getByRole('heading', { name: '妊娠鑑定一覧' }).waitFor({ timeout: 15000 });
+  } catch (error) {
+    console.error('Navigation check:', { url: page.url(), body: (await page.locator('body').innerText()).slice(0, 1200) });
+    throw error;
+  }
   await page.getByRole('link', { name: '見る・修正' }).first().waitFor({ timeout: 15000 });
   const links = page.getByRole('link', { name: '見る・修正' });
   await page.waitForFunction(() => {
