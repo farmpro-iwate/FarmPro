@@ -270,17 +270,34 @@ export async function updateCalving(id: string, record: CalvingRecord) {
 }
 
 export async function deleteCalving(id: string) {
-  const existing = await getRecordById<StoredCalvingRecord>('calvings', id);
-  if (!existing) throw new Error('分娩記録が見つかりません。');
+  // Calf registration and calving/breeding deletion must be checked and
+  // committed together. Never leave a calving behind with a reverted
+  // breeding status, or orphan an existing calf in the ledger.
+  const database = await openFarmProDatabase();
+  const transaction = database.transaction(['calvings', 'breedings', 'calves'], 'readwrite');
+  const calvings = transaction.objectStore('calvings');
+  const breedings = transaction.objectStore('breedings');
+  const calves = transaction.objectStore('calves');
+  const [existing, linkedCalves] = await Promise.all([
+    waitForRequest(calvings.get(id) as IDBRequest<StoredCalvingRecord | undefined>),
+    waitForRequest(calves.getAll() as IDBRequest<StoredCalfRecord[]>),
+  ]);
+  if (!existing) {
+    transaction.abort();
+    throw new Error('分娩記録が見つかりません。');
+  }
+  if (existing.registeredToCalfLedger ||
+      linkedCalves.some((calf) => calf.calvingId === id)) {
+    transaction.abort();
+    throw new Error('この分娩に紐づく子牛台帳の記録が残っています。子牛を誤って孤立させないため、分娩記録の削除を中止しました。');
+  }
 
   if (existing.breedingId) {
-    const breeding = await getRecordById<StoredBreedingRecord>(
-      'breedings',
-      existing.breedingId,
+    const breeding = await waitForRequest(
+      breedings.get(existing.breedingId) as IDBRequest<StoredBreedingRecord | undefined>,
     );
-
     if (breeding && String(breeding.calvingId || '') === id) {
-      await saveRecord('breedings', {
+      await waitForRequest(breedings.put({
         ...breeding,
         ...(breeding.recordKind === 'advanced'
           ? { status: '受胎' }
@@ -288,11 +305,11 @@ export async function deleteCalving(id: string) {
         calvingId: '',
         calvedAt: '',
         updatedAt: new Date().toISOString(),
-      });
+      }));
     }
   }
-
-  await deleteRecord('calvings', id);
+  await waitForRequest(calvings.delete(id));
+  await waitForTransaction(transaction);
   return { ok: true };
 }
 
