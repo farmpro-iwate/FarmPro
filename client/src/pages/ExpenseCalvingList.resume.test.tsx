@@ -42,6 +42,11 @@ vi.mock('../services/calfApi', () => ({ getCalfList: fixture.calves }));
 vi.mock('../services/motherCattleLink', () => ({ ensureCalvingMotherCattle: fixture.ensureMother }));
 vi.mock('../plans/current-plan', () => ({ getCurrentFarmProPlanId: () => fixture.context.plan }));
 
+function showHistoricalExpenses(Component: typeof ExpenseList | typeof CalvingList) {
+  render(<MemoryRouter><Component /></MemoryRouter>);
+  if (Component === ExpenseList) fireEvent.click(screen.getByRole('button', { name: '全期間' }));
+}
+
 const expense: ExpenseRecord = {
   id: 'expense-1', paymentDate: '2026-11-02', category: '診療費', description: '一覧の経費',
   vendor: '', amount: '1200', paymentMethod: '現金', target: '', memo: '', createdAt: '', updatedAt: '',
@@ -85,7 +90,7 @@ describe.each(cases)('$name list resume', ({ Component, list, remove, event, row
   it('coalesces resume/status bursts while preserving one follow-up read and performs no formal mutation', async () => {
     const reading = deferred<Array<ExpenseRecord | CalvingRecord>>();
     mockList.mockReturnValueOnce(reading.promise).mockResolvedValue([withName('更新された一覧')]);
-    render(<MemoryRouter><Component /></MemoryRouter>);
+    showHistoricalExpenses(Component);
     await waitFor(() => expect(list).toHaveBeenCalledOnce());
     fireEvent(window, new Event('focus'));
     fireEvent(window, new Event('online'));
@@ -103,7 +108,7 @@ describe.each(cases)('$name list resume', ({ Component, list, remove, event, row
   });
 
   it('ignores hidden/offline events and refreshes when visible and online', async () => {
-    render(<MemoryRouter><Component /></MemoryRouter>);
+    showHistoricalExpenses(Component);
     await waitFor(() => expect(screen.queryByText('読み込み中...')).not.toBeInTheDocument());
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     fireEvent(window, new Event(event));
@@ -121,7 +126,7 @@ describe.each(cases)('$name list resume', ({ Component, list, remove, event, row
   it.each(['farmId', 'userId', 'token', 'plan'] as const)('discards the old response after %s changes and reads the new context', async key => {
     const reading = deferred<Array<ExpenseRecord | CalvingRecord>>();
     mockList.mockReturnValueOnce(reading.promise).mockResolvedValue([withName('新しい文脈の一覧')]);
-    render(<MemoryRouter><Component /></MemoryRouter>);
+    showHistoricalExpenses(Component);
     await waitFor(() => expect(list).toHaveBeenCalledOnce());
     fixture.context = { ...fixture.context, [key]: key === 'plan' ? 'pro' : `new-${key}` };
 
@@ -137,7 +142,7 @@ describe.each(cases)('$name list resume', ({ Component, list, remove, event, row
   it('drops a queued refresh and delayed completion after unmount', async () => {
     const reading = deferred<Array<ExpenseRecord | CalvingRecord>>();
     mockList.mockReturnValueOnce(reading.promise);
-    const view = render(<MemoryRouter><Component /></MemoryRouter>);
+    const view = showHistoricalExpenses(Component);
     await waitFor(() => expect(list).toHaveBeenCalledOnce());
     fireEvent(window, new Event(event));
     view.unmount();
@@ -151,7 +156,7 @@ describe.each(cases)('$name list resume', ({ Component, list, remove, event, row
     const reading = deferred<Array<ExpenseRecord | CalvingRecord>>();
     const deleting = deferred<void>();
     remove.mockReturnValueOnce(deleting.promise);
-    render(<MemoryRouter><Component /></MemoryRouter>);
+    showHistoricalExpenses(Component);
     await waitFor(() => expect(screen.queryByText('読み込み中...')).not.toBeInTheDocument());
     mockList.mockReturnValueOnce(reading.promise).mockResolvedValue([]);
     fireEvent(window, new Event(event));
@@ -174,7 +179,7 @@ describe.each(cases)('$name list resume', ({ Component, list, remove, event, row
   });
 
   it('does not apply a deletion from a context changed while confirmation was open', async () => {
-    render(<MemoryRouter><Component /></MemoryRouter>);
+    showHistoricalExpenses(Component);
     await waitFor(() => expect(screen.queryByText('読み込み中...')).not.toBeInTheDocument());
     vi.mocked(window.confirm).mockImplementationOnce(() => {
       fixture.context = { ...fixture.context, token: 'changed-during-confirmation' };
