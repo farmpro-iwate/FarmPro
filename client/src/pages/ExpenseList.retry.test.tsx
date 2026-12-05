@@ -31,6 +31,7 @@ afterEach(() => { cleanup(); });
 describe('ExpenseList expense sync status', () => {
   it('送信待ち件数を表示し、同期完了event後は金額を変えず警告を解除する', async () => {
     render(<MemoryRouter><ExpenseList /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
     expect(await screen.findByText('同期確認待ちの経費が1件あります。記録はこの端末に保存されています。')).toBeInTheDocument();
     expect(screen.getAllByText('10,000円').length).toBeGreaterThan(0);
 
@@ -47,6 +48,7 @@ describe('ExpenseList expense sync status', () => {
     const initial = new Promise<ExpenseRecord[]>((done) => { resolve = done; });
     vi.mocked(getExpensesList).mockReturnValueOnce(initial).mockResolvedValue([synced]);
     render(<MemoryRouter><ExpenseList /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
     fireEvent(window, new Event(EXPENSE_SYNC_STATUS_EVENT));
     fireEvent(window, new Event(EXPENSE_SYNC_STATUS_EVENT));
     fireEvent(window, new Event(EXPENSE_SYNC_STATUS_EVENT));
@@ -61,6 +63,7 @@ describe('ExpenseList expense sync status', () => {
 
   it('再送未完了のeventでは記録と警告を保持し、画面を閉じた後は再取得しない', async () => {
     const view = render(<MemoryRouter><ExpenseList /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
     await screen.findByText(/同期確認待ちの経費が1件/);
     fireEvent(window, new Event(EXPENSE_SYNC_STATUS_EVENT));
     await waitFor(() => expect(getExpensesList).toHaveBeenCalledTimes(2));
