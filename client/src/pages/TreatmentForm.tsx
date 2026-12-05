@@ -106,6 +106,7 @@ export function TreatmentForm({ mode }: Props) {
   const aiDraft = useAiRecordFormDraft('treatment', mode === 'create' && !hasLinkedInput);
   const [aiInitialValues] = useState(() => getAiRecordFormValues<TreatmentInput>(aiDraft.draft));
   const [verifiedCalf, setVerifiedCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
+  const [selectedCalf, setSelectedCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
   const [linkedCalfError, setLinkedCalfError] = useState('');
   const [legacyLinkRecord, setLegacyLinkRecord] = useState<Treatment | null>(null);
   const [legacyLinkCalf, setLegacyLinkCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
@@ -323,6 +324,7 @@ export function TreatmentForm({ mode }: Props) {
   }, [mode, linkedCalfId, initialRecordType, initialTargetNumber]);
 
   const setValue = (key: keyof TreatmentInput, value: string) => {
+    if (key === 'targetNumber' || key === 'targetName') setSelectedCalf(null);
     if (key === 'progress') progressEditedRef.current = true;
     setForm((prev) => ({
       ...prev,
@@ -460,8 +462,14 @@ export function TreatmentForm({ mode }: Props) {
       alert('対象区分を選択するか、台帳から対象を選択してください。');
       return false;
     }
-    if (!form.targetNumber || (!form.targetName && !verifiedCalf) || !form.treatmentDate) {
-      alert(`耳標番号、名号、${form.recordType === '投薬' ? '投薬日' : openedFromBreedingCheck ? '検診日' : '治療日'}は必須です`);
+    const verifiedUnnamedCalf = form.recordType === '投薬' && targetKind === 'calf' &&
+      (verifiedCalf || selectedCalf) &&
+      form.targetNumber === (verifiedCalf || selectedCalf)?.number &&
+      form.targetName === (verifiedCalf || selectedCalf)?.name;
+    if (!form.targetNumber || (!form.targetName && !verifiedUnnamedCalf) || !form.treatmentDate) {
+      alert(form.recordType === '投薬' && targetKind === 'calf'
+        ? '対象の子牛を台帳から選択し、投薬日を入力してください。名号未登録でも登録できます。'
+        : `耳標番号、名号、${form.recordType === '投薬' ? '投薬日' : openedFromBreedingCheck ? '検診日' : '治療日'}は必須です`);
       return false;
     }
 
@@ -504,9 +512,10 @@ export function TreatmentForm({ mode }: Props) {
   const saveTreatment = async (attempt: SaveAttempt): Promise<Treatment | undefined> => {
     assertSaveAttempt(attempt);
     if (mode === 'create') {
+      const calfIdentity = verifiedCalf || (isMedication ? selectedCalf : null);
       const input = {
       ...form,
-      ...(verifiedCalf ? { targetCalfId: verifiedCalf.id, targetCalfNumber: verifiedCalf.number } : {}),
+      ...(calfIdentity ? { targetCalfId: calfIdentity.id, targetCalfNumber: calfIdentity.number } : {}),
       // A new prevention record has no treatment course to track by default.
       // Keep explicit input, AI candidates and existing/continued records intact.
       progress: form.recordType === '投薬' ? '' : form.recordType === '予防' && form.progress === initialForm.progress
@@ -527,7 +536,12 @@ export function TreatmentForm({ mode }: Props) {
       assertSaveAttempt(attempt);
       return saved;
     }
-    if (id) return updateTreatment(id, form);
+    if (id) return updateTreatment(id, {
+      ...form,
+      ...(isMedication && selectedCalf ? {
+        targetCalfId: selectedCalf.id, targetCalfNumber: selectedCalf.number,
+      } : {}),
+    });
     return undefined;
   };
 
@@ -694,6 +708,21 @@ export function TreatmentForm({ mode }: Props) {
     const assertCurrent = () => assertSaveAttempt(attempt);
     try {
       aiDraft.assertCurrent();
+      // A calf selected from the ledger may have no name. Re-check its ID and
+      // identity at save time; never trust a temporary display number alone.
+      if (isMedication && selectedCalf) {
+        const calf = await getCalf(selectedCalf.id);
+        assertCurrent();
+        const calves = await getCalfList();
+        assertCurrent();
+        if (calf.calfNumber !== selectedCalf.number ||
+            (calf.name || '') !== selectedCalf.name ||
+            (calf.birthday || '') !== selectedCalf.birthday) {
+          throw new Error('選択した子牛の情報が変更されました。台帳から選び直してください。');
+        }
+        assertSafeLinkedCalfMedication(selectedCalf.id, calf, selectedCalf.number,
+          form.targetNumber, form.targetName, calves);
+      }
       if (linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) {
         // Re-read the source of truth immediately before writing: stale links,
         // changed records and ambiguous displayed temporary numbers must fail closed.
@@ -1114,17 +1143,20 @@ export function TreatmentForm({ mode }: Props) {
                 <Grid item xs={12} sm={6}>
                   <CattlePicker label="登録済み繁殖牛から選択" onSelect={(cattle) => {
                     setTargetKind('cattle');
+                    setSelectedCalf(null);
                     setForm((prev) => ({ ...prev, targetNumber: cattle.earTag, targetName: cattle.name }));
                   }} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
                   <CalfPicker label="登録済み子牛から選択" onSelect={(calf) => {
                     setTargetKind('calf');
-                    setForm((prev) => ({ ...prev, targetNumber: calf.calfNumber, targetName: calf.name }));
+                    setSelectedCalf({ id: String(calf.id), number: calf.calfNumber,
+                      name: calf.name || '', birthday: calf.birthday || '' });
+                    setForm((prev) => ({ ...prev, targetNumber: calf.calfNumber, targetName: calf.name || '' }));
                   }} />
                 </Grid>
                 <Grid item xs={12} sm={6}><TextField label="耳標番号" value={form.targetNumber} onChange={(e) => setValue('targetNumber', e.target.value)} required fullWidth /></Grid>
-                <Grid item xs={12} sm={6}><TextField label="名号" value={form.targetName} onChange={(e) => setValue('targetName', e.target.value)} required fullWidth /></Grid>
+                <Grid item xs={12} sm={6}><TextField label={isMedication && targetKind === 'calf' ? '名号（未登録でも可）' : '名号'} value={form.targetName} onChange={(e) => setValue('targetName', e.target.value)} required={!(isMedication && targetKind === 'calf')} fullWidth /></Grid>
               </Grid>
             )}
 
