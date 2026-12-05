@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -63,6 +63,9 @@ function toInput(record: Breeding): BreedingInput {
 export function PregnancyCheckEdit() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const requestedReturnTo = new URLSearchParams(location.search).get('returnTo') || '';
+  const returnTo = /^\/cattle\/[^/]+$/.test(requestedReturnTo) ? requestedReturnTo : '/pregnancy-checks';
   const [record, setRecord] = useState<Breeding | null>(null);
   const [form, setForm] = useState<BreedingInput | null>(null);
   const [loading, setLoading] = useState(true);
@@ -128,7 +131,7 @@ export function PregnancyCheckEdit() {
         pregnancyCheckCost: form.pregnancyCheckCost || '',
       });
       setMessage('妊娠鑑定結果を更新しました。');
-      setTimeout(() => navigate('/pregnancy-checks'), 700);
+      setTimeout(() => navigate(returnTo), 700);
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新できませんでした。');
     } finally {
