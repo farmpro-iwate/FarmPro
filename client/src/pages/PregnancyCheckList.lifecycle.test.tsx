@@ -3,10 +3,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PregnancyCheckList } from './PregnancyCheckList';
 
-const fixture = vi.hoisted(() => ({ cattle: [] as any[], breedings: [] as any[] }));
+const fixture = vi.hoisted(() => ({ cattle: [] as any[], breedings: [] as any[], calvings: [] as any[] }));
 vi.mock('../services/api', () => ({ getCattleList: async () => fixture.cattle }));
 vi.mock('../services/breedingApi', () => ({ getBreedingList: async () => fixture.breedings }));
-afterEach(cleanup);
+vi.mock('../storage/repository', () => ({ getAllRecords: async () => fixture.calvings }));
+afterEach(() => { cleanup(); fixture.calvings = []; });
 
 describe('妊娠鑑定一覧の死亡・廃用', () => {
   it('死亡・廃用の未鑑定記録を要対応頭数から外し、過去の記録と修正導線は残す', async () => {
@@ -25,6 +26,21 @@ describe('妊娠鑑定一覧の死亡・廃用', () => {
     expect(screen.getAllByText(/試験牛2/).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('link', { name: '妊娠鑑定を入力' })).toHaveLength(1);
     expect(screen.getAllByRole('link', { name: '鑑定内容を見る・修正' })).toHaveLength(2);
+  });
+
+  it('分娩IDが連携した周期だけを隠し、同じ母牛の次の周期を残す', async () => {
+    fixture.cattle = [{ id: 1, earTag: '0476' }];
+    fixture.breedings = [
+      { id: 'old', cowEarTag: '0476', cowName: 'なおこ', breedingMethod: '種付',
+        breedingStatus: '受胎', pregnancyCheckDate: '2026-01-01', pregnancyResult: '受胎' },
+      { id: 'next', cowEarTag: '0476', cowName: 'なおこ', breedingMethod: '種付',
+        pregnancyCheckExpectedDate: '2026-12-20', pregnancyResult: '未鑑定' },
+    ];
+    fixture.calvings = [{ id: 'calving-old', breedingId: 'old' }];
+    render(<MemoryRouter><PregnancyCheckList /></MemoryRouter>);
+    await screen.findByText('鑑定待ち');
+    expect(screen.queryByRole('link', { name: '鑑定内容を見る・修正' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: '妊娠鑑定を入力' })).toHaveLength(1);
   });
 
   it('名前だけが同じ牛を死亡・廃用と推測して予定停止しない', async () => {
