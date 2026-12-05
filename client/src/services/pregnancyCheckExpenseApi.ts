@@ -26,6 +26,7 @@ export async function savePregnancyCheckWithExpense(
     const expenses = tx.objectStore('expenses');
     const breedingRequest = breeds.get(breedingId);
     const expenseRequest = expenses.get(key);
+    const existingExpensesRequest = expenses.getAll();
     const now = new Date().toISOString();
     let failed = false;
     const fail = (message: string) => {
@@ -39,13 +40,26 @@ export async function savePregnancyCheckWithExpense(
     tx.onerror = () => { /* onabort returns the transaction error */ };
     let breeding: PregnancyBreeding | undefined;
     let expense: LinkedExpense | undefined;
+    let existingExpenses: LinkedExpense[] = [];
     let loaded = 0;
     const commitWhenReady = () => {
       loaded += 1;
-      if (loaded !== 2 || failed) return;
+      if (loaded !== 3 || failed) return;
       if (!breeding) return fail('対象の繁殖記録が見つかりません。');
       if (expense && (expense.sourceType !== 'pregnancy-check' || expense.sourceRecordId !== String(breedingId))) {
         return fail('経費記録IDが重複しています。既存の記録を変更せず保存を中止しました。');
+      }
+      // Older manually entered diagnosis charges have no source link. Never
+      // silently add another expense for a potentially matching record.
+      if (!expense && amountText && Number(amountText) > 0) {
+        const cowLabels = [breeding.cowEarTag, breeding.cowName].map((v) => String(v || '').trim()).filter(Boolean);
+        const possiblyDuplicate = existingExpenses.some((row) =>
+          row.id !== key &&
+          row.paymentDate === input.pregnancyCheckDate &&
+          cowLabels.some((label) => String(row.target || '').includes(label)) &&
+          /妊娠鑑定|妊鑑/.test(String(row.description || '') + ' ' + String(row.memo || ''))
+        );
+        if (possiblyDuplicate) return fail('同じ牛・鑑定日の妊娠鑑定費用が経費に登録されている可能性があります。二重計上防止のため保存を中止しました。経費一覧を確認してください。');
       }
       breeds.put({
         ...breeding,
@@ -83,6 +97,10 @@ export async function savePregnancyCheckWithExpense(
     };
     expenseRequest.onsuccess = () => {
       expense = expenseRequest.result as LinkedExpense | undefined;
+      commitWhenReady();
+    };
+    existingExpensesRequest.onsuccess = () => {
+      existingExpenses = existingExpensesRequest.result as LinkedExpense[];
       commitWhenReady();
     };
   });
