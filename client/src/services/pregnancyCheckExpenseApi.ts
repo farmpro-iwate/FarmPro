@@ -51,7 +51,7 @@ export async function savePregnancyCheckWithExpense(
       }
       // Older manually entered diagnosis charges have no source link. Never
       // silently add another expense for a potentially matching record.
-      if (!expense && amountText && Number(amountText) > 0) {
+      if (amountText && Number(amountText) > 0) {
         const cowLabels = [breeding.cowEarTag, breeding.cowName].map((v) => String(v || '').trim()).filter(Boolean);
         const possiblyDuplicate = existingExpenses.some((row) =>
           row.id !== key &&
