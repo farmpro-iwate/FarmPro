@@ -18,6 +18,11 @@ describe('pregnancy check list visibility', () => {
     expect(isActivePregnancyCheck(calved)).toBe(false);
     expect(isActivePregnancyCheck({ ...calved, calvingId: '', breedingStatus: '受胎' })).toBe(true);
   });
+  it('hides a legacy breeding with an exact link from the calving record', () => {
+    expect(isActivePregnancyCheck(base, new Set(['breeding-01']))).toBe(false);
+    expect(isActivePregnancyCheck({ ...base, id: 'next-cycle' }, new Set(['breeding-01']))).toBe(true);
+    expect(isActivePregnancyCheck(base, new Set())).toBe(true);
+  });
   it('does not silently hide old unlinked breeding records', () => {
     expect(isActivePregnancyCheck({ ...base, id: 'legacy' })).toBe(true);
   });
