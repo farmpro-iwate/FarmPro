@@ -142,6 +142,21 @@ describe('embryo transfer inventory link', () => {
     expect((await getAllRecords('breedings')).some((r) => r.id === 'et-test')).toBe(true);
   });
 
+  it('does not allow ET inventory save to change a diagnosis with linked expenses', async () => {
+    const key = await prepare();
+    await saveBreedingWithEmbryoInventory('et-test', breeding, key);
+    await saveRecord('expenses', {
+      id: 'pregnancy-check:et-test', paymentDate: '2026-12-05', category: '診療費',
+      description: '妊娠鑑定', vendor: '', amount: '1200', paymentMethod: '',
+      target: '5953', memo: '', sourceType: 'pregnancy-check', sourceRecordId: 'et-test',
+    });
+    await expect(saveBreedingWithEmbryoInventory('et-test', {
+      ...breeding, pregnancyCheckDate: '2026-12-06', pregnancyResult: '受胎',
+    }, key)).rejects.toThrow('妊娠鑑定');
+    expect((await getAllRecords('expenses')).find((x) => x.id === 'pregnancy-check:et-test')?.amount).toBe('1200');
+    expect((await getAllRecords('breedings')).find((x) => x.id === 'et-test')?.pregnancyCheckDate).toBe('');
+    expect((await getSupplyMovements()).filter((x) => x.action === '使用')).toHaveLength(1);
+  });
   it('preserves ET record when linked stock history is missing', async () => {
     const key = await prepare();
     await saveBreedingWithEmbryoInventory('et-test', breeding, key);
