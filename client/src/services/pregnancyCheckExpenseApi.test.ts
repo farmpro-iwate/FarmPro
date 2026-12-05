@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import { openFarmProDatabase } from '../storage/db';
 import { savePregnancyCheckWithExpense } from './pregnancyCheckExpenseApi';
+import { deleteExpense, updateExpense } from './expensesApi';
 
 const BREEDING_ID = 'test-pregnancy-01';
 async function get(store: string, id: string): Promise<any> {
@@ -130,6 +131,38 @@ describe('pregnancy diagnosis expense linkage', () => {
     await savePregnancyCheckWithExpense(BREEDING_ID, input(''));
     expect(await get('expenses', 'pregnancy-check:' + BREEDING_ID)).toBeUndefined();
     expect((await get('expenses', 'other-expense')).amount).toBe('2000');
+  });
+  it('rejects direct edits and deletes of diagnosis-linked expenses', async () => {
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1000'));
+    const linked = await get('expenses', 'pregnancy-check:' + BREEDING_ID);
+    await expect(updateExpense(linked.id, {
+      paymentDate: linked.paymentDate,
+      category: linked.category,
+      description: '書き換え',
+      vendor: linked.vendor,
+      amount: '9999',
+      paymentMethod: '',
+      target: linked.target,
+      memo: '',
+    })).rejects.toThrow('妊娠鑑定');
+    await expect(deleteExpense(linked.id)).rejects.toThrow('妊娠鑑定');
+    expect((await get('expenses', linked.id)).amount).toBe('1000');
+  });
+  it('still permits updates and deletes of ordinary expenses', async () => {
+    await put('expenses', {
+      id: 'ordinary-01', paymentDate: '2026-12-05', category: '診療費',
+      description: '一般経費', vendor: '', amount: '2000',
+      paymentMethod: '', target: '', memo: '', createdAt: '', updatedAt: '',
+    });
+    const ordinary = await get('expenses', 'ordinary-01');
+    await updateExpense('ordinary-01', {
+      paymentDate: ordinary.paymentDate, category: ordinary.category,
+      description: ordinary.description, vendor: '', amount: '2200',
+      paymentMethod: '', target: '', memo: '',
+    });
+    expect((await get('expenses', 'ordinary-01')).amount).toBe('2200');
+    await deleteExpense('ordinary-01');
+    expect(await get('expenses', 'ordinary-01')).toBeUndefined();
   });
   it('does not overwrite a colliding expense from a different source', async () => {
     await put('expenses', { id: 'pregnancy-check:' + BREEDING_ID, description: '既存経費', amount: '9000' });
