@@ -376,9 +376,29 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
 
   const database = await openFarmProDatabase();
   const transaction = database.transaction(['calves', 'calvings'], 'readwrite');
+  const calfStore = transaction.objectStore('calves');
+  const calvingStore = transaction.objectStore('calvings');
+  // Read and validate inside the write transaction. A stale calfId must
+  // NEVER overwrite a different calf, even if earlier UI checks passed.
+  const [currentCalving, currentCalves] = await Promise.all([
+    waitForRequest(calvingStore.get(id) as IDBRequest<StoredCalvingRecord | undefined>),
+    waitForRequest(calfStore.getAll() as IDBRequest<StoredCalfRecord[]>),
+  ]);
+  const staleOrDuplicate = !currentCalving ||
+    currentCalving.registeredToCalfLedger ||
+    currentCalves.some((existing) =>
+      existing.id === calfId ||
+      existing.calvingId === id ||
+      existing.calfNumber === temporaryCalfNumber ||
+      (existing as StoredCalfRecord & { syncRecordId?: string }).syncRecordId === 'calving:' + id
+    );
+  if (staleOrDuplicate) {
+    transaction.abort();
+    throw new Error('子牛台帳に同じIDまたは分娩記録に紐づく子牛が存在します。既存データを保護するため登録を中止しました。子牛台帳と分娩記録を確認してください。');
+  }
   await Promise.all([
-    waitForRequest(transaction.objectStore('calves').put(calf)),
-    waitForRequest(transaction.objectStore('calvings').put(updatedCalving)),
+    waitForRequest(calfStore.put(calf)),
+    waitForRequest(calvingStore.put(updatedCalving)),
   ]);
   await waitForTransaction(transaction);
   return { ok: true, calf, calving: withComputedFields(updatedCalving) };
