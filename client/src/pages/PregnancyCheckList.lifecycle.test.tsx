@@ -43,6 +43,31 @@ describe('妊娠鑑定一覧の死亡・廃用', () => {
     expect(screen.getAllByRole('link', { name: '妊娠鑑定を入力' })).toHaveLength(1);
   });
 
+  it('削除済みの分娩記録は一覧の非表示に使わない', async () => {
+    fixture.cattle = [{ id: 1, earTag: '0476' }];
+    fixture.breedings = [{
+      id: 'old', cowEarTag: '0476', cowName: 'なおこ',
+      breedingMethod: '種付', pregnancyCheckDate: '2026-01-01',
+      pregnancyResult: '受胎', breedingStatus: '受胎',
+    }];
+    fixture.calvings = [{ id: 'deleted-calving', breedingId: 'old', deletedAt: '2026-12-01T00:00:00Z' }];
+    render(<MemoryRouter><PregnancyCheckList /></MemoryRouter>);
+    await screen.findByRole('link', { name: '鑑定内容を見る・修正' });
+    expect(screen.getAllByRole('link', { name: '鑑定内容を見る・修正' })).toHaveLength(1);
+  });
+
+  it('牛名が一致しても分娩IDが他の繁殖周期を指すなら一覧から隠さない', async () => {
+    fixture.cattle = [{ id: 1, earTag: '0476' }];
+    fixture.breedings = [{
+      id: 'new-cycle', cowEarTag: '0476', cowName: 'なおこ',
+      pregnancyCheckExpectedDate: '2026-12-20', pregnancyResult: '未鑑定',
+    }];
+    fixture.calvings = [{ id: 'calving-old', breedingId: 'different-cycle', cowName: 'なおこ' }];
+    render(<MemoryRouter><PregnancyCheckList /></MemoryRouter>);
+    await screen.findByRole('link', { name: '妊娠鑑定を入力' });
+    expect(screen.getAllByRole('link', { name: '妊娠鑑定を入力' })).toHaveLength(1);
+  });
+
   it('名前だけが同じ牛を死亡・廃用と推測して予定停止しない', async () => {
     fixture.cattle = [{ id: 1, earTag: '0001', name: '同名', lifecycle: { version: 1, death: { date: '2020-01-01' } } }];
     fixture.breedings = [{ id: 'b1', cowName: '同名', cowEarTag: '', pregnancyCheckExpectedDate: '2020-01-02', pregnancyResult: '未鑑定' }];
