@@ -68,6 +68,30 @@ describe('妊娠鑑定一覧の死亡・廃用', () => {
     expect(screen.getAllByRole('link', { name: '妊娠鑑定を入力' })).toHaveLength(1);
   });
 
+  it('DB5に近い11件の表示対象から分娩済み1件だけを除外し、元の記録を変更しない', async () => {
+    fixture.cattle = Array.from({ length: 11 }, (_, i) => ({
+      id: i + 1, earTag: String(i + 1).padStart(4, '0'),
+    }));
+    fixture.breedings = Array.from({ length: 11 }, (_, i) => ({
+      id: `cycle-${i + 1}`, cowEarTag: String(i + 1).padStart(4, '0'),
+      cowName: `模擬牛${i + 1}`, breedingMethod: '種付',
+      breedingStatus: '受胎', pregnancyCheckDate: '2026-03-01',
+      pregnancyResult: '受胎',
+    }));
+    // Reverse-only calving link reproduces a known legacy inconsistency.
+    fixture.calvings = [{ id: 'calving-existing', breedingId: 'cycle-1' }];
+    const before = JSON.stringify(fixture.breedings);
+
+    render(<MemoryRouter><PregnancyCheckList /></MemoryRouter>);
+    const editLinks = await screen.findAllByRole('link', { name: '鑑定内容を見る・修正' });
+    expect(editLinks).toHaveLength(10);
+    expect(screen.queryByText('模擬牛1')).not.toBeInTheDocument();
+    expect(screen.getAllByText('模擬牛2').length).toBeGreaterThan(0);
+    expect(fixture.breedings).toHaveLength(11);
+    expect(JSON.stringify(fixture.breedings)).toBe(before);
+    expect(fixture.calvings).toHaveLength(1);
+  });
+
   it('名前だけが同じ牛を死亡・廃用と推測して予定停止しない', async () => {
     fixture.cattle = [{ id: 1, earTag: '0001', name: '同名', lifecycle: { version: 1, death: { date: '2020-01-01' } } }];
     fixture.breedings = [{ id: 'b1', cowName: '同名', cowEarTag: '', pregnancyCheckExpectedDate: '2020-01-02', pregnancyResult: '未鑑定' }];
