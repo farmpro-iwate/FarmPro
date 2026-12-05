@@ -12,7 +12,7 @@ export async function savePregnancyCheckWithExpense(
   input: { pregnancyCheckDate: string; pregnancyResult: string; recheckExpectedDate: string; note: string; pregnancyCheckCost: string },
 ): Promise<void> {
   const amountText = input.pregnancyCheckCost.trim();
-  if (amountText && (!/^\\d+$/.test(amountText) || !Number.isSafeInteger(Number(amountText)))) {
+  if (amountText && (!/^\d+$/.test(amountText) || !Number.isSafeInteger(Number(amountText)))) {
     throw new Error('鑑定費用は0以上の整数（円）で入力してください。');
   }
   if (amountText && !input.pregnancyCheckDate) {
