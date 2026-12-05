@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import 'fake-indexeddb/auto';
 import { openFarmProDatabase } from '../storage/db';
 import { savePregnancyCheckWithExpense } from './pregnancyCheckExpenseApi';
+import { updateBreeding } from './breedingApi';
 import { deleteExpense, updateExpense } from './expensesApi';
 
 const BREEDING_ID = 'test-pregnancy-01';
@@ -43,6 +44,16 @@ describe('pregnancy diagnosis expense linkage', () => {
       tx.onerror = () => reject(tx.error);
     });
     await put('breedings', { id: BREEDING_ID, recordKind: 'standard', cowEarTag: '1234', cowName: 'テスト牛', pregnancyResult: '未鑑定' });
+  });
+  it('prevents a regular breeding edit from changing linked diagnosis fields', async () => {
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1200'));
+    const before = await get('breedings', BREEDING_ID);
+    await expect(updateBreeding(BREEDING_ID, {
+      ...before,
+      pregnancyCheckDate: '2026-12-06',
+    })).rejects.toThrow('妊娠鑑定');
+    expect((await get('breeding' + 's', BREEDING_ID)).pregnancyCheckDate).toBe('2026-12-05');
+    expect((await get('expenses', 'pregnancy-check:' + BREEDING_ID)).paymentDate).toBe('2026-12-05');
   });
   it('supports legacy numeric breeding keys without creating a second record', async () => {
     await put('breedings', { id: 12345, recordKind: 'standard', cowEarTag: '5678', cowName: '旧データ', pregnancyResult: '未鑑定' });
