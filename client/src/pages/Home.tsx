@@ -1087,7 +1087,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
             {selectedStory?.sourcePath && <Button component={RouterLink} to={selectedStory.sourcePath} variant="contained" size="large">
               元の記録を開く
             </Button>}
-            {selectedStory?.category === '投薬' && /^treatment-\\d+$/.test(selectedStory.id) && (
+            {selectedStory?.category === '投薬' && /^treatment-\d+$/.test(selectedStory.id) && (
               <Button component={RouterLink}
                 to={`/treatments?recordId=${encodeURIComponent(selectedStory.id.slice('treatment-'.length))}`}
                 color="error" variant="outlined" size="large">
