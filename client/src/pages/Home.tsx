@@ -1087,6 +1087,13 @@ function HomeContent({ preferenceScope, onContextChanged }: {
             {selectedStory?.sourcePath && <Button component={RouterLink} to={selectedStory.sourcePath} variant="contained" size="large">
               元の記録を開く
             </Button>}
+            {selectedStory?.category === '投薬' && /^treatment-\\d+$/.test(selectedStory.id) && (
+              <Button component={RouterLink}
+                to={`/treatments?recordId=${encodeURIComponent(selectedStory.id.slice('treatment-'.length))}`}
+                color="error" variant="outlined" size="large">
+                この投薬記録を削除する（内容を確認）
+              </Button>
+            )}
             {canOpenAnimal && <Button component={RouterLink} to={detailLink} variant={selectedStory?.sourcePath ? 'outlined' : 'contained'} size="large">
               個体カルテを開く
             </Button>}
