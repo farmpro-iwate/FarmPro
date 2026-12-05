@@ -202,9 +202,17 @@ export function PregnancyCheckList() {
 
   useEffect(() => { load(); }, []);
 
+  // Completed calvings remain in the breeding ledger and cattle story.
+  // Hide only records explicitly marked as calved or linked to a calving.
+  // Never infer completion from the cow name or ear tag alone: one cow can have multiple cycles.
+  const activeRecords = useMemo(() => records.filter((row) => {
+    const linked = row as Breeding & { calvingId?: string | number; status?: string };
+    return row.breedingStatus !== '分娩済み' && linked.status !== '分娩済み' && !linked.calvingId;
+  }), [records]);
+
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    return sortRecords(records).filter((row) => {
+    return sortRecords(activeRecords).filter((row) => {
       const status = checkStatus(row);
       const text = [
         row.cowEarTag,
@@ -223,14 +231,14 @@ export function PregnancyCheckList() {
       if (statusFilter && status !== statusFilter) return false;
       return !kw || text.includes(kw);
     });
-  }, [records, keyword, statusFilter]);
+  }, [activeRecords, keyword, statusFilter]);
 
   const counts = {
-    overdue: records.filter((row) => checkStatus(row) === '期限切れ').length,
-    today: records.filter((row) => checkStatus(row) === '今日鑑定').length,
-    waiting: records.filter((row) => checkStatus(row) === '鑑定待ち').length,
-    recheck: records.filter((row) => checkStatus(row) === '再確認').length,
-    pregnant: records.filter((row) => checkStatus(row) === '妊娠').length,
+    overdue: activeRecords.filter((row) => checkStatus(row) === '期限切れ').length,
+    today: activeRecords.filter((row) => checkStatus(row) === '今日鑑定').length,
+    waiting: activeRecords.filter((row) => checkStatus(row) === '鑑定待ち').length,
+    recheck: activeRecords.filter((row) => checkStatus(row) === '再確認').length,
+    pregnant: activeRecords.filter((row) => checkStatus(row) === '妊娠').length,
   };
   const attentionCount = counts.overdue + counts.today + counts.recheck;
 
@@ -257,7 +265,7 @@ export function PregnancyCheckList() {
             <Grid item xs={6} md={2}><StatCard title="鑑定待ち" count={counts.waiting} /></Grid>
             <Grid item xs={6} md={2}><StatCard title="再確認" count={counts.recheck} /></Grid>
             <Grid item xs={6} md={2}><StatCard title="妊娠" count={counts.pregnant} /></Grid>
-            <Grid item xs={6} md={2}><StatCard title="全記録" count={records.length} /></Grid>
+            <Grid item xs={6} md={2}><StatCard title="管理対象" count={activeRecords.length} /></Grid>
           </Grid>
 
           <Card><CardContent><Grid container spacing={2}>
