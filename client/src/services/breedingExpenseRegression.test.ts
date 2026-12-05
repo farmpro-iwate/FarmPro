@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearStore, getAllRecords } from '../storage/repository';
+import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
 import { createBreeding, updateBreeding } from './breedingApi';
 import type { BreedingInput } from '../types/breeding';
 import { updateExpense, type ExpenseRecord } from './expensesApi';
@@ -123,4 +123,30 @@ describe('妊娠鑑定費を経費管理で後日確定する回帰テスト', (
       cowEarTag: 'TEST-001', pregnancyCheckDate: '', pregnancyResult: '未鑑定',
     });
   });
+  it('妊娠鑑定の連動経費が既に複数ある場合は既存のID・金額を保護し自動統合しない', async () => {
+    const saved = await createBreeding(diagnosis());
+    const originalFee = (await fees())[0];
+    const duplicateFee: ExpenseRecord = {
+      ...originalFee,
+      id: 'fixture-duplicate-diagnosis',
+      syncRecordId: 'expense:fixture-duplicate-diagnosis',
+      amount: '3200',
+      memo: '既存の手入力金額を保護する',
+    };
+    await saveRecordPreservingTimestamps('expenses', duplicateFee);
+    const before = await fees();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await updateBreeding(saved.id, diagnosis({ note: '鑑定内容の再確認' }));
+      expect(await fees()).toEqual(before);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('経費が複数存在'),
+        expect.objectContaining({ sourceId: String(saved.id) }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
 });
