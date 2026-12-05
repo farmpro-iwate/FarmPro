@@ -26,6 +26,7 @@ describe('embryo transfer inventory link', () => {
   beforeEach(async () => {
     await clearStore('supplyInventory');
     await clearStore('breedings');
+    await clearStore('calvings');
     await clearStore('expenses');
   });
   const prepare = async () => {
