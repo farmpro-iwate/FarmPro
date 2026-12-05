@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Chip, IconButton, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
@@ -81,6 +81,8 @@ async function deleteRelatedExpenses(sourceId: string, context: DeletionContext)
 }
 
 export function TreatmentList() {
+  const [searchParams] = useSearchParams();
+  const focusedRecordId = searchParams.get('recordId');
   const [items, setItems] = useState<Treatment[]>([]);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
@@ -180,10 +182,11 @@ export function TreatmentList() {
   const syncWarnings = [...new Set(syncStates.map(state => state.warning).filter((warning): warning is string => Boolean(warning)))];
 
   const filteredItems = useMemo(() => items.filter((item) =>
+    (!focusedRecordId || String(item.id) === focusedRecordId) &&
     matchesAnyText([item.targetNumber, item.targetName, item.recordType || '治療', item.symptom, item.diagnosis, item.treatmentProcedure, item.medicine, item.veterinarian, item.note], keyword) &&
     matchesSelect(item.progress, progress) &&
     matchesSelect(item.recordType || '治療', recordType)
-  ), [items, keyword, progress, recordType]);
+  ), [items, keyword, progress, recordType, focusedRecordId]);
 
   const handleDelete = async (item: Treatment) => {
     if (deletingRef.current) return;
@@ -288,6 +291,10 @@ export function TreatmentList() {
         </Stack>
       </Stack>
 
+      {focusedRecordId && <Alert severity="info">
+        農場ストーリーから指定された記録だけを表示しています。日付・対象・薬剤を確認してから削除してください。
+        <Button component={RouterLink} to="/treatments" size="small" sx={{ ml: 1 }}>すべての記録に戻る</Button>
+      </Alert>}
       {(deleteError || loadError) && <Alert severity="error">
         {deleteError || loadError}
         {pendingExpenseCleanup && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1 }}>
