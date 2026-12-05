@@ -104,6 +104,33 @@ describe('pregnancy diagnosis expense linkage', () => {
     expect((await get('expenses', 'pregnancy-check:' + BREEDING_ID)).amount).toBe('1200');
     expect((await get('expenses', 'manual-02')).amount).toBe('500');
   });
+  it('preserves calving links and other breeding fields when editing diagnosis costs after calving', async () => {
+    const breeding = await get('breedings', BREEDING_ID);
+    await put('breedings', {
+      ...breeding,
+      breedingStatus: '分娩済み',
+      calvingId: 'calving-123',
+      calvedAt: '2026-11-10',
+      embryoInventoryMovementId: 'embryo-movement-123',
+      inseminationDate: '2026-02-01',
+    });
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1300'));
+    const after = await get('breedings', BREEDING_ID);
+    expect(after.breedingStatus).toBe('分娩済み');
+    expect(after.calvingId).toBe('calving-123');
+    expect(after.calvedAt).toBe('2026-11-10');
+    expect(after.embryoInventoryMovementId).toBe('embryo-movement-123');
+    expect(after.inseminationDate).toBe('2026-02-01');
+    expect(after.pregnancyCheckCost).toBe('1300');
+    expect((await get('expenses', 'pregnancy-check:' + BREEDING_ID)).amount).toBe('1300');
+  });
+  it('keeps manual expenses unchanged when diagnosis cost is removed', async () => {
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1000'));
+    await put('expenses', { id: 'other-expense', description: '飼料', amount: '2000' });
+    await savePregnancyCheckWithExpense(BREEDING_ID, input(''));
+    expect(await get('expenses', 'pregnancy-check:' + BREEDING_ID)).toBeUndefined();
+    expect((await get('expenses', 'other-expense')).amount).toBe('2000');
+  });
   it('does not overwrite a colliding expense from a different source', async () => {
     await put('expenses', { id: 'pregnancy-check:' + BREEDING_ID, description: '既存経費', amount: '9000' });
     await expect(savePregnancyCheckWithExpense(BREEDING_ID, input('1000'))).rejects.toThrow('重複');
