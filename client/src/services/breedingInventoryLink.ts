@@ -107,9 +107,12 @@ export async function saveBreedingWithEmbryoInventory(
 export async function deleteBreedingWithEmbryoInventory(id: string | number): Promise<void> {
   const db = await openFarmProDatabase();
   return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(['breedings', 'supplyInventory'], 'readwrite');
+    // Check linked diagnosis fees in the same transaction as deleting the
+    // breeding and any associated embryo-stock movement.
+    const tx = db.transaction(['breedings', 'supplyInventory', 'expenses'], 'readwrite');
     const breedings = tx.objectStore('breedings');
     const inventory = tx.objectStore('supplyInventory');
+    const expenses = tx.objectStore('expenses');
     let failure: Error | undefined;
     const abort = (message: string) => {
       failure = new Error(message);
@@ -125,24 +128,31 @@ export async function deleteBreedingWithEmbryoInventory(id: string | number): Pr
         abort('削除する繁殖記録が見つかりません。');
         return;
       }
-      const movementId = previous.embryoInventoryMovementId;
-      if (!movementId) {
-        // Older records and externally supplied embryos have no stock movement.
-        breedings.delete(id);
-        return;
-      }
-      const movementRead = inventory.get(movementId);
-      movementRead.onsuccess = () => {
-        const movement = movementRead.result as SupplyMovement | undefined;
-        if (!movement || movementId !== 'embryo-stock-' + String(id) ||
-          movement.kind !== '受精卵' || movement.action !== '使用' ||
-          movement.cowEarTag !== previous.cowEarTag ||
-          batchKey(movement) !== previous.embryoInventoryBatchKey) {
-          abort('移植に紐づく受精卵の在庫履歴が見つからないか不正です。繁殖記録を残したまま削除を中止しました。');
+      const linkedFee = expenses.get('pregnancy-check:' + String(id));
+      linkedFee.onsuccess = () => {
+        if (linkedFee.result) {
+          abort('妊娠鑑定と連動する経費が残っています。妊娠鑑定の編集画面で費用を確認してから削除してください。');
           return;
         }
-        inventory.delete(movementId);
-        breedings.delete(id);
+        const movementId = previous.embryoInventoryMovementId;
+        if (!movementId) {
+          // Older records and externally supplied embryos have no stock movement.
+          breedings.delete(id);
+          return;
+        }
+        const movementRead = inventory.get(movementId);
+        movementRead.onsuccess = () => {
+          const movement = movementRead.result as SupplyMovement | undefined;
+          if (!movement || movementId !== 'embryo-stock-' + String(id) ||
+            movement.kind !== '受精卵' || movement.action !== '使用' ||
+            movement.cowEarTag !== previous.cowEarTag ||
+            batchKey(movement) !== previous.embryoInventoryBatchKey) {
+            abort('移植に紐づく受精卵の在庫履歴が見つからないか不正です。繁殖記録を残したまま削除を中止しました。');
+            return;
+          }
+          inventory.delete(movementId);
+          breedings.delete(id);
+        };
       };
     };
   });
