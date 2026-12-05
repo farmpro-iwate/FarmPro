@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FeedingList } from './FeedingList';
@@ -93,6 +93,7 @@ describe('飼料給与・経費の登録から一覧反映まで', () => {
     );
 
     expect(await screen.findByRole('heading', { name: '経費管理' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
     expect((await screen.findAllByText('テスト飼料購入')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('テスト商店').length).toBeGreaterThan(0);
     expect(screen.getAllByText('飼料費').length).toBeGreaterThan(0);

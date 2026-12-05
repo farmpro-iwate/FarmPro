@@ -4,7 +4,7 @@ import {
 } from '../storage/repository';
 import { createMaster, getMasterList } from './masterApi';
 import { getAuthToken, getStoredAuthUser } from './authClient';
-import { deleteExpenseBySource, upsertExpenseBySource } from './expensesApi';
+import { deleteExpenseBySource, upsertExpenseBySource, type ExpenseRecord } from './expensesApi';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import type { StoredRecord } from '../storage/types';
@@ -511,6 +511,7 @@ function ensureEtExpenseBreakdownIsSafe(record: BreedingInput): void {
 
 async function syncBreedingExpenses(
   record: StoredBreeding, context: BreedingSyncContext, allowLinkedAcknowledgement = false,
+  allowNewPregnancyExpense = true,
 ): Promise<void> {
   const upsert = async (input: Parameters<typeof upsertExpenseBySource>[0]) => {
     await assertCurrentBreeding(context, record, allowLinkedAcknowledgement);
@@ -602,19 +603,36 @@ async function syncBreedingExpenses(
     }
   }
 
-  const pregnancyCheckCost = Number(record.pregnancyCheckCost || 0);
-  if (pregnancyCheckCost > 0) {
-    await upsert({
-      ...common,
-      category: '診療費',
-      sourceDetail: 'pregnancy-check',
-      paymentDate: record.pregnancyCheckDate || record.pregnancyCheckExpectedDate || '',
-      description: '妊娠鑑定（診療費）',
-      vendor: '',
-      amount: String(pregnancyCheckCost),
-    });
-  } else {
-    await remove('breeding', sourceId, '診療費', 'pregnancy-check');
+  // The expense ledger is the authority for diagnosis charges after first entry.
+  // Re-saving a breeding must never replace a later expense edit or delete a zero-yen entry.
+  // Only a completed examination (not an expected date) creates a pending expense.
+  // Editing historical examinations must not silently add an expense.
+  if (record.pregnancyCheckDate) {
+    await assertCurrentBreeding(context, record, allowLinkedAcknowledgement);
+    const expenses = await getAllRecords<ExpenseRecord>('expenses');
+    await assertCurrentBreeding(context, record, allowLinkedAcknowledgement);
+    const existing = expenses.filter((row) =>
+      row.sourceType === 'breeding'
+      && String(row.sourceId) === sourceId
+      && row.category === '診療費'
+      && (row.sourceDetail || '') === 'pregnancy-check'
+    );
+    if (existing.length === 0 && allowNewPregnancyExpense) {
+      const cost = Number(record.pregnancyCheckCost || 0);
+      await upsert({
+        ...common,
+        category: '診療費',
+        sourceDetail: 'pregnancy-check',
+        paymentDate: record.pregnancyCheckDate,
+        description: '妊娠鑑定（診療費）',
+        vendor: '',
+        // Unknown is deliberately blank, distinguishable from a confirmed 0 yen.
+        amount: String(record.pregnancyCheckCost || '').trim()
+          && Number.isFinite(cost) && cost >= 0 ? String(cost) : '',
+      });
+    } else if (existing.length > 1) {
+      console.warn('妊娠鑑定の経費が複数存在します。既存記録を自動更新・削除せず確認してください。', { sourceId });
+    }
   }
 }
 
@@ -709,7 +727,7 @@ export async function getBreeding(id: string | number): Promise<Breeding> {
   return record;
 }
 
-async function finishLinkedBreedingSave(saved: Breeding, context: BreedingSyncContext): Promise<StoredBreeding> {
+async function finishLinkedBreedingSave(saved: Breeding, context: BreedingSyncContext, allowNewPregnancyExpense = true): Promise<StoredBreeding> {
   assertBreedingSyncContext(context);
   const current = await getRecordById<StoredBreeding>('breedings', saved.id);
   assertBreedingSyncContext(context);
@@ -722,7 +740,7 @@ async function finishLinkedBreedingSave(saved: Breeding, context: BreedingSyncCo
       throw new BreedingSyncConflictError('移植記録と在庫はこの端末に保持しています。クラウドへの保存を確認できないため、関連経費は更新していません。通信状態と最新の内容を確認してください。');
     }
   }
-  await syncBreedingExpenses(current, context, true);
+  await syncBreedingExpenses(current, context, true, allowNewPregnancyExpense);
   await assertCurrentBreeding(context, current, true);
   return current;
 }
@@ -796,7 +814,7 @@ export async function updateBreeding(id: string | number, input: BreedingInput):
     if (linkedInventory) {
       const saved = await saveBreedingWithEmbryoInventory(id, resolvedInput, resolvedInput.embryoInventoryBatchKey || '',
         { validateCurrent: validateBreedingOriginal(context, existing) });
-      return finishLinkedBreedingSave(saved, context);
+      return finishLinkedBreedingSave(saved, context, !existing.pregnancyCheckDate && !!saved.pregnancyCheckDate);
     }
 
     const now = new Date().toISOString();
@@ -816,7 +834,7 @@ export async function updateBreeding(id: string | number, input: BreedingInput):
     }
     if (!await changeMatchingBreeding(context, id, existing, saved)) throw new BreedingSyncConflictError();
     const synced = await pushSavedBreedingRecord(saved, context);
-    await syncBreedingExpenses(synced, context);
+    await syncBreedingExpenses(synced, context, false, !existing.pregnancyCheckDate && !!synced.pregnancyCheckDate);
     return synced;
   });
 }

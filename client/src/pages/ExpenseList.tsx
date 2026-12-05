@@ -19,6 +19,9 @@ function displayTargetScope(row: ExpenseRecord) { return isIndividualExpense(row
 function csvEscape(valueText: string) { return `"${valueText.replace(/"/g, '""')}"`; }
 function todayText() { const today = new Date(); return `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`; }
 function printedAtText() { return new Date().toLocaleString('ja-JP'); }
+function initialExpenseMonth() { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; }
+function shiftExpenseMonth(month: string, offset: number) { const [year, mon] = month.split('-').map(Number); const date = new Date(year, mon - 1 + offset, 1); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; }
+function amountPending(row: ExpenseRecord) { return row.amount == null || String(row.amount).trim() === ''; }
 function downloadCsv(rows: ExpenseRecord[]) {
   const headers = ['経費発生日','経費区分','内容','支払先','金額','対象区分','対象','メモ','作成日時','更新日時'];
   const body = rows.map((row) => [row.paymentDate,row.category,row.description,row.vendor,row.amount,displayTargetScope(row),row.target,row.memo,row.createdAt,row.updatedAt]);
@@ -39,6 +42,7 @@ export function ExpenseList() {
   const [keyword, setKeyword] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('すべて');
   const [targetScopeFilter, setTargetScopeFilter] = useState<TargetScopeFilter>('すべて');
+  const [selectedMonth, setSelectedMonth] = useState<string>(initialExpenseMonth);
   const [searchOpen, setSearchOpen] = useState(false);
   const deletingRef = useRef(false);
   const viewGeneration = useRef(0);
@@ -148,11 +152,13 @@ export function ExpenseList() {
     }
   }
 
-  function clearFilters() { setKeyword(''); setCategoryFilter('すべて'); }
+  function clearFilters() { setKeyword(''); setCategoryFilter('すべて'); setTargetScopeFilter('すべて'); }
 
   const filteredRows = useMemo(() => {
     const q = keyword.trim().toLowerCase();
     return rows.filter((row) => {
+      // paymentDate is the expense occurrence date (not the later payment date).
+      if (selectedMonth && !String(row.paymentDate || '').startsWith(`${selectedMonth}-`)) return false;
       if (groupFilter === 'feed' && row.category !== '飼料費' && row.category !== '敷料費') return false;
       if (groupFilter === 'medical' && row.category !== '診療費' && row.category !== '医薬品費') return false;
       if (groupFilter === 'breeding' && row.category !== '種付け・繁殖費') return false;
@@ -171,9 +177,10 @@ export function ExpenseList() {
       if (!q) return true;
       return [row.paymentDate,row.category,row.description,row.vendor,row.amount,displayTargetScope(row),row.target,row.memo].join(' ').toLowerCase().includes(q);
     });
-  }, [rows, keyword, categoryFilter, targetScopeFilter, groupFilter]);
+  }, [rows, keyword, categoryFilter, targetScopeFilter, groupFilter, selectedMonth]);
 
-  const totalAmount = useMemo(() => filteredRows.reduce((sum, row) => { const n = Number(row.amount); return Number.isNaN(n) ? sum : sum + n; }, 0), [filteredRows]);
+  const totalAmount = useMemo(() => filteredRows.reduce((sum, row) => { const n = Number(row.amount); return amountPending(row) || Number.isNaN(n) ? sum : sum + n; }, 0), [filteredRows]);
+  const pendingAmountCount = useMemo(() => filteredRows.filter(amountPending).length, [filteredRows]);
   const counts = useMemo(() => ({
     all: rows.length,
     feed: rows.filter((row) => row.category === '飼料費').length,
@@ -208,7 +215,17 @@ export function ExpenseList() {
     </Stack></CardContent></Card>}
 
     <Stack spacing={0.5} className="print-only" sx={{ display: 'none', '@media print': { display: 'flex' } }}><Typography variant="h5" fontWeight={800}>経費台帳</Typography><Typography>印刷日時：{printedAtText()}</Typography><Typography>表示件数：{filteredRows.length}件 / 経費合計：{totalAmount.toLocaleString('ja-JP')}円</Typography></Stack>
-    <Alert severity="info" className="no-print">経費記録の一覧です。必要に応じて検索・絞り込みを使えます。表示中の結果を印刷・CSV出力できます。</Alert>
+    <Alert severity="info" className="no-print">経費発生日を基準に月別表示します。金額が未確定でも登録でき、後から編集できます。表示中の結果を印刷・CSV出力できます。</Alert>
+    <Card className="no-print"><CardContent sx={{ py: 1.4, '&:last-child': { pb: 1.4 } }}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
+      <Typography fontWeight={800}>月別表示（経費発生日）</Typography>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Button variant="outlined" size="small" disabled={!selectedMonth} onClick={() => setSelectedMonth(shiftExpenseMonth(selectedMonth, -1))}>前月</Button>
+        <TextField label="対象月" size="small" type="month" value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 170 }} />
+        <Button variant="outlined" size="small" disabled={!selectedMonth} onClick={() => setSelectedMonth(shiftExpenseMonth(selectedMonth, 1))}>翌月</Button>
+        <Button variant={selectedMonth ? 'outlined' : 'contained'} size="small" onClick={() => setSelectedMonth('')}>全期間</Button>
+        {!selectedMonth && <Button size="small" variant="outlined" onClick={() => setSelectedMonth(initialExpenseMonth())}>今月へ</Button>}
+      </Stack>
+    </Stack></CardContent></Card>
 
     <Grid container spacing={2} className="no-print">
       <Grid item xs={6} sm={2.4}><Card><CardContent><Typography color="text.secondary">全体</Typography><Typography variant="h5" fontWeight={800}>{counts.all}件</Typography></CardContent></Card></Grid>
@@ -221,7 +238,7 @@ export function ExpenseList() {
     <Card className="no-print"><CardContent sx={{ py: 1.1, '&:last-child': { pb: 1.1 } }}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 1, md: 3 }} alignItems={{ md: 'center' }}>
         <Stack direction="row" spacing={{ xs: 1.5, sm: 3 }} flexWrap="wrap" useFlexGap alignItems="center">
-          <Typography fontWeight={800}>集計</Typography><Typography>表示件数：{filteredRows.length}件</Typography><Typography>経費合計：<strong>{totalAmount.toLocaleString('ja-JP')}円</strong></Typography>
+          <Typography fontWeight={800}>{selectedMonth ? `${selectedMonth.replace('-', '年')}月` : '全期間'}の集計</Typography><Typography>表示件数：{filteredRows.length}件</Typography><Typography>経費合計：<strong>{totalAmount.toLocaleString('ja-JP')}円</strong></Typography><Typography>金額未確定：{pendingAmountCount}件</Typography>
         </Stack>
         <Divider orientation="vertical" flexItem sx={{ display: { xs: 'none', md: 'block' } }} />
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">

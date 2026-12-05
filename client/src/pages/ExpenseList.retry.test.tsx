@@ -31,6 +31,7 @@ afterEach(() => { cleanup(); });
 describe('ExpenseList expense sync status', () => {
   it('送信待ち件数を表示し、同期完了event後は金額を変えず警告を解除する', async () => {
     render(<MemoryRouter><ExpenseList /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
     expect(await screen.findByText('同期確認待ちの経費が1件あります。記録はこの端末に保存されています。')).toBeInTheDocument();
     expect(screen.getAllByText('10,000円').length).toBeGreaterThan(0);
 
@@ -47,6 +48,7 @@ describe('ExpenseList expense sync status', () => {
     const initial = new Promise<ExpenseRecord[]>((done) => { resolve = done; });
     vi.mocked(getExpensesList).mockReturnValueOnce(initial).mockResolvedValue([synced]);
     render(<MemoryRouter><ExpenseList /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
     fireEvent(window, new Event(EXPENSE_SYNC_STATUS_EVENT));
     fireEvent(window, new Event(EXPENSE_SYNC_STATUS_EVENT));
     fireEvent(window, new Event(EXPENSE_SYNC_STATUS_EVENT));
@@ -61,6 +63,7 @@ describe('ExpenseList expense sync status', () => {
 
   it('再送未完了のeventでは記録と警告を保持し、画面を閉じた後は再取得しない', async () => {
     const view = render(<MemoryRouter><ExpenseList /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
     await screen.findByText(/同期確認待ちの経費が1件/);
     fireEvent(window, new Event(EXPENSE_SYNC_STATUS_EVENT));
     await waitFor(() => expect(getExpensesList).toHaveBeenCalledTimes(2));
@@ -72,4 +75,31 @@ describe('ExpenseList expense sync status', () => {
     expect(getExpensesList).toHaveBeenCalledTimes(2);
     expect(retryUnsentExpenses).not.toHaveBeenCalled();
   });
+  it('経費発生日による月別表示と未確定金額の件数を分けて集計する', async () => {
+    const pendingAmount: ExpenseRecord = {
+      ...pending, id: 'dec-pending', syncRecordId: 'expense:dec-pending',
+      paymentDate: '2026-12-05', description: '金額未確定の診療費',
+      category: '診療費', amount: '', cloudSyncPending: false,
+    };
+    vi.mocked(getExpensesList).mockResolvedValue([pending, pendingAmount]);
+    render(<MemoryRouter><ExpenseList /></MemoryRouter>);
+
+    // Fix the selection explicitly: the test must not depend on today's date.
+    fireEvent.change(screen.getByLabelText('対象月'), { target: { value: '2026-11' } });
+    expect((await screen.findAllByText('移植料')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('金額未確定の診療費')).not.toBeInTheDocument();
+    expect(screen.getAllByText('経費合計：')[0].parentElement).toHaveTextContent('10,000円');
+    expect(screen.getAllByText('金額未確定：0件').length).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText('対象月'), { target: { value: '2026-12' } });
+    expect((await screen.findAllByText('金額未確定の診療費')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('移植料')).not.toBeInTheDocument();
+    expect(screen.getAllByText('金額未確定：1件').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
+    expect(screen.getAllByText('移植料').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('金額未確定の診療費').length).toBeGreaterThan(0);
+    expect(screen.getByText('金額未確定：1件')).toBeInTheDocument();
+  });
+
 });
