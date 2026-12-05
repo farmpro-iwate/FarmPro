@@ -91,7 +91,7 @@ describe('pregnancy diagnosis expense linkage', () => {
     expect(await get('expenses', 'pregnancy-check:' + BREEDING_ID)).toBeUndefined();
     expect((await get('breedings', BREEDING_ID)).pregnancyResult).toBe('未鑑定');
   });
-  it('allows the linked expense to be revised even if a similarly named manual entry exists', async () => {
+  it('blocks an edit when a potentially duplicate manual charge was added later', async () => {
     await savePregnancyCheckWithExpense(BREEDING_ID, input('1000'));
     await put('expenses', {
       id: 'manual-02',
@@ -101,8 +101,9 @@ describe('pregnancy diagnosis expense linkage', () => {
       target: '1234 テスト牛',
       amount: '500',
     });
-    await savePregnancyCheckWithExpense(BREEDING_ID, input('1200'));
-    expect((await get('expenses', 'pregnancy-check:' + BREEDING_ID)).amount).toBe('1200');
+    await expect(savePregnancyCheckWithExpense(BREEDING_ID, input('1200')))
+      .rejects.toThrow('二重計上防止');
+    expect((await get('expenses', 'pregnancy-check:' + BREEDING_ID)).amount).toBe('1000');
     expect((await get('expenses', 'manual-02')).amount).toBe('500');
   });
   it('preserves calving links and other breeding fields when editing diagnosis costs after calving', async () => {
