@@ -29,6 +29,9 @@ jobs:
           cache-dependency-path: client/package-lock.json
       - name: Install client dependencies
         run: npm ci
+      - name: Install server dependencies used by client build
+        working-directory: server
+        run: npm ci
       - name: Build client
         run: npm run build
       - name: Install isolated Chromium
