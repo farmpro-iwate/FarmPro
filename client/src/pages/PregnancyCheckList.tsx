@@ -19,6 +19,7 @@ import {
   Typography,
 } from '@mui/material';
 import { getBreedingList } from '../services/breedingApi';
+import { getAllRecords } from '../storage/repository';
 import type { Breeding } from '../types/breeding';
 import { isActivePregnancyCheck } from '../utils/pregnancyCheckVisibility';
 
@@ -183,6 +184,7 @@ function PregnancyCard({ row }: { row: Breeding }) {
 
 export function PregnancyCheckList() {
   const [records, setRecords] = useState<Breeding[]>([]);
+  const [linkedCalvingBreedingIds, setLinkedCalvingBreedingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -192,8 +194,14 @@ export function PregnancyCheckList() {
     setLoading(true);
     setError('');
     try {
-      const data = await getBreedingList();
+      // Read the raw calving store. fetchCalvings() can create calf-ledger records
+      // as a side effect and must not be used by this read-only screen.
+      const [data, calvings] = await Promise.all([
+        getBreedingList(),
+        getAllRecords<{ id: string; breedingId?: string }>('calvings'),
+      ]);
       setRecords(Array.isArray(data) ? data : []);
+      setLinkedCalvingBreedingIds(new Set(calvings.map((row) => String(row.breedingId || '')).filter(Boolean)));
     } catch (err) {
       setError(err instanceof Error ? err.message : '妊娠鑑定一覧を取得できませんでした。');
     } finally {
@@ -204,7 +212,7 @@ export function PregnancyCheckList() {
   useEffect(() => { load(); }, []);
 
   // Keep all records in storage; only hide completed cycles from this working list.
-  const activeRecords = useMemo(() => records.filter(isActivePregnancyCheck), [records]);
+  const activeRecords = useMemo(() => records.filter((row) => isActivePregnancyCheck(row, linkedCalvingBreedingIds)), [records, linkedCalvingBreedingIds]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
