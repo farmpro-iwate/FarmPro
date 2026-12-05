@@ -38,7 +38,7 @@ describe('妊娠鑑定一覧の死亡・廃用', () => {
     ];
     fixture.calvings = [{ id: 'calving-old', breedingId: 'old' }];
     render(<MemoryRouter><PregnancyCheckList /></MemoryRouter>);
-    await screen.findByText('鑑定待ち');
+    await screen.findAllByRole('link', { name: '妊娠鑑定を入力' });
     expect(screen.queryByRole('link', { name: '鑑定内容を見る・修正' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: '妊娠鑑定を入力' })).toHaveLength(1);
   });
