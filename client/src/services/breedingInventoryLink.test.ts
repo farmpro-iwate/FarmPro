@@ -26,6 +26,7 @@ describe('embryo transfer inventory link', () => {
   beforeEach(async () => {
     await clearStore('supplyInventory');
     await clearStore('breedings');
+    await clearStore('calvings');
     await clearStore('expenses');
   });
   const prepare = async () => {
@@ -99,6 +100,75 @@ describe('embryo transfer inventory link', () => {
     expect(movements.find((row) => row.id === second.embryoInventoryMovementId)).toBeDefined();
     expect(await getAllRecords('expenses')).toEqual(expensesBefore);
     expect((await getAllRecords('breedings')).map((row) => row.id)).toEqual([second.id]);
+  });
+
+  it('refuses deletion of a breeding with a linked diagnosis expense and keeps all records', async () => {
+    await saveRecord('breedings', { id: 'et-test', ...breeding, recordKind: 'standard' });
+    await saveRecord('expenses', {
+      id: 'pregnancy-check:et-test', paymentDate: '2026-12-05', category: '診療費',
+      description: '妊娠鑑定', vendor: '', amount: '1200', paymentMethod: '',
+      target: '5953', memo: '', sourceType: 'pregnancy-check', sourceRecordId: 'et-test',
+    });
+    await expect(deleteBreeding('et-test')).rejects.toThrow('妊娠鑑定');
+    expect((await getAllRecords('breedings')).some((row) => row.id === 'et-test')).toBe(true);
+    expect((await getAllRecords('expenses')).some((row) => row.id === 'pregnancy-check:et-test')).toBe(true);
+  });
+
+  it('refuses deletion of a stock-linked ET breeding while a diagnosis expense exists', async () => {
+    const key = await prepare();
+    await saveBreedingWithEmbryoInventory('et-test', breeding, key);
+    await saveRecord('expenses', {
+      id: 'pregnancy-check:et-test', paymentDate: '2026-12-05', category: '診療費',
+      description: '妊娠鑑定', vendor: '', amount: '1200', paymentMethod: '',
+      target: '5953', memo: '', sourceType: 'pregnancy-check', sourceRecordId: 'et-test',
+    });
+    await expect(deleteBreeding('et-test')).rejects.toThrow('妊娠鑑定');
+    expect((await getAllRecords('breedings')).some((row) => row.id === 'et-test')).toBe(true);
+    expect((await getSupplyMovements()).filter((row) => row.action === '使用')).toHaveLength(1);
+    expect((await getAllRecords('expenses')).some((row) => row.id === 'pregnancy-check:et-test')).toBe(true);
+  });
+
+  it('protects a breeding record linked to a calving by the calving side', async () => {
+    await saveRecord('breedings', { id: 'et-test', ...breeding, recordKind: 'standard' });
+    await saveRecord('calvings', { id: 'calving-linked', breedingId: 'et-test', actualCalvingDate: '2026-12-05' });
+    await expect(deleteBreeding('et-test')).rejects.toThrow('分娩記録');
+    expect((await getAllRecords('breedings')).some((r) => r.id === 'et-test')).toBe(true);
+    await deleteRecord('calvings', 'calving-linked');
+  });
+
+  it('protects a breeding record containing an old calvingId', async () => {
+    await saveRecord('breedings', { id: 'et-test', ...breeding, recordKind: 'standard', calvingId: 'historical-calving' });
+    await expect(deleteBreeding('et-test')).rejects.toThrow('分娩記録');
+    expect((await getAllRecords('breedings')).some((r) => r.id === 'et-test')).toBe(true);
+  });
+
+  it('does not allow ET inventory save to change a diagnosis with linked expenses', async () => {
+    const key = await prepare();
+    await saveBreedingWithEmbryoInventory('et-test', breeding, key);
+    await saveRecord('expenses', {
+      id: 'pregnancy-check:et-test', paymentDate: '2026-12-05', category: '診療費',
+      description: '妊娠鑑定', vendor: '', amount: '1200', paymentMethod: '',
+      target: '5953', memo: '', sourceType: 'pregnancy-check', sourceRecordId: 'et-test',
+    });
+    await expect(saveBreedingWithEmbryoInventory('et-test', {
+      ...breeding, pregnancyCheckDate: '2026-12-06', pregnancyResult: '受胎',
+    }, key)).rejects.toThrow('妊娠鑑定');
+    expect((await getAllRecords('expenses')).find((x) => x.id === 'pregnancy-check:et-test')?.amount).toBe('1200');
+    expect((await getAllRecords('breedings')).find((x) => x.id === 'et-test')?.pregnancyCheckDate).toBe('');
+    expect((await getSupplyMovements()).filter((x) => x.action === '使用')).toHaveLength(1);
+  });
+  it('does not roll back an ET breeding status with a reverse-linked calving', async () => {
+    const key = await prepare();
+    await saveBreedingWithEmbryoInventory('et-test', breeding, key);
+    await saveRecord('calvings', {
+      id: 'calving-et-existing', breedingId: 'et-test', actualCalvingDate: '2026-11-11',
+    });
+    await expect(saveBreedingWithEmbryoInventory('et-test', {
+      ...breeding, breedingStatus: '受胎', embryoInventoryBatchKey: key,
+    }, key)).rejects.toThrow('分娩記録');
+    expect((await getAllRecords('breedings')).find((row) => row.id === 'et-test')?.breedingStatus).toBe('移植実施');
+    expect((await getAllRecords('calvings')).some((row) => row.id === 'calving-et-existing')).toBe(true);
+    expect((await getSupplyMovements()).filter((row) => row.action === '使用')).toHaveLength(1);
   });
 
   it('preserves ET record when linked stock history is missing', async () => {

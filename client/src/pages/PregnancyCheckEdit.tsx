@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -12,7 +12,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { getBreeding, updateBreeding } from '../services/breedingApi';
+import { getBreeding } from '../services/breedingApi';
+import { savePregnancyCheckWithExpense } from '../services/pregnancyCheckExpenseApi';
 import type { Breeding, BreedingInput } from '../types/breeding';
 
 const pregnancyResults = ['未鑑定', '受胎', '空胎', '再鑑定予定', '流産・胎子喪失', '不明'];
@@ -62,6 +63,9 @@ function toInput(record: Breeding): BreedingInput {
 export function PregnancyCheckEdit() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const requestedReturnTo = new URLSearchParams(location.search).get('returnTo') || '';
+  const returnTo = /^\/cattle\/[^/]+$/.test(requestedReturnTo) ? requestedReturnTo : '/pregnancy-checks';
   const [record, setRecord] = useState<Breeding | null>(null);
   const [form, setForm] = useState<BreedingInput | null>(null);
   const [loading, setLoading] = useState(true);
@@ -80,7 +84,11 @@ export function PregnancyCheckEdit() {
       setLoading(true);
       setError('');
       try {
-        const data = await getBreeding(id);
+        // Legacy breeding IDs can be numeric IndexedDB keys. Route params are strings.
+        const data = await getBreeding(id).catch(async (error) => {
+          if (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id))) throw error;
+          return getBreeding(Number(id));
+        });
         setRecord(data);
         setForm(toInput(data));
       } catch (err) {
@@ -119,9 +127,15 @@ export function PregnancyCheckEdit() {
     setMessage('');
     setError('');
     try {
-      await updateBreeding(id, form);
+      await savePregnancyCheckWithExpense(record?.id ?? id, {
+        pregnancyCheckDate: form.pregnancyCheckDate || '',
+        pregnancyResult: form.pregnancyResult || '未鑑定',
+        recheckExpectedDate: form.recheckExpectedDate || '',
+        note: form.note || '',
+        pregnancyCheckCost: form.pregnancyCheckCost || '',
+      });
       setMessage('妊娠鑑定結果を更新しました。');
-      setTimeout(() => navigate('/pregnancy-checks'), 700);
+      setTimeout(() => navigate(returnTo), 700);
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新できませんでした。');
     } finally {
@@ -222,6 +236,16 @@ export function PregnancyCheckEdit() {
                   onChange={(e) => update('recheckExpectedDate', e.target.value)}
                 />
               )}
+
+              <TextField
+                label="妊娠鑑定費用（円）"
+                type="number"
+                fullWidth
+                inputProps={{ min: 0, step: 1 }}
+                value={form.pregnancyCheckCost || ''}
+                onChange={(e) => update('pregnancyCheckCost', e.target.value)}
+                helperText="未確定の場合は空欄で保存できます。後から入力・修正できます。金額を入力すると経費（診療費）に連動します。"
+              />
 
               <TextField
                 label="メモ"

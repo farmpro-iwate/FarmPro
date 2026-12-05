@@ -44,6 +44,10 @@ export function ExpenseEditForm() {
 
       try {
         const record = await getExpense(id);
+        if (record.sourceType === 'pregnancy-check' && record.sourceRecordId) {
+          navigate(`/pregnancy-checks/${encodeURIComponent(record.sourceRecordId)}/edit`, { replace: true });
+          return;
+        }
         setForm(recordToInput(record));
         setError('');
       } catch (err) {
@@ -54,7 +58,7 @@ export function ExpenseEditForm() {
     }
 
     load();
-  }, [id]);
+  }, [id, navigate]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

@@ -32,6 +32,7 @@ export type Breeding = {
   nextHeatExpectedDate: string;
   pregnancyCheckExpectedDate: string;
   pregnancyCheckDate: string;
+  pregnancyCheckCost?: string;
   pregnancyResult: string;
   recheckExpectedDate: string;
   expectedCalvingDate: string;

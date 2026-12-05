@@ -270,17 +270,34 @@ export async function updateCalving(id: string, record: CalvingRecord) {
 }
 
 export async function deleteCalving(id: string) {
-  const existing = await getRecordById<StoredCalvingRecord>('calvings', id);
-  if (!existing) throw new Error('分娩記録が見つかりません。');
+  // Calf registration and calving/breeding deletion must be checked and
+  // committed together. Never leave a calving behind with a reverted
+  // breeding status, or orphan an existing calf in the ledger.
+  const database = await openFarmProDatabase();
+  const transaction = database.transaction(['calvings', 'breedings', 'calves'], 'readwrite');
+  const calvings = transaction.objectStore('calvings');
+  const breedings = transaction.objectStore('breedings');
+  const calves = transaction.objectStore('calves');
+  const [existing, linkedCalves] = await Promise.all([
+    waitForRequest(calvings.get(id) as IDBRequest<StoredCalvingRecord | undefined>),
+    waitForRequest(calves.getAll() as IDBRequest<StoredCalfRecord[]>),
+  ]);
+  if (!existing) {
+    transaction.abort();
+    throw new Error('分娩記録が見つかりません。');
+  }
+  if (existing.registeredToCalfLedger ||
+      linkedCalves.some((calf) => calf.calvingId === id)) {
+    transaction.abort();
+    throw new Error('この分娩に紐づく子牛台帳の記録が残っています。子牛を誤って孤立させないため、分娩記録の削除を中止しました。');
+  }
 
   if (existing.breedingId) {
-    const breeding = await getRecordById<StoredBreedingRecord>(
-      'breedings',
-      existing.breedingId,
+    const breeding = await waitForRequest(
+      breedings.get(existing.breedingId) as IDBRequest<StoredBreedingRecord | undefined>,
     );
-
     if (breeding && String(breeding.calvingId || '') === id) {
-      await saveRecord('breedings', {
+      await waitForRequest(breedings.put({
         ...breeding,
         ...(breeding.recordKind === 'advanced'
           ? { status: '受胎' }
@@ -288,11 +305,11 @@ export async function deleteCalving(id: string) {
         calvingId: '',
         calvedAt: '',
         updatedAt: new Date().toISOString(),
-      });
+      }));
     }
   }
-
-  await deleteRecord('calvings', id);
+  await waitForRequest(calvings.delete(id));
+  await waitForTransaction(transaction);
   return { ok: true };
 }
 
@@ -376,9 +393,29 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
 
   const database = await openFarmProDatabase();
   const transaction = database.transaction(['calves', 'calvings'], 'readwrite');
+  const calfStore = transaction.objectStore('calves');
+  const calvingStore = transaction.objectStore('calvings');
+  // Read and validate inside the write transaction. A stale calfId must
+  // NEVER overwrite a different calf, even if earlier UI checks passed.
+  const [currentCalving, currentCalves] = await Promise.all([
+    waitForRequest(calvingStore.get(id) as IDBRequest<StoredCalvingRecord | undefined>),
+    waitForRequest(calfStore.getAll() as IDBRequest<StoredCalfRecord[]>),
+  ]);
+  const staleOrDuplicate = !currentCalving ||
+    currentCalving.registeredToCalfLedger ||
+    currentCalves.some((existing) =>
+      existing.id === calfId ||
+      existing.calvingId === id ||
+      existing.calfNumber === temporaryCalfNumber ||
+      (existing as StoredCalfRecord & { syncRecordId?: string }).syncRecordId === 'calving:' + id
+    );
+  if (staleOrDuplicate) {
+    transaction.abort();
+    throw new Error('子牛台帳に同じIDまたは分娩記録に紐づく子牛が存在します。既存データを保護するため登録を中止しました。子牛台帳と分娩記録を確認してください。');
+  }
   await Promise.all([
-    waitForRequest(transaction.objectStore('calves').put(calf)),
-    waitForRequest(transaction.objectStore('calvings').put(updatedCalving)),
+    waitForRequest(calfStore.put(calf)),
+    waitForRequest(calvingStore.put(updatedCalving)),
   ]);
   await waitForTransaction(transaction);
   return { ok: true, calf, calving: withComputedFields(updatedCalving) };

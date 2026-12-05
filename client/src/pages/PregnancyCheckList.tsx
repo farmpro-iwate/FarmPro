@@ -19,7 +19,9 @@ import {
   Typography,
 } from '@mui/material';
 import { getBreedingList } from '../services/breedingApi';
+import { getAllRecords } from '../storage/repository';
 import type { Breeding } from '../types/breeding';
+import { isActivePregnancyCheck } from '../utils/pregnancyCheckVisibility';
 
 function value(v: unknown) {
   if (v === null || v === undefined || v === '') return '-';
@@ -59,13 +61,13 @@ function normalizedResult(row: Breeding) {
 }
 
 function breedingType(row: Breeding) {
-  if (row.breedingMethod === 'AI') return '人工授精';
-  if (row.breedingMethod === 'ET') return '受精卵移植';
+  if (row.breedingMethod === 'AI' || row.breedingMethod === '種付') return '人工授精';
+  if (row.breedingMethod === 'ET' || row.breedingMethod === '受精卵移植') return '受精卵移植';
   return row.breedingMethod || '-';
 }
 
 function serviceDate(row: Breeding) {
-  if (row.breedingMethod === 'ET') return row.transferDate || row.transferPlannedDate || '';
+  if (row.breedingMethod === 'ET' || row.breedingMethod === '受精卵移植') return row.transferDate || row.transferPlannedDate || '';
   return row.inseminationDate || row.heatDate || '';
 }
 
@@ -74,7 +76,7 @@ function pregnancyCheckDate(row: Breeding) {
 }
 
 function sireName(row: Breeding) {
-  return row.breedingMethod === 'ET' ? row.embryoSireName : row.bullName;
+  return row.breedingMethod === 'ET' || row.breedingMethod === '受精卵移植' ? row.embryoSireName : row.bullName;
 }
 
 function resultColor(result: string) {
@@ -182,6 +184,7 @@ function PregnancyCard({ row }: { row: Breeding }) {
 
 export function PregnancyCheckList() {
   const [records, setRecords] = useState<Breeding[]>([]);
+  const [linkedCalvingBreedingIds, setLinkedCalvingBreedingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -191,8 +194,14 @@ export function PregnancyCheckList() {
     setLoading(true);
     setError('');
     try {
-      const data = await getBreedingList();
+      // Read the raw calving store. fetchCalvings() can create calf-ledger records
+      // as a side effect and must not be used by this read-only screen.
+      const [data, calvings] = await Promise.all([
+        getBreedingList(),
+        getAllRecords<{ id: string; breedingId?: string }>('calvings'),
+      ]);
       setRecords(Array.isArray(data) ? data : []);
+      setLinkedCalvingBreedingIds(new Set(calvings.map((row) => String(row.breedingId || '')).filter(Boolean)));
     } catch (err) {
       setError(err instanceof Error ? err.message : '妊娠鑑定一覧を取得できませんでした。');
     } finally {
@@ -202,9 +211,12 @@ export function PregnancyCheckList() {
 
   useEffect(() => { load(); }, []);
 
+  // Keep all records in storage; only hide completed cycles from this working list.
+  const activeRecords = useMemo(() => records.filter((row) => isActivePregnancyCheck(row, linkedCalvingBreedingIds)), [records, linkedCalvingBreedingIds]);
+
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    return sortRecords(records).filter((row) => {
+    return sortRecords(activeRecords).filter((row) => {
       const status = checkStatus(row);
       const text = [
         row.cowEarTag,
@@ -223,14 +235,14 @@ export function PregnancyCheckList() {
       if (statusFilter && status !== statusFilter) return false;
       return !kw || text.includes(kw);
     });
-  }, [records, keyword, statusFilter]);
+  }, [activeRecords, keyword, statusFilter]);
 
   const counts = {
-    overdue: records.filter((row) => checkStatus(row) === '期限切れ').length,
-    today: records.filter((row) => checkStatus(row) === '今日鑑定').length,
-    waiting: records.filter((row) => checkStatus(row) === '鑑定待ち').length,
-    recheck: records.filter((row) => checkStatus(row) === '再確認').length,
-    pregnant: records.filter((row) => checkStatus(row) === '妊娠').length,
+    overdue: activeRecords.filter((row) => checkStatus(row) === '期限切れ').length,
+    today: activeRecords.filter((row) => checkStatus(row) === '今日鑑定').length,
+    waiting: activeRecords.filter((row) => checkStatus(row) === '鑑定待ち').length,
+    recheck: activeRecords.filter((row) => checkStatus(row) === '再確認').length,
+    pregnant: activeRecords.filter((row) => checkStatus(row) === '妊娠').length,
   };
   const attentionCount = counts.overdue + counts.today + counts.recheck;
 
@@ -257,7 +269,7 @@ export function PregnancyCheckList() {
             <Grid item xs={6} md={2}><StatCard title="鑑定待ち" count={counts.waiting} /></Grid>
             <Grid item xs={6} md={2}><StatCard title="再確認" count={counts.recheck} /></Grid>
             <Grid item xs={6} md={2}><StatCard title="妊娠" count={counts.pregnant} /></Grid>
-            <Grid item xs={6} md={2}><StatCard title="全記録" count={records.length} /></Grid>
+            <Grid item xs={6} md={2}><StatCard title="管理対象" count={activeRecords.length} /></Grid>
           </Grid>
 
           <Card><CardContent><Grid container spacing={2}>

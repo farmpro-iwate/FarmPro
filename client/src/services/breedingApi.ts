@@ -104,6 +104,35 @@ export async function updateBreeding(
     throw new Error('更新する繁殖記録が見つかりません。');
   }
 
+  const linkedDiagnosisExpense = await getRecordById<{ id: string; sourceType?: string; sourceRecordId?: string }>(
+    'expenses', 'pregnancy-check:' + String(id),
+  );
+  if (linkedDiagnosisExpense) {
+    // Diagnosis cost is authoritative in PregnancyCheckEdit. Other breeding
+    // editors must not change the diagnosis date/result without updating the
+    // linked expense in the same transaction.
+    if (linkedDiagnosisExpense.sourceType !== 'pregnancy-check' ||
+        linkedDiagnosisExpense.sourceRecordId !== String(id)) {
+      throw new Error('妊娠鑑定費用の連携情報が一致しません。記録は変更せず、経費一覧を確認してください。');
+    }
+    if ((input.pregnancyCheckDate || '') !== ((existing as Breeding).pregnancyCheckDate || '') ||
+        (input.pregnancyResult || '') !== ((existing as Breeding).pregnancyResult || '') ||
+        (input.pregnancyCheckCost || '') !== ((existing as Breeding).pregnancyCheckCost || '')) {
+      throw new Error('経費と連動した妊娠鑑定は、妊娠鑑定の編集画面から変更してください。');
+    }
+  }
+
+  // Never let the ordinary breeding form change the status of a calving-linked
+  // cycle. Historical records may have only the reverse calving.breedingId link.
+  if (input.breedingStatus !== (existing as Breeding).breedingStatus) {
+    const linkedCalvings = await getAllRecords<{ id: string; breedingId?: string | number }>('calvings');
+    if (Boolean((existing as Breeding & { calvingId?: string }).calvingId) ||
+        linkedCalvings.some((calving) =>
+          calving.breedingId != null && String(calving.breedingId) === String(id))) {
+      throw new Error('分娩記録と連携した繁殖状態は変更できません。分娩記録と個体履歴を確認してください。');
+    }
+  }
+
   const resolvedInput = await withResolvedBreedingMasters(input);
 
   if ((existing as Breeding).embryoInventoryMovementId ||
