@@ -85,8 +85,8 @@ describe('妊娠鑑定一覧の死亡・廃用', () => {
     render(<MemoryRouter><PregnancyCheckList /></MemoryRouter>);
     const editLinks = await screen.findAllByRole('link', { name: '鑑定内容を見る・修正' });
     expect(editLinks).toHaveLength(10);
-    expect(screen.queryByText('模擬牛1')).not.toBeInTheDocument();
-    expect(screen.getAllByText('模擬牛2').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/・模擬牛1$/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/・模擬牛2$/).length).toBeGreaterThan(0);
     expect(fixture.breedings).toHaveLength(11);
     expect(JSON.stringify(fixture.breedings)).toBe(before);
     expect(fixture.calvings).toHaveLength(1);
