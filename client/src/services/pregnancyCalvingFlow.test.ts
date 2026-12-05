@@ -61,6 +61,34 @@ describe('pregnancy check to calving integration', () => {
     expect(await getAllRecords('calves')).toHaveLength(1);
   });
 
+  it('refuses to delete a calving already represented by a calf, preserving breeding status', async () => {
+    const calving = await createCalving({
+      cowId: '0476', cowName: 'テスト母牛',
+      actualCalvingDate: '2026-12-01', calvingResult: '自然分娩', breedingId,
+    });
+    await saveRecord('calves', {
+      id: 25, calfNumber: 'TEST25', name: 'テスト子牛',
+      birthDate: '2026-12-01', calvingId: calving.id,
+    });
+    await expect(deleteCalving(calving.id!)).rejects.toThrow('子牛台帳');
+    expect(await getRecordById('calvings', calving.id!)).toBeDefined();
+    const retained = await getRecordById<Breeding & { calvingId?: string }>('breedings', breedingId);
+    expect(retained?.breedingStatus).toBe('分娩済み');
+    expect(retained?.calvingId).toBe(calving.id);
+    expect(await getRecordById('calves', 25)).toBeDefined();
+  });
+
+  it('does not delete a calving marked registered even when the calf record is missing', async () => {
+    const calving = await createCalving({
+      cowId: '0476', cowName: 'テスト母牛',
+      actualCalvingDate: '2026-12-01', breedingId,
+    });
+    await saveRecord('calvings', { ...calving, registeredToCalfLedger: true, calfId: '99' });
+    await expect(deleteCalving(calving.id!)).rejects.toThrow('子牛台帳');
+    expect(await getRecordById('calvings', calving.id!)).toBeDefined();
+    expect((await getRecordById<Breeding>('breedings', breedingId))?.breedingStatus).toBe('分娩済み');
+  });
+
   it('hides only the calved cycle, preserves history and linked fee, then restores the list on cancellation', async () => {
     await savePregnancyCheckWithExpense(breedingId, {
       pregnancyCheckDate: '2026-03-01', pregnancyResult: '受胎',
