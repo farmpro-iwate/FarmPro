@@ -61,13 +61,13 @@ function normalizedResult(row: Breeding) {
 }
 
 function breedingType(row: Breeding) {
-  if (row.breedingMethod === 'AI') return '人工授精';
-  if (row.breedingMethod === 'ET') return '受精卵移植';
+  if (row.breedingMethod === 'AI' || row.breedingMethod === '種付') return '人工授精';
+  if (row.breedingMethod === 'ET' || row.breedingMethod === '受精卵移植') return '受精卵移植';
   return row.breedingMethod || '-';
 }
 
 function serviceDate(row: Breeding) {
-  if (row.breedingMethod === 'ET') return row.transferDate || row.transferPlannedDate || '';
+  if (row.breedingMethod === 'ET' || row.breedingMethod === '受精卵移植') return row.transferDate || row.transferPlannedDate || '';
   return row.inseminationDate || row.heatDate || '';
 }
 
@@ -76,7 +76,7 @@ function pregnancyCheckDate(row: Breeding) {
 }
 
 function sireName(row: Breeding) {
-  return row.breedingMethod === 'ET' ? row.embryoSireName : row.bullName;
+  return row.breedingMethod === 'ET' || row.breedingMethod === '受精卵移植' ? row.embryoSireName : row.bullName;
 }
 
 function resultColor(result: string) {
