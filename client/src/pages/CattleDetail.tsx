@@ -154,7 +154,7 @@ export function CattleDetail() {
       const transferDate = dateOnly(row.transferDate || row.actualTransferDate);
       if (transferDate) items.push({ id: `transfer-${row.id}`, date: transferDate, category: '移植', title: '受精卵移植', detail: common, to });
       const pregnancyDate = dateOnly(row.pregnancyCheckDate || row.pregnancyDiagnosisDate);
-      if (pregnancyDate) items.push({ id: `pregnancy-${row.id}`, date: pregnancyDate, category: '妊娠鑑定', title: `結果：${value(row.pregnancyResult)}`, detail: [value(row.pregnancyMemo || row.note), row.pregnancyCheckCost !== undefined && row.pregnancyCheckCost !== '' ? `鑑定費用：${row.pregnancyCheckCost}円` : ''].filter(Boolean).join('　'), to });
+      if (pregnancyDate) items.push({ id: `pregnancy-${row.id}`, date: pregnancyDate, category: '妊娠鑑定', title: `結果：${value(row.pregnancyResult)}`, detail: [value(row.pregnancyMemo || row.note), row.pregnancyCheckCost !== undefined && row.pregnancyCheckCost !== '' ? `鑑定費用：${row.pregnancyCheckCost}円` : ''].filter(Boolean).join('　'), to: `/pregnancy-checks/${row.id}/edit` });
     });
     calvings.forEach((row) => {
       const date = dateOnly(row.actualCalvingDate || row.calvingDate);
