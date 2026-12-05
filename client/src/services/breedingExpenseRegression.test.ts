@@ -92,6 +92,20 @@ describe('妊娠鑑定費を経費管理で後日確定する回帰テスト', (
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('過去から存在する鑑定済み記録を再保存しても新しい経費を作らない', async () => {
+    const saved = await createBreeding(diagnosis({ pregnancyCheckDate: '', pregnancyResult: '未鑑定' }));
+    await saveRecordPreservingTimestamps('breedings', {
+      ...saved, pregnancyCheckDate: '2026-11-05', pregnancyResult: '受胎',
+    });
+    expect(await fees()).toHaveLength(0);
+    await updateBreeding(saved.id, diagnosis({ note: '以前の鑑定記録の修正' }));
+    expect(await fees()).toHaveLength(0);
+    expect((await getAllRecords('breedings')).find(row => row.id === saved.id)).toMatchObject({
+      cowEarTag: 'TEST-001', pregnancyCheckDate: '2026-11-05', note: '以前の鑑定記録の修正',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('経費管理で後日確定した金額・経費IDを繁殖の再保存でも保持し、重複作成しない', async () => {
     const saved = await createBreeding(diagnosis());
     const originalFee = (await fees())[0];
