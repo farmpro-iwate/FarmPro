@@ -220,6 +220,7 @@ export function PregnancyCheckList() {
 
   const [records, setRecords] = useState<PregnancyRow[]>([]);
   const [calvedBreedingIds, setCalvedBreedingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [activeCalvingIds, setActiveCalvingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -235,8 +236,10 @@ export function PregnancyCheckList() {
         getBreedingList(), getCattleList(),
         getAllRecords<{ id: string; breedingId?: string | number; deletedAt?: string }>('calvings'),
       ]);
-      setCalvedBreedingIds(new Set(calvings
-        .filter((record) => !record.deletedAt && record.breedingId != null && String(record.breedingId).trim())
+      const activeCalvings = calvings.filter((record) => !record.deletedAt);
+      setActiveCalvingIds(new Set(activeCalvings.map((record) => String(record.id))));
+      setCalvedBreedingIds(new Set(activeCalvings
+        .filter((record) => record.breedingId != null && String(record.breedingId).trim())
         .map((record) => String(record.breedingId))));
       setRecords((Array.isArray(data) ? data : []).filter(hasPregnancyCheck).map(row => ({
         ...row, lifecycleInactive: isLifecycleAlertSuppressed(row, { cattle, calves: [] }, { kind: 'cattle', breeding: true }),
@@ -252,7 +255,7 @@ export function PregnancyCheckList() {
 
   // Hide completed cycles only in this working list. Full history remains in storage.
   const activeRecords = useMemo(() => records.filter((row) =>
-    isActivePregnancyCycle(row, calvedBreedingIds)), [records, calvedBreedingIds]);
+    isActivePregnancyCycle(row, calvedBreedingIds, activeCalvingIds)), [records, calvedBreedingIds, activeCalvingIds]);
 
   const targetRecords = useMemo(() => {
     if (!openedFromCattle) return activeRecords;
