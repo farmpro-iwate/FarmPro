@@ -127,6 +127,20 @@ describe('embryo transfer inventory link', () => {
     expect((await getAllRecords('expenses')).some((row) => row.id === 'pregnancy-check:et-test')).toBe(true);
   });
 
+  it('protects a breeding record linked to a calving by the calving side', async () => {
+    await saveRecord('breedings', { id: 'et-test', ...breeding, recordKind: 'standard' });
+    await saveRecord('calvings', { id: 'calving-linked', breedingId: 'et-test', actualCalvingDate: '2026-12-05' });
+    await expect(deleteBreeding('et-test')).rejects.toThrow('分娩記録');
+    expect((await getAllRecords('breedings')).some((r) => r.id === 'et-test')).toBe(true);
+    await deleteRecord('calvings', 'calving-linked');
+  });
+
+  it('protects a breeding record containing an old calvingId', async () => {
+    await saveRecord('breedings', { id: 'et-test', ...breeding, recordKind: 'standard', calvingId: 'historical-calving' });
+    await expect(deleteBreeding('et-test')).rejects.toThrow('分娩記録');
+    expect((await getAllRecords('breedings')).some((r) => r.id === 'et-test')).toBe(true);
+  });
+
   it('preserves ET record when linked stock history is missing', async () => {
     const key = await prepare();
     await saveBreedingWithEmbryoInventory('et-test', breeding, key);
