@@ -83,7 +83,7 @@ describe('pregnancy check to calving integration', () => {
       cowId: '0476', cowName: 'テスト母牛',
       actualCalvingDate: '2026-12-01', breedingId,
     });
-    await saveRecord('calvings', { ...calving, registeredToCalfLedger: true, calfId: '99' });
+    await saveRecord('calvings', { ...calving, id: calving.id!, registeredToCalfLedger: true, calfId: '99' });
     await expect(deleteCalving(calving.id!)).rejects.toThrow('子牛台帳');
     expect(await getRecordById('calvings', calving.id!)).toBeDefined();
     expect((await getRecordById<Breeding>('breedings', breedingId))?.breedingStatus).toBe('分娩済み');
