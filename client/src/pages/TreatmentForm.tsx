@@ -468,7 +468,16 @@ export function TreatmentForm({ mode }: Props) {
       (verifiedCalf || selectedCalf) &&
       form.targetNumber === (verifiedCalf || selectedCalf)?.number &&
       form.targetName === (verifiedCalf || selectedCalf)?.name;
-    if (!form.targetNumber || (!form.targetName && !verifiedUnnamedCalf) || !form.treatmentDate) {
+    // Keep an older, already-saved unnamed calf treatment editable when only
+    // its date or other treatment details change. Never infer a new calf link
+    // from a temporary number or permit changing the original target silently.
+    const unchangedUnnamedTreatmentTarget = mode === 'edit' &&
+      legacyLinkRecord?.recordType === '投薬' &&
+      !legacyLinkRecord.targetName?.trim() &&
+      !form.targetName?.trim() &&
+      Boolean(legacyLinkRecord.targetNumber?.trim()) &&
+      form.targetNumber.trim() === legacyLinkRecord.targetNumber.trim();
+    if (!form.targetNumber || (!form.targetName && !verifiedUnnamedCalf && !unchangedUnnamedTreatmentTarget) || !form.treatmentDate) {
       alert(form.recordType === '投薬' && targetKind === 'calf'
         ? '対象の子牛を台帳から選択し、投薬日を入力してください。名号未登録でも登録できます。'
         : `耳標番号、名号、${form.recordType === '投薬' ? '投薬日' : openedFromBreedingCheck ? '検診日' : '治療日'}は必須です`);
