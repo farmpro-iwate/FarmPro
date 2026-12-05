@@ -12,10 +12,11 @@ export async function saveBreedingWithEmbryoInventory(
   const linkedId = 'embryo-stock-' + String(id);
   const now = new Date().toISOString();
   return new Promise<Breeding>((resolve, reject) => {
-    const tx = db.transaction(['breedings', 'supplyInventory', 'expenses'], 'readwrite');
+    const tx = db.transaction(['breedings', 'supplyInventory', 'expenses', 'calvings'], 'readwrite');
     const breedingStore = tx.objectStore('breedings');
     const stockStore = tx.objectStore('supplyInventory');
     const expenseStore = tx.objectStore('expenses');
+    const calvingsStore = tx.objectStore('calvings');
     let output: Breeding | undefined;
     let failure: Error | null = null;
     const abort = (message: string) => { failure = new Error(message); tx.abort(); };
@@ -28,6 +29,18 @@ export async function saveBreedingWithEmbryoInventory(
         abort(options?.create ? '同じIDの繁殖記録がすでにあります。' : '繁殖記録が見つかりません。');
         return;
       }
+      // Keep a calved cycle authoritative even when the breeding's
+      // forward calvingId is missing from older data.
+      const linkedCalvingsRead = calvingsStore.getAll();
+      linkedCalvingsRead.onsuccess = () => {
+        if (previous && input.breedingStatus !== previous.breedingStatus &&
+            (Boolean(previous.calvingId) ||
+              (linkedCalvingsRead.result as Array<{ breedingId?: string | number }>).some(
+                (calving) => calving.breedingId != null && String(calving.breedingId) === String(id)
+              ))) {
+          abort('分娩記録と連携した繁殖状態は変更できません。分娩記録と個体履歴を確認してください。');
+          return;
+        }
       const linkedFeeRead = expenseStore.get('pregnancy-check:' + String(id));
       linkedFeeRead.onsuccess = () => {
         const linkedFee = linkedFeeRead.result as { sourceType?: string; sourceRecordId?: string } | undefined;
@@ -115,6 +128,7 @@ export async function saveBreedingWithEmbryoInventory(
           createdAt: previous?.createdAt ?? now, updatedAt: now,
         } as Breeding;
         breedingStore.put(output);
+      };
       };
       };
     };
