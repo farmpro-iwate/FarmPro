@@ -157,6 +157,20 @@ describe('embryo transfer inventory link', () => {
     expect((await getAllRecords('breedings')).find((x) => x.id === 'et-test')?.pregnancyCheckDate).toBe('');
     expect((await getSupplyMovements()).filter((x) => x.action === '使用')).toHaveLength(1);
   });
+  it('does not roll back an ET breeding status with a reverse-linked calving', async () => {
+    const key = await prepare();
+    await saveBreedingWithEmbryoInventory('et-test', breeding, key);
+    await saveRecord('calvings', {
+      id: 'calving-et-existing', breedingId: 'et-test', actualCalvingDate: '2026-11-11',
+    });
+    await expect(saveBreedingWithEmbryoInventory('et-test', {
+      ...breeding, breedingStatus: '受胎', embryoInventoryBatchKey: key,
+    }, key)).rejects.toThrow('分娩記録');
+    expect((await getAllRecords('breedings')).find((row) => row.id === 'et-test')?.breedingStatus).toBe('移植実施');
+    expect((await getAllRecords('calvings')).some((row) => row.id === 'calving-et-existing')).toBe(true);
+    expect((await getSupplyMovements()).filter((row) => row.action === '使用')).toHaveLength(1);
+  });
+
   it('preserves ET record when linked stock history is missing', async () => {
     const key = await prepare();
     await saveBreedingWithEmbryoInventory('et-test', breeding, key);
