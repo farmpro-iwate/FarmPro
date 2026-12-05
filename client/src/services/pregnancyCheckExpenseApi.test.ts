@@ -75,6 +75,35 @@ describe('pregnancy diagnosis expense linkage', () => {
     await expect(savePregnancyCheckWithExpense(BREEDING_ID, input('12.5'))).rejects.toThrow();
     expect((await get('breedings', BREEDING_ID)).pregnancyResult).toBe('未鑑定');
   });
+  it('blocks a suspected manually entered diagnosis charge without changing existing records', async () => {
+    await put('expenses', {
+      id: 'manual-01',
+      paymentDate: '2026-12-05',
+      category: '診療費',
+      description: '妊娠鑑定',
+      target: '1234 テスト牛',
+      amount: '1000',
+    });
+    await expect(savePregnancyCheckWithExpense(BREEDING_ID, input('1000')))
+      .rejects.toThrow('二重計上防止');
+    expect((await get('expenses', 'manual-01')).amount).toBe('1000');
+    expect(await get('expenses', 'pregnancy-check:' + BREEDING_ID)).toBeUndefined();
+    expect((await get('breedings', BREEDING_ID)).pregnancyResult).toBe('未鑑定');
+  });
+  it('allows the linked expense to be revised even if a similarly named manual entry exists', async () => {
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1000'));
+    await put('expenses', {
+      id: 'manual-02',
+      paymentDate: '2026-12-05',
+      category: '診療費',
+      description: '妊娠鑑定',
+      target: '1234 テスト牛',
+      amount: '500',
+    });
+    await savePregnancyCheckWithExpense(BREEDING_ID, input('1200'));
+    expect((await get('expenses', 'pregnancy-check:' + BREEDING_ID)).amount).toBe('1200');
+    expect((await get('expenses', 'manual-02')).amount).toBe('500');
+  });
   it('does not overwrite a colliding expense from a different source', async () => {
     await put('expenses', { id: 'pregnancy-check:' + BREEDING_ID, description: '既存経費', amount: '9000' });
     await expect(savePregnancyCheckWithExpense(BREEDING_ID, input('1000'))).rejects.toThrow('重複');
