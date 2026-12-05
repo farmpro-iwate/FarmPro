@@ -75,4 +75,31 @@ describe('ExpenseList expense sync status', () => {
     expect(getExpensesList).toHaveBeenCalledTimes(2);
     expect(retryUnsentExpenses).not.toHaveBeenCalled();
   });
+  it('経費発生日による月別表示と未確定金額の件数を分けて集計する', async () => {
+    const pendingAmount: ExpenseRecord = {
+      ...pending, id: 'dec-pending', syncRecordId: 'expense:dec-pending',
+      paymentDate: '2026-12-05', description: '金額未確定の診療費',
+      category: '診療費', amount: '', cloudSyncPending: false,
+    };
+    vi.mocked(getExpensesList).mockResolvedValue([pending, pendingAmount]);
+    render(<MemoryRouter><ExpenseList /></MemoryRouter>);
+
+    // Fix the selection explicitly: the test must not depend on today's date.
+    fireEvent.change(screen.getByLabelText('対象月'), { target: { value: '2026-11' } });
+    expect(await screen.findByText('移植料')).toBeInTheDocument();
+    expect(screen.queryByText('金額未確定の診療費')).not.toBeInTheDocument();
+    expect(screen.getByText('経費合計：').parentElement).toHaveTextContent('10,000円');
+    expect(screen.getByText('金額未確定：0件')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('対象月'), { target: { value: '2026-12' } });
+    expect(await screen.findByText('金額未確定の診療費')).toBeInTheDocument();
+    expect(screen.queryByText('移植料')).not.toBeInTheDocument();
+    expect(screen.getByText('金額未確定：1件')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '全期間' }));
+    expect(screen.getByText('移植料')).toBeInTheDocument();
+    expect(screen.getByText('金額未確定の診療費')).toBeInTheDocument();
+    expect(screen.getByText('金額未確定：1件')).toBeInTheDocument();
+  });
+
 });
