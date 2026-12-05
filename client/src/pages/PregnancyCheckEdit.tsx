@@ -84,7 +84,11 @@ export function PregnancyCheckEdit() {
       setLoading(true);
       setError('');
       try {
-        const data = await getBreeding(id);
+        // Legacy breeding IDs can be numeric IndexedDB keys. Route params are strings.
+        const data = await getBreeding(id).catch(async (error) => {
+          if (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id))) throw error;
+          return getBreeding(Number(id));
+        });
         setRecord(data);
         setForm(toInput(data));
       } catch (err) {
@@ -123,7 +127,7 @@ export function PregnancyCheckEdit() {
     setMessage('');
     setError('');
     try {
-      await savePregnancyCheckWithExpense(id, {
+      await savePregnancyCheckWithExpense(record?.id ?? id, {
         pregnancyCheckDate: form.pregnancyCheckDate || '',
         pregnancyResult: form.pregnancyResult || '未鑑定',
         recheckExpectedDate: form.recheckExpectedDate || '',
