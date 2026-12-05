@@ -19,6 +19,8 @@ import {
   Typography,
 } from '@mui/material';
 import { getBreedingList } from '../services/breedingApi';
+import { getAllRecords } from '../storage/repository';
+import { isActivePregnancyCycle } from '../utils/pregnancyCheckVisibility';
 import { getCattleList } from '../services/api';
 import { isLifecycleAlertSuppressed } from '../utils/animalLifecycleAlerts';
 import type { Breeding } from '../types/breeding';
@@ -217,6 +219,7 @@ export function PregnancyCheckList() {
   const openedFromCattle = Boolean(targetNumber);
 
   const [records, setRecords] = useState<PregnancyRow[]>([]);
+  const [calvedBreedingIds, setCalvedBreedingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -227,7 +230,14 @@ export function PregnancyCheckList() {
     setLoading(true);
     setError('');
     try {
-      const [data, cattle] = await Promise.all([getBreedingList(), getCattleList()]);
+      // Read only: fetchCalvings() performs calf-ledger recovery as a side effect.
+      const [data, cattle, calvings] = await Promise.all([
+        getBreedingList(), getCattleList(),
+        getAllRecords<{ id: string; breedingId?: string | number; deletedAt?: string }>('calvings'),
+      ]);
+      setCalvedBreedingIds(new Set(calvings
+        .filter((record) => !record.deletedAt && record.breedingId != null && String(record.breedingId).trim())
+        .map((record) => String(record.breedingId))));
       setRecords((Array.isArray(data) ? data : []).filter(hasPregnancyCheck).map(row => ({
         ...row, lifecycleInactive: isLifecycleAlertSuppressed(row, { cattle, calves: [] }, { kind: 'cattle', breeding: true }),
       })));
@@ -240,14 +250,18 @@ export function PregnancyCheckList() {
 
   useEffect(() => { load(); }, []);
 
+  // Hide completed cycles only in this working list. Full history remains in storage.
+  const activeRecords = useMemo(() => records.filter((row) =>
+    isActivePregnancyCycle(row, calvedBreedingIds)), [records, calvedBreedingIds]);
+
   const targetRecords = useMemo(() => {
-    if (!openedFromCattle) return records;
-    return records.filter((row) => {
+    if (!openedFromCattle) return activeRecords;
+    return activeRecords.filter((row) => {
       if (row.cowEarTag !== targetNumber) return false;
       if (targetName && row.cowName && row.cowName !== targetName) return false;
       return true;
     });
-  }, [openedFromCattle, records, targetName, targetNumber]);
+  }, [openedFromCattle, activeRecords, targetName, targetNumber]);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
