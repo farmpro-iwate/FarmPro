@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { clearStore, getAllRecords, getRecordById, saveRecord } from '../storage/repository';
-import { createCalving, deleteCalving } from './calvingsApi';
+import { createCalving, deleteCalving, registerCalvingToCalfLedger } from './calvingsApi';
 import { savePregnancyCheckWithExpense } from './pregnancyCheckExpenseApi';
 import { isActivePregnancyCheck } from '../utils/pregnancyCheckVisibility';
 import type { Breeding } from '../types/breeding';
@@ -14,6 +14,7 @@ describe('pregnancy check to calving integration', () => {
   beforeEach(async () => {
     await clearStore('breedings');
     await clearStore('calvings');
+    await clearStore('calves');
     await clearStore('expenses');
     await saveRecord('breedings', {
       id: breedingId, recordKind: 'standard', cowEarTag: '0476', cowName: 'テスト母牛',
@@ -25,6 +26,39 @@ describe('pregnancy check to calving integration', () => {
       breedingMethod: '種付', breedingStatus: '種付実施',
       pregnancyCheckDate: '', pregnancyResult: '未鑑定',
     });
+  });
+
+  it('protects an unrelated calf when a historical calving contains a stale calfId', async () => {
+    await saveRecord('calves', {
+      id: 13, calfNumber: '0000', name: 'テスト子牛',
+      birthDate: '2026-03-01', recipientCowId: '9999',
+    });
+    await saveRecord('calvings', {
+      id: 'historical-stale-calf-id', cowId: '9084', cowName: 'さちこ',
+      actualCalvingDate: '2026-04-23', registeredToCalfLedger: false,
+      calfId: '13', calfName: '6613',
+    });
+    await expect(registerCalvingToCalfLedger('historical-stale-calf-id'))
+      .rejects.toThrow('既存データを保護');
+    const original = await getRecordById<{ id: number; calfNumber: string }>('calves', 13);
+    expect(original?.calfNumber).toBe('0000');
+    const calving = await getRecordById<{ id: string; registeredToCalfLedger?: boolean }>('calvings', 'historical-stale-calf-id');
+    expect(calving?.registeredToCalfLedger).toBe(false);
+    expect((await getAllRecords('calves'))).toHaveLength(1);
+  });
+
+  it('blocks a second calf for the same calvingId even with a different local ID', async () => {
+    await saveRecord('calves', {
+      id: 14, calfNumber: 'another-number', name: 'りつか',
+      birthDate: '2026-11-11', calvingId: 'existing-calving-01',
+    });
+    await saveRecord('calvings', {
+      id: 'existing-calving-01', cowId: '0476', cowName: 'なおこ',
+      actualCalvingDate: '2026-11-11', registeredToCalfLedger: false,
+    });
+    await expect(registerCalvingToCalfLedger('existing-calving-01'))
+      .rejects.toThrow();
+    expect(await getAllRecords('calves')).toHaveLength(1);
   });
 
   it('hides only the calved cycle, preserves history and linked fee, then restores the list on cancellation', async () => {
