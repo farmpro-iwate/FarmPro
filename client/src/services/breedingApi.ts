@@ -4,7 +4,7 @@ import {
 } from '../storage/repository';
 import { createMaster, getMasterList } from './masterApi';
 import { getAuthToken, getStoredAuthUser } from './authClient';
-import { deleteExpenseBySource, upsertExpenseBySource } from './expensesApi';
+import { deleteExpenseBySource, upsertExpenseBySource, type ExpenseRecord } from './expensesApi';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import type { StoredRecord } from '../storage/types';
@@ -602,19 +602,35 @@ async function syncBreedingExpenses(
     }
   }
 
-  const pregnancyCheckCost = Number(record.pregnancyCheckCost || 0);
-  if (pregnancyCheckCost > 0) {
-    await upsert({
-      ...common,
-      category: '診療費',
-      sourceDetail: 'pregnancy-check',
-      paymentDate: record.pregnancyCheckDate || record.pregnancyCheckExpectedDate || '',
-      description: '妊娠鑑定（診療費）',
-      vendor: '',
-      amount: String(pregnancyCheckCost),
-    });
-  } else {
-    await remove('breeding', sourceId, '診療費', 'pregnancy-check');
+  // The expense ledger is the authority for diagnosis charges after first entry.
+  // Re-saving a breeding must never replace a later expense edit or delete a zero-yen entry.
+  // Only a completed examination (not an expected date) creates a pending expense.
+  if (record.pregnancyCheckDate) {
+    await assertCurrentBreeding(context, record, allowLinkedAcknowledgement);
+    const expenses = await getAllRecords<ExpenseRecord>('expenses');
+    await assertCurrentBreeding(context, record, allowLinkedAcknowledgement);
+    const existing = expenses.filter((row) =>
+      row.sourceType === 'breeding'
+      && String(row.sourceId) === sourceId
+      && row.category === '診療費'
+      && (row.sourceDetail || '') === 'pregnancy-check'
+    );
+    if (existing.length === 0) {
+      const cost = Number(record.pregnancyCheckCost || 0);
+      await upsert({
+        ...common,
+        category: '診療費',
+        sourceDetail: 'pregnancy-check',
+        paymentDate: record.pregnancyCheckDate,
+        description: '妊娠鑑定（診療費）',
+        vendor: '',
+        // Unknown is deliberately blank, distinguishable from a confirmed 0 yen.
+        amount: String(record.pregnancyCheckCost || '').trim()
+          && Number.isFinite(cost) && cost >= 0 ? String(cost) : '',
+      });
+    } else if (existing.length > 1) {
+      console.warn('妊娠鑑定の経費が複数存在します。既存記録を自動更新・削除せず確認してください。', { sourceId });
+    }
   }
 }
 
