@@ -43,8 +43,9 @@ vi.mock('../services/motherCattleLink', () => ({ ensureCalvingMotherCattle: fixt
 vi.mock('../plans/current-plan', () => ({ getCurrentFarmProPlanId: () => fixture.context.plan }));
 
 function showHistoricalExpenses(Component: typeof ExpenseList | typeof CalvingList) {
-  render(<MemoryRouter><Component /></MemoryRouter>);
+  const view = render(<MemoryRouter><Component /></MemoryRouter>);
   if (Component === ExpenseList) fireEvent.click(screen.getByRole('button', { name: '全期間' }));
+  return view;
 }
 
 const expense: ExpenseRecord = {
