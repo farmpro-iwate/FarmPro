@@ -42,6 +42,8 @@ export type ExpenseRecord = {
   paymentMethod: string;
   target: string;
   memo: string;
+  sourceType?: string;
+  sourceRecordId?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -144,6 +146,9 @@ export async function updateExpense(
   if (!existing) {
     throw new Error('経費記録を更新できませんでした。');
   }
+  if (existing.sourceType === 'pregnancy-check') {
+    throw new Error('妊娠鑑定と連動した経費は、妊娠鑑定の編集画面から修正してください。');
+  }
 
   return saveRecord('expenses', {
     ...existing,
@@ -153,5 +158,9 @@ export async function updateExpense(
 }
 
 export async function deleteExpense(id: string): Promise<void> {
+  const existing = await getRecordById<ExpenseRecord>('expenses', id);
+  if (existing?.sourceType === 'pregnancy-check') {
+    throw new Error('妊娠鑑定と連動した経費は、妊娠鑑定の編集画面で金額を空欄にしてください。');
+  }
   await deleteRecord('expenses', id);
 }
