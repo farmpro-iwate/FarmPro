@@ -154,6 +154,7 @@ export function TreatmentForm({ mode }: Props) {
       if (saveAttempt.current === attempt) saveAttempt.current = { ...attempt, localId: null };
     };
     if (mode === 'create') {
+      setSelectedCalf(null);
       progressEditedRef.current = false;
       setForm({
         ...initialForm,
@@ -172,6 +173,7 @@ export function TreatmentForm({ mode }: Props) {
     }
 
     if (mode === 'edit' && id) {
+      setSelectedCalf(null);
       setLegacyLinkRecord(null);
       setLegacyLinkCalf(null);
       setLegacyLinkNotice('');
@@ -324,7 +326,7 @@ export function TreatmentForm({ mode }: Props) {
   }, [mode, linkedCalfId, initialRecordType, initialTargetNumber]);
 
   const setValue = (key: keyof TreatmentInput, value: string) => {
-    if (key === 'targetNumber' || key === 'targetName') setSelectedCalf(null);
+    if (key === 'targetNumber' || key === 'targetName' || key === 'recordType') setSelectedCalf(null);
     if (key === 'progress') progressEditedRef.current = true;
     setForm((prev) => ({
       ...prev,
@@ -1134,7 +1136,7 @@ export function TreatmentForm({ mode }: Props) {
               <Grid container spacing={1.25}>
                 {aiDraft.draft && <Grid item xs={12}>
                   <TextField label="対象区分" select value={targetKind}
-                    onChange={(event) => setTargetKind(event.target.value as typeof targetKind)} fullWidth>
+                    onChange={(event) => { setTargetKind(event.target.value as typeof targetKind); setSelectedCalf(null); }} fullWidth>
                     <MenuItem value="">台帳から選択して確認</MenuItem>
                     <MenuItem value="cattle">成牛</MenuItem>
                     <MenuItem value="calf">子牛</MenuItem>
