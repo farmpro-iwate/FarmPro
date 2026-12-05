@@ -37,7 +37,8 @@ describe('pregnancy diagnosis expense linkage', () => {
   beforeEach(async () => {
     const db = await openFarmProDatabase();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(['breedings', 'expenses'], 'readwrite');
+      const tx = db.transaction(['breedings', 'expenses', 'calvings'], 'readwrite');
+      tx.objectStore('calvings').clear();
       tx.objectStore('breedings').clear();
       tx.objectStore('expenses').clear();
       tx.oncomplete = () => resolve();
@@ -45,6 +46,20 @@ describe('pregnancy diagnosis expense linkage', () => {
     });
     await put('breedings', { id: BREEDING_ID, recordKind: 'standard', cowEarTag: '1234', cowName: 'テスト牛', pregnancyResult: '未鑑定' });
   });
+  it('rejects ordinary breeding status changes when a calving is linked only in reverse', async () => {
+    await put('calvings', {
+      id: 'reverse-calving-01', breedingId: BREEDING_ID,
+      actualCalvingDate: '2026-11-11',
+    });
+    const current = await get('breedings', BREEDING_ID);
+    await expect(updateBreeding(BREEDING_ID, {
+      ...current, breedingStatus: '受胎',
+      breedingMethod: '未選択', cowName: 'テスト牛', cowEarTag: '1234',
+    })).rejects.toThrow('分娩記録');
+    expect((await get('breedings', BREEDING_ID)).breedingStatus).toBeUndefined();
+    expect(await get('calvings', 'reverse-calving-01')).toBeDefined();
+  });
+
   it('prevents a regular breeding edit from changing linked diagnosis fields', async () => {
     await savePregnancyCheckWithExpense(BREEDING_ID, input('1200'));
     const before = await get('breedings', BREEDING_ID);
