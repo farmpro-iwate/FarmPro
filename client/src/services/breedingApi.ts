@@ -126,7 +126,7 @@ export async function updateBreeding(
   // cycle. Historical records may have only the reverse calving.breedingId link.
   if (input.breedingStatus !== (existing as Breeding).breedingStatus) {
     const linkedCalvings = await getAllRecords<{ id: string; breedingId?: string | number }>('calvings');
-    if (Boolean((existing as Breeding).calvingId) ||
+    if (Boolean((existing as Breeding & { calvingId?: string }).calvingId) ||
         linkedCalvings.some((calving) =>
           calving.breedingId != null && String(calving.breedingId) === String(id))) {
       throw new Error('分娩記録と連携した繁殖状態は変更できません。分娩記録と個体履歴を確認してください。');
