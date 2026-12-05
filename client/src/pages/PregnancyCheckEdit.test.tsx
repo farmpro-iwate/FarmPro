@@ -105,7 +105,7 @@ describe('PregnancyCheckEdit', () => {
     expect(updateBreeding).not.toHaveBeenCalled();
   });
 
-  it('負の妊娠鑑定費は保存しない', async () => {
+  it('妊娠鑑定費の入力は経費管理に集約し、繁殖記録に金額を直接入力しない', async () => {
     const updateBreeding = vi.spyOn(breedingApi, 'updateBreeding').mockResolvedValue(record as any);
     const user = userEvent.setup();
 
@@ -118,15 +118,13 @@ describe('PregnancyCheckEdit', () => {
     );
 
     await screen.findByRole('heading', { name: '妊娠鑑定を編集' });
+    expect(screen.queryByLabelText('妊娠鑑定費（円）')).not.toBeInTheDocument();
+    expect(screen.getByText(/経費管理/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '受胎' }));
-    const cost = screen.getByLabelText('妊娠鑑定費（円）');
-    expect(cost).toHaveAttribute('min', '0');
-
-    await user.type(cost, '-1');
     await user.click(screen.getByRole('button', { name: '妊娠鑑定を保存' }));
-
-    expect(cost).toBeInvalid();
-    expect(updateBreeding).not.toHaveBeenCalled();
+    expect(updateBreeding).toHaveBeenCalledWith('breed-1', expect.objectContaining({
+      pregnancyResult: '受胎',
+    }));
   });
 
   it('妊娠鑑定取消では元の種付記録を残して鑑定項目だけ消す', async () => {
