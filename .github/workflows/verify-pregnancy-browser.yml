@@ -1,0 +1,55 @@
+name: Verify pregnancy list in isolated Chromium
+
+on:
+  pull_request:
+    paths:
+      - 'client/src/pages/PregnancyCheckList.tsx'
+      - 'client/src/pages/PregnancyCheckList.lifecycle.test.tsx'
+      - 'client/src/utils/pregnancyCheckVisibility.ts'
+      - 'client/scripts/smoke-pregnancy-list-browser.mjs'
+      - '.github/workflows/verify-pregnancy-browser.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pregnancy-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        run: npm ci
+      - name: Build client
+        run: npm run build
+      - name: Install isolated Chromium
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+      - name: Start local preview
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > /tmp/farmpro-pregnancy-preview.log 2>&1 &
+          for i in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:4173/login > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/farmpro-pregnancy-preview.log
+          exit 1
+      - name: Smoke test in real Chromium with synthetic IndexedDB
+        run: node scripts/smoke-pregnancy-list-browser.mjs
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-pregnancy-browser-screenshot
+          path: client/test-artifacts/pregnancy-list-browser/
+          if-no-files-found: ignore
