@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -227,7 +227,6 @@ function HomeContent({ preferenceScope, onContextChanged }: {
   preferenceScope: FarmStoryPreferenceScope;
   onContextChanged: () => void;
 }) {
-  const navigate = useNavigate();
   const authUser = getStoredAuthUser();
   const isFreePlan = authUser?.plan !== 'standard' && authUser?.plan !== 'pro';
   const [cattle, setCattle] = useState<AnyRow[]>([]);
