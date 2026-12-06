@@ -201,4 +201,24 @@ describe('calf treatment alert route', () => {
     expect(screen.queryByText('要再診')).not.toBeInTheDocument();
   });
 
+  it('shows the computed pregnancy diagnosis date when the stored expected date is blank', async () => {
+    const today = new Date();
+    const service = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 43);
+    const inseminationDate = [service.getFullYear(), String(service.getMonth() + 1).padStart(2, '0'), String(service.getDate()).padStart(2, '0')].join('-');
+    vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([{ id: 901, earTag: 'TEST-901', name: 'テスト母牛' }] as any);
+    vi.spyOn(breedingApi, 'getBreedingList').mockResolvedValue([{
+      id: 'b901', cowEarTag: 'TEST-901', cowName: 'テスト母牛',
+      breedingMethod: '人工授精', inseminationDate, pregnancyCheckExpectedDate: '',
+      pregnancyCheckDate: '', pregnancyResult: '未鑑定',
+    }] as any);
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([] as any);
+    vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([] as any);
+
+    render(<MemoryRouter><AlertPage /></MemoryRouter>);
+
+    expect(await screen.findByText('妊娠鑑定')).toBeInTheDocument();
+    expect(screen.getByText('テスト母牛')).toBeInTheDocument();
+    expect(screen.getByText('1日超過')).toBeInTheDocument();
+  });
+
 });
