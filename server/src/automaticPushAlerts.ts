@@ -170,14 +170,21 @@ export async function collectFarmAlerts(): Promise<AlertItem[]> {
         windowDays: settings.calvingDays,
       });
 
-      const calvingDays = daysUntil(row.expectedCalvingDate);
-      if (calvingDays !== null && calvingDays <= 60) {
-        result.push({
+      // Review date is 60 days before expected calving; do not send daily
+      // notices for the whole 60-day period leading up to calving.
+      const calvingDate = row.expectedCalvingDate ? new Date(`${String(row.expectedCalvingDate).slice(0, 10)}T00:00:00+09:00`) : null;
+      if (calvingDate && !Number.isNaN(calvingDate.getTime())) {
+        calvingDate.setTime(calvingDate.getTime() - 60 * 86400000);
+        const reviewDate = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+        }).format(calvingDate);
+        pushIfInWindow(result, {
           id: `breeding-${row.id}-増し飼い検討`,
           title: '増し飼い検討',
           target: row.cowName || row.cowEarTag || '',
-          days: calvingDays,
-          level: calvingDays <= 14 ? 'warning' : 'info',
+          level: 'info',
+          date: reviewDate,
+          windowDays: 7,
         });
       }
     }

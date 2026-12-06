@@ -33,6 +33,7 @@ import { getCattleList } from '../services/api';
 import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { cattlePlanDestination, localCattlePlanToday } from '../utils/cattleBreedingPlans';
 import { breedingPlanDaysUntil, projectBreedingPlans } from '../utils/breedingPlans';
+import { addDays } from '../utils/breeding';
 import { getFarmSettingsForPageOpen } from '../services/settingsApi';
 import { homeCattleBreedingPlans, homeBreedingAttentionCount } from '../utils/homeBreedingAttention';
 import { isBreedingLifecycleSchedule, isLifecycleAlertSuppressed, type LifecycleAnimalKind } from '../utils/animalLifecycleAlerts';
@@ -133,17 +134,19 @@ function addBreedingAlert(
 
 function addFeedIncreaseAlert(result: FarmAlert[], row: AnyRow) {
   if (!isDate(row.expectedCalvingDate)) return;
-  const date = String(row.expectedCalvingDate);
+  // The review is due 60 days before calving, not on the calving date.
+  // Show only one week before and one week after that review date.
+  const date = addDays(String(row.expectedCalvingDate).slice(0, 10), -60);
   const days = daysUntil(date);
-  if (days === null || !isDatedAlertVisible(days, 60)) return;
+  if (days === null || !isDatedAlertVisible(days, 7)) return;
   result.push({
     id: `breeding-${row.id}-増し飼い検討`,
     category: '分娩',
-    level: days <= 14 ? 'warning' : 'info',
+    level: days < 0 ? 'danger' : days <= 3 ? 'warning' : 'info',
     date,
     title: '増し飼い検討',
     target: row.cowName || row.cowEarTag || '',
-    note: '分娩前の栄養管理を確認してください。配合飼料を通常より1～2kg程度増やすのは目安です。母牛の体況・飼料内容・獣医師や飼料設計に応じて調整してください。',
+    note: `分娩予定日：${String(row.expectedCalvingDate).slice(0, 10)}。増し飼いの開始日や給与量は母牛の体況・飼料内容・獣医師や飼料設計に応じて検討してください。`,
     link: `/breedings/${row.id}/edit`,
     days
   });
