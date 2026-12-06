@@ -5,6 +5,7 @@ import { CalfDetail } from './CalfDetail';
 import { fetchFeedingAlertActions } from '../services/feedingAlertActionsApi';
 import { getAllRecords, getRecordById, saveRecord } from '../storage/repository';
 import { getAnimalFeedCostTotal } from '../services/feedInventoryApi';
+import { getExpensesList } from '../services/expensesApi';
 import { promoteCalf, registerCalfEarTag, registerCalfName } from '../services/calfApi';
 import type { Calf } from '../types/calf';
 
@@ -108,6 +109,24 @@ describe('calf detail uses the normal feeding action receiver', () => {
     expect(promoteCalf).not.toHaveBeenCalled();
     expect(registerCalfEarTag).not.toHaveBeenCalled();
     expect(registerCalfName).not.toHaveBeenCalled();
+  });
+
+  it('shows only this calf\'s linked expenses and does not overwrite stored data', async () => {
+    const base = {
+      paymentDate: '2026-12-01', category: '診療費', description: '検査費',
+      vendor: '', amount: '2500', paymentMethod: '', target: '個体',
+      memo: '', createdAt: '', updatedAt: '', animalType: 'calf' as const,
+    };
+    vi.mocked(getExpensesList).mockResolvedValue([
+      { ...base, id: 'expense-owned', animalId: '1', animalEarTag: '9131' },
+      { ...base, id: 'expense-other', animalId: '2', animalEarTag: '9131', description: '別の子牛の経費' },
+      { ...base, id: 'expense-farm', target: '農場全体', animalType: undefined, description: '農場全体の経費' },
+    ] as never);
+    render(app());
+    expect(await screen.findByText('検査費')).toBeInTheDocument();
+    expect(screen.queryByText('別の子牛の経費')).not.toBeInTheDocument();
+    expect(screen.queryByText('農場全体の経費')).not.toBeInTheDocument();
+    expect(saveRecord).not.toHaveBeenCalled();
   });
 
   it('does not attach feeding records from another calf sharing the same name', async () => {
