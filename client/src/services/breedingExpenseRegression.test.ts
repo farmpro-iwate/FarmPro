@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
 import { createBreeding, getBreedingSyncContext, updateBreeding } from './breedingApi';
 import type { BreedingInput } from '../types/breeding';
-import { expenseSyncContext, updateExpense, type ExpenseRecord } from './expensesApi';
+import { createExpense, expenseSyncContext, updateExpense, type ExpenseRecord } from './expensesApi';
 
 const freePlanFixture = vi.hoisted(() => ({ token: '', plan: 'free' as 'free' | 'standard' | 'pro' }));
 
@@ -84,6 +84,39 @@ describe('Freeと有料プランのクラウド境界', () => {
     }
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+
+describe('Standard・Proの経費クラウド送信境界（通信モック）', () => {
+  for (const plan of ['standard', 'pro'] as const) {
+    it(`${plan}の新規経費はクラウドへ送信し、確認済み状態を保持する`, async () => {
+      freePlanFixture.plan = plan;
+      freePlanFixture.token = 'fixture-paid-plan-token';
+      const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+        expect(path).toMatch(/^\\/api\\/expenses\\/record-sync\\/expense%3A/);
+        expect(init?.method).toBe('PUT');
+        expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer fixture-paid-plan-token');
+        const payload = JSON.parse(String(init?.body)) as ExpenseRecord;
+        expect(payload.amount).toBe('');
+        expect(payload.category).toBe('診療費');
+        return new Response(JSON.stringify({
+          ...payload, cloudUpdatedAt: '2026-12-06T00:00:00.000Z',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const saved = await createExpense({
+        paymentDate: '2026-12-05', category: '診療費', description: '模擬妊娠鑑定',
+        vendor: '', amount: '', paymentMethod: '', target: 'TEST-001 テスト牛',
+        sourceType: 'manual', memo: '',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const local = (await getAllRecords<ExpenseRecord>('expenses')).find(row => row.id === saved.id);
+      expect(local).toMatchObject({
+        id: saved.id, amount: '', cloudSyncPending: false,
+        cloudUpdatedAt: '2026-12-06T00:00:00.000Z',
+      });
+    });
+  }
 });
 
 describe('妊娠鑑定費を経費管理で後日確定する回帰テスト', () => {
