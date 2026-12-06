@@ -161,6 +161,16 @@ export function ExpenseForm() {
 
 
 
+                {aiDraft.draft && !form.animalType && <Grid item xs={12}>
+                  <TextField
+                    label="対象"
+                    value={form.target}
+                    onChange={(e) => updateField('target', e.target.value)}
+                    fullWidth
+                    helperText="AIの入力候補を確認してください。個体別に登録するときは「対象区分」で個体を選びます。"
+                  />
+                </Grid>}
+
                 <ExpenseTargetFields form={form} onChange={setForm} />
 
                 <Grid item xs={12}>
