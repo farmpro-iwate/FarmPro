@@ -114,7 +114,7 @@ function addBreedingAlert(
   if (!isDate(dateValue)) return;
   const date = String(dateValue);
   const days = daysUntil(date);
-  if (!isDatedAlertVisible(days, windowDays)) return;
+  if (days === null || !isDatedAlertVisible(days, windowDays)) return;
   const relatedLink = link || (title === '妊娠鑑定' || title === '再鑑定'
     ? `/pregnancy-checks/${row.id}/edit`
     : `/breedings/${row.id}/edit`);
@@ -135,7 +135,7 @@ function addFeedIncreaseAlert(result: FarmAlert[], row: AnyRow) {
   if (!isDate(row.expectedCalvingDate)) return;
   const date = String(row.expectedCalvingDate);
   const days = daysUntil(date);
-  if (!isDatedAlertVisible(days, 60)) return;
+  if (days === null || !isDatedAlertVisible(days, 60)) return;
   result.push({
     id: `breeding-${row.id}-増し飼い検討`,
     category: '分娩',
@@ -224,7 +224,7 @@ export function AlertPage() {
         if (row.status === '完了' || !isDate(row.dueDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) continue;
         const days = daysUntil(row.dueDate);
-        if (isDatedAlertVisible(days, alertSettings.scheduleDays)) {
+        if (days !== null && isDatedAlertVisible(days, alertSettings.scheduleDays)) {
           result.push({
             id: `schedule-${row.id}`,
             category: '予定',
@@ -266,7 +266,7 @@ export function AlertPage() {
         if (!isPregnant && !needsRecheck && !hasPregnancyCheck && breedingStatus !== '移植予定') {
           // Use the same breeding projection as Home, including the computed
           // diagnosis date when older records have no stored expected date.
-          const projected = projectBreedingPlans(row, {
+          const projected = projectBreedingPlans({ ...row, id: row.id ?? '' }, {
             today: asOf,
             cycleDays: farmSettings?.estrousCycleDays ?? 21,
           }).plans.find((plan) => plan.kind === 'pregnancy-check');
@@ -290,7 +290,7 @@ export function AlertPage() {
         if (row.status === '接種済み' || !isDate(row.nextDueDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
         const days = daysUntil(row.nextDueDate);
-        if (isDatedAlertVisible(days, alertSettings.vaccineDays)) {
+        if (days !== null && isDatedAlertVisible(days, alertSettings.vaccineDays)) {
           result.push({
             id: `vaccine-${row.id}`,
             category: 'ワクチン',
