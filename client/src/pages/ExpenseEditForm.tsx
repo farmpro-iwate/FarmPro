@@ -25,7 +25,7 @@ export function ExpenseEditForm() {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const selectedMonth = searchParams.get('month');
-  const returnPath = selectedMonth === 'all' || (selectedMonth && /^\\d{4}-(0[1-9]|1[0-2])$/.test(selectedMonth))
+  const returnPath = selectedMonth === 'all' || (selectedMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(selectedMonth))
     ? `/expenses?month=${selectedMonth}`
     : '/expenses';
   const [form, setForm] = useState<ExpenseInput>(emptyExpenseInput);
