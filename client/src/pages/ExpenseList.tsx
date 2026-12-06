@@ -45,7 +45,7 @@ export function ExpenseList() {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     const month = searchParams.get('month');
     if (month === 'all') return '';
-    return month && /^\\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : initialExpenseMonth();
+    return month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : initialExpenseMonth();
   });
   const expenseEditPath = (id: string) => `/expenses/${encodeURIComponent(id)}/edit?month=${selectedMonth || 'all'}`;
   const [searchOpen, setSearchOpen] = useState(false);
