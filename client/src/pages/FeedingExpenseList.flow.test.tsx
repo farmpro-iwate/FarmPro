@@ -111,7 +111,7 @@ describe('飼料給与・経費の登録から一覧反映まで', () => {
       inseminationDate: '2026-11-01', inseminationCost: '',
       bullName: '', inseminatorName: '',
       transferPlannedDate: '', transferDate: '', transferCancelReason: '',
-      embryoNumber: '', collectionDate: '', embryoType: '', donorCowName: '', donorCowEarTag: '',
+      embryoNumber: '', collectionDate: '', embryoType: '', donorCowName: '', donorCowEarTag: '', embryoSireName: '',
       embryoGrade: '', strawNumber: '', supplierName: '', transferTechnician: '',
       nextHeatExpectedDate: '', recheckExpectedDate: '', expectedCalvingDate: '',
       pregnancyCheckExpectedDate: '2026-11-30',
