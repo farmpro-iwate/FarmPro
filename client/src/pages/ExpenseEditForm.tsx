@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { PartnerSearchField } from '../components/PartnerSearchField';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Button,
@@ -23,6 +23,11 @@ import { ExpenseCategorySearchField } from '../components/ExpenseCategorySearchF
 export function ExpenseEditForm() {
   const navigate = useNavigate();
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const selectedMonth = searchParams.get('month');
+  const returnPath = selectedMonth === 'all' || (selectedMonth && /^\\d{4}-(0[1-9]|1[0-2])$/.test(selectedMonth))
+    ? `/expenses?month=${selectedMonth}`
+    : '/expenses';
   const [form, setForm] = useState<ExpenseInput>(emptyExpenseInput);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -88,7 +93,7 @@ export function ExpenseEditForm() {
 
     try {
       await updateExpense(id, form);
-      navigate('/expenses');
+      navigate(returnPath);
     } catch (err) {
       setError(err instanceof Error ? err.message : '経費記録を更新できませんでした。');
     } finally {
@@ -192,7 +197,7 @@ export function ExpenseEditForm() {
                 <Button type="submit" variant="contained" disabled={saving} fullWidth>
                   {saving ? '更新中...' : '更新'}
                 </Button>
-                <Button variant="outlined" onClick={() => navigate('/expenses')} disabled={saving} fullWidth>
+                <Button variant="outlined" onClick={() => navigate(returnPath)} disabled={saving} fullWidth>
                   一覧へ戻る
                 </Button>
               </Stack>
