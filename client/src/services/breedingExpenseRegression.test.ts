@@ -1,17 +1,17 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
-import { createBreeding, updateBreeding } from './breedingApi';
+import { createBreeding, getBreedingSyncContext, updateBreeding } from './breedingApi';
 import type { BreedingInput } from '../types/breeding';
-import { updateExpense, type ExpenseRecord } from './expensesApi';
+import { expenseSyncContext, updateExpense, type ExpenseRecord } from './expensesApi';
 
-const freePlanFixture = vi.hoisted(() => ({ token: '' }));
+const freePlanFixture = vi.hoisted(() => ({ token: '', plan: 'free' as 'free' | 'standard' | 'pro' }));
 
 vi.mock('./authClient', () => ({
   getAuthToken: () => freePlanFixture.token,
   getStoredAuthUser: () => ({ id: 'fixture-et-expense-user', farmId: 'fixture-et-expense-farm' }),
 }));
-vi.mock('../plans/current-plan', () => ({ getCurrentFarmProPlanId: () => 'free' }));
+vi.mock('../plans/current-plan', () => ({ getCurrentFarmProPlanId: () => freePlanFixture.plan }));
 
 const input = (changes: Partial<BreedingInput> = {}): BreedingInput => ({
   cowEarTag: 'TEST-001', cowName: 'テスト牛', heatDate: '2026-10-01',
@@ -32,6 +32,7 @@ async function expensesByDetail() {
 
 beforeEach(async () => {
   freePlanFixture.token = '';
+  freePlanFixture.plan = 'free';
   window.localStorage.clear();
   window.sessionStorage.clear();
   for (const store of ['breedings', 'expenses', 'metadata', 'masters'] as const) await clearStore(store);
@@ -68,6 +69,20 @@ describe('ET費用と経費同期の回帰テスト', () => {
     const expenses = await expensesByDetail();
     expect(expenses.get('transfer')?.amount).toBe('11000');
     expect(expenses.has('embryo')).toBe(false);
+  });
+});
+
+describe('Freeと有料プランのクラウド境界', () => {
+  it('Freeの保存は通信不要で、Standard/Proの同期機能は無効にならない', () => {
+    freePlanFixture.token = 'fixture-plan-token';
+    expect(getBreedingSyncContext()).toMatchObject({ planId: 'free', cloudEnabled: false });
+    expect(expenseSyncContext()).toMatchObject({ token: 'fixture-plan-token', cloudEnabled: false });
+    for (const plan of ['standard', 'pro'] as const) {
+      freePlanFixture.plan = plan;
+      expect(getBreedingSyncContext()).toMatchObject({ planId: plan, cloudEnabled: true });
+      expect(expenseSyncContext()).toMatchObject({ token: 'fixture-plan-token', cloudEnabled: true });
+    }
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 
