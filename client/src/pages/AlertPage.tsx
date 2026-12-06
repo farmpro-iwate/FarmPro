@@ -32,7 +32,8 @@ import { isTreatmentRecovered } from '../utils/treatmentRecovery';
 import { getCattleList } from '../services/api';
 import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { cattlePlanDestination, localCattlePlanToday } from '../utils/cattleBreedingPlans';
-import { breedingPlanDaysUntil } from '../utils/breedingPlans';
+import { breedingPlanDaysUntil, projectBreedingPlans } from '../utils/breedingPlans';
+import { getFarmSettingsForPageOpen } from '../services/settingsApi';
 import { homeCattleBreedingPlans, homeBreedingAttentionCount } from '../utils/homeBreedingAttention';
 import { isBreedingLifecycleSchedule, isLifecycleAlertSuppressed, type LifecycleAnimalKind } from '../utils/animalLifecycleAlerts';
 
@@ -84,8 +85,13 @@ function levelLabel(level: FarmAlert['level']) {
   return '確認';
 }
 
+/** Ordinary scheduled notices expire after 7 overdue calendar days; records are never deleted. */
+export function isDatedAlertVisible(days: number | null, leadDays: number): boolean {
+  return days !== null && days >= -7 && days <= leadDays;
+}
+
 function marketPreparation(days: number) {
-  if (days > 30) return null;
+  if (!isDatedAlertVisible(days, 30)) return null;
   if (days >= 29) return { title: '出荷候補確認', level: 'info' as const };
   if (days >= 22) return { title: '削蹄確認', level: 'info' as const };
   if (days >= 15) return { title: 'ワクチン・治療歴確認', level: 'info' as const };
@@ -108,7 +114,7 @@ function addBreedingAlert(
   if (!isDate(dateValue)) return;
   const date = String(dateValue);
   const days = daysUntil(date);
-  if (days === null || days < -7 || days > windowDays) return;
+  if (days === null || !isDatedAlertVisible(days, windowDays)) return;
   const relatedLink = link || (title === '妊娠鑑定' || title === '再鑑定'
     ? `/pregnancy-checks/${row.id}/edit`
     : `/breedings/${row.id}/edit`);
@@ -129,7 +135,7 @@ function addFeedIncreaseAlert(result: FarmAlert[], row: AnyRow) {
   if (!isDate(row.expectedCalvingDate)) return;
   const date = String(row.expectedCalvingDate);
   const days = daysUntil(date);
-  if (days === null || days > 60) return;
+  if (days === null || !isDatedAlertVisible(days, 60)) return;
   result.push({
     id: `breeding-${row.id}-増し飼い検討`,
     category: '分娩',
@@ -198,7 +204,7 @@ export function AlertPage() {
       }
 
       const unavailableAnimals: LifecycleAnimalKind[] = [];
-      const [scheduleData, breedingData, vaccineData, treatmentData, salesData, calfData, cattleData, alertSettings] = await Promise.all([
+      const [scheduleData, breedingData, vaccineData, treatmentData, salesData, calfData, cattleData, alertSettings, farmSettings] = await Promise.all([
         getScheduleList().catch(() => []),
         getBreedingList().catch(() => []),
         getVaccineList().catch(() => []),
@@ -206,7 +212,8 @@ export function AlertPage() {
         getSalesList().catch(() => []),
         getCalfList().catch(() => { unavailableAnimals.push('calf'); return []; }),
         getCattleList().catch(() => { unavailableAnimals.push('cattle'); return []; }),
-        getAlertSettings()
+        getAlertSettings(),
+        getFarmSettingsForPageOpen().catch(() => null),
       ]);
 
       const result: FarmAlert[] = [];
@@ -217,7 +224,7 @@ export function AlertPage() {
         if (row.status === '完了' || !isDate(row.dueDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) continue;
         const days = daysUntil(row.dueDate);
-        if (days !== null && days <= alertSettings.scheduleDays) {
+        if (days !== null && isDatedAlertVisible(days, alertSettings.scheduleDays)) {
           result.push({
             id: `schedule-${row.id}`,
             category: '予定',
@@ -257,7 +264,15 @@ export function AlertPage() {
         }
 
         if (!isPregnant && !needsRecheck && !hasPregnancyCheck && breedingStatus !== '移植予定') {
-          addBreedingAlert(result, row, '妊娠鑑定', row.pregnancyCheckExpectedDate, alertSettings.pregnancyCheckDays);
+          // Use the same breeding projection as Home, including the computed
+          // diagnosis date when older records have no stored expected date.
+          const projected = projectBreedingPlans({ ...row, id: row.id ?? '' }, {
+            today: asOf,
+            cycleDays: farmSettings?.estrousCycleDays ?? 21,
+          }).plans.find((plan) => plan.kind === 'pregnancy-check');
+          if (projected?.date) {
+            addBreedingAlert(result, row, '妊娠鑑定', projected.date, alertSettings.pregnancyCheckDays);
+          }
         }
         if (isEmpty) {
           addBreedingAlert(result, row, '次回発情確認', row.nextHeatExpectedDate, alertSettings.nextHeatDays);
@@ -275,7 +290,7 @@ export function AlertPage() {
         if (row.status === '接種済み' || !isDate(row.nextDueDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
         const days = daysUntil(row.nextDueDate);
-        if (days !== null && days <= alertSettings.vaccineDays) {
+        if (days !== null && isDatedAlertVisible(days, alertSettings.vaccineDays)) {
           result.push({
             id: `vaccine-${row.id}`,
             category: 'ワクチン',
