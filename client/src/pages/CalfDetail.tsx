@@ -517,7 +517,17 @@ export function CalfDetail() {
 
         <Card><CardContent><Stack spacing={1.25}>
           <Typography variant="h6" fontWeight={800}>個体ストーリー</Typography>
-          <Typography color="text.secondary" variant="body2">子牛の出生から販売まで、登録済みの記録を日付順で表示します。ここでの表示によって保存データや経費は変更されません。</Typography>
+          <Typography color="text.secondary" variant="body2">出生から販売までの記録を日付順で表示します。編集・削除は元の記録で確認して行います。履歴の表示だけでは元データを変更しません。</Typography>
+          {calf && (Number(calf.currentWeight) > 0 || Number(calf.startWeight) > 0) && <Card variant="outlined" sx={{ p: 1.25 }}>
+            <Typography fontWeight={800}>成長・体重の情報</Typography>
+            <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+              {Number(calf.startWeight) > 0 && <Typography variant="body2">出生時：{calf.startWeight}kg</Typography>}
+              {Number(calf.currentWeight) > 0 && <Typography variant="body2">台帳の現在体重：{calf.currentWeight}kg</Typography>}
+              {Number(calf.weaningWeight) > 0 && <Typography variant="body2">離乳時：{calf.weaningWeight}kg</Typography>}
+            </Stack>
+            <Typography variant="caption" color="text.secondary">現在体重には測定日が保存されていないため、日付付きの成長履歴としては表示しません。</Typography>
+            {!isSold && <Button component={RouterLink} to={`/calves/${calfId}/edit`} size="small" sx={{ display: 'block', mt: 0.5 }}>体重を確認・修正</Button>}
+          </Card>}
           {vaccineError && <Alert severity="warning">{vaccineError}</Alert>}
           {expenseHistoryError && <Alert severity="warning">{expenseHistoryError}</Alert>}
           {calfStory.length === 0
