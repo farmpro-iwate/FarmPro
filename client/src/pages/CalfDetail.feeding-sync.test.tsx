@@ -129,6 +129,18 @@ describe('calf detail uses the normal feeding action receiver', () => {
     expect(saveRecord).not.toHaveBeenCalled();
   });
 
+  it('shows real growth values without fabricating a weight date, and opens a source edit link from details', async () => {
+    render(app());
+    expect(await screen.findByText('成長・体重の情報')).toBeInTheDocument();
+    expect(screen.getByText('出生時：30kg')).toBeInTheDocument();
+    expect(screen.getByText('台帳の現在体重：90kg')).toBeInTheDocument();
+    expect(screen.getByText(/現在体重には測定日が保存されていない/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '体重を確認・修正' })).toHaveAttribute('href', '/calves/1/edit');
+    fireEvent.click(screen.getAllByRole('button', { name: '詳細' })[0]);
+    expect(screen.getByRole('link', { name: '変更・修正' })).toHaveAttribute('href', '/feeding-alert-actions/action-別端末で確認した対応履歴/edit');
+    expect(saveRecord).not.toHaveBeenCalled();
+  });
+
   it('does not attach feeding records from another calf sharing the same name', async () => {
     vi.mocked(fetchFeedingAlertActions).mockResolvedValue([
       action('この子牛の対応', '1'),
