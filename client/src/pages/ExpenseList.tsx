@@ -42,7 +42,12 @@ export function ExpenseList() {
   const [keyword, setKeyword] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('すべて');
   const [targetScopeFilter, setTargetScopeFilter] = useState<TargetScopeFilter>('すべて');
-  const [selectedMonth, setSelectedMonth] = useState<string>(initialExpenseMonth);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    const month = searchParams.get('month');
+    if (month === 'all') return '';
+    return month && /^\\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : initialExpenseMonth();
+  });
+  const expenseEditPath = (id: string) => `/expenses/${encodeURIComponent(id)}/edit?month=${selectedMonth || 'all'}`;
   const [searchOpen, setSearchOpen] = useState(false);
   const deletingRef = useRef(false);
   const viewGeneration = useRef(0);
@@ -263,12 +268,12 @@ export function ExpenseList() {
           <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}><Box><Typography fontWeight={800}>{value(row.description)}</Typography><Typography color="text.secondary">{value(row.paymentDate)}</Typography></Box><Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} /></Stack>
           <Divider />
           <Typography><b>支払先：</b>{value(row.vendor)}</Typography><Typography><b>金額：</b>{yen(row.amount)}</Typography><Typography><b>対象区分：</b>{displayTargetScope(row)}</Typography><Typography><b>対象：</b>{value(row.target)}</Typography>{row.memo && <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>メモ：</b>{displayMemo(row)}</Typography>}
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Button component={RouterLink} to={`/expenses/${row.id}/edit`} variant="contained" disabled={Boolean(deletingId)} fullWidth>編集</Button><Button variant="outlined" color="error" fullWidth disabled={Boolean(deletingId)} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Button component={RouterLink} to={expenseEditPath(row.id)} variant="contained" disabled={Boolean(deletingId)} fullWidth>編集</Button><Button variant="outlined" color="error" fullWidth disabled={Boolean(deletingId)} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack>
         </Stack></CardContent></Card>)}
       </Stack>
 
       <Card className="print-card" sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}><CardContent><Table size="small" className="print-table"><TableHead><TableRow><TableCell className="no-print">操作</TableCell><TableCell>経費発生日</TableCell><TableCell>経費区分</TableCell><TableCell>内容</TableCell><TableCell>支払先</TableCell><TableCell>金額</TableCell><TableCell>対象区分</TableCell><TableCell>対象</TableCell><TableCell>メモ</TableCell></TableRow></TableHead><TableBody>
-        {filteredRows.map((row) => <TableRow key={row.id}><TableCell className="no-print"><Stack direction="row" spacing={1}><Button component={RouterLink} to={`/expenses/${row.id}/edit`} variant="outlined" size="small" disabled={Boolean(deletingId)}>編集</Button><Button variant="outlined" color="error" size="small" disabled={Boolean(deletingId)} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack></TableCell><TableCell>{value(row.paymentDate)}</TableCell><TableCell><Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} /></TableCell><TableCell>{value(row.description)}</TableCell><TableCell>{value(row.vendor)}</TableCell><TableCell>{yen(row.amount)}</TableCell><TableCell>{displayTargetScope(row)}</TableCell><TableCell>{value(row.target)}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important', wordBreak: 'break-word' }}>{displayMemo(row)}</TableCell></TableRow>)}
+        {filteredRows.map((row) => <TableRow key={row.id}><TableCell className="no-print"><Stack direction="row" spacing={1}><Button component={RouterLink} to={expenseEditPath(row.id)} variant="outlined" size="small" disabled={Boolean(deletingId)}>編集</Button><Button variant="outlined" color="error" size="small" disabled={Boolean(deletingId)} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack></TableCell><TableCell>{value(row.paymentDate)}</TableCell><TableCell><Chip size="small" color={categoryColor(row.category) as any} label={value(row.category)} /></TableCell><TableCell>{value(row.description)}</TableCell><TableCell>{value(row.vendor)}</TableCell><TableCell>{yen(row.amount)}</TableCell><TableCell>{displayTargetScope(row)}</TableCell><TableCell>{value(row.target)}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important', wordBreak: 'break-word' }}>{displayMemo(row)}</TableCell></TableRow>)}
       </TableBody></Table></CardContent></Card>
     </>}
   </Stack>;
