@@ -110,6 +110,16 @@ describe('calf detail uses the normal feeding action receiver', () => {
     expect(registerCalfName).not.toHaveBeenCalled();
   });
 
+  it('does not attach feeding records from another calf sharing the same name', async () => {
+    vi.mocked(fetchFeedingAlertActions).mockResolvedValue([
+      action('この子牛の対応', '1'),
+      { ...action('別の子牛の対応', '2'), calfName: 'カルテ確認1' },
+    ]);
+    render(app());
+    await screen.findByText('この子牛の対応');
+    expect(screen.queryByText('別の子牛の対応')).not.toBeInTheDocument();
+  });
+
   it('does not replace the next calf with a delayed response from the previous calf', async () => {
     const old = deferred<ReturnType<typeof action>[]>();
     vi.mocked(fetchFeedingAlertActions).mockReturnValueOnce(old.promise).mockResolvedValueOnce([action('次の子牛の履歴', '2')]);
