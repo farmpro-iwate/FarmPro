@@ -522,7 +522,8 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         animalKind: 'cattle',
         animalId: cattleMatch?.id,
         animalName: row.cowName,
-        earTag: row.cowEarTag
+        earTag: row.cowEarTag,
+        sourcePath: `/breedings/${row.id}/edit`
       });
     });
 
@@ -541,7 +542,8 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         animalKind: 'cattle',
         animalId: cattleMatch?.id,
         animalName: row.cowName || cattleMatch?.name,
-        earTag: row.cowEarTag || cattleMatch?.earTag
+        earTag: row.cowEarTag || cattleMatch?.earTag,
+        sourcePath: `/calvings/${row.id}/edit`
       });
     });
 
@@ -573,7 +575,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
           : animalLink(row.targetNumber)),
         animalName: row.targetName,
         earTag: matched ? (matched.kind === 'calf' ? matched.animal.calfNumber : matched.animal.earTag) || row.targetNumber : row.targetNumber,
-        ...(medication ? { sourcePath: treatmentHistoryEditPath(row, '/') } : {}),
+        sourcePath: medication ? treatmentHistoryEditPath(row, '/') : `/treatments/${row.id}/edit`,
       });
     });
 
@@ -589,7 +591,8 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         detail: `${value(row.vaccineName)} 接種済み`,
         ...animalLink(row.targetNumber),
         animalName: row.targetName,
-        earTag: row.targetNumber
+        earTag: row.targetNumber,
+        sourcePath: `/vaccines/${row.id}/edit`
       });
     });
 
@@ -606,7 +609,8 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         detail: row.marketName || row.buyer || '出荷・販売',
         ...animalLink(row.targetNumber),
         animalName: row.targetName,
-        earTag: row.targetNumber
+        earTag: row.targetNumber,
+        sourcePath: `/sales/${row.id}/edit`
       });
     });
 
@@ -738,13 +742,9 @@ function HomeContent({ preferenceScope, onContextChanged }: {
   }, [cattle, summaryCalves, summaryBreedings, homeBreedingPlans.attention, sales]);
 
   const openStoryItem = useCallback((item: StoryItem) => {
-    const hasAnimalId = item.animalId !== undefined && item.animalId !== null && String(item.animalId) !== '';
-    if (item.animalKind && hasAnimalId) {
-      navigate(item.animalKind === 'calf' ? `/calves/${item.animalId}` : `/cattle/${item.animalId}`);
-      return;
-    }
+    // First show this particular event, rather than jumping past its edit path.
     setSelectedStory(item);
-  }, [navigate]);
+  }, []);
 
   const selectedAnimalStory = useMemo(() => {
     if (!selectedStory?.earTag) return [];
@@ -1081,6 +1081,9 @@ function HomeContent({ preferenceScope, onContextChanged }: {
                   <Typography>{item.title}</Typography>
                   <Typography color="text.secondary">{item.detail}</Typography>
                   {item.category === '分娩' && <Chip sx={{ mt: 1 }} size="small" color={resultColor(item.detail.split('結果：')[1]) as any} label="分娩記録" />}
+                  {item.sourcePath && <Button component={RouterLink} to={item.sourcePath} variant="outlined" size="small" sx={{ mt: 1 }}>
+                    この記録を変更・修正
+                  </Button>
                 </CardContent>
               </Card>
             ))}
