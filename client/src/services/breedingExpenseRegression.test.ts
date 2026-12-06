@@ -5,8 +5,10 @@ import { createBreeding, updateBreeding } from './breedingApi';
 import type { BreedingInput } from '../types/breeding';
 import { updateExpense, type ExpenseRecord } from './expensesApi';
 
+const freePlanFixture = vi.hoisted(() => ({ token: '' }));
+
 vi.mock('./authClient', () => ({
-  getAuthToken: () => '',
+  getAuthToken: () => freePlanFixture.token,
   getStoredAuthUser: () => ({ id: 'fixture-et-expense-user', farmId: 'fixture-et-expense-farm' }),
 }));
 vi.mock('../plans/current-plan', () => ({ getCurrentFarmProPlanId: () => 'free' }));
@@ -29,6 +31,7 @@ async function expensesByDetail() {
 }
 
 beforeEach(async () => {
+  freePlanFixture.token = '';
   window.localStorage.clear();
   window.sessionStorage.clear();
   for (const store of ['breedings', 'expenses', 'metadata', 'masters'] as const) await clearStore(store);
@@ -80,6 +83,23 @@ describe('妊娠鑑定費を経費管理で後日確定する回帰テスト', (
 
   const fees = async () => (await getAllRecords<ExpenseRecord>('expenses'))
     .filter(row => row.sourceDetail === 'pregnancy-check' && row.category === '診療費');
+
+  it('Free版はログイン済みでも妊娠鑑定と経費編集を端末内だけで完結する', async () => {
+    // A valid login token must not turn on Standard/Pro cloud sync in Free.
+    freePlanFixture.token = 'fixture-auth-token-for-free-user';
+    const saved = await createBreeding(diagnosis());
+    const fee = (await fees())[0];
+    expect(fee).toMatchObject({
+      sourceType: 'breeding', sourceId: String(saved.id),
+      amount: '', cloudSyncPending: false,
+    });
+    expect((await getAllRecords('breedings')).find(row => row.id === saved.id))
+      .toMatchObject({ pregnancyCheckDate: '2026-11-05', cloudSyncPending: false });
+    await updateExpense(fee.id, { ...fee, amount: '2700' });
+    await updateBreeding(saved.id, diagnosis({ note: 'Free端末内の再保存' }));
+    expect(await fees()).toMatchObject([{ id: fee.id, amount: '2700', cloudSyncPending: false }]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 
   it('鑑定予定日だけでは経費を作らず、実施後に金額未確定の1件を登録する', async () => {
     const saved = await createBreeding(diagnosis({ pregnancyCheckDate: '', pregnancyResult: '未鑑定' }));
