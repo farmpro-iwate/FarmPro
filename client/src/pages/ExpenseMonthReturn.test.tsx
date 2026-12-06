@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/expensesApi', () => ({
+  emptyExpenseInput: { paymentDate: '', category: '', description: '', vendor: '', amount: '', paymentMethod: '', target: '', memo: '' },
   EXPENSE_SYNC_STATUS_EVENT: 'farmpro:expense-sync-status',
   expenseSyncContext: () => ({ farmId: null, userId: null, token: null, cloudEnabled: false }),
   assertExpenseSyncContext: vi.fn(),
