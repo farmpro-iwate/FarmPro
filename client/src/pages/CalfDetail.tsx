@@ -29,7 +29,7 @@ import { getAllRecords, getRecordById } from '../storage/repository';
 import type { StoredRecord } from '../storage/types';
 import { promoteCalf, registerCalfEarTag, registerCalfName } from '../services/calfApi';
 import { getAnimalFeedCostTotal } from '../services/feedInventoryApi';
-import { getAnimalExpenseTotals, type AnimalExpenseTotals } from '../services/expensesApi';
+import { getAnimalExpenseTotals, getExpensesList, type ExpenseRecord, type AnimalExpenseTotals } from '../services/expensesApi';
 import { getCalfYearlyFarmExpenseAllocation } from '../services/farmExpenseAllocation';
 import { getAllFarmExpenseAllocation } from '../services/allFarmExpenseAllocation';
 import {
@@ -233,6 +233,8 @@ export function CalfDetail() {
   const [linkSaving, setLinkSaving] = useState(false);
   const [feedCostTotal, setFeedCostTotal] = useState(0);
   const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals>(emptyExpenseTotals);
+  const [individualExpenses, setIndividualExpenses] = useState<ExpenseRecord[]>([]);
+  const [expenseHistoryError, setExpenseHistoryError] = useState('');
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
   const [acquisitionAllocation, setAcquisitionAllocation] = useState<BreedingCattleAcquisitionAllocationResult>(emptyAcquisitionAllocation);
   const [loading, setLoading] = useState(true);
@@ -260,7 +262,7 @@ export function CalfDetail() {
       catch { return false; }
     };
     async function load() {
-      setLoading(true); setError(''); setTreatments([]); setTreatmentError(''); setVaccines([]); setVaccineError('');
+      setLoading(true); setError(''); setTreatments([]); setTreatmentError(''); setVaccines([]); setVaccineError(''); setIndividualExpenses([]); setExpenseHistoryError('');
       try {
         const numericId = Number(calfId);
         const recordId = Number.isFinite(numericId) ? numericId : calfId;
@@ -268,7 +270,7 @@ export function CalfDetail() {
         if (!current()) return;
         if (!calfData) throw new Error('子牛台帳に該当する子牛が見つかりませんでした。');
         const calfEarTag = String(calfData.calfNumber || '');
-        const [feedCost, animalExpenses, allocatedFarmExpense, allocatedAcquisitionCost, treatmentHistory, vaccineRecords] = await Promise.all([
+        const [feedCost, animalExpenses, allocatedFarmExpense, allocatedAcquisitionCost, treatmentHistory, vaccineRecords, expenseHistory] = await Promise.all([
           getAnimalFeedCostTotal('calf', calfId).catch(() => 0),
           getAnimalExpenseTotals('calf', calfId, calfEarTag).catch(() => emptyExpenseTotals),
           Promise.all([getCalfYearlyFarmExpenseAllocation(calfId).catch(() => 0), getAllFarmExpenseAllocation('calf', calfId).catch(() => 0)]).then(([calfOnly, all]) => calfOnly + all),
@@ -280,6 +282,7 @@ export function CalfDetail() {
             } };
           }).catch(() => null),
           getVaccineList().catch(() => null),
+          getExpensesList().catch(() => null),
         ]);
         if (!current()) return;
         if (treatmentHistory) {
@@ -294,6 +297,17 @@ export function CalfDetail() {
           setVaccines(vaccineRecords.filter(row => row.targetType === '子牛' &&
             calfNumbers.includes(String(row.targetNumber || '').trim())));
         } else setVaccineError('ワクチン履歴を確認できませんでした。画面を開き直してください。');
+        if (expenseHistory) {
+          // Animal ID is authoritative: names alone are not enough when identifiers
+          // have been reused or the calf has no official ear tag.
+          const knownNumbers = [calfData.calfNumber, calfData.identificationNumber, calfData.temporaryCalfNumber]
+            .map(v => String(v || '').trim()).filter(Boolean);
+          setIndividualExpenses(expenseHistory.filter(row =>
+            (row.animalType === 'calf' || row.animalType === '子牛') &&
+            ((row.animalId && String(row.animalId) === String(calfData.id)) ||
+             (!row.animalId && row.animalEarTag && knownNumbers.includes(String(row.animalEarTag).trim())))
+          ));
+        } else setExpenseHistoryError('経費履歴を読み込めませんでした。個体に紐づく経費は経費管理で確認してください。');
         setFeedCostTotal(feedCost); setExpenseTotals(animalExpenses); setFarmExpenseAllocation(allocatedFarmExpense); setAcquisitionAllocation(allocatedAcquisitionCost); setCalf(calfData); setActions(actionsData); setGuides(guidesData); setSoldSale((salesData as SaleRecord[]).find((record) => matchesCalfSale(record, calfData)) || null);
       } catch (err) { if (current()) setError(err instanceof Error ? err.message : '子牛情報を読み込めませんでした。'); }
       finally { if (current()) setLoading(false); }
@@ -448,17 +462,26 @@ export function CalfDetail() {
         title: item.symptom || item.diagnosis || '治療・投薬', detail: [item.medicine, item.note].filter(Boolean).join(' / '),
         to: !isSold ? `/treatments/${item.id}/edit` : undefined, listPath: !isSold ? `/treatments?recordId=${encodeURIComponent(String(item.id))}` : undefined });
     });
-    // Detailed feeding-alert actions already appear below in their original table.
-    // Avoid duplicating their memo text in the story and breaking a single-record view.
-    if (calfActions.some(item => Boolean(date(item.actionDate)))) {
-      const days = calfActions.map(item => date(item.actionDate)).filter(Boolean).sort().reverse();
-      items.push({ id: 'feeding-summary', date: days[0], category: '哺育',
-        title: '給与アラート対応', detail: `対応履歴：${calfActions.length}件（詳細は下の一覧）`, listPath: !isSold ? '/feeding-alert-actions' : undefined });
-    }
+    calfActions.forEach(item => {
+      if (!date(item.actionDate)) return;
+      items.push({ id: `feeding-action-${item.id}`, date: date(item.actionDate), category: '哺育',
+        title: item.actionType || '給与アラート対応',
+        detail: [item.alertType && `内容：${item.alertType}`, item.status && `状態：${item.status}`, item.memo].filter(Boolean).join(' / '),
+        to: !isSold ? `/feeding-alert-actions/${item.id}/edit` : undefined,
+        listPath: !isSold ? '/feeding-alert-actions' : undefined });
+    });
+    individualExpenses.forEach(item => {
+      if (!date(item.paymentDate)) return;
+      items.push({ id: `expense-${item.id}`, date: date(item.paymentDate), category: '経費',
+        title: item.description || item.category || '個体経費',
+        detail: [item.category, item.amount === '' ? '金額未確定' : `${Number(item.amount).toLocaleString('ja-JP')}円`, item.vendor, item.memo].filter(Boolean).join(' / '),
+        to: !isSold ? `/expenses/${item.id}/edit` : undefined,
+        listPath: !isSold ? '/expenses' : undefined });
+    });
     if (soldSale?.shippingDate) items.push({ id: 'shipping', date: date(soldSale.shippingDate), category: '販売', title: '出荷', detail: soldSale.marketName || '', to: !isSold ? `/sales/${soldSale.id}/edit` : undefined });
     if (soldSale?.saleDate) items.push({ id: 'sale', date: date(soldSale.saleDate), category: '販売', title: '販売', detail: soldSale.salePrice ? `販売価格：${Number(soldSale.salePrice).toLocaleString('ja-JP')}円` : '' });
     return items.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
-  }, [calf, calfId, calfActions, vaccines, treatments, soldSale, isSold]);
+  }, [calf, calfId, calfActions, vaccines, treatments, individualExpenses, soldSale, isSold]);
 
   return (
     <Stack spacing={1.25}>
@@ -485,6 +508,7 @@ export function CalfDetail() {
           <Typography variant="h6" fontWeight={800}>個体ストーリー</Typography>
           <Typography color="text.secondary" variant="body2">子牛の出生から販売まで、登録済みの記録を日付順で表示します。ここでの表示によって保存データや経費は変更されません。</Typography>
           {vaccineError && <Alert severity="warning">{vaccineError}</Alert>}
+          {expenseHistoryError && <Alert severity="warning">{expenseHistoryError}</Alert>}
           {calfStory.length === 0
             ? <Alert severity="info">表示できる日付付きの履歴はまだありません。</Alert>
             : calfStory.map(item => <Stack key={item.id} spacing={0.4}>
