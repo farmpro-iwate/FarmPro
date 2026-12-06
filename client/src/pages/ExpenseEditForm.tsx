@@ -19,6 +19,7 @@ import {
   updateExpense
 } from '../services/expensesApi';
 import { ExpenseCategorySearchField } from '../components/ExpenseCategorySearchField';
+import { ExpenseTargetFields } from '../components/ExpenseTargetFields';
 
 export function ExpenseEditForm() {
   const navigate = useNavigate();
@@ -80,6 +81,11 @@ export function ExpenseEditForm() {
 
     if (!form.category.trim()) {
       setError('経費科目を入力してください。');
+      return;
+    }
+
+    if (form.animalType && !form.animalId) {
+      setError('対象区分が「個体」の場合は、対象牛を選択してください。');
       return;
     }
 
@@ -180,6 +186,8 @@ export function ExpenseEditForm() {
   }}
 />
                 </Grid>
+
+                <ExpenseTargetFields form={form} onChange={setForm} />
 
                 <Grid item xs={12}>
                   <TextField
