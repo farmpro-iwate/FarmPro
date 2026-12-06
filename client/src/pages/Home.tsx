@@ -1027,9 +1027,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
                             <Typography variant="body2" color="text.secondary" noWrap>{item.detail}</Typography>
                           </Box>
                           <Typography variant="body2" color="primary" fontWeight={800}>
-                            {item.animalKind && item.animalId !== undefined && item.animalId !== null && String(item.animalId) !== ''
-                              ? '個体カルテを開く →'
-                              : '開く →'}
+                            詳細を見る →
                           </Typography>
                         </Stack>
                       </CardActionArea>
