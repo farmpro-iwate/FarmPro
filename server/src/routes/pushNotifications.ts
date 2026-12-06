@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import webpush from 'web-push';
 import { lifecycleLock, withdrawalCompletions } from '../accountLifecycle';
+import { findActiveUserById } from '../authStore';
 
 const router = Router();
 
@@ -104,13 +105,26 @@ function getAuthContext(res: any) {
 
 export async function getSubscribedFarmIds() {
   const file = await readSubscriptions();
-  return Array.from(new Set(file.subscriptions.map((item) => item.farmId).filter(Boolean)));
+  const eligibleFarmIds = new Set<string>();
+  // A subscription can outlive a downgrade or withdrawn account.
+  for (const item of file.subscriptions) {
+    const user = await findActiveUserById(item.userId);
+    if (user?.farmId === item.farmId && (user.plan === 'standard' || user.plan === 'pro')) {
+      eligibleFarmIds.add(item.farmId);
+    }
+  }
+  return [...eligibleFarmIds];
 }
 
 export async function sendPushToFarm(farmId: string, input: PushPayload) {
   await configureWebPush();
   const file = await readSubscriptions();
-  const targets = file.subscriptions.filter((item) => item.farmId === farmId);
+  const candidates = file.subscriptions.filter((item) => item.farmId === farmId);
+  const targets: SavedSubscription[] = [];
+  for (const item of candidates) {
+    const user = await findActiveUserById(item.userId);
+    if (user?.farmId === farmId && (user.plan === 'standard' || user.plan === 'pro')) targets.push(item);
+  }
 
   if (targets.length === 0) return { sent: 0, missing: true };
 
@@ -170,6 +184,11 @@ router.get('/vapid-public-key', async (_req, res) => {
 router.post('/subscribe', async (req, res) => {
   try {
     const { userId, farmId } = getAuthContext(res);
+    const user = await findActiveUserById(userId);
+    if (user?.farmId !== farmId || (user.plan !== 'standard' && user.plan !== 'pro')) {
+      res.status(403).json({ message: '端末への自動通知はStandard・Proプランで利用できます' });
+      return;
+    }
     const subscription = req.body as ClientPushSubscription;
     const endpoint = String(subscription?.endpoint || '').trim();
     const p256dh = String(subscription?.keys?.p256dh || '').trim();
@@ -210,7 +229,12 @@ router.post('/subscribe', async (req, res) => {
 
 router.post('/test', async (req, res) => {
   try {
-    const { farmId } = getAuthContext(res);
+    const { farmId, userId } = getAuthContext(res);
+    const user = await findActiveUserById(userId);
+    if (user?.farmId !== farmId || (user.plan !== 'standard' && user.plan !== 'pro')) {
+      res.status(403).json({ message: '端末への自動通知はStandard・Proプランで利用できます' });
+      return;
+    }
     const requestedDelay = Number(req.body?.delaySeconds ?? 0);
     const delaySeconds = Number.isFinite(requestedDelay)
       ? Math.min(30, Math.max(0, Math.round(requestedDelay)))
