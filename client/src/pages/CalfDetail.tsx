@@ -270,7 +270,7 @@ export function CalfDetail() {
         if (!current()) return;
         if (!calfData) throw new Error('子牛台帳に該当する子牛が見つかりませんでした。');
         const calfEarTag = String(calfData.calfNumber || '');
-        const [feedCost, animalExpenses, allocatedFarmExpense, allocatedAcquisitionCost, treatmentHistory, vaccineRecords, expenseHistory] = await Promise.all([
+        const [feedCost, animalExpenses, allocatedFarmExpense, allocatedAcquisitionCost, treatmentHistory, vaccineRecords] = await Promise.all([
           getAnimalFeedCostTotal('calf', calfId).catch(() => 0),
           getAnimalExpenseTotals('calf', calfId, calfEarTag).catch(() => emptyExpenseTotals),
           Promise.all([getCalfYearlyFarmExpenseAllocation(calfId).catch(() => 0), getAllFarmExpenseAllocation('calf', calfId).catch(() => 0)]).then(([calfOnly, all]) => calfOnly + all),
@@ -282,7 +282,6 @@ export function CalfDetail() {
             } };
           }).catch(() => null),
           getVaccineList().catch(() => null),
-          getExpensesList().catch(() => null),
         ]);
         if (!current()) return;
         if (treatmentHistory) {
@@ -297,17 +296,6 @@ export function CalfDetail() {
           setVaccines(vaccineRecords.filter(row => row.targetType === '子牛' &&
             calfNumbers.includes(String(row.targetNumber || '').trim())));
         } else setVaccineError('ワクチン履歴を確認できませんでした。画面を開き直してください。');
-        if (expenseHistory) {
-          // Animal ID is authoritative: names alone are not enough when identifiers
-          // have been reused or the calf has no official ear tag.
-          const knownNumbers = [calfData.calfNumber, calfData.identificationNumber, calfData.temporaryCalfNumber]
-            .map(v => String(v || '').trim()).filter(Boolean);
-          setIndividualExpenses(expenseHistory.filter(row =>
-            row.animalType === 'calf' &&
-            ((row.animalId && String(row.animalId) === String(calfData.id)) ||
-             (!row.animalId && row.animalEarTag && knownNumbers.includes(String(row.animalEarTag).trim())))
-          ));
-        } else setExpenseHistoryError('経費履歴を読み込めませんでした。個体に紐づく経費は経費管理で確認してください。');
         setFeedCostTotal(feedCost); setExpenseTotals(animalExpenses); setFarmExpenseAllocation(allocatedFarmExpense); setAcquisitionAllocation(allocatedAcquisitionCost); setCalf(calfData); setActions(actionsData); setGuides(guidesData); setSoldSale((salesData as SaleRecord[]).find((record) => matchesCalfSale(record, calfData)) || null);
       } catch (err) { if (current()) setError(err instanceof Error ? err.message : '子牛情報を読み込めませんでした。'); }
       finally { if (current()) setLoading(false); }
@@ -315,6 +303,29 @@ export function CalfDetail() {
     void load();
     return () => { active = false; };
   }, [calfId, syncContext.farmId, syncContext.userId, syncContext.token, syncContext.planId, syncContext.cloudEnabled]);
+
+  // Expense history is supplemental: a slow or unavailable expense store must
+  // never block the calf chart, treatment history, or feeding records.
+  useEffect(() => {
+    if (!calf || String(calf.id) !== calfId) return;
+    let active = true;
+    setIndividualExpenses([]);
+    setExpenseHistoryError('');
+    void getExpensesList().then(records => {
+      if (!active) return;
+      try { assertFeedingAlertActionSyncContext(syncContext); } catch { return; }
+      const knownNumbers = [calf.calfNumber, calf.identificationNumber, calf.temporaryCalfNumber]
+        .map(v => String(v || '').trim()).filter(Boolean);
+      setIndividualExpenses(records.filter(row =>
+        row.animalType === 'calf' &&
+        ((row.animalId && String(row.animalId) === String(calf.id)) ||
+         (!row.animalId && row.animalEarTag && knownNumbers.includes(String(row.animalEarTag).trim())))
+      ));
+    }).catch(() => {
+      if (active) setExpenseHistoryError('経費履歴を読み込めませんでした。経費管理で確認してください。');
+    });
+    return () => { active = false; };
+  }, [calf, calfId, syncContext.farmId, syncContext.userId, syncContext.token, syncContext.planId, syncContext.cloudEnabled]);
 
   useEffect(() => {
     let active = true;
