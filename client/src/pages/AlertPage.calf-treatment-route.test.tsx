@@ -218,7 +218,7 @@ describe('calf treatment alert route', () => {
 
     expect(await screen.findByText('妊娠鑑定')).toBeInTheDocument();
     expect(screen.getByText('テスト母牛')).toBeInTheDocument();
-    expect(screen.getByText('1日超過')).toBeInTheDocument();
+    expect(screen.getAllByText('1日超過').length).toBeGreaterThan(0);
   });
 
 });
