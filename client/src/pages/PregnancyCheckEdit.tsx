@@ -283,15 +283,10 @@ export function PregnancyCheckEdit() {
                   </TextField>
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <TextField
-                    label="妊娠鑑定費（円）"
-                    type="number"
-                    fullWidth
-                    value={form.pregnancyCheckCost || ''}
-                    onChange={(e) => update('pregnancyCheckCost', e.target.value)}
-                    inputProps={{ min: 0, step: 1 }}
-                    helperText="獣医師の診療費として経費管理へ反映します。"
-                  />
+                  <Alert severity="info">
+                    妊娠鑑定費は経費管理で入力・修正できます。金額未確定でも鑑定記録を保存できます。
+                    <Button component={RouterLink} to="/expenses" size="small" variant="outlined" sx={{ display: 'block', mt: 1 }}>経費管理を開く</Button>
+                  </Alert>
                 </Grid>
               </Grid>
 

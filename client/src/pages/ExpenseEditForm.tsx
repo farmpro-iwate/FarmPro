@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { PartnerSearchField } from '../components/PartnerSearchField';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Button,
@@ -19,10 +19,16 @@ import {
   updateExpense
 } from '../services/expensesApi';
 import { ExpenseCategorySearchField } from '../components/ExpenseCategorySearchField';
+import { ExpenseTargetFields } from '../components/ExpenseTargetFields';
 
 export function ExpenseEditForm() {
   const navigate = useNavigate();
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
+  const selectedMonth = searchParams.get('month');
+  const returnPath = selectedMonth === 'all' || (selectedMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(selectedMonth))
+    ? `/expenses?month=${selectedMonth}`
+    : '/expenses';
   const [form, setForm] = useState<ExpenseInput>(emptyExpenseInput);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -78,6 +84,11 @@ export function ExpenseEditForm() {
       return;
     }
 
+    if (form.animalType && !form.animalId) {
+      setError('対象区分が「個体」の場合は、対象牛を選択してください。');
+      return;
+    }
+
     const amountNumber = Number(form.amount);
     if (form.amount.trim() && (!Number.isFinite(amountNumber) || amountNumber < 0)) {
       setError('金額は数字で入力してください。例：120000');
@@ -88,7 +99,7 @@ export function ExpenseEditForm() {
 
     try {
       await updateExpense(id, form);
-      navigate('/expenses');
+      navigate(returnPath);
     } catch (err) {
       setError(err instanceof Error ? err.message : '経費記録を更新できませんでした。');
     } finally {
@@ -176,6 +187,8 @@ export function ExpenseEditForm() {
 />
                 </Grid>
 
+                <ExpenseTargetFields form={form} onChange={setForm} />
+
                 <Grid item xs={12}>
                   <TextField
                     label="メモ"
@@ -192,7 +205,7 @@ export function ExpenseEditForm() {
                 <Button type="submit" variant="contained" disabled={saving} fullWidth>
                   {saving ? '更新中...' : '更新'}
                 </Button>
-                <Button variant="outlined" onClick={() => navigate('/expenses')} disabled={saving} fullWidth>
+                <Button variant="outlined" onClick={() => navigate(returnPath)} disabled={saving} fullWidth>
                   一覧へ戻る
                 </Button>
               </Stack>
