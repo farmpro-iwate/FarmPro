@@ -61,7 +61,7 @@ type FeedingAlertAction = StoredRecord & {
   memo?: string;
 };
 
-type CalfStoryItem = { id: string; date: string; category: string; title: string; detail: string; to?: string };
+type CalfStoryItem = { id: string; date: string; category: string; title: string; detail: string; to?: string; listPath?: string };
 
 type FeedingGuide = StoredRecord & {
   id: string | number;
@@ -237,6 +237,7 @@ export function CalfDetail() {
   const [acquisitionAllocation, setAcquisitionAllocation] = useState<BreedingCattleAcquisitionAllocationResult>(emptyAcquisitionAllocation);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
   const [earTagInput, setEarTagInput] = useState('');
   const [earTagSaving, setEarTagSaving] = useState(false);
   const [earTagMessage, setEarTagMessage] = useState('');
@@ -431,32 +432,33 @@ export function CalfDetail() {
     if (!calf) return [];
     const items: CalfStoryItem[] = [];
     const date = (value?: string) => String(value || '').slice(0, 10);
-    if (date(calf.birthday)) items.push({ id: 'birth', date: date(calf.birthday), category: '出生', title: '出生', detail: calf.startWeight ? `出生体重：${calf.startWeight}kg` : '' });
-    if (date(calf.motherSeparationDate)) items.push({ id: 'separation', date: date(calf.motherSeparationDate), category: '哺育', title: '母牛から離乳・分離', detail: '' });
-    if (date(calf.weaningDate)) items.push({ id: 'weaning', date: date(calf.weaningDate), category: '哺育', title: '離乳', detail: calf.weaningWeight ? `体重：${calf.weaningWeight}kg` : '' });
-    if (date(calf.milkEndDate)) items.push({ id: 'milk-end', date: date(calf.milkEndDate), category: '哺育', title: 'ミルク終了', detail: '' });
+    if (date(calf.birthday)) items.push({ id: 'birth', date: date(calf.birthday), category: '出生', title: '出生', detail: calf.startWeight ? `出生体重：${calf.startWeight}kg` : '', to: !isSold ? `/calves/${calfId}/edit` : undefined });
+    if (date(calf.motherSeparationDate)) items.push({ id: 'separation', date: date(calf.motherSeparationDate), category: '哺育', title: '母牛から離乳・分離', detail: '', to: !isSold ? `/calves/${calfId}/edit` : undefined });
+    if (date(calf.weaningDate)) items.push({ id: 'weaning', date: date(calf.weaningDate), category: '哺育', title: '離乳', detail: calf.weaningWeight ? `体重：${calf.weaningWeight}kg` : '', to: !isSold ? `/calves/${calfId}/edit` : undefined });
+    if (date(calf.milkEndDate)) items.push({ id: 'milk-end', date: date(calf.milkEndDate), category: '哺育', title: 'ミルク終了', detail: '', to: !isSold ? `/calves/${calfId}/edit` : undefined });
     vaccines.forEach(item => {
       if (!date(item.vaccinationDate)) return;
       items.push({ id: `vaccine-${item.id}`, date: date(item.vaccinationDate), category: 'ワクチン',
         title: item.vaccineName || 'ワクチン', detail: [item.status, item.paymentMethod, item.paymentMethod === '現金払い' && item.vaccineCost ? `費用：${Number(item.vaccineCost).toLocaleString('ja-JP')}円` : '', item.note].filter(Boolean).join(' / '),
-        to: !isSold ? `/vaccines/${item.id}/edit` : undefined });
+        to: !isSold ? `/vaccines/${item.id}/edit` : undefined, listPath: !isSold ? '/vaccines' : undefined });
     });
     treatments.forEach(item => {
       if (!date(item.treatmentDate)) return;
       items.push({ id: `treatment-${item.id}`, date: date(item.treatmentDate), category: '治療・投薬',
-        title: item.symptom || item.diagnosis || '治療・投薬', detail: [item.medicine, item.note].filter(Boolean).join(' / ') });
+        title: item.symptom || item.diagnosis || '治療・投薬', detail: [item.medicine, item.note].filter(Boolean).join(' / '),
+        to: !isSold ? `/treatments/${item.id}/edit` : undefined, listPath: !isSold ? `/treatments?recordId=${encodeURIComponent(String(item.id))}` : undefined });
     });
     // Detailed feeding-alert actions already appear below in their original table.
     // Avoid duplicating their memo text in the story and breaking a single-record view.
     if (calfActions.some(item => Boolean(date(item.actionDate)))) {
       const days = calfActions.map(item => date(item.actionDate)).filter(Boolean).sort().reverse();
       items.push({ id: 'feeding-summary', date: days[0], category: '哺育',
-        title: '給与アラート対応', detail: `対応履歴：${calfActions.length}件（詳細は下の一覧）` });
+        title: '給与アラート対応', detail: `対応履歴：${calfActions.length}件（詳細は下の一覧）`, listPath: !isSold ? '/feeding-alert-actions' : undefined });
     }
-    if (soldSale?.shippingDate) items.push({ id: 'shipping', date: date(soldSale.shippingDate), category: '販売', title: '出荷', detail: soldSale.marketName || '' });
+    if (soldSale?.shippingDate) items.push({ id: 'shipping', date: date(soldSale.shippingDate), category: '販売', title: '出荷', detail: soldSale.marketName || '', to: !isSold ? `/sales/${soldSale.id}/edit` : undefined });
     if (soldSale?.saleDate) items.push({ id: 'sale', date: date(soldSale.saleDate), category: '販売', title: '販売', detail: soldSale.salePrice ? `販売価格：${Number(soldSale.salePrice).toLocaleString('ja-JP')}円` : '' });
     return items.sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
-  }, [calf, calfActions, vaccines, treatments, soldSale, isSold]);
+  }, [calf, calfId, calfActions, vaccines, treatments, soldSale, isSold]);
 
   return (
     <Stack spacing={1.25}>
@@ -490,9 +492,24 @@ export function CalfDetail() {
                   <Typography color="text.secondary" sx={{ minWidth: 100 }}>{item.date.replace(/-/g, '/')}</Typography>
                   <Chip label={item.category} size="small" variant="outlined" />
                   <Typography fontWeight={700} sx={{ flexGrow: 1 }}>{item.title}</Typography>
-                  {item.to && <Button component={RouterLink} to={item.to} size="small" variant="outlined">記録を確認</Button>}
+                  <Button size="small" variant="outlined" onClick={() => setExpandedStoryId(expandedStoryId === item.id ? null : item.id)}>
+                    {expandedStoryId === item.id ? '閉じる' : '詳細'}
+                  </Button>
                 </Stack>
-                {item.detail && <Typography variant="body2" color="text.secondary">{item.detail}</Typography>}
+                {expandedStoryId === item.id && <Card variant="outlined" sx={{ p: 1.5, bgcolor: 'action.hover' }}>
+                  <Stack spacing={1}>
+                    <Typography variant="body2">日付：{item.date}　区分：{item.category}</Typography>
+                    <Typography fontWeight={700}>{item.title}</Typography>
+                    <Typography variant="body2">{item.detail || '追加の記録内容はありません。'}</Typography>
+                    {!isSold && (item.to || item.listPath) && <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                      {item.to && <Button component={RouterLink} to={item.to} size="small" variant="contained">変更・修正</Button>}
+                      {item.listPath && <Button component={RouterLink} to={item.listPath} size="small" variant="outlined" color="error">
+                        削除する場合は元の記録で確認
+                      </Button>}
+                    </Stack>}
+                    {!isSold && !item.to && !item.listPath && <Typography variant="body2" color="text.secondary">この履歴は元の記録から管理します。ここから直接削除しません。</Typography>}
+                  </Stack>
+                </Card>}
                 <Divider />
               </Stack>)}
           {vaccines.filter(item => !item.vaccinationDate).length > 0 && <Alert severity="info">日付未入力のワクチン記録が{vaccines.filter(item => !item.vaccinationDate).length}件あります。接種日を推測せず、ワクチン管理で確認してください。</Alert>}
