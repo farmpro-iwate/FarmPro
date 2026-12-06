@@ -90,11 +90,17 @@ describe('ExpenseList expense sync status', () => {
     expect(screen.queryByText('金額未確定の診療費')).not.toBeInTheDocument();
     expect(screen.getAllByText('経費合計：')[0].parentElement).toHaveTextContent('10,000円');
     expect(screen.getAllByText('金額未確定：0件').length).toBeGreaterThan(0);
+    expect(screen.getByText('全体').parentElement).toHaveTextContent('1件');
+    expect(screen.getByText('繁殖費').parentElement).toHaveTextContent('1件');
+    expect(screen.getByText('診療・医薬品').parentElement).toHaveTextContent('0件');
 
     fireEvent.change(screen.getByLabelText('対象月'), { target: { value: '2026-12' } });
     expect((await screen.findAllByText('金額未確定の診療費')).length).toBeGreaterThan(0);
     expect(screen.queryByText('移植料')).not.toBeInTheDocument();
     expect(screen.getAllByText('金額未確定：1件').length).toBeGreaterThan(0);
+    expect(screen.getByText('全体').parentElement).toHaveTextContent('1件');
+    expect(screen.getByText('繁殖費').parentElement).toHaveTextContent('0件');
+    expect(screen.getByText('診療・医薬品').parentElement).toHaveTextContent('1件');
 
     fireEvent.click(screen.getByRole('button', { name: '全期間' }));
     expect(screen.getAllByText('移植料').length).toBeGreaterThan(0);
