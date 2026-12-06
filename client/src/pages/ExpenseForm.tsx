@@ -17,6 +17,7 @@ import {
   ExpenseInput,
 } from '../services/expensesApi';
 import { ExpenseCategorySearchField } from '../components/ExpenseCategorySearchField';
+import { ExpenseTargetFields } from '../components/ExpenseTargetFields';
 import { useAiRecordFormDraft } from '../ai/useAiRecordFormDraft';
 import { getAiRecordFormValues } from '../ai/recordFormDraft';
 import { AiRecordDraftNotice } from '../components/AiRecordDraftNotice';
@@ -51,6 +52,11 @@ export function ExpenseForm() {
 
     if (!form.category.trim()) {
       setError('経費科目を入力してください。');
+      return;
+    }
+
+    if (form.animalType && !form.animalId) {
+      setError('対象区分が「個体」の場合は、対象牛を選択してください。');
       return;
     }
 
@@ -153,15 +159,9 @@ export function ExpenseForm() {
 />
                 </Grid>
 
-                {aiDraft.draft && <Grid item xs={12}>
-                  <TextField
-                    label="対象"
-                    value={form.target}
-                    onChange={(e) => updateField('target', e.target.value)}
-                    fullWidth
-                    placeholder="例：農場全体、母牛群"
-                  />
-                </Grid>}
+
+
+                <ExpenseTargetFields form={form} onChange={setForm} />
 
                 <Grid item xs={12}>
                   <TextField
