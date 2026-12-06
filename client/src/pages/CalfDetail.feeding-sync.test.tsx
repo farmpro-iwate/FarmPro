@@ -22,7 +22,7 @@ vi.mock('../services/feedingAlertActionsApi', () => ({
 vi.mock('../storage/repository', () => ({ getAllRecords: vi.fn(), getRecordById: vi.fn(), saveRecord: vi.fn() }));
 vi.mock('../services/calfApi', () => ({ promoteCalf: vi.fn(), registerCalfEarTag: vi.fn(), registerCalfName: vi.fn() }));
 vi.mock('../services/feedInventoryApi', () => ({ getAnimalFeedCostTotal: vi.fn(async () => 0) }));
-vi.mock('../services/expensesApi', () => ({ getAnimalExpenseTotals: vi.fn(async () => ({ medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 })) }));
+vi.mock('../services/expensesApi', () => ({ getAnimalExpenseTotals: vi.fn(async () => ({ medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 })), getExpensesList: vi.fn(async () => []) }));
 vi.mock('../services/farmExpenseAllocation', () => ({ getCalfYearlyFarmExpenseAllocation: vi.fn(async () => 0) }));
 vi.mock('../services/allFarmExpenseAllocation', () => ({ getAllFarmExpenseAllocation: vi.fn(async () => 0) }));
 vi.mock('../services/breedingCattleAcquisitionAllocation', () => ({ getBreedingCattleAcquisitionAllocationForCalf: vi.fn(async () => ({ amount: 0, allocationParity: 7 })) }));
