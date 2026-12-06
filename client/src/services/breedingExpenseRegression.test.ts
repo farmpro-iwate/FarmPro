@@ -93,7 +93,7 @@ describe('Standard・Proの経費クラウド送信境界（通信モック）',
       freePlanFixture.plan = plan;
       freePlanFixture.token = 'fixture-paid-plan-token';
       const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
-        expect(path).toMatch(/^\\/api\\/expenses\\/record-sync\\/expense%3A/);
+        expect(path.startsWith('/api/expenses/record-sync/expense%3A')).toBe(true);
         expect(init?.method).toBe('PUT');
         expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer fixture-paid-plan-token');
         const payload = JSON.parse(String(init?.body)) as ExpenseRecord;
