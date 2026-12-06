@@ -37,8 +37,20 @@ try {
   await page.getByText('架空の飼料購入').filter({ visible: true }).first().waitFor();
   await page.getByText('妊娠鑑定（診療費）').filter({ visible: true }).first().waitFor();
   assert.match(await page.getByText('経費合計：').filter({ visible: true }).first().locator('..').innerText(), /7,700円/);
+  // Mobile-sized Chromium viewport: the expense list switches to cards, not the desktop table.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await month.fill('2026-12');
+  await page.getByText('妊娠鑑定（診療費）').filter({ visible: true }).first().waitFor();
+  await page.getByText('2,700円').filter({ visible: true }).first().waitFor();
+  await page.getByRole('link', { name: '編集' }).filter({ visible: true }).first().waitFor();
+  await page.getByRole('button', { name: '前月' }).waitFor();
+  await page.screenshot({ path: new URL('expenses-2026-12-mobile.png', root).pathname, fullPage: true });
+  await page.getByRole('button', { name: '前月' }).click();
+  await page.getByText('架空の飼料購入').filter({ visible: true }).first().waitFor();
+  assert.equal(await page.getByText('妊娠鑑定（診療費）').filter({ visible: true }).count(), 0);
+  await page.screenshot({ path: new URL('expenses-2026-11-mobile.png', root).pathname, fullPage: true });
   assert.equal(apiRequests, 0, 'Free browser smoke must never request cloud APIs');
-  console.log('PASS: isolated Chromium browser verified month changes, pregnancy expense edit, totals, zero cloud API requests.');
+  console.log('PASS: isolated desktop/mobile Chromium verified month changes, pregnancy expense edit, totals, zero cloud API requests.');
 } finally {
   await browser.close();
 }
