@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +15,7 @@ vi.mock('../services/calfApi', () => ({
 afterEach(() => cleanup());
 
 function Fixture({ initial = {} }: { initial?: Partial<ExpenseInput> }) {
-  const [form, setForm] = (require('react') as typeof import('react')).useState<ExpenseInput>({
+  const [form, setForm] = useState<ExpenseInput>({
     ...emptyExpenseInput, ...initial,
   });
   return <div>
