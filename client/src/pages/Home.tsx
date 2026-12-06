@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -202,6 +202,7 @@ async function loadCalvingsForHome() {
 }
 
 export function Home() {
+  const navigate = useNavigate();
   const [preferenceScope, setPreferenceScope] = useState(currentStoryPreferenceScope);
   const recheckPreferenceScope = useCallback(() => {
     const next = currentStoryPreferenceScope();
@@ -741,9 +742,13 @@ function HomeContent({ preferenceScope, onContextChanged }: {
   }, [cattle, summaryCalves, summaryBreedings, homeBreedingPlans.attention, sales]);
 
   const openStoryItem = useCallback((item: StoryItem) => {
-    // First show this particular event, rather than jumping past its edit path.
+    const hasAnimalId = item.animalId !== undefined && item.animalId !== null && String(item.animalId) !== '';
+    if (item.animalKind && hasAnimalId) {
+      navigate(item.animalKind === 'calf' ? `/calves/${item.animalId}` : `/cattle/${item.animalId}`);
+      return;
+    }
     setSelectedStory(item);
-  }, []);
+  }, [navigate]);
 
   const selectedAnimalStory = useMemo(() => {
     if (!selectedStory?.earTag) return [];
@@ -1026,7 +1031,9 @@ function HomeContent({ preferenceScope, onContextChanged }: {
                             <Typography variant="body2" color="text.secondary" noWrap>{item.detail}</Typography>
                           </Box>
                           <Typography variant="body2" color="primary" fontWeight={800}>
-                            詳細を見る →
+                            {item.animalKind && item.animalId !== undefined && item.animalId !== null && String(item.animalId) !== ''
+                              ? '個体カルテを開く →'
+                              : '開く →'}
                           </Typography>
                         </Stack>
                       </CardActionArea>
