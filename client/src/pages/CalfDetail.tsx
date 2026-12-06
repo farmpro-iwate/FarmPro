@@ -303,7 +303,7 @@ export function CalfDetail() {
           const knownNumbers = [calfData.calfNumber, calfData.identificationNumber, calfData.temporaryCalfNumber]
             .map(v => String(v || '').trim()).filter(Boolean);
           setIndividualExpenses(expenseHistory.filter(row =>
-            (row.animalType === 'calf' || row.animalType === '子牛') &&
+            row.animalType === 'calf' &&
             ((row.animalId && String(row.animalId) === String(calfData.id)) ||
              (!row.animalId && row.animalEarTag && knownNumbers.includes(String(row.animalEarTag).trim())))
           ));
