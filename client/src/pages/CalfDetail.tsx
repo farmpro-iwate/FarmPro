@@ -432,7 +432,7 @@ export function CalfDetail() {
     try { setPromoting(true); const cattle = await promoteCalf(calfId); setPromotionMessage(`牛台帳へ移行しました。取得原価 ${Math.round(productionCostTotal).toLocaleString('ja-JP')}円を引き継ぎました。`); setCalf((current) => current ? { ...current, promotedCattleId: cattle.id, managementStatus: '牛台帳へ移行済み' } : current); } catch (err) { setPromotionError(err instanceof Error ? err.message : '牛台帳へ移行できませんでした。'); } finally { setPromoting(false); }
   }
 
-  const calfActions = useMemo(() => actions.filter((item) => { const itemCalfId = String(item.calfId || ''); const itemCalfName = String(item.calfName || ''); return (calfId && itemCalfId === calfId) || (calfName && itemCalfName === calfName); }).sort((a, b) => String(b.actionDate || '').localeCompare(String(a.actionDate || ''))), [actions, calfId, calfName]);
+  const calfActions = useMemo(() => actions.filter((item) => { const itemCalfId = String(item.calfId || '').trim(); const itemCalfName = String(item.calfName || '').trim(); return itemCalfId ? itemCalfId === calfId : Boolean(calfName && itemCalfName === calfName); }).sort((a, b) => String(b.actionDate || '').localeCompare(String(a.actionDate || ''))), [actions, calfId, calfName]);
 
   const vaccineSettlementDeductions = useMemo(() => {
     // Prefer the authoritative cloud statement when present. Never combine
