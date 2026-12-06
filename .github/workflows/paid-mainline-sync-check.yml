@@ -48,6 +48,27 @@ jobs:
         working-directory: client
         run: npm run build
 
+      - name: Install isolated Chromium browser for expense smoke
+        working-directory: client
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+
+      - name: Run isolated Free expense browser smoke
+        working-directory: client
+        run: |
+          npm run dev -- --host 127.0.0.1 --port 5173 > /tmp/farmpro-browser-smoke-vite.log 2>&1 &
+          node scripts/smoke-expenses-browser.mjs
+
+      - name: Upload expense browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: expense-browser-smoke
+          path: client/test-artifacts/expenses-2026-*.png
+          if-no-files-found: ignore
+
+
   server:
     runs-on: ubuntu-latest
     steps:
