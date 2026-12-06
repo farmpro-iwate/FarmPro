@@ -30,7 +30,7 @@ const app = express();
 app.use(express.json());
 app.use('/api/push-notifications', (_req, res, next) => {
   const { passwordSalt: _salt, passwordHash: _hash, ...user } = actor;
-  res.locals.authUser = user satisfies AuthUser;
+  res.locals.authUser = { ...user, plan: actor.plan || 'free' } satisfies AuthUser;
   next();
 }, pushNotificationsRouter);
 const server: Server = app.listen(0, '127.0.0.1');
