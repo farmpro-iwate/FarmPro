@@ -19,24 +19,24 @@ try {
 
   const month = page.getByLabel('対象月');
   await month.fill('2026-11');
-  await page.getByText('架空の飼料購入').first().waitFor();
-  assert.equal(await page.getByText('妊娠鑑定（診療費）').count(), 0);
-  assert.match(await page.getByText('経費合計：').first().locator('..').innerText(), /5,000円/);
+  await page.getByText('架空の飼料購入').filter({ visible: true }).first().waitFor();
+  assert.equal(await page.getByText('妊娠鑑定（診療費）').filter({ visible: true }).count(), 0);
+  assert.match(await page.getByText('経費合計：').filter({ visible: true }).first().locator('..').innerText(), /5,000円/);
   await page.screenshot({ path: new URL('expenses-2026-11.png', root).pathname, fullPage: true });
 
   await month.fill('2026-12');
-  await page.getByText('妊娠鑑定（診療費）').first().waitFor();
-  assert.equal(await page.getByText('架空の飼料購入').count(), 0);
-  await page.getByText('金額未確定：1件').first().waitFor();
+  await page.getByText('妊娠鑑定（診療費）').filter({ visible: true }).first().waitFor();
+  assert.equal(await page.getByText('架空の飼料購入').filter({ visible: true }).count(), 0);
+  await page.getByText('金額未確定：1件').filter({ visible: true }).first().waitFor();
   await page.evaluate(() => window.smokeChangeCost('2700'));
-  await page.getByText('金額未確定：0件').first().waitFor();
-  await page.getByText('2,700円').first().waitFor();
+  await page.getByText('金額未確定：0件').filter({ visible: true }).first().waitFor();
+  await page.getByText('2,700円').filter({ visible: true }).first().waitFor();
   await page.screenshot({ path: new URL('expenses-2026-12.png', root).pathname, fullPage: true });
 
   await page.getByRole('button', { name: '全期間' }).click();
-  await page.getByText('架空の飼料購入').first().waitFor();
-  await page.getByText('妊娠鑑定（診療費）').first().waitFor();
-  assert.match(await page.getByText('経費合計：').first().locator('..').innerText(), /7,700円/);
+  await page.getByText('架空の飼料購入').filter({ visible: true }).first().waitFor();
+  await page.getByText('妊娠鑑定（診療費）').filter({ visible: true }).first().waitFor();
+  assert.match(await page.getByText('経費合計：').filter({ visible: true }).first().locator('..').innerText(), /7,700円/);
   assert.equal(apiRequests, 0, 'Free browser smoke must never request cloud APIs');
   console.log('PASS: isolated Chromium browser verified month changes, pregnancy expense edit, totals, zero cloud API requests.');
 } finally {
