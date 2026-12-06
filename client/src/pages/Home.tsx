@@ -1080,7 +1080,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
                   {item.category === '分娩' && <Chip sx={{ mt: 1 }} size="small" color={resultColor(item.detail.split('結果：')[1]) as any} label="分娩記録" />}
                   {item.sourcePath && <Button component={RouterLink} to={item.sourcePath} variant="outlined" size="small" sx={{ mt: 1 }}>
                     この記録を変更・修正
-                  </Button>
+                  </Button>}
                 </CardContent>
               </Card>
             ))}
