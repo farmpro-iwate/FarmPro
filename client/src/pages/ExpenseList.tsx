@@ -181,13 +181,17 @@ export function ExpenseList() {
 
   const totalAmount = useMemo(() => filteredRows.reduce((sum, row) => { const n = Number(row.amount); return amountPending(row) || Number.isNaN(n) ? sum : sum + n; }, 0), [filteredRows]);
   const pendingAmountCount = useMemo(() => filteredRows.filter(amountPending).length, [filteredRows]);
+  // Summary cards describe the chosen month, independently of category/search filters.
+  const monthRows = useMemo(() => rows.filter((row) =>
+    !selectedMonth || String(row.paymentDate || '').startsWith(`${selectedMonth}-`)
+  ), [rows, selectedMonth]);
   const counts = useMemo(() => ({
-    all: rows.length,
-    feed: rows.filter((row) => row.category === '飼料費').length,
-    medical: rows.filter((row) => row.category === '診療費' || row.category === '医薬品費').length,
-    breeding: rows.filter((row) => row.category === '種付け・繁殖費').length,
-    materialEquipment: rows.filter((row) => materialEquipmentCategories.includes(row.category)).length
-  }), [rows]);
+    all: monthRows.length,
+    feed: monthRows.filter((row) => row.category === '飼料費').length,
+    medical: monthRows.filter((row) => row.category === '診療費' || row.category === '医薬品費').length,
+    breeding: monthRows.filter((row) => row.category === '種付け・繁殖費').length,
+    materialEquipment: monthRows.filter((row) => materialEquipmentCategories.includes(row.category)).length
+  }), [monthRows]);
   const categoryOptions = useMemo(() => Array.from(new Set(rows.map((row) => (row.category || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ja')), [rows]);
   const hasFilters = Boolean(keyword || categoryFilter !== 'すべて' || groupFilter);
   const pendingSyncCount = rows.filter((row) => row.cloudSyncPending === true).length;
