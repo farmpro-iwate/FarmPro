@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -130,9 +130,9 @@ describe('PregnancyCheckEdit', () => {
     expect(await screen.findByLabelText('妊娠鑑定費（円）')).toHaveValue(null);
     await user.type(screen.getByLabelText('妊娠鑑定費（円）'), '2700');
     await user.click(screen.getByRole('button', { name: '妊娠鑑定費を経費に保存' }));
-    expect(updateExpense).toHaveBeenCalledWith('expense-1', expect.objectContaining({
+    await waitFor(() => expect(updateExpense).toHaveBeenCalledWith('expense-1', expect.objectContaining({
       amount: '2700', sourceDetail: 'pregnancy-check', paymentDate: '2026-10-14',
-    }));
+    })));
     expect(createExpense).not.toHaveBeenCalled();
     expect(await screen.findByText('妊娠鑑定費を経費管理に保存しました。')).toBeInTheDocument();
   });
@@ -152,10 +152,10 @@ describe('PregnancyCheckEdit', () => {
     expect(upsert).not.toHaveBeenCalled();
     await user.type(screen.getByLabelText('妊娠鑑定費（円）'), '3000');
     await user.click(screen.getByRole('button', { name: '妊娠鑑定費を経費に保存' }));
-    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+    await waitFor(() => expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
       amount: '3000', category: '診療費', sourceType: 'breeding',
       sourceId: 'breed-1', sourceDetail: 'pregnancy-check',
-    }));
+    })));
     expect(await screen.findByText('妊娠鑑定費を経費管理に保存しました。')).toBeInTheDocument();
   });
 
