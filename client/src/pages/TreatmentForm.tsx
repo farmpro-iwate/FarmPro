@@ -844,6 +844,21 @@ export function TreatmentForm({ mode }: Props) {
         <TextField label="投薬量" value={form.dosage} onChange={event => setValue('dosage', event.target.value)}
           helperText="牛に投与した量を、単位も含めて入力してください。" required fullWidth />
       </Box>
+      <Typography fontWeight={800}>費用</Typography>
+      <Grid container spacing={1.25}>
+        <Grid item xs={12} sm={6}>
+          <TextField label="医薬品費（円）" type="number" value={form.medicineCost || ''}
+            onChange={event => setValue('medicineCost', event.target.value)} inputProps={{ min: 0, step: 1 }}
+            helperText={form.medicineSource === 'farm_stock'
+              ? '農場在庫の購入費と重複しないよう、0円にしてください。'
+              : '金額が未確定の場合は空欄で保存し、後から修正できます。'} fullWidth />
+        </Grid>
+        <Grid item xs={12} sm={6}>
+          <TextField label="診療費（円）" type="number" value={form.medicalFee || ''}
+            onChange={event => setValue('medicalFee', event.target.value)} inputProps={{ min: 0, step: 1 }}
+            helperText="金額が未確定の場合は空欄で保存し、後から修正できます。" fullWidth />
+        </Grid>
+      </Grid>
       {selectedMedicine && <Alert severity={automaticWithdrawalAvailable ? 'info' : 'warning'}>
         {automaticWithdrawalAvailable
           ? `薬品マスターの肉・出荷 ${selectedMedicine.meatWithdrawalDays}日を基に休薬終了日の目安を入力します。製品表示・獣医師の指示を確認してください。`
@@ -862,22 +877,7 @@ export function TreatmentForm({ mode }: Props) {
         </Stack>
         <TextField label="メモ" value={form.note} onChange={event => setValue('note', event.target.value)} multiline minRows={2} fullWidth />
       </Box>
-      {mode === 'edit' && <>
-        <Button variant="outlined" onClick={() => setDetailsOpen(open => !open)} fullWidth>
-          {detailsOpen ? '登録済みの費用を閉じる' : '登録済みの費用を確認・修正'}
-        </Button>
-        {detailsOpen && <Grid container spacing={1.25}>
-          <Grid item xs={12} sm={6}>
-            <TextField label="医薬品費（円）" type="number" value={form.medicineCost || ''}
-              onChange={event => setValue('medicineCost', event.target.value)} inputProps={{ min: 0, step: 1 }}
-              helperText={form.medicineSource === 'farm_stock' ? '農場在庫の購入費と重複しないよう、0円にしてください。' : undefined} fullWidth />
-          </Grid>
-          <Grid item xs={12} sm={6}>
-            <TextField label="診療費（円）" type="number" value={form.medicalFee || ''}
-              onChange={event => setValue('medicalFee', event.target.value)} inputProps={{ min: 0, step: 1 }} fullWidth />
-          </Grid>
-        </Grid>}
-      </>}
+
     </Stack>
   );
 
