@@ -179,6 +179,21 @@ describe('farm story display settings through the real Home', () => {
     expect(story().queryByText('2026-11-02')).not.toBeInTheDocument();
   });
 
+  it('labels actual milk completion by saved feeding method without inventing mixed feeding', async () => {
+    vi.setSystemTime(new Date('2026-12-07T12:00:00.000Z'));
+    baseRows.calves = [{
+      id: 201, calfNumber: '6967', name: '確認用子牛', birthday: '2026-10-29',
+      motherSeparationDate: '2026-11-19', milkEndDate: '2026-11-28',
+      feedingMethod: '人工哺育', weaningStatus: '離乳済み', weaningDate: '2026-11-29',
+    }] as unknown as typeof baseRows.calves;
+    renderHome(); await loaded(); await selectOnly('子牛の登録');
+    expect(story().getByText(/母牛から分離/)).toBeInTheDocument();
+    expect(story().getByText('人工哺育のミルク終了日')).toBeInTheDocument();
+    expect(story().queryByText(/混合哺育/)).not.toBeInTheDocument();
+    expect(story().getByText('2026-11-19')).toBeInTheDocument();
+    expect(story().getByText('2026-11-28')).toBeInTheDocument();
+  });
+
   it('counts deceased animals out of residency and retains culled cattle in their own resident count', async () => {
     const event = { date: '2026-11-01', reason: '検証', note: '', recordedAt: '2026-11-01T00:00:00Z' };
     baseRows.cattle = [baseRows.cattle[0],
