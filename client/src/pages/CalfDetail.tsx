@@ -469,7 +469,7 @@ export function CalfDetail() {
       if (!date(item.vaccinationDate)) return;
       items.push({ id: `vaccine-${item.id}`, date: date(item.vaccinationDate), category: 'ワクチン',
         title: item.vaccineName || 'ワクチン', detail: [item.status, item.paymentMethod, item.paymentMethod === '現金払い' && item.vaccineCost ? `費用：${Number(item.vaccineCost).toLocaleString('ja-JP')}円` : '', item.note].filter(Boolean).join(' / '),
-        to: !isSold ? `/vaccines/${item.id}/edit` : undefined, listPath: !isSold ? '/vaccines' : undefined });
+        to: !isSold ? `/vaccines/${item.id}/edit` : undefined, listPath: !isSold ? `/vaccines?recordId=${encodeURIComponent(String(item.id))}` : undefined });
     });
     treatments.forEach(item => {
       if (!date(item.treatmentDate)) return;
@@ -483,7 +483,7 @@ export function CalfDetail() {
         title: item.actionType || '給与アラート対応',
         detail: [item.alertType && `内容：${item.alertType}`, item.status && `状態：${item.status}`, item.memo].filter(Boolean).join(' / '),
         to: !isSold ? `/feeding-alert-actions/${item.id}/edit` : undefined,
-        listPath: !isSold ? '/feeding-alert-actions' : undefined });
+        listPath: !isSold ? `/feeding-alert-actions?recordId=${encodeURIComponent(String(item.id))}` : undefined });
     });
     individualExpenses.forEach(item => {
       if (!date(item.paymentDate)) return;
@@ -491,7 +491,7 @@ export function CalfDetail() {
         title: item.description || item.category || '個体経費',
         detail: [item.category, item.amount === '' ? '金額未確定' : `${Number(item.amount).toLocaleString('ja-JP')}円`, item.vendor, item.memo].filter(Boolean).join(' / '),
         to: !isSold ? `/expenses/${item.id}/edit` : undefined,
-        listPath: !isSold ? '/expenses' : undefined });
+        listPath: !isSold ? `/expenses?recordId=${encodeURIComponent(String(item.id))}&month=all` : undefined });
     });
     if (soldSale?.shippingDate) items.push({ id: 'shipping', date: date(soldSale.shippingDate), category: '販売', title: '出荷', detail: soldSale.marketName || '', to: !isSold ? `/sales/${soldSale.id}/edit` : undefined });
     if (soldSale?.saleDate) items.push({ id: 'sale', date: date(soldSale.saleDate), category: '販売', title: '販売', detail: soldSale.salePrice ? `販売価格：${Number(soldSale.salePrice).toLocaleString('ja-JP')}円` : '' });
@@ -556,7 +556,7 @@ export function CalfDetail() {
                         <Button component={RouterLink} to={item.to} size="small" variant="outlined" color="error">削除の確認へ</Button>
                       )}
                       {item.listPath && <Button component={RouterLink} to={item.listPath} size="small" variant="outlined" color="error">
-                        削除する場合は元の記録で確認
+                        削除の確認へ
                       </Button>}
                     </Stack>}
                     {!isSold && !item.to && !item.listPath && <Typography variant="body2" color="text.secondary">この履歴は元の記録から管理します。ここから直接削除しません。</Typography>}
