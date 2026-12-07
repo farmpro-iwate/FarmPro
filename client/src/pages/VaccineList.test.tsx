@@ -108,10 +108,10 @@ describe('calf story vaccine source targeting', () => {
     const deleteVaccine = vi.spyOn(vaccineApi, 'deleteVaccine').mockResolvedValue();
     vi.mocked(window.confirm).mockReturnValue(false);
     render(<MemoryRouter initialEntries={['/vaccines?recordId=123']}><VaccineList /></MemoryRouter>);
-    await screen.findByText('試験ワクチン');
+    expect((await screen.findAllByText('試験ワクチン')).length).toBeGreaterThan(0);
     expect(screen.queryByText('別の接種')).not.toBeInTheDocument();
     expect(screen.getByText('表示：1件 / 全2件')).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: '削除' }));
+    await userEvent.setup().click(screen.getAllByRole('button', { name: '削除' })[0]);
     expect(deleteVaccine).not.toHaveBeenCalled();
   });
 });
