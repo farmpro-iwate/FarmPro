@@ -496,7 +496,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
           id: `calf-milk-end-${row.id}`,
           date: milkEndDate,
           title: `${calfLabel}：ミルク終了`,
-          detail: '人工哺育・混合哺育のミルク終了日',
+          detail: row.feedingMethod === '混合哺育' ? '補助ミルク終了日' : row.feedingMethod === '人工哺育' ? '人工哺育のミルク終了日' : '登録されたミルク終了日',
         });
       }
     });
