@@ -64,16 +64,18 @@ export function CalfFeedingWeaningEdit() {
     setForm((prev) => prev ? { ...prev, [key]: value } : prev);
   }
 
-  async function handleRemoveHistory(kind: 'separation' | 'weaning') {
+  async function handleRemoveHistory(kind: 'separation' | 'weaning' | 'milk-end') {
     if (!id || !form || saving) return;
     const separation = kind === 'separation';
-    if (separation ? !form.motherSeparationDate : !form.weaningDate) return;
+    if (separation ? !form.motherSeparationDate : kind === 'milk-end' ? !form.milkEndDate : !form.weaningDate) return;
     const message = separation
       ? '母牛から分離した日付の記録だけを削除します。離乳日・ミルク終了日は残します。よろしいですか？'
-      : '離乳日と離乳時の体重・スターター量の記録を削除し、「離乳前」に戻します。ミルク終了日や他の履歴は残ります。よろしいですか？';
+      : kind === 'milk-end'
+        ? 'ミルク終了日の記録だけを削除します。離乳日・母牛からの分離日などの記録は残します。よろしいですか？'
+        : '離乳日と離乳時の体重・スターター量の記録を削除し、「離乳前」に戻します。ミルク終了日や他の履歴は残ります。よろしいですか？';
     if (!window.confirm(message)) return;
     setError('');
-    const next = separation ? { ...form, motherSeparationDate: '' } : {
+    const next = separation ? { ...form, motherSeparationDate: '' } : kind === 'milk-end' ? { ...form, milkEndDate: '' } : {
       ...form, weaningStatus: '離乳前' as const, weaningDate: '', weaningWeight: 0, weaningStarterAmount: 0,
     };
     setSaving(true);
@@ -316,6 +318,11 @@ export function CalfFeedingWeaningEdit() {
         {Boolean(form.motherSeparationDate) && (
           <Button variant="outlined" color="error" disabled={saving} onClick={() => void handleRemoveHistory('separation')}>
             母牛から分離した記録を削除
+          </Button>
+        )}
+        {Boolean(form.milkEndDate) && (
+          <Button variant="outlined" color="error" disabled={saving} onClick={() => void handleRemoveHistory('milk-end')}>
+            ミルク終了日の記録を削除
           </Button>
         )}
         {Boolean(form.weaningDate) && (

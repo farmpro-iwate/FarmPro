@@ -239,4 +239,38 @@ describe('CalfFeedingWeaningEdit', () => {
     }));
   });
 
+  it('removes only milk-end date and retains the actual weaning date', async () => {
+    vi.spyOn(calfApi, 'getCalf').mockResolvedValue({
+      ...baseCalf, weaningStatus: '離乳済み', weaningDate: '2026-11-29',
+      milkEndDate: '2026-11-28', motherSeparationDate: '2026-11-19',
+    } as any);
+    const update = vi.spyOn(calfApi, 'updateCalfFeedingWeaning').mockResolvedValue({ id: 'c1' } as any);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/calves/c1/weaning']}>
+      <Routes><Route path="/calves/:id/weaning" element={<CalfFeedingWeaningEdit />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByText(/さくら/);
+    await user.click(screen.getByRole('button', { name: 'ミルク終了日の記録を削除' }));
+    expect(update).toHaveBeenCalledWith('c1', expect.objectContaining({
+      milkEndDate: '', weaningDate: '2026-11-29', weaningStatus: '離乳済み',
+      motherSeparationDate: '2026-11-19',
+    }));
+  });
+
+  it('cancels milk-end deletion without saving any calf data', async () => {
+    vi.spyOn(calfApi, 'getCalf').mockResolvedValue({
+      ...baseCalf, weaningStatus: '離乳済み', weaningDate: '2026-11-28', milkEndDate: '2026-11-28',
+    } as any);
+    const update = vi.spyOn(calfApi, 'updateCalfFeedingWeaning').mockResolvedValue({ id: 'c1' } as any);
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/calves/c1/weaning']}>
+      <Routes><Route path="/calves/:id/weaning" element={<CalfFeedingWeaningEdit />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByText(/さくら/);
+    await user.click(screen.getByRole('button', { name: 'ミルク終了日の記録を削除' }));
+    expect(update).not.toHaveBeenCalled();
+  });
+
 });
