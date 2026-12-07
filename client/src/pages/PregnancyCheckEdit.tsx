@@ -14,6 +14,7 @@ import {
 } from '@mui/material';
 import { getBreeding, updateBreeding } from '../services/breedingApi';
 import type { Breeding, BreedingInput } from '../types/breeding';
+import { getExpensesList, updateExpense, upsertExpenseBySource, type ExpenseRecord } from '../services/expensesApi';
 
 const pregnancyResults = ['未鑑定', '受胎', '空胎', '再鑑定予定', '流産・胎子喪失', '不明'];
 
@@ -74,6 +75,12 @@ export function PregnancyCheckEdit() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [linkedExpenses, setLinkedExpenses] = useState<ExpenseRecord[]>([]);
+  const [expenseAmount, setExpenseAmount] = useState('');
+  const [expenseLoading, setExpenseLoading] = useState(true);
+  const [expenseSaving, setExpenseSaving] = useState(false);
+  const [expenseMessage, setExpenseMessage] = useState('');
+  const [expenseError, setExpenseError] = useState('');
 
   useEffect(() => {
     async function load() {
@@ -98,6 +105,79 @@ export function PregnancyCheckEdit() {
 
     load();
   }, [id]);
+
+  // The expense ledger is authoritative: a breeding's legacy cost field must
+  // not replace a later edit to the linked expense.
+  useEffect(() => {
+    if (!record?.id) return;
+    let active = true;
+    setExpenseLoading(true);
+    setExpenseError('');
+    setLinkedExpenses([]);
+    setExpenseAmount('');
+    void getExpensesList().then(rows => {
+      if (!active) return;
+      const matching = rows.filter(row => row.sourceType === 'breeding' &&
+        String(row.sourceId) === String(record.id) &&
+        row.category === '診療費' && row.sourceDetail === 'pregnancy-check');
+      setLinkedExpenses(matching);
+      if (matching.length === 1) setExpenseAmount(matching[0].amount ?? '');
+      if (matching.length > 1) setExpenseError('妊娠鑑定の経費が複数あります。重複防止のため、この画面では変更できません。経費管理で確認してください。');
+    }).catch(() => {
+      if (active) setExpenseError('経費を読み込めませんでした。金額を保存する前に経費管理を確認してください。');
+    }).finally(() => { if (active) setExpenseLoading(false); });
+    return () => { active = false; };
+  }, [record?.id]);
+
+  async function handleSaveExpense() {
+    if (!record?.id || !record.pregnancyCheckDate || expenseLoading || linkedExpenses.length > 1) return;
+    const amount = expenseAmount.trim();
+    if (amount !== '' && (!/^\\d+(?:\\.\\d+)?$/.test(amount) || !Number.isFinite(Number(amount)))) {
+      setExpenseError('金額は0以上の数字で入力してください。未確定なら空欄のまま保存できます。');
+      return;
+    }
+    setExpenseSaving(true);
+    setExpenseError('');
+    setExpenseMessage('');
+    try {
+      // Re-read before writing so an expense created in another screen is not
+      // duplicated. Existing financial data wins over legacy breeding fields.
+      const current = (await getExpensesList()).filter(row =>
+        row.sourceType === 'breeding' && String(row.sourceId) === String(record.id) &&
+        row.category === '診療費' && row.sourceDetail === 'pregnancy-check');
+      if (current.length > 1) throw new Error('同じ妊娠鑑定の経費が複数あります。経費管理で確認してください。');
+      const updated = current.length === 1
+        ? await updateExpense(current[0].id, {
+            paymentDate: current[0].paymentDate, category: current[0].category,
+            description: current[0].description, vendor: current[0].vendor,
+            amount, paymentMethod: current[0].paymentMethod, target: current[0].target,
+            animalType: current[0].animalType, animalId: current[0].animalId,
+            animalEarTag: current[0].animalEarTag, animalName: current[0].animalName,
+            sourceType: current[0].sourceType, sourceId: current[0].sourceId,
+            sourceDetail: current[0].sourceDetail,
+            sourceSupplyMovementId: current[0].sourceSupplyMovementId,
+            sourceSupplyPurchaseReference: current[0].sourceSupplyPurchaseReference,
+            expenseCategoryMasterId: current[0].expenseCategoryMasterId,
+            vendorMasterId: current[0].vendorMasterId, memo: current[0].memo,
+          })
+        : await upsertExpenseBySource({
+            paymentDate: record.pregnancyCheckDate,
+            category: '診療費', description: '妊娠鑑定（診療費）', vendor: '',
+            amount, paymentMethod: '', target: [record.cowEarTag, record.cowName].filter(Boolean).join(' '),
+            animalType: 'cattle', animalEarTag: record.cowEarTag,
+            animalName: record.cowName, sourceType: 'breeding',
+            sourceId: String(record.id), sourceDetail: 'pregnancy-check',
+            memo: '妊娠鑑定の編集画面から登録',
+          });
+      setLinkedExpenses([updated]);
+      setExpenseAmount(updated.amount ?? '');
+      setExpenseMessage('妊娠鑑定費を経費管理に保存しました。');
+    } catch (err) {
+      setExpenseError(err instanceof Error ? err.message : '妊娠鑑定費を保存できませんでした。');
+    } finally {
+      setExpenseSaving(false);
+    }
+  }
 
   const selectedResult = form?.pregnancyResult || '未鑑定';
   const help = useMemo(() => resultHelp(selectedResult), [selectedResult]);
@@ -283,10 +363,27 @@ export function PregnancyCheckEdit() {
                   </TextField>
                 </Grid>
                 <Grid item xs={12} md={4}>
-                  <Alert severity="info">
-                    妊娠鑑定費は経費管理で入力・修正できます。金額未確定でも鑑定記録を保存できます。
-                    <Button component={RouterLink} to="/expenses" size="small" variant="outlined" sx={{ display: 'block', mt: 1 }}>経費管理を開く</Button>
-                  </Alert>
+                  <Stack spacing={1}>
+                    <TextField
+                      label="妊娠鑑定費（円）"
+                      type="number"
+                      fullWidth
+                      inputProps={{ min: 0, step: 1 }}
+                      placeholder="未確定の場合は空欄"
+                      value={expenseAmount}
+                      disabled={expenseLoading || expenseSaving || !record.pregnancyCheckDate || linkedExpenses.length > 1 || Boolean(expenseError && expenseError.includes('読み込めません'))}
+                      onChange={e => { setExpenseAmount(e.target.value); setExpenseMessage(''); }}
+                    />
+                    {expenseLoading && <Typography variant="body2">経費記録を確認中...</Typography>}
+                    {!record.pregnancyCheckDate && <Typography variant="body2" color="text.secondary">先に妊娠鑑定結果と実施日を保存してください。</Typography>}
+                    {expenseError && <Alert severity="warning">{expenseError}</Alert>}
+                    {expenseMessage && <Alert severity="success">{expenseMessage}</Alert>}
+                    <Button type="button" variant="outlined" disabled={expenseLoading || expenseSaving || !record.pregnancyCheckDate || linkedExpenses.length > 1 || Boolean(expenseError && expenseError.includes('読み込めません'))} onClick={handleSaveExpense}>
+                      {expenseSaving ? '経費を保存中...' : '妊娠鑑定費を経費に保存'}
+                    </Button>
+                    <Button component={RouterLink} to="/expenses" size="small" variant="text">経費管理を開く</Button>
+                    <Typography variant="caption" color="text.secondary">金額は経費管理の記録だけを更新します。鑑定結果の保存とは別です。</Typography>
+                  </Stack>
                 </Grid>
               </Grid>
 
