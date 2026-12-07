@@ -5,6 +5,7 @@ import { CalfDetail } from './CalfDetail';
 import { fetchFeedingAlertActions } from '../services/feedingAlertActionsApi';
 import { getAllRecords, getRecordById, saveRecord } from '../storage/repository';
 import { getAnimalFeedCostTotal } from '../services/feedInventoryApi';
+import { getExpensesList } from '../services/expensesApi';
 import { promoteCalf, registerCalfEarTag, registerCalfName } from '../services/calfApi';
 import type { Calf } from '../types/calf';
 
@@ -22,7 +23,7 @@ vi.mock('../services/feedingAlertActionsApi', () => ({
 vi.mock('../storage/repository', () => ({ getAllRecords: vi.fn(), getRecordById: vi.fn(), saveRecord: vi.fn() }));
 vi.mock('../services/calfApi', () => ({ promoteCalf: vi.fn(), registerCalfEarTag: vi.fn(), registerCalfName: vi.fn() }));
 vi.mock('../services/feedInventoryApi', () => ({ getAnimalFeedCostTotal: vi.fn(async () => 0) }));
-vi.mock('../services/expensesApi', () => ({ getAnimalExpenseTotals: vi.fn(async () => ({ medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 })) }));
+vi.mock('../services/expensesApi', () => ({ getAnimalExpenseTotals: vi.fn(async () => ({ medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 })), getExpensesList: vi.fn(async () => []) }));
 vi.mock('../services/farmExpenseAllocation', () => ({ getCalfYearlyFarmExpenseAllocation: vi.fn(async () => 0) }));
 vi.mock('../services/allFarmExpenseAllocation', () => ({ getAllFarmExpenseAllocation: vi.fn(async () => 0) }));
 vi.mock('../services/breedingCattleAcquisitionAllocation', () => ({ getBreedingCattleAcquisitionAllocationForCalf: vi.fn(async () => ({ amount: 0, allocationParity: 7 })) }));
@@ -108,6 +109,46 @@ describe('calf detail uses the normal feeding action receiver', () => {
     expect(promoteCalf).not.toHaveBeenCalled();
     expect(registerCalfEarTag).not.toHaveBeenCalled();
     expect(registerCalfName).not.toHaveBeenCalled();
+  });
+
+  it('shows only this calf\'s linked expenses and does not overwrite stored data', async () => {
+    const base = {
+      paymentDate: '2026-12-01', category: '診療費', description: '検査費',
+      vendor: '', amount: '2500', paymentMethod: '', target: '個体',
+      memo: '', createdAt: '', updatedAt: '', animalType: 'calf' as const,
+    };
+    vi.mocked(getExpensesList).mockResolvedValue([
+      { ...base, id: 'expense-owned', animalId: '1', animalEarTag: '9131' },
+      { ...base, id: 'expense-other', animalId: '2', animalEarTag: '9131', description: '別の子牛の経費' },
+      { ...base, id: 'expense-farm', target: '農場全体', animalType: undefined, description: '農場全体の経費' },
+    ] as never);
+    render(app());
+    expect(await screen.findByText('検査費')).toBeInTheDocument();
+    expect(screen.queryByText('別の子牛の経費')).not.toBeInTheDocument();
+    expect(screen.queryByText('農場全体の経費')).not.toBeInTheDocument();
+    expect(saveRecord).not.toHaveBeenCalled();
+  });
+
+  it('shows real growth values without fabricating a weight date, and opens a source edit link from details', async () => {
+    render(app());
+    expect(await screen.findByText('成長・体重の情報')).toBeInTheDocument();
+    expect(screen.getByText('出生時：30kg')).toBeInTheDocument();
+    expect(screen.getByText('台帳の現在体重：90kg')).toBeInTheDocument();
+    expect(screen.getByText(/現在体重には測定日が保存されていない/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '体重を確認・修正' })).toHaveAttribute('href', '/calves/1/edit');
+    fireEvent.click(screen.getAllByRole('button', { name: '詳細' })[0]);
+    expect(screen.getByRole('link', { name: '変更・修正' })).toHaveAttribute('href', '/feeding-alert-actions/action-別端末で確認した対応履歴/edit');
+    expect(saveRecord).not.toHaveBeenCalled();
+  });
+
+  it('does not attach feeding records from another calf sharing the same name', async () => {
+    vi.mocked(fetchFeedingAlertActions).mockResolvedValue([
+      action('この子牛の対応', '1'),
+      { ...action('別の子牛の対応', '2'), calfName: 'カルテ確認1' },
+    ]);
+    render(app());
+    await screen.findByText('この子牛の対応');
+    expect(screen.queryByText('別の子牛の対応')).not.toBeInTheDocument();
   });
 
   it('does not replace the next calf with a delayed response from the previous calf', async () => {
