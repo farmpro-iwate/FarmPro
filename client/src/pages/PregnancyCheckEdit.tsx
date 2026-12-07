@@ -132,7 +132,7 @@ export function PregnancyCheckEdit() {
   async function handleSaveExpense() {
     if (!record?.id || !record.pregnancyCheckDate || expenseLoading || linkedExpenses.length > 1) return;
     const amount = expenseAmount.trim();
-    if (amount !== '' && (!/^\\d+(?:\\.\\d+)?$/.test(amount) || !Number.isFinite(Number(amount)))) {
+    if (amount !== '' && (!/^\d+(?:\.\d+)?$/.test(amount) || !Number.isFinite(Number(amount)))) {
       setExpenseError('金額は0以上の数字で入力してください。未確定なら空欄のまま保存できます。');
       return;
     }
