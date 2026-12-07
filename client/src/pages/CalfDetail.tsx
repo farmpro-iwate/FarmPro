@@ -552,6 +552,9 @@ export function CalfDetail() {
                     <Typography variant="body2">{item.detail || '追加の記録内容はありません。'}</Typography>
                     {!isSold && (item.to || item.listPath) && <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                       {item.to && <Button component={RouterLink} to={item.to} size="small" variant="contained">変更・修正</Button>}
+                      {(item.id === 'separation' || item.id === 'weaning') && item.to && (
+                        <Button component={RouterLink} to={item.to} size="small" variant="outlined" color="error">削除の確認へ</Button>
+                      )}
                       {item.listPath && <Button component={RouterLink} to={item.listPath} size="small" variant="outlined" color="error">
                         削除する場合は元の記録で確認
                       </Button>}

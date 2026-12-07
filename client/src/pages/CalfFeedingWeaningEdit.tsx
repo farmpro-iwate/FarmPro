@@ -64,6 +64,35 @@ export function CalfFeedingWeaningEdit() {
     setForm((prev) => prev ? { ...prev, [key]: value } : prev);
   }
 
+  async function handleRemoveHistory(kind: 'separation' | 'weaning') {
+    if (!id || !form || saving) return;
+    const separation = kind === 'separation';
+    if (separation ? !form.motherSeparationDate : !form.weaningDate) return;
+    const message = separation
+      ? '母牛から分離した日付の記録だけを削除します。離乳日・ミルク終了日は残します。よろしいですか？'
+      : '離乳日と離乳時の体重・スターター量の記録を削除し、「離乳前」に戻します。ミルク終了日や他の履歴は残ります。よろしいですか？';
+    if (!window.confirm(message)) return;
+    setError('');
+    const next = separation ? { ...form, motherSeparationDate: '' } : {
+      ...form, weaningStatus: '離乳前' as const, weaningDate: '', weaningWeight: 0, weaningStarterAmount: 0,
+    };
+    setSaving(true);
+    try {
+      await updateCalfFeedingWeaning(id, {
+        feedingMethod: next.feedingMethod, weaningStatus: next.weaningStatus,
+        weaningDate: next.weaningDate, weaningWeight: next.weaningWeight,
+        weaningStarterAmount: next.weaningStarterAmount, milkAmount: next.milkAmount,
+        starterAmount: next.starterAmount, milkEndDate: next.milkEndDate,
+        motherSeparationDate: next.motherSeparationDate,
+      });
+      navigate(-1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '記録を削除できませんでした。');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handleSave() {
     if (!id || !form) return;
     setError('');
@@ -284,6 +313,16 @@ export function CalfFeedingWeaningEdit() {
         <Button variant="contained" onClick={handleSave} disabled={saving}>
           {saving ? '保存中...' : isWeaned ? '修正を保存' : '保存'}
         </Button>
+        {Boolean(form.motherSeparationDate) && (
+          <Button variant="outlined" color="error" disabled={saving} onClick={() => void handleRemoveHistory('separation')}>
+            母牛から分離した記録を削除
+          </Button>
+        )}
+        {Boolean(form.weaningDate) && (
+          <Button variant="outlined" color="error" disabled={saving} onClick={() => void handleRemoveHistory('weaning')}>
+            離乳の記録を削除
+          </Button>
+        )}
         <Button variant="outlined" disabled={saving} onClick={() => navigate(-1)}>
           戻る
         </Button>
