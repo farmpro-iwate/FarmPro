@@ -188,10 +188,12 @@ describe('farm story display settings through the real Home', () => {
     }] as unknown as typeof baseRows.calves;
     renderHome(); await loaded(); await selectOnly('子牛の登録');
     expect(story().getByText(/母牛から分離/)).toBeInTheDocument();
-    expect(story().getByText('人工哺育のミルク終了日')).toBeInTheDocument();
+    expect(story().getByText('6967 確認用子牛：離乳')).toBeInTheDocument();
+    expect(story().getByText('ミルク終了日：2026-11-28')).toBeInTheDocument();
+    expect(story().queryByText('6967 確認用子牛：ミルク終了')).not.toBeInTheDocument();
     expect(story().queryByText(/混合哺育/)).not.toBeInTheDocument();
     expect(story().getByText('2026-11-19')).toBeInTheDocument();
-    expect(story().getByText('2026-11-28')).toBeInTheDocument();
+    expect(story().getByText('2026-11-29')).toBeInTheDocument();
   });
 
   it('counts deceased animals out of residency and retains culled cattle in their own resident count', async () => {
