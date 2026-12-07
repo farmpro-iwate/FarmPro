@@ -91,7 +91,8 @@ function expectMedicationFieldsOnly() {
   expect(screen.getByLabelText('メモ')).toBeInTheDocument();
   expect(screen.queryByLabelText(/症状/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText(/診断/)).not.toBeInTheDocument();
-  expect(screen.queryByLabelText(/診療費/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText('医薬品費（円）')).toBeInTheDocument();
+  expect(screen.getByLabelText('診療費（円）')).toBeInTheDocument();
   expect(screen.queryByRole('combobox', { name: '経過' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText(/次回予定/)).not.toBeInTheDocument();
   expect(screen.queryByText(/前回の治療を引き継いで/)).not.toBeInTheDocument();
@@ -240,18 +241,16 @@ describe('投薬専用フォーム', () => {
     expect(existing).toEqual(before);
   });
 
-  it('費用未登録の過去の投薬でも費用欄を開いて登録できる', async () => {
+  it('費用未登録の過去の投薬でも費用欄を常に表示し登録できる', async () => {
     vi.mocked(treatmentApi.getTreatment).mockResolvedValue({
       ...storedMedication(), medicineCost: '', medicalFee: '',
     });
     const user = userEvent.setup();
     mount('edit');
     await screen.findByRole('heading', { name: '投薬記録を編集' });
-    const button = screen.getByRole('button', { name: '登録済みの費用を確認・修正' });
-    expect(button).toBeInTheDocument();
-    expect(screen.queryByLabelText('診療費（円）')).not.toBeInTheDocument();
-    await user.click(button);
+    expect(screen.queryByRole('button', { name: '登録済みの費用を確認・修正' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('医薬品費（円）')).toHaveValue(null);
+    expect(screen.getByLabelText('診療費（円）')).toHaveValue(null);
     fireEvent.change(screen.getByLabelText('診療費（円）'), { target: { value: '1500' } });
     await user.click(screen.getByRole('button', { name: '保存' }));
     await screen.findByText('投薬保存後の一覧');
@@ -268,9 +267,9 @@ describe('投薬専用フォーム', () => {
     vi.mocked(treatmentApi.getTreatment).mockResolvedValue(existing);
     const user = userEvent.setup(); mount('edit');
     await screen.findByRole('heading', { name: '投薬記録を編集' });
-    expect(screen.getByRole('button', { name: '登録済みの費用を確認・修正' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('医薬品費（円）')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('診療費（円）')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '登録済みの費用を確認・修正' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('医薬品費（円）')).toHaveValue(1200);
+    expect(screen.getByLabelText('診療費（円）')).toHaveValue(2300);
 
     await chooseSource(user, '農場在庫から使用');
     expect(await screen.findByLabelText('医薬品費（円）')).toHaveValue(1200);
