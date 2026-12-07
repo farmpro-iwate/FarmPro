@@ -58,6 +58,8 @@ beforeEach(() => {
   vi.mocked(getAllRecords).mockResolvedValue([]);
   vi.mocked(fetchFeedingAlertActions).mockResolvedValue([action('別端末で確認した対応履歴')]);
   vi.mocked(getAnimalFeedCostTotal).mockResolvedValue(0);
+  // Each test must start without the expenses injected by another test.
+  vi.mocked(getExpensesList).mockResolvedValue([]);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
