@@ -28,6 +28,26 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); });
 
+describe('calf story expense source targeting', () => {
+  it('shows only the selected historical expense even when another month is current', async () => {
+    const another: ExpenseRecord = {
+      ...pending, id: 'other-expense', paymentDate: '2026-12-04',
+      description: '別の経費', amount: '9999',
+    };
+    vi.mocked(getExpensesList).mockResolvedValue([pending, another]);
+    render(<MemoryRouter initialEntries={['/expenses?recordId=et-fee&month=all']}><ExpenseList /></MemoryRouter>);
+    expect((await screen.findAllByText('移植料')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('別の経費')).not.toBeInTheDocument();
+    expect(screen.getByText('表示件数：1件')).toBeInTheDocument();
+  });
+
+  it('does not substitute another expense when the requested source record is missing', async () => {
+    render(<MemoryRouter initialEntries={['/expenses?recordId=missing&month=all']}><ExpenseList /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText('条件に合う経費記録はありません。')).toBeInTheDocument());
+    expect(screen.queryByText('移植料')).not.toBeInTheDocument();
+  });
+});
+
 describe('ExpenseList expense sync status', () => {
   it('送信待ち件数を表示し、同期完了event後は金額を変えず警告を解除する', async () => {
     render(<MemoryRouter><ExpenseList /></MemoryRouter>);
