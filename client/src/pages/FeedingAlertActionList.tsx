@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Chip, Grid, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { FeedingAlertAction, deleteFeedingAlertAction, fetchFeedingAlertActions,
   getFeedingAlertActionSyncContext, assertFeedingAlertActionSyncContext,
@@ -26,6 +26,8 @@ function FeedingAlertSyncChip({ record }: { record: FeedingAlertAction }) {
 }
 
 export function FeedingAlertActionList() {
+  const [searchParams] = useSearchParams();
+  const focusedRecordId = searchParams.get('recordId') || '';
   const { records: items, loading, deletingId, error, reload: loadItems, handleDelete } = useFeedingFatteningListSync({
     getContext: getFeedingAlertActionSyncContext,
     assertContext: assertFeedingAlertActionSyncContext,
@@ -54,6 +56,7 @@ export function FeedingAlertActionList() {
   const filteredItems = useMemo(() => {
     const q = keyword.trim().toLowerCase();
     return items.filter((item) => {
+      if (focusedRecordId && String(item.id) !== focusedRecordId) return false;
       if (q && ![item.actionDate, item.calfName, item.ageDays, item.alertType, item.actionType, item.memo, item.nextCheckDate, item.status].join(' ').toLowerCase().includes(q)) return false;
       if (alertType && item.alertType !== alertType) return false;
       if (status && item.status !== status) return false;
@@ -61,7 +64,7 @@ export function FeedingAlertActionList() {
       if (!inDateRange(item.nextCheckDate || '', nextCheckDateFrom, nextCheckDateTo)) return false;
       return true;
     });
-  }, [items, keyword, alertType, status, actionDateFrom, actionDateTo, nextCheckDateFrom, nextCheckDateTo]);
+  }, [items, keyword, alertType, status, actionDateFrom, actionDateTo, nextCheckDateFrom, nextCheckDateTo, focusedRecordId]);
 
   const activeFilterCount = [keyword, alertType, status, actionDateFrom, actionDateTo, nextCheckDateFrom, nextCheckDateTo].filter(Boolean).length;
 
@@ -111,6 +114,7 @@ export function FeedingAlertActionList() {
         </Stack></CardContent></Card>
       )}
 
+      {focusedRecordId && <Alert severity="info">個体ストーリーから指定された給与アラート対応記録だけを表示しています。内容を確認してから削除してください。<Button component={RouterLink} to="/feeding-alert-actions" size="small" sx={{ ml: 1 }}>すべての記録に戻る</Button></Alert>}
       {loading && <Typography>読み込み中...</Typography>}
       {error && <Alert severity="warning">{error}</Alert>}
       {(pendingCount > 0 || syncWarnings.length > 0) && <Alert severity={syncWarnings.length > 0 ? 'warning' : 'info'}>

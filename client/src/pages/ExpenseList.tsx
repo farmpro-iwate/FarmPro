@@ -61,6 +61,7 @@ export function ExpenseList() {
   };
 
   const groupFilter = searchParams.get('group') || '';
+  const focusedRecordId = searchParams.get('recordId') || '';
 
   useEffect(() => {
     let active = true;
@@ -162,6 +163,7 @@ export function ExpenseList() {
   const filteredRows = useMemo(() => {
     const q = keyword.trim().toLowerCase();
     return rows.filter((row) => {
+      if (focusedRecordId && String(row.id) !== focusedRecordId) return false;
       // paymentDate is the expense occurrence date (not the later payment date).
       if (selectedMonth && !String(row.paymentDate || '').startsWith(`${selectedMonth}-`)) return false;
       if (groupFilter === 'feed' && row.category !== '飼料費' && row.category !== '敷料費') return false;
@@ -182,7 +184,7 @@ export function ExpenseList() {
       if (!q) return true;
       return [row.paymentDate,row.category,row.description,row.vendor,row.amount,displayTargetScope(row),row.target,row.memo].join(' ').toLowerCase().includes(q);
     });
-  }, [rows, keyword, categoryFilter, targetScopeFilter, groupFilter, selectedMonth]);
+  }, [rows, keyword, categoryFilter, targetScopeFilter, groupFilter, selectedMonth, focusedRecordId]);
 
   const totalAmount = useMemo(() => filteredRows.reduce((sum, row) => { const n = Number(row.amount); return amountPending(row) || Number.isNaN(n) ? sum : sum + n; }, 0), [filteredRows]);
   const pendingAmountCount = useMemo(() => filteredRows.filter(amountPending).length, [filteredRows]);
@@ -257,6 +259,7 @@ export function ExpenseList() {
       </Stack>
     </CardContent></Card>
 
+    {focusedRecordId && <Alert severity="info" className="no-print">個体ストーリーから指定された経費記録だけを表示しています。日付・内容・金額を確認してから削除してください。<Button component={RouterLink} to="/expenses?month=all" size="small" sx={{ ml: 1 }}>すべての記録に戻る</Button></Alert>}
     {loading && <Typography>読み込み中...</Typography>}
     {(error || loadError) && <Alert severity="error">{error || loadError}</Alert>}
     {pendingSyncCount > 0 && <Alert severity="warning" className="no-print">同期確認待ちの経費が{pendingSyncCount}件あります。記録はこの端末に保存されています。</Alert>}
