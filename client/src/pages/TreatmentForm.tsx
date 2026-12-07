@@ -862,7 +862,7 @@ export function TreatmentForm({ mode }: Props) {
         </Stack>
         <TextField label="メモ" value={form.note} onChange={event => setValue('note', event.target.value)} multiline minRows={2} fullWidth />
       </Box>
-      {mode === 'edit' && (form.medicineCost?.trim() || form.medicalFee?.trim() || detailsOpen) && <>
+      {mode === 'edit' && <>
         <Button variant="outlined" onClick={() => setDetailsOpen(open => !open)} fullWidth>
           {detailsOpen ? '登録済みの費用を閉じる' : '登録済みの費用を確認・修正'}
         </Button>
