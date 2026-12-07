@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Chip, IconButton, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
@@ -10,6 +10,8 @@ import { daysUntil, judgeVaccineDue } from '../utils/vaccine';
 import { matchesAnyText, matchesSelect } from '../utils/search';
 
 export function VaccineList() {
+  const [searchParams] = useSearchParams();
+  const focusedRecordId = searchParams.get('recordId') || '';
   const [items, setItems] = useState<Vaccine[]>([]);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
@@ -80,9 +82,10 @@ export function VaccineList() {
   const syncWarnings = [...new Set(syncStates.map(state => state.warning).filter((warning): warning is string => Boolean(warning)))];
 
   const filteredItems = useMemo(() => items.filter((item) =>
+    (!focusedRecordId || String(item.id) === focusedRecordId) &&
     matchesAnyText([item.targetNumber, item.targetName, item.vaccineName, item.note], keyword) &&
     matchesSelect(item.status, status)
-  ), [items, keyword, status]);
+  ), [items, keyword, status, focusedRecordId]);
 
   const handleDelete = async (item: Vaccine) => {
     if (deletingRef.current) return;
@@ -145,6 +148,7 @@ export function VaccineList() {
         </Stack>
       </Stack></CardContent></Card>}
 
+      {focusedRecordId && <Alert severity="info">個体ストーリーから指定されたワクチン記録を表示しています。対象・接種日を確認してから削除してください。<Button component={RouterLink} to="/vaccines" size="small" sx={{ ml: 1 }}>すべての記録に戻る</Button></Alert>}
       {loading ? <Typography>読み込み中...</Typography> : <>
         <Card sx={{ display: { xs: 'none', md: 'block' } }}>
           <CardContent sx={{ overflowX: 'auto' }}>
