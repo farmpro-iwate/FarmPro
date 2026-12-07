@@ -19,7 +19,7 @@ vi.mock('../services/vaccineApi', () => ({ getVaccineList: vi.fn(async () => [])
 vi.mock('../services/scheduleApi', () => ({ getScheduleList: vi.fn(async () => []) }));
 vi.mock('../services/salesApi', () => ({ getSalesList: vi.fn(async () => []) }));
 vi.mock('../services/feedInventoryApi', () => ({ getAnimalFeedCostTotal: vi.fn(async () => 0) }));
-vi.mock('../services/expensesApi', () => ({ getAnimalExpenseTotals: vi.fn(async () => ({ medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 })) }));
+vi.mock('../services/expensesApi', () => ({ getAnimalExpenseTotals: vi.fn(async () => ({ medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 })), getExpensesList: vi.fn(async () => []) }));
 vi.mock('../services/breedingCattleUnallocatedAcquisitionCost', () => ({ getBreedingCattleUnallocatedAcquisitionCost: vi.fn(async () => null) }));
 vi.mock('../services/cattleFarmExpenseAllocation', () => ({ getCattleFarmExpenseAllocation: vi.fn(async () => 0) }));
 vi.mock('../services/allFarmExpenseAllocation', () => ({ getAllFarmExpenseAllocation: vi.fn(async () => 0) }));
