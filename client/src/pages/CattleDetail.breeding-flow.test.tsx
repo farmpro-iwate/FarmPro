@@ -270,6 +270,7 @@ describe('発情保存から個体カルテ反映まで', () => {
     expect(screen.getAllByText('受精卵移植').length).toBeGreaterThan(0);
     expect(screen.getByText('妊娠鑑定')).toBeInTheDocument();
     expect(screen.getByText('結果：受胎')).toBeInTheDocument();
+    expect(screen.getByText('結果：受胎').closest('a')).toHaveAttribute('href', `/pregnancy-checks/${insemination.id}/edit?returnTo=%2Fcattle%2Fcattle-1`);
     expect(screen.getAllByText('2026-09-10').length).toBeGreaterThan(0);
     expect(screen.getAllByText('2026-09-17').length).toBeGreaterThan(0);
     expect(screen.getAllByText('2026-10-02').length).toBeGreaterThan(0);
