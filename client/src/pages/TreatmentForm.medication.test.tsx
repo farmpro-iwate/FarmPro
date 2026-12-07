@@ -240,6 +240,29 @@ describe('投薬専用フォーム', () => {
     expect(existing).toEqual(before);
   });
 
+  it('費用未登録の過去の投薬でも費用欄を開いて登録できる', async () => {
+    vi.mocked(treatmentApi.getTreatment).mockResolvedValue({
+      ...storedMedication(), medicineCost: '', medicalFee: '',
+    });
+    const user = userEvent.setup();
+    mount('edit');
+    await screen.findByRole('heading', { name: '投薬記録を編集' });
+    const button = screen.getByRole('button', { name: '登録済みの費用を確認・修正' });
+    expect(button).toBeInTheDocument();
+    expect(screen.queryByLabelText('診療費（円）')).not.toBeInTheDocument();
+    await user.click(button);
+    expect(screen.getByLabelText('医薬品費（円）')).toHaveValue(null);
+    fireEvent.change(screen.getByLabelText('診療費（円）'), { target: { value: '1500' } });
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByText('投薬保存後の一覧');
+    expect(treatmentApi.updateTreatment).toHaveBeenCalledWith('41', expect.objectContaining({
+      medicineCost: '', medicalFee: '1500',
+    }));
+    expect(expensesApi.upsertExpenseBySource).toHaveBeenCalledWith(expect.objectContaining({
+      sourceType: 'treatment', category: '診療費', amount: '1500',
+    }));
+  });
+
   it('既存投薬を農場在庫へ変更すると登録済み費用を確認でき、医薬品費を明示修正してから保存する', async () => {
     const existing = storedMedication();
     vi.mocked(treatmentApi.getTreatment).mockResolvedValue(existing);
