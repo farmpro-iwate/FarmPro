@@ -156,6 +156,7 @@ describe('calf detail uses the normal feeding action receiver', () => {
     expect(screen.getByRole('link', { name: '体重を確認・修正' })).toHaveAttribute('href', '/calves/1/edit');
     fireEvent.click(screen.getAllByRole('button', { name: '詳細' })[0]);
     expect(screen.getByRole('link', { name: '変更・修正' })).toHaveAttribute('href', '/feeding-alert-actions/action-別端末で確認した対応履歴/edit');
+    expect(screen.getByRole('link', { name: '削除の確認へ' })).toHaveAttribute('href', '/feeding-alert-actions?recordId=action-%E5%88%A5%E7%AB%AF%E6%9C%AB%E3%81%A7%E7%A2%BA%E8%AA%8D%E3%81%97%E3%81%9F%E5%AF%BE%E5%BF%9C%E5%B1%A5%E6%AD%B4');
     expect(saveRecord).not.toHaveBeenCalled();
   });
 
