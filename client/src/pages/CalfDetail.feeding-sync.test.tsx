@@ -92,6 +92,20 @@ describe('calf detail uses the normal feeding action receiver', () => {
     expect(saveRecord).not.toHaveBeenCalled();
   });
 
+  it('keeps mother separation separate from milk completion without calling it mixed feeding', async () => {
+    vi.mocked(getRecordById).mockResolvedValue({
+      ...calf(1), feedingMethod: '人工哺育', weaningStatus: '離乳済み',
+      motherSeparationDate: '2026-11-19', milkEndDate: '2026-11-28', weaningDate: '2026-11-29',
+    });
+    render(app());
+    await screen.findByText('別端末で確認した対応履歴');
+    expect(screen.getByText('母牛から分離')).toBeInTheDocument();
+    expect(screen.getByText('人工哺育のミルク終了')).toBeInTheDocument();
+    expect(screen.queryByText('母牛から離乳・分離')).not.toBeInTheDocument();
+    expect(screen.queryByText(/混合哺育/)).not.toBeInTheDocument();
+    expect(saveRecord).not.toHaveBeenCalled();
+  });
+
   it('does not display unspecified separation and milk dates', async () => {
     render(app());
     await screen.findByText('別端末で確認した対応履歴');
