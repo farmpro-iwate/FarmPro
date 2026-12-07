@@ -855,7 +855,7 @@ export function CattleDetail() {
         </>}
         <Divider sx={{ my: 0.25 }} />
         <Typography variant="h5" fontWeight={900}>個体ストーリー</Typography>
-        <Typography color="text.secondary">活動記録を押すと、その記録の確認・編集画面を開きます。</Typography>
+        <Typography color="text.secondary">「記録を確認」を押すと、その記録の確認・編集画面を開きます。</Typography>
         {timeline.length === 0 ? <Alert severity="info">この牛の活動記録はまだありません。</Alert> : <Stack spacing={0.6}>{timeline.map((item) => <Card key={item.id} variant="outlined"><CardActionArea component={RouterLink} to={item.to}><CardContent sx={{ py: 0.75, px: 1.25, '&:last-child': { pb: 0.75 } }}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} alignItems={{ sm: 'center' }}><Typography fontWeight={900} sx={{ minWidth: 105 }}>{item.date}</Typography><Chip size="small" label={item.category} /><Stack spacing={0.1} sx={{ flexGrow: 1 }}><Typography fontWeight={800}>{item.title}</Typography><Typography color="text.secondary">{item.detail}</Typography></Stack><Typography color="primary" fontWeight={800}>記録を確認 →</Typography></Stack></CardContent></CardActionArea></Card>)}</Stack>}
         <Divider sx={{ my: 0.25 }} />
         <Typography variant="h6" fontWeight={800}>基本情報</Typography>
