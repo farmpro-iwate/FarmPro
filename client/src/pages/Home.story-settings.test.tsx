@@ -180,6 +180,7 @@ describe('farm story display settings through the real Home', () => {
   });
 
   it('labels actual milk completion by saved feeding method without inventing mixed feeding', async () => {
+    vi.setSystemTime(new Date('2026-12-07T12:00:00.000Z'));
     baseRows.calves = [{
       id: 201, calfNumber: '6967', name: '確認用子牛', birthday: '2026-10-29',
       motherSeparationDate: '2026-11-19', milkEndDate: '2026-11-28',
