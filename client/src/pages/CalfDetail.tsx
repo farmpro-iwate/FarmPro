@@ -459,8 +459,12 @@ export function CalfDetail() {
     const date = (value?: string) => String(value || '').slice(0, 10);
     if (date(calf.birthday)) items.push({ id: 'birth', date: date(calf.birthday), category: '出生', title: '出生', detail: calf.startWeight ? `出生体重：${calf.startWeight}kg` : '', to: !isSold ? `/calves/${calfId}/edit` : undefined });
     if (date(calf.motherSeparationDate)) items.push({ id: 'separation', date: date(calf.motherSeparationDate), category: '哺育', title: '母牛から分離', detail: '', to: !isSold ? `/calf-feeding-weaning/${calfId}/edit` : undefined });
-    if (date(calf.weaningDate)) items.push({ id: 'weaning', date: date(calf.weaningDate), category: '哺育', title: '離乳', detail: calf.weaningWeight ? `体重：${calf.weaningWeight}kg` : '', to: !isSold ? `/calf-feeding-weaning/${calfId}/edit` : undefined });
-    if (date(calf.milkEndDate)) items.push({ id: 'milk-end', date: date(calf.milkEndDate), category: '哺育', title: 'ミルク終了', detail: calf.feedingMethod === '混合哺育' ? '補助ミルク終了' : calf.feedingMethod === '人工哺育' ? '人工哺育のミルク終了' : '', to: !isSold ? `/calf-feeding-weaning/${calfId}/edit` : undefined });
+    // Show one completed weaning event; keep a differing milk-end date in its details.
+    if (date(calf.weaningDate)) items.push({ id: 'weaning', date: date(calf.weaningDate), category: '哺育', title: '離乳', detail: [
+      calf.weaningWeight ? `体重：${calf.weaningWeight}kg` : '',
+      date(calf.milkEndDate) && date(calf.milkEndDate) !== date(calf.weaningDate) ? `ミルク終了日：${date(calf.milkEndDate)}` : '',
+    ].filter(Boolean).join(' / '), to: !isSold ? `/calf-feeding-weaning/${calfId}/edit` : undefined });
+    else if (date(calf.milkEndDate)) items.push({ id: 'milk-end', date: date(calf.milkEndDate), category: '哺育', title: 'ミルク終了', detail: '離乳日は未登録', to: !isSold ? `/calf-feeding-weaning/${calfId}/edit` : undefined });
     vaccines.forEach(item => {
       if (!date(item.vaccinationDate)) return;
       items.push({ id: `vaccine-${item.id}`, date: date(item.vaccinationDate), category: 'ワクチン',

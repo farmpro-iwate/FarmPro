@@ -490,13 +490,17 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         });
       }
       const milkEndDate = dateOnly(row.milkEndDate);
-      if (milkEndDate && milkEndDate <= todayText() && (!birthday || milkEndDate >= birthday)) {
+      const weaningDate = dateOnly(row.weaningDate);
+      const storyDate = weaningDate || milkEndDate;
+      if (storyDate && storyDate <= todayText() && (!birthday || storyDate >= birthday)) {
         items.push({
           ...animal,
-          id: `calf-milk-end-${row.id}`,
-          date: milkEndDate,
-          title: `${calfLabel}：ミルク終了`,
-          detail: row.feedingMethod === '混合哺育' ? '補助ミルク終了日' : row.feedingMethod === '人工哺育' ? '人工哺育のミルク終了日' : '登録されたミルク終了日',
+          id: `calf-weaning-${row.id}`,
+          date: storyDate,
+          title: `${calfLabel}：${weaningDate ? '離乳' : 'ミルク終了'}`,
+          detail: weaningDate
+            ? (milkEndDate && milkEndDate !== weaningDate ? `ミルク終了日：${milkEndDate}` : '離乳日')
+            : '離乳日は未登録',
         });
       }
     });

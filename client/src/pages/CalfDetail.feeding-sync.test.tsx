@@ -102,8 +102,9 @@ describe('calf detail uses the normal feeding action receiver', () => {
     render(app());
     await screen.findByText('別端末で確認した対応履歴');
     expect(screen.getByText('母牛から分離')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('ミルク終了').parentElement!.querySelector('button')!);
-    expect(screen.getByText('人工哺育のミルク終了')).toBeInTheDocument();
+    expect(screen.queryByText('ミルク終了')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('離乳').parentElement!.querySelector('button')!);
+    expect(screen.getByText('ミルク終了日：2026-11-28')).toBeInTheDocument();
     expect(screen.queryByText('母牛から離乳・分離')).not.toBeInTheDocument();
     expect(screen.queryByText(/混合哺育/)).not.toBeInTheDocument();
     expect(saveRecord).not.toHaveBeenCalled();
