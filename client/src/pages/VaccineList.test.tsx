@@ -100,6 +100,22 @@ describe('vaccine list synchronization status', () => {
   });
 });
 
+describe('calf story vaccine source targeting', () => {
+  it('shows only the exact source vaccine record and never deletes the other calf vaccine', async () => {
+    const other: Vaccine = { ...vaccine, id: 124, targetType: '子牛',
+      targetNumber: '6967', targetName: '別の子牛', vaccineName: '別の接種' };
+    vi.mocked(vaccineApi.getVaccineList).mockResolvedValue([vaccine, other]);
+    const deleteVaccine = vi.spyOn(vaccineApi, 'deleteVaccine').mockResolvedValue();
+    vi.mocked(window.confirm).mockReturnValue(false);
+    render(<MemoryRouter initialEntries={['/vaccines?recordId=123']}><VaccineList /></MemoryRouter>);
+    await screen.findByText('試験ワクチン');
+    expect(screen.queryByText('別の接種')).not.toBeInTheDocument();
+    expect(screen.getByText('表示：1件 / 全2件')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '削除' }));
+    expect(deleteVaccine).not.toHaveBeenCalled();
+  });
+});
+
 describe('vaccine list deletion', () => {
   it('shows a failed deletion without removing the visible vaccine or reloading it as a success', async () => {
     vi.spyOn(vaccineApi, 'deleteVaccine').mockRejectedValue(new TypeError('fixture: offline'));
