@@ -62,6 +62,20 @@ describe('TreatmentForm', () => {
     vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([] as any);
     vi.spyOn(expensesApi, 'upsertExpenseBySource').mockResolvedValue(undefined as any);
     vi.spyOn(expensesApi, 'deleteExpenseBySource').mockResolvedValue(undefined as any);
+    vi.spyOn(expensesApi, 'getExpensesList').mockImplementation(async () => {
+      const upsert = vi.mocked(expensesApi.upsertExpenseBySource);
+      // Failed calls must not become stored expenses, and a retry upserts the same
+      // source/category rather than adding a second expense row.
+      const outcomes = await Promise.allSettled(upsert.mock.results.map(result => result.value));
+      const saved = new Map<string, expensesApi.ExpenseRecord>();
+      upsert.mock.calls.forEach(([input], index) => {
+        if (outcomes[index]?.status !== 'fulfilled') return;
+        saved.set(`${input.sourceType}:${input.sourceId}:${input.category}:${input.sourceDetail || ''}`, {
+          ...input, id: `qa-linked-expense-${index}`, createdAt: '', updatedAt: '',
+        });
+      });
+      return [...saved.values()];
+    });
     vi.spyOn(scheduleApi, 'getSchedule').mockResolvedValue({} as any);
     vi.spyOn(scheduleApi, 'updateSchedule').mockResolvedValue({} as any);
   });
@@ -367,7 +381,7 @@ describe('TreatmentForm', () => {
     </Routes></MemoryRouter>);
     await user.type(screen.getByLabelText('診療費（円）'), '3000');
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(message))).toBeInTheDocument();
     if (phase === 'cloud') expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: '保存' }));

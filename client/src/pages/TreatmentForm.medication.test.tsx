@@ -125,6 +125,12 @@ beforeEach(() => {
     ...input, id: 'qa-expense', createdAt: '2026-11-06T00:00:00.000Z', updatedAt: '2026-11-06T00:00:00.000Z',
   }));
   vi.spyOn(expensesApi, 'deleteExpenseBySource').mockResolvedValue(undefined);
+  // A completed expense upsert must be visible to the post-save verification.
+  vi.spyOn(expensesApi, 'getExpensesList').mockImplementation(async () =>
+    vi.mocked(expensesApi.upsertExpenseBySource).mock.calls.map(([input], index) => ({
+      ...input, id: `qa-expense-${index}`, createdAt: '', updatedAt: '',
+    }))
+  );
 });
 afterEach(() => {
   cleanup();
@@ -312,6 +318,19 @@ describe('投薬専用フォーム', () => {
     expect(await screen.findByText(/対象牛を台帳で一意に確認できない/)).toBeInTheDocument();
     expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
     expect(treatmentApi.updateTreatment).not.toHaveBeenCalled();
+  });
+
+  it('warns when the treatment saved but its linked expense is not visible', async () => {
+    vi.mocked(expensesApi.getExpensesList).mockResolvedValue([]);
+    const user = userEvent.setup();
+    mount('edit');
+    await screen.findByRole('heading', { name: '投薬記録を編集' });
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText(/経費反映または後続処理を確認できませんでした/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '保存済み記録を確認' }))
+      .toHaveAttribute('href', '/treatments/41/edit');
+    expect(treatmentApi.updateTreatment).toHaveBeenCalledOnce();
+    expect(screen.queryByText('投薬保存後の一覧')).not.toBeInTheDocument();
   });
 
   it('既存投薬を農場在庫へ変更すると登録済み費用を確認でき、医薬品費を明示修正してから保存する', async () => {

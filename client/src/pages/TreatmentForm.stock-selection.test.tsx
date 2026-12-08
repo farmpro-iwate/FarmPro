@@ -181,6 +181,11 @@ beforeEach(() => {
     ...input, id: 'qa-expense', createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-01T00:00:00.000Z',
   }));
   vi.spyOn(expensesApi, 'deleteExpenseBySource').mockResolvedValue(undefined);
+  vi.spyOn(expensesApi, 'getExpensesList').mockImplementation(async () =>
+    vi.mocked(expensesApi.upsertExpenseBySource).mock.calls.map(([input], index) => ({
+      ...input, id: `qa-linked-expense-${index}`, createdAt: '', updatedAt: '',
+    }))
+  );
 });
 afterEach(() => {
   cleanup();

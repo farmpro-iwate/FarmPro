@@ -138,6 +138,7 @@ export function TreatmentForm({ mode }: Props) {
   const progressEditedRef = useRef(false);
   const saveAttempt = useRef<SaveAttempt>({ context: treatmentFormContext(), localId: null });
   const [saveError, setSaveError] = useState('');
+  const [partiallySavedTreatmentId, setPartiallySavedTreatmentId] = useState<string | null>(null);
   const [expenseAuditBusy, setExpenseAuditBusy] = useState(false);
   const [expenseAuditMessage, setExpenseAuditMessage] = useState('');
   const [expenseAuditWarning, setExpenseAuditWarning] = useState(false);
@@ -830,6 +831,7 @@ export function TreatmentForm({ mode }: Props) {
   const handleSubmit = async () => {
     if (savingRef.current) return;
     setSaveError('');
+    setPartiallySavedTreatmentId(null);
     if ((linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) &&
         (linkedCalfLoading || linkedCalfError || !verifiedCalf)) {
       setSaveError(linkedCalfError || '子牛台帳との照合が完了していません。');
@@ -850,6 +852,7 @@ export function TreatmentForm({ mode }: Props) {
     setSaving(true);
     const attempt = saveAttempt.current;
     const assertCurrent = () => assertSaveAttempt(attempt);
+    let savedTreatmentId: string | null = null;
     try {
       aiDraft.assertCurrent();
       // A calf selected from the ledger may have no name. Re-check its ID and
@@ -883,8 +886,29 @@ export function TreatmentForm({ mode }: Props) {
           form.targetNumber, form.targetName, calves);
       }
       const savedTreatment = await saveTreatment(attempt);
+      if (savedTreatment) savedTreatmentId = String(savedTreatment.id);
       assertCurrent();
-      if (savedTreatment) await syncTreatmentExpenses(savedTreatment, assertCurrent);
+      if (savedTreatment) {
+        await syncTreatmentExpenses(savedTreatment, assertCurrent);
+        // Treat expense verification as part of a successful save. A treatment may
+        // be locally saved even when a separate expense write was interrupted.
+        const expected = ([
+          ['医薬品費', Number(form.medicineCost || 0)],
+          ['診療費', Number(form.medicalFee || 0)],
+        ] as const).filter(([, amount]) => amount > 0);
+        if (expected.length) {
+          const expenses = await getExpensesList();
+          assertCurrent();
+          for (const [category, amount] of expected) {
+            const matches = expenses.filter(record => record.sourceType === 'treatment'
+              && String(record.sourceId || '') === String(savedTreatment.id)
+              && record.category === category && !(record.sourceDetail?.trim() || ''));
+            if (matches.length !== 1 || Number(matches[0].amount) !== amount) {
+              throw new Error(`${category}の経費反映を確認できませんでした。`);
+            }
+          }
+        }
+      }
       await completeSourceSchedule(assertCurrent);
 
       if (continueToSynchronization) {
@@ -910,7 +934,11 @@ export function TreatmentForm({ mode }: Props) {
 
       navigate(returnTo || '/treatments');
     } catch (cause) {
-      setSaveError(cause instanceof Error ? cause.message : '治療記録の保存を確認できませんでした。入力内容と通信状態を確認してください。');
+      setPartiallySavedTreatmentId(savedTreatmentId);
+      const explanation = cause instanceof Error ? cause.message : '治療記録の保存を確認できませんでした。入力内容と通信状態を確認してください。';
+      setSaveError(savedTreatmentId
+        ? `投薬・治療記録（ID: ${savedTreatmentId}）は保存された可能性がありますが、経費反映または後続処理を確認できませんでした。重複登録を防ぐため新規登録し直さず、元記録を開いて経費反映を確認してください。詳細：${explanation}`
+        : explanation);
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -1252,7 +1280,7 @@ export function TreatmentForm({ mode }: Props) {
     <Stack spacing={1.25} sx={isMedication ? { width: '100%', maxWidth: 1100, mx: 'auto', minWidth: 0 } : undefined}>
       <Typography variant="h5" fontWeight={800}>{pageTitle}</Typography>
       <AiRecordDraftNotice draft={aiDraft.draft} />
-      {saveError && <Alert severity="error">{saveError}</Alert>}
+      {saveError && <Alert severity="error">{saveError}{partiallySavedTreatmentId && <Button component={RouterLink} to={`/treatments/${encodeURIComponent(partiallySavedTreatmentId)}/edit`} size="small" variant="outlined" sx={{ ml: 1 }}>保存済み記録を確認</Button>}</Alert>}
       {linkedCalfError && <Alert severity="error">{linkedCalfError}</Alert>}
       {linkedCalfLoading && <Alert severity="info">子牛台帳の対象を確認しています。</Alert>}
       {isMedication && <Typography color="text.secondary">
