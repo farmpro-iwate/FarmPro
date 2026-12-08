@@ -57,6 +57,19 @@ describe('TreatmentList deletion preserves records on failure', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
 
+  it('sorts by treatment date newest first regardless of storage order', async () => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([
+      treatment,
+      { ...treatment, id: 124, treatmentDate: '2026-12-04', targetName: '新しい治療', targetNumber: '1112' },
+    ]);
+    const user = userEvent.setup();
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    const newer = (await screen.findAllByText('新しい治療'))[0];
+    const older = screen.getAllByText('はなみつ')[0];
+    expect(newer.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(user).toBeDefined();
+  });
+
   it('治療の削除成功を待って関連経費を削除し、待機中の重複操作を防ぐ', async () => {
     const deletion = deferred<void>();
     vi.mocked(treatmentApi.deleteTreatment).mockReturnValue(deletion.promise);
