@@ -276,6 +276,21 @@ export function VaccineForm({ mode }: Props) {
 
   if (loading) return <Typography>読み込み中...</Typography>;
 
+  // Legacy vaccine records sometimes persisted an ear-tag status as the calf's
+  // name. Compare with the calf ledger for display; never rewrite saved history
+  // merely by opening this form.
+  const isLegacyCalfName = form.targetType === '子牛' && form.targetName.trim() === '耳標未装着';
+  const matchingCalves = form.targetType === '子牛' ? calfOptions.filter((calf) => {
+    const number = form.targetNumber.trim();
+    return [calf.calfNumber, calf.temporaryCalfNumber,
+      formatTemporaryCalfNumber(calf.calfNumber, calf.birthday)]
+      .some((value) => String(value || '').trim() === number);
+  }) : [];
+  const matchedCalf = matchingCalves.length === 1 ? matchingCalves[0] : undefined;
+  const registeredCalfName = matchedCalf?.name?.trim() || '';
+  const displayedCalfName = registeredCalfName && registeredCalfName !== '耳標未装着'
+    ? registeredCalfName : '名号未登録';
+
   const label = judgeVaccineDue(form.status, form.nextDueDate);
 
   return (
@@ -332,7 +347,29 @@ export function VaccineForm({ mode }: Props) {
                   </TextField>
                 </Grid>
                 <Grid item xs={12} sm={4}><TextField label="対象番号" value={form.targetNumber} onChange={(e) => handleTargetNumberChange(e.target.value)} required fullWidth /></Grid>
-                <Grid item xs={12} sm={4}><TextField label="対象名" value={form.targetName} onChange={(e) => setValue('targetName', e.target.value)} helperText="登録済みの対象番号と一致すると自動表示します。" required fullWidth /></Grid>
+                <Grid item xs={12} sm={4}>
+                  <TextField label="対象名" value={form.targetName} onChange={(e) => setValue('targetName', e.target.value)}
+                    helperText={isLegacyCalfName
+                      ? 'この記録の保存値です。「耳標未装着」は名号ではありません。下の台帳照合結果をご確認ください。'
+                      : '登録済みの対象番号と一致すると自動表示します。'} required fullWidth />
+                </Grid>
+                {mode === 'edit' && isLegacyCalfName && (
+                  <Grid item xs={12}>
+                    <Alert severity="info" icon={false}>
+                      子牛台帳の名号：{matchedCalf ? displayedCalfName : '対象牛の照合ができません'}
+                      {matchedCalf && registeredCalfName && registeredCalfName !== '耳標未装着' && (
+                        <Button size="small" variant="outlined" sx={{ ml: 1 }}
+                          onClick={() => setValue('targetName', registeredCalfName)}>
+                          台帳の名号を入力欄に反映
+                        </Button>
+                      )}
+                      <Typography variant="body2">
+                        ワクチン記録には「耳標未装着」が保存されています。台帳との照合だけでは記録を変更しません。
+                        {matchedCalf && !registeredCalfName ? ' 名号は子牛台帳で登録できます。' : ''}
+                      </Typography>
+                    </Alert>
+                  </Grid>
+                )}
               </Grid>
             )}
 
