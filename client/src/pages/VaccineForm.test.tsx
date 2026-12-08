@@ -226,10 +226,10 @@ describe('VaccineForm', () => {
       <Route path="/vaccines/:id/edit" element={<VaccineForm mode="edit" />} />
     </Routes></MemoryRouter>);
     expect(await screen.findByText(/子牛台帳の名号：こはる/)).toBeInTheDocument();
-    expect(screen.getByLabelText('対象名')).toHaveValue('耳標未装着');
+    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('耳標未装着');
     expect(update).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '台帳の名号を入力欄に反映' }));
-    expect(screen.getByLabelText('対象名')).toHaveValue('こはる');
+    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('こはる');
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -248,7 +248,7 @@ describe('VaccineForm', () => {
     </Routes></MemoryRouter>);
     expect(await screen.findByText(/子牛台帳の名号：名号未登録/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '台帳の名号を入力欄に反映' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('対象名')).toHaveValue('耳標未装着');
+    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('耳標未装着');
     expect(update).not.toHaveBeenCalled();
   });
 
