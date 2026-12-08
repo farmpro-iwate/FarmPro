@@ -48,6 +48,20 @@ describe('calf story expense source targeting', () => {
   });
 });
 
+describe('chronological expense listing', () => {
+  it('shows more recent occurrence dates first without modifying original expense records', async () => {
+    vi.mocked(getExpensesList).mockResolvedValue([
+      pending,
+      { ...pending, id: 'later', paymentDate: '2026-12-04', description: '12月の医薬品費', amount: '1719' },
+    ]);
+    render(<MemoryRouter initialEntries={['/expenses?month=all']}><ExpenseList /></MemoryRouter>);
+    const newer = (await screen.findAllByText('12月の医薬品費'))[0];
+    const older = screen.getAllByText('移植料')[0];
+    expect(newer.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(getExpensesList).toHaveBeenCalledOnce();
+  });
+});
+
 describe('ExpenseList expense sync status', () => {
   it('送信待ち件数を表示し、同期完了event後は金額を変えず警告を解除する', async () => {
     render(<MemoryRouter><ExpenseList /></MemoryRouter>);
