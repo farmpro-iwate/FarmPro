@@ -186,6 +186,10 @@ export function TreatmentList() {
     matchesAnyText([item.targetNumber, item.targetName, item.recordType || '治療', item.symptom, item.diagnosis, item.treatmentProcedure, item.medicine, item.veterinarian, item.note], keyword) &&
     matchesSelect(item.progress, progress) &&
     matchesSelect(item.recordType || '治療', recordType)
+  ).sort((a, b) =>
+    String(b.treatmentDate || '').localeCompare(String(a.treatmentDate || '')) ||
+    String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
+    String(b.id).localeCompare(String(a.id))
   ), [items, keyword, progress, recordType, focusedRecordId]);
 
   const handleDelete = async (item: Treatment) => {
