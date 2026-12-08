@@ -6,7 +6,7 @@ const TOKYO_DATE = new Intl.DateTimeFormat('en-US', {
 });
 
 function dateParts(value: string): number | null {
-  const match = /^(\\d{4})-(\\d{2})-(\\d{2})(?:$|[T\\s])/.exec(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/.exec(value);
   if (!match) return null;
   const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
   const utc = Date.UTC(year, month - 1, day);
