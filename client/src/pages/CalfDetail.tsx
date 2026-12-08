@@ -25,6 +25,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { Calf } from '../types/calf';
+import { ageDaysJst } from '../utils/jstCalendarAge';
 import { getAllRecords, getRecordById } from '../storage/repository';
 import type { StoredRecord } from '../storage/types';
 import { promoteCalf, registerCalfEarTag, registerCalfName } from '../services/calfApi';
@@ -82,11 +83,7 @@ function value(v: unknown) {
 }
 
 function ageDaysFromBirthday(birthday?: string, at?: string) {
-  if (!birthday) return null;
-  const birth = new Date(birthday);
-  if (Number.isNaN(birth.getTime())) return null;
-  const today = at ? new Date(at) : new Date();
-  return Math.floor((today.getTime() - birth.getTime()) / (1000 * 60 * 60 * 24));
+  return ageDaysJst(birthday, at);
 }
 
 function calfNameOf(calf: Calf | null) {
