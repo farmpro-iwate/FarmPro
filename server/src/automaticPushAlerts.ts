@@ -250,7 +250,7 @@ function summaryBody(alerts: AlertItem[]) {
 
 export async function runAutomaticPushAlertCheck(force = false) {
   const now = jstNow();
-  if (!force && now.hour < 8) return { skipped: 'before-8-jst' };
+  if (!force && now.hour < 6) return { skipped: 'before-6-jst' };
 
   const farmIds = await getSubscribedFarmIds();
   if (farmIds.length === 0) return { skipped: 'no-subscribers' };
