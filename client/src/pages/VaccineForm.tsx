@@ -55,8 +55,6 @@ export function VaccineForm({ mode }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState('');
-  const [originalCost, setOriginalCost] = useState('');
-  const [originalPaymentMethod, setOriginalPaymentMethod] = useState('');
   const operationRef = useRef(false);
   const [cattleOptions, setCattleOptions] = useState<Awaited<ReturnType<typeof getCattleList>>>([]);
   const [calfOptions, setCalfOptions] = useState<Awaited<ReturnType<typeof getCalfList>>>([]);
@@ -75,8 +73,6 @@ export function VaccineForm({ mode }: Props) {
 
     if (mode === 'edit' && id) {
       getVaccine(id).then((data) => {
-        setOriginalCost(data.vaccineCost || '');
-        setOriginalPaymentMethod(data.paymentMethod || '');
         setForm({
           targetType: data.targetType,
           targetNumber: data.targetNumber,
