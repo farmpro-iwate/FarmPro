@@ -1,15 +1,15 @@
 import dayjs from 'dayjs';
+import { ageDaysJst, jstCalendarDate } from './jstCalendarAge';
 
 export function calculateAgeDays(birthday: string) {
-  if (!birthday) return 0;
-  return dayjs().diff(dayjs(birthday), 'day');
+  return ageDaysJst(birthday) ?? 0;
 }
 
 export function calculateAgeMonthsAndDays(birthday: string) {
   if (!birthday) return { months: 0, days: 0, label: '-' };
 
   const birth = dayjs(birthday);
-  const today = dayjs();
+  const today = dayjs(jstCalendarDate());
   if (!birth.isValid() || birth.isAfter(today, 'day')) {
     return { months: 0, days: 0, label: '-' };
   }
