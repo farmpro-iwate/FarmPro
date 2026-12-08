@@ -276,6 +276,44 @@ describe('投薬専用フォーム', () => {
     expect(treatmentApi.updateTreatment).not.toHaveBeenCalled();
   });
 
+  it('requires explicit confirmation and a unique calf match to repair only a missing medicine expense', async () => {
+    vi.spyOn(expensesApi, 'getExpensesList').mockResolvedValue([]);
+    vi.mocked(calfApi.getCalfList).mockResolvedValue([{
+      id: 7, calfNumber: '0456', name: '確認用個体', birthday: '2026-08-01',
+    }] as never);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const user = userEvent.setup();
+    mount('edit');
+    await screen.findByRole('heading', { name: '投薬記録を編集' });
+    await user.click(screen.getByRole('button', { name: 'この投薬記録の経費反映を確認' }));
+    const repair = await screen.findByRole('button', { name: '不足している医薬品費だけを経費に登録' });
+    await user.click(repair);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await user.click(repair);
+    await screen.findByText(/医薬品費1,200円を経費に登録しました/);
+    expect(expensesApi.upsertExpenseBySource).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      category: '医薬品費', amount: '1200', sourceType: 'treatment',
+      sourceId: '41', animalType: 'calf', animalId: '7', animalEarTag: '0456',
+    }));
+    expect(treatmentApi.updateTreatment).not.toHaveBeenCalled();
+    expect(treatmentApi.createTreatment).not.toHaveBeenCalled();
+  });
+
+  it('refuses missing expense repair if the saved animal cannot be identified', async () => {
+    vi.spyOn(expensesApi, 'getExpensesList').mockResolvedValue([]);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const user = userEvent.setup();
+    mount('edit');
+    await screen.findByRole('heading', { name: '投薬記録を編集' });
+    await user.click(screen.getByRole('button', { name: 'この投薬記録の経費反映を確認' }));
+    await user.click(await screen.findByRole('button', { name: '不足している医薬品費だけを経費に登録' }));
+    expect(await screen.findByText(/対象牛を台帳で一意に確認できない/)).toBeInTheDocument();
+    expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
+    expect(treatmentApi.updateTreatment).not.toHaveBeenCalled();
+  });
+
   it('既存投薬を農場在庫へ変更すると登録済み費用を確認でき、医薬品費を明示修正してから保存する', async () => {
     const existing = storedMedication();
     vi.mocked(treatmentApi.getTreatment).mockResolvedValue(existing);
