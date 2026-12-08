@@ -363,13 +363,13 @@ export function VaccineForm({ mode }: Props) {
               fullWidth
             />
             {(form.paymentMethod === '精算書払い' || form.paymentMethod === '請求書払い') ? (
-              <Alert severity="info">
+              <Typography color="text.secondary" variant="body2">
                 この既存記録は{form.paymentMethod}として保存されています。ここで金額を確認・修正できますが、経費は従来どおり別の書類から処理し、ここでは自動登録しません。二重計上にご注意ください。
-              </Alert>
+              </Typography>
             ) : (
-              <Alert severity="info">
+              <Typography color="text.secondary" variant="body2">
                 接種済み・金額確定で保存すると、医薬品費として経費管理に登録します。販売精算書などで同じ注射代を計上する場合は二重登録を避けてください。
-              </Alert>
+              </Typography>
             )}
             {form.status === '未接種' && Number(form.vaccineCost || 0) > 0 && (
               <Alert severity="info">未接種の予定段階では経費へ反映しません。接種後に「接種済み」へ変更して保存すると反映されます。</Alert>
