@@ -35,6 +35,7 @@ import { planAnimalMatch } from '../utils/cattleBreedingPlans';
 import { formatSex } from '../utils/sex';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 import type { AnimalLifecycle } from '../types/animalLifecycle';
+import { ageDaysJst } from '../utils/jstCalendarAge';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
 import { isSoldCalfForList } from '../services/soldCalfClassificationGuard';
@@ -52,10 +53,7 @@ type CattleLinkRow = {
 type ParentSaleRow = SaleRecord & { deletedAt?: string };
 
 function calcAgeDays(birthday?: string, at?: string) {
-  if (!birthday) return null;
-  const birth = new Date(birthday);
-  if (Number.isNaN(birth.getTime())) return null;
-  return Math.floor(((at ? new Date(at).getTime() : Date.now()) - birth.getTime()) / (1000 * 60 * 60 * 24));
+  return ageDaysJst(birthday, at);
 }
 
 function displayedAgeDays(row: Calf) {
