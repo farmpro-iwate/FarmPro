@@ -232,8 +232,10 @@ app.listen(port, () => {
   }, HOURLY_CHECK_INTERVAL_MS);
   bankTimer.unref();
 
+  // Recheck every five minutes so daily alerts go out soon after 06:00 JST,
+  // rather than at whichever minute the server last started.
   const pushTimer = setInterval(() => {
     void runAutomaticPushCheckSafely();
-  }, HOURLY_CHECK_INTERVAL_MS);
+  }, 5 * 60 * 1000);
   pushTimer.unref();
 });
