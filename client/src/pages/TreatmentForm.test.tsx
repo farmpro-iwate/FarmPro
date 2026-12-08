@@ -62,6 +62,11 @@ describe('TreatmentForm', () => {
     vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([] as any);
     vi.spyOn(expensesApi, 'upsertExpenseBySource').mockResolvedValue(undefined as any);
     vi.spyOn(expensesApi, 'deleteExpenseBySource').mockResolvedValue(undefined as any);
+    vi.spyOn(expensesApi, 'getExpensesList').mockImplementation(async () =>
+      vi.mocked(expensesApi.upsertExpenseBySource).mock.calls.map(([input], index) => ({
+        ...input, id: `qa-linked-expense-${index}`, createdAt: '', updatedAt: '',
+      }))
+    );
     vi.spyOn(scheduleApi, 'getSchedule').mockResolvedValue({} as any);
     vi.spyOn(scheduleApi, 'updateSchedule').mockResolvedValue({} as any);
   });
@@ -367,7 +372,7 @@ describe('TreatmentForm', () => {
     </Routes></MemoryRouter>);
     await user.type(screen.getByLabelText('診療費（円）'), '3000');
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(await screen.findByText(new RegExp(message))).toBeInTheDocument();
     if (phase === 'cloud') expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: '保存' }));
