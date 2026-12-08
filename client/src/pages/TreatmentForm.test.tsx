@@ -82,6 +82,26 @@ describe('TreatmentForm', () => {
 
   afterEach(() => cleanup());
 
+  it.each([
+    ['去勢', '去勢を記録'],
+    ['削蹄', '削蹄を記録'],
+  ] as const)('記録メニューの%sは専用タイトルを表示し同期化導線を出さない', (recordType, title) => {
+    render(<MemoryRouter initialEntries={[`/treatments/new?recordType=${encodeURIComponent(recordType)}`]}>
+      <TreatmentForm mode="create" />
+    </MemoryRouter>);
+    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '治療区分' })).toHaveTextContent(recordType);
+    expect(screen.queryByRole('link', { name: '同期化を開始' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '同期化進捗' })).not.toBeInTheDocument();
+  });
+
+  it('通常の治療記録では従来のタイトルと同期化導線を保つ', () => {
+    render(<MemoryRouter initialEntries={['/treatments/new']}><TreatmentForm mode="create" /></MemoryRouter>);
+    expect(screen.getByRole('heading', { name: '治療記録を新規登録' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '同期化を開始' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '同期化進捗' })).toBeInTheDocument();
+  });
+
   it('対象牛または治療日がない場合は保存しない', async () => {
     const createTreatment = vi.spyOn(treatmentApi, 'createTreatment').mockResolvedValue({ id: 1 } as any);
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});

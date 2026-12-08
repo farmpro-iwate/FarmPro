@@ -960,6 +960,8 @@ export function TreatmentForm({ mode }: Props) {
   const synchronizationCompact = openedFromSynchronizationSchedule && isBreedingTreatment;
   const pageTitle = isMedication
     ? mode === 'create' ? '投薬を記録' : '投薬記録を編集'
+    : isCastration ? mode === 'create' ? '去勢を記録' : '去勢記録を編集'
+    : isHoof ? mode === 'create' ? '削蹄を記録' : '削蹄記録を編集'
     : synchronizationCompact
     ? '同期化処置を実施'
     : openedFromBreedingCheck
@@ -1286,7 +1288,7 @@ export function TreatmentForm({ mode }: Props) {
       {isMedication && <Typography color="text.secondary">
         使った薬と量を記録します。農場在庫は保存時に使用数量分を減らします。
       </Typography>}
-      {mode === 'create' && !isMedication && !openedFromSynchronizationSchedule && !openedFromBreedingCheck && (
+      {mode === 'create' && !isMedication && !isCastration && !isHoof && !openedFromSynchronizationSchedule && !openedFromBreedingCheck && (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
           <Button component={RouterLink} to="/schedules/synchronization/new" variant="contained">同期化を開始</Button>
           <Button component={RouterLink} to="/schedules/synchronization/progress" variant="outlined">同期化進捗</Button>
