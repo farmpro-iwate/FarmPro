@@ -141,6 +141,8 @@ export function TreatmentForm({ mode }: Props) {
   const [expenseAuditBusy, setExpenseAuditBusy] = useState(false);
   const [expenseAuditMessage, setExpenseAuditMessage] = useState('');
   const [expenseAuditWarning, setExpenseAuditWarning] = useState(false);
+  const [expenseRepairBusy, setExpenseRepairBusy] = useState(false);
+  const [expenseRepairEligible, setExpenseRepairEligible] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [medicineBatches, setMedicineBatches] = useState<SupplyBatch[]>([]);
   const [medicineStockReload, setMedicineStockReload] = useState(0);
@@ -177,6 +179,7 @@ export function TreatmentForm({ mode }: Props) {
 
     if (mode === 'edit' && id) {
       setExpenseAuditMessage('');
+      setExpenseRepairEligible(false);
       setSelectedCalf(null);
       setLegacyLinkRecord(null);
       setLegacyLinkCalf(null);
@@ -703,6 +706,7 @@ export function TreatmentForm({ mode }: Props) {
     const context = treatmentFormContext();
     setExpenseAuditBusy(true);
     setExpenseAuditMessage('');
+    setExpenseRepairEligible(false);
     try {
       const records = await getExpensesList();
       if (JSON.stringify(treatmentFormContext()) !== JSON.stringify(context)) {
@@ -728,11 +732,98 @@ export function TreatmentForm({ mode }: Props) {
       }
       setExpenseAuditMessage(results.join(' ／ '));
       setExpenseAuditWarning(results.some(result => !result.includes('経費への登録を確認')));
+      // Only an unambiguous missing medicine expense may be explicitly repaired.
+      const medicineAmount = Number(legacyLinkRecord.medicineCost || 0);
+      const medicineMissing = results.some(result => result.startsWith('医薬品費 ') && result.includes('紐付く経費記録なし'));
+      const suspectedDuplicate = records.some(record =>
+        record.category === '医薬品費' && record.paymentDate === legacyLinkRecord.treatmentDate &&
+        Number(record.amount) === medicineAmount && String(record.description || '').includes(legacyLinkRecord.medicine || '---') &&
+        (record.target === `${legacyLinkRecord.targetNumber} ${legacyLinkRecord.targetName}`.trim() ||
+          record.animalEarTag === legacyLinkRecord.targetNumber)
+      );
+      setExpenseRepairEligible(medicineAmount > 0 && medicineMissing &&
+        legacyLinkRecord.medicineSource === 'veterinarian' && !suspectedDuplicate);
     } catch (error) {
       setExpenseAuditWarning(true);
       setExpenseAuditMessage(error instanceof Error ? error.message : '経費一覧の読み取りができませんでした。');
     } finally {
       setExpenseAuditBusy(false);
+    }
+  };
+
+  const repairMissingMedicineExpense = async () => {
+    if (mode !== 'edit' || !id || !legacyLinkRecord || !expenseRepairEligible || expenseRepairBusy || saving) return;
+    const sourceId = String(legacyLinkRecord.id);
+    const amount = Number(legacyLinkRecord.medicineCost || 0);
+    if (!Number.isFinite(amount) || amount <= 0 || legacyLinkRecord.medicineSource !== 'veterinarian') return;
+    if (!window.confirm(`投薬記録${sourceId}（${legacyLinkRecord.treatmentDate}・${legacyLinkRecord.medicine}）の医薬品費${amount.toLocaleString('ja-JP')}円を経費に登録します。別途登録した同じ経費がないことを確認しましたか？`)) return;
+    const context = treatmentFormContext();
+    setExpenseRepairBusy(true);
+    setExpenseRepairEligible(false);
+    setExpenseAuditMessage('');
+    try {
+      const [fresh, expenses] = await Promise.all([getTreatment(id), getExpensesList()]);
+      const current = treatmentFormContext();
+      if (JSON.stringify(current) !== JSON.stringify(context)) throw new Error('農場またはログイン状態が変わりました。登録していません。');
+      const keys = ['id', 'medicineCost', 'medicineSource', 'treatmentDate', 'medicine', 'targetNumber', 'targetName'] as const;
+      if (keys.some(key => String(fresh[key] ?? '') !== String(legacyLinkRecord[key] ?? ''))) {
+        throw new Error('元の投薬記録が変更されています。再度経費を確認してください。');
+      }
+      if (expenses.some(record =>
+        (record.sourceType === 'treatment' && String(record.sourceId) === sourceId && record.category === '医薬品費') ||
+        (record.category === '医薬品費' && record.paymentDate === fresh.treatmentDate &&
+          Number(record.amount) === amount && String(record.description || '').includes(fresh.medicine || '---') &&
+          (record.target === `${fresh.targetNumber} ${fresh.targetName}`.trim() ||
+            record.animalEarTag === fresh.targetNumber))
+      )) throw new Error('関連する経費が存在する可能性があるため、登録を中止しました。');
+      // Resolve the saved record's animal, not editable form fields. Refuse ambiguous
+      // temporary numbers or missing ledger entries rather than misattribute costs.
+      const [calves, cattle] = await Promise.all([getCalfList(), getCattleList()]);
+      if (JSON.stringify(treatmentFormContext()) !== JSON.stringify(context)) {
+        throw new Error('農場またはログイン状態が変わりました。登録していません。');
+      }
+      const calfMatches = calves.filter(calf => {
+        const number = String(fresh.targetNumber || '').trim();
+        const explicitId = String(fresh.targetCalfId || '').trim();
+        const matchesId = explicitId && String(calf.id) === explicitId;
+        const matchesNumber = [calf.calfNumber, calf.temporaryCalfNumber,
+          formatTemporaryCalfNumber(calf.calfNumber, calf.birthday)]
+          .some(value => String(value || '').trim() === number);
+        return matchesId ? matchesNumber : (!explicitId && matchesNumber);
+      });
+      const cattleMatches = cattle.filter(cattle =>
+        !fresh.targetCalfId && String(cattle.earTag || '').trim() === String(fresh.targetNumber || '').trim());
+      if (calfMatches.length + cattleMatches.length !== 1) {
+        throw new Error('対象牛を台帳で一意に確認できないため、経費を登録していません。');
+      }
+      const animal = calfMatches.length === 1 ? {
+        animalType: 'calf' as const, animalId: String(calfMatches[0].id),
+        animalEarTag: calfMatches[0].calfNumber, animalName: calfMatches[0].name || '',
+      } : {
+        animalType: 'cattle' as const, animalId: String(cattleMatches[0].id),
+        animalEarTag: cattleMatches[0].earTag, animalName: cattleMatches[0].name || '',
+      };
+      // No treatment save: only the missing source-linked expense may be written.
+      await upsertExpenseBySource({
+        paymentDate: fresh.treatmentDate,
+        category: '医薬品費',
+        description: fresh.medicine ? `治療薬品：${fresh.medicine}` : '治療薬品費',
+        amount: String(amount),
+        vendor: fresh.veterinarian || '',
+        paymentMethod: '',
+        target: `${fresh.targetNumber} ${fresh.targetName}`.trim(),
+        ...animal,
+        sourceType: 'treatment',
+        sourceId,
+        memo: `治療記録から経費の登録漏れを確認後に追加（治療記録ID: ${sourceId}）`,
+      });
+      setExpenseAuditWarning(false);
+      setExpenseAuditMessage(`医薬品費${amount.toLocaleString('ja-JP')}円を経費に登録しました。経費一覧で確認してください。`);
+    } catch (error) {
+      setExpenseAuditWarning(true);
+      setExpenseAuditMessage(error instanceof Error ? error.message : '経費の登録状況を確認できませんでした。');
+    } finally {
+      setExpenseRepairBusy(false);
     }
   };
 
@@ -911,6 +1002,10 @@ export function TreatmentForm({ mode }: Props) {
             {expenseAuditMessage}
             {expenseAuditWarning && '　確認のみです。経費の追加・修正・削除はしていません。別経路の経費登録がないかも確認してください。'}
           </Alert>}
+          {expenseRepairEligible && <Button type="button" variant="outlined" color="warning"
+            disabled={expenseRepairBusy || saving} onClick={() => void repairMissingMedicineExpense()}>
+            {expenseRepairBusy ? '経費登録を確認中...' : '不足している医薬品費だけを経費に登録'}
+          </Button>}
         </Stack>
       )}
       {selectedMedicine && <Alert severity={automaticWithdrawalAvailable ? 'info' : 'warning'}>
