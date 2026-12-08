@@ -157,4 +157,24 @@ describe('SettingsPage', () => {
     }));
     expect(await screen.findByText('アラート通知日数を保存しました。')).toBeInTheDocument();
   });
+  it('Freeはアプリ内アラート設定を維持し、プッシュ通知の許可ボタンは出さない', async () => {
+    vi.spyOn(authClient, 'getStoredAuthUser').mockReturnValue({
+      id: 'free-user', plan: 'free', email: 'free@example.invalid',
+    } as any);
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+    await screen.findByRole('heading', { name: '農場設定' });
+    expect(screen.getByText('端末への自動通知：Standard・Pro版の機能')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '端末通知を許可する' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'アラート設定を保存' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/妊娠鑑定（日前）/)).toHaveValue(7);
+  });
+
+  it('Standardでは通知許可ボタンを引き続き利用できる', async () => {
+    vi.spyOn(notifications, 'getDeviceNotificationStatus').mockReturnValue('default');
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+    await screen.findByRole('heading', { name: '農場設定' });
+    expect(screen.getByRole('button', { name: '端末通知を許可する' })).toBeEnabled();
+    expect(screen.queryByText('端末への自動通知：Standard・Pro版の機能')).not.toBeInTheDocument();
+  });
+
 });

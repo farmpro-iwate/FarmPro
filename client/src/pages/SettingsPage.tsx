@@ -97,6 +97,10 @@ export function SettingsPage() {
   };
 
   const handleNotificationPermission = async () => {
+    if (accountUser?.plan !== 'standard' && accountUser?.plan !== 'pro') {
+      setNotificationMessage('端末への自動プッシュ通知はStandard・Proプラン向けです。');
+      return;
+    }
     setNotificationMessage('');
     try {
       if (notificationStatus === 'granted') {
@@ -255,6 +259,7 @@ export function SettingsPage() {
               <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
                 <Stack spacing={1.5}>
                   <Stack spacing={0.25}><Typography variant="h6" fontWeight={800}>アラート通知設定</Typography><Typography variant="body2" color="text.secondary">各予定を何日前からアラートに表示するか設定できます。</Typography></Stack>
+                  {accountUser?.plan === 'standard' || accountUser?.plan === 'pro' ? (
                   <Alert severity={notificationStatus === 'granted' ? 'success' : notificationStatus === 'denied' ? 'warning' : 'info'}>
                     <Stack spacing={1}>
                       <Typography fontWeight={800}>{notificationStatusLabel(notificationStatus)}</Typography>
@@ -263,6 +268,12 @@ export function SettingsPage() {
                       <Button variant="outlined" onClick={handleNotificationPermission} disabled={notificationStatus === 'unsupported'} sx={{ alignSelf: 'flex-start' }}>{notificationStatus === 'granted' ? '10秒後にサーバー通知をテスト' : '端末通知を許可する'}</Button>
                     </Stack>
                   </Alert>
+                  ) : (
+                  <Alert severity="info">
+                    <Typography fontWeight={800}>端末への自動通知：Standard・Pro版の機能</Typography>
+                    <Typography variant="body2">Free版では、アプリ内のアラート一覧を引き続き利用できます。アプリを閉じた状態で予定を自動通知する機能は、Standard・Pro版での提供に向けて検証中です。</Typography>
+                  </Alert>
+                  )}
                   <Grid container spacing={1.25}>
                     {alertFields.map((field) => <Grid item xs={12} sm={6} key={field.key}><TextField label={`${field.label}（日前）`} type="number" value={alertSettings[field.key]} onChange={(e) => setAlertValue(field.key, Number(e.target.value))} inputProps={{ min: 0, max: 365 }} size="small" fullWidth /></Grid>)}
                   </Grid>
