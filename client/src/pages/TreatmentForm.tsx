@@ -776,6 +776,33 @@ export function TreatmentForm({ mode }: Props) {
           (record.target === `${fresh.targetNumber} ${fresh.targetName}`.trim() ||
             record.animalEarTag === fresh.targetNumber))
       )) throw new Error('関連する経費が存在する可能性があるため、登録を中止しました。');
+      // Resolve the saved record's animal, not editable form fields. Refuse ambiguous
+      // temporary numbers or missing ledger entries rather than misattribute costs.
+      const [calves, cattle] = await Promise.all([getCalfList(), getCattleList()]);
+      if (JSON.stringify(treatmentFormContext()) !== JSON.stringify(context)) {
+        throw new Error('農場またはログイン状態が変わりました。登録していません。');
+      }
+      const calfMatches = calves.filter(calf => {
+        const number = String(fresh.targetNumber || '').trim();
+        const explicitId = String(fresh.targetCalfId || '').trim();
+        const matchesId = explicitId && String(calf.id) === explicitId;
+        const matchesNumber = [calf.calfNumber, calf.temporaryCalfNumber,
+          formatTemporaryCalfNumber(calf.calfNumber, calf.birthday)]
+          .some(value => String(value || '').trim() === number);
+        return matchesId ? matchesNumber : (!explicitId && matchesNumber);
+      });
+      const cattleMatches = cattle.filter(cattle =>
+        !fresh.targetCalfId && String(cattle.earTag || '').trim() === String(fresh.targetNumber || '').trim());
+      if (calfMatches.length + cattleMatches.length !== 1) {
+        throw new Error('対象牛を台帳で一意に確認できないため、経費を登録していません。');
+      }
+      const animal = calfMatches.length === 1 ? {
+        animalType: 'calf' as const, animalId: String(calfMatches[0].id),
+        animalEarTag: calfMatches[0].calfNumber, animalName: calfMatches[0].name || '',
+      } : {
+        animalType: 'cattle' as const, animalId: String(cattleMatches[0].id),
+        animalEarTag: cattleMatches[0].earTag, animalName: cattleMatches[0].name || '',
+      };
       // No treatment save: only the missing source-linked expense may be written.
       await upsertExpenseBySource({
         paymentDate: fresh.treatmentDate,
@@ -785,6 +812,7 @@ export function TreatmentForm({ mode }: Props) {
         vendor: fresh.veterinarian || '',
         paymentMethod: '',
         target: `${fresh.targetNumber} ${fresh.targetName}`.trim(),
+        ...animal,
         sourceType: 'treatment',
         sourceId,
         memo: `治療記録から経費の登録漏れを確認後に追加（治療記録ID: ${sourceId}）`,
