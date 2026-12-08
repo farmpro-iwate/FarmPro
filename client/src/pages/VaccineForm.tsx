@@ -353,7 +353,8 @@ export function VaccineForm({ mode }: Props) {
                 <Grid item xs={12} sm={4}>
                   <TextField label="対象名" value={displayTargetName}
                     onChange={(e) => setValue('targetName', e.target.value)}
-                    helperText="名号の登録・変更は子牛台帳で行います。" required fullWidth />
+                    InputProps={{ readOnly: isLegacyCalfName }}
+                    helperText={isLegacyCalfName ? '名号の登録・変更は子牛台帳で行います。' : '登録済みの対象番号と一致すると自動表示します。'} required fullWidth />
                 </Grid>
               </Grid>
             )}
