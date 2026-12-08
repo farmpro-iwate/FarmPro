@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -224,7 +224,7 @@ describe('VaccineForm', () => {
     render(<MemoryRouter initialEntries={['/vaccines/70/edit']}><Routes>
       <Route path="/vaccines/:id/edit" element={<VaccineForm mode="edit" />} />
     </Routes></MemoryRouter>);
-    expect(await screen.findByRole('textbox', { name: /対象名/ })).toHaveValue('こはる');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('こはる'));
     expect(screen.queryByRole('button', { name: '台帳の名号を入力欄に反映' })).not.toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
   });
@@ -242,7 +242,7 @@ describe('VaccineForm', () => {
     render(<MemoryRouter initialEntries={['/vaccines/70/edit']}><Routes>
       <Route path="/vaccines/:id/edit" element={<VaccineForm mode="edit" />} />
     </Routes></MemoryRouter>);
-    expect(await screen.findByRole('textbox', { name: /対象名/ })).toHaveValue('名号未登録');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('名号未登録'));
     expect(screen.queryByRole('button', { name: '台帳の名号を入力欄に反映' })).not.toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
   });
