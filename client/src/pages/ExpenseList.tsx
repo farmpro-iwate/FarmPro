@@ -183,7 +183,11 @@ export function ExpenseList() {
       if (targetScopeFilter === '農場全体' && isIndividualExpense(row)) return false;
       if (!q) return true;
       return [row.paymentDate,row.category,row.description,row.vendor,row.amount,displayTargetScope(row),row.target,row.memo].join(' ').toLowerCase().includes(q);
-    });
+    }).sort((a, b) =>
+      String(b.paymentDate || '').localeCompare(String(a.paymentDate || '')) ||
+      String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
+      String(b.id).localeCompare(String(a.id))
+    );
   }, [rows, keyword, categoryFilter, targetScopeFilter, groupFilter, selectedMonth, focusedRecordId]);
 
   const totalAmount = useMemo(() => filteredRows.reduce((sum, row) => { const n = Number(row.amount); return amountPending(row) || Number.isNaN(n) ? sum : sum + n; }, 0), [filteredRows]);
