@@ -221,15 +221,11 @@ describe('VaccineForm', () => {
       vaccinationDate: '2026-11-25', nextDueDate: '', status: '接種済み', note: '',
     });
     const update = vi.spyOn(vaccineApi, 'updateVaccine');
-    const user = userEvent.setup();
     render(<MemoryRouter initialEntries={['/vaccines/70/edit']}><Routes>
       <Route path="/vaccines/:id/edit" element={<VaccineForm mode="edit" />} />
     </Routes></MemoryRouter>);
-    expect(await screen.findByText(/子牛台帳の名号：こはる/)).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('耳標未装着');
-    expect(update).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: '台帳の名号を入力欄に反映' }));
-    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('こはる');
+    expect(await screen.findByRole('textbox', { name: /対象名/ })).toHaveValue('こはる');
+    expect(screen.queryByRole('button', { name: '台帳の名号を入力欄に反映' })).not.toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -246,9 +242,8 @@ describe('VaccineForm', () => {
     render(<MemoryRouter initialEntries={['/vaccines/70/edit']}><Routes>
       <Route path="/vaccines/:id/edit" element={<VaccineForm mode="edit" />} />
     </Routes></MemoryRouter>);
-    expect(await screen.findByText(/子牛台帳の名号：名号未登録/)).toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: /対象名/ })).toHaveValue('名号未登録');
     expect(screen.queryByRole('button', { name: '台帳の名号を入力欄に反映' })).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('耳標未装着');
     expect(update).not.toHaveBeenCalled();
   });
 
