@@ -4,7 +4,7 @@ import { Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField
 import { Treatment, TreatmentInput } from '../types/treatment';
 import { getSupplyBatches, getSupplyMovements, type SupplyBatch } from '../services/supplyInventoryApi';
 import { createTreatment, getTreatment, getTreatmentList, linkLegacyTreatmentToCalf, updateTreatment } from '../services/treatmentApi';
-import { deleteExpenseBySource, upsertExpenseBySource } from '../services/expensesApi';
+import { deleteExpenseBySource, getExpensesList, upsertExpenseBySource } from '../services/expensesApi';
 import { getCattleList } from '../services/api';
 import { getCalf, getCalfList } from '../services/calfApi';
 import { getSchedule, updateSchedule } from '../services/scheduleApi';
@@ -138,6 +138,9 @@ export function TreatmentForm({ mode }: Props) {
   const progressEditedRef = useRef(false);
   const saveAttempt = useRef<SaveAttempt>({ context: treatmentFormContext(), localId: null });
   const [saveError, setSaveError] = useState('');
+  const [expenseAuditBusy, setExpenseAuditBusy] = useState(false);
+  const [expenseAuditMessage, setExpenseAuditMessage] = useState('');
+  const [expenseAuditWarning, setExpenseAuditWarning] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [medicineBatches, setMedicineBatches] = useState<SupplyBatch[]>([]);
   const [medicineStockReload, setMedicineStockReload] = useState(0);
@@ -173,6 +176,7 @@ export function TreatmentForm({ mode }: Props) {
     }
 
     if (mode === 'edit' && id) {
+      setExpenseAuditMessage('');
       setSelectedCalf(null);
       setLegacyLinkRecord(null);
       setLegacyLinkCalf(null);
@@ -694,6 +698,44 @@ export function TreatmentForm({ mode }: Props) {
 
   const continueToSynchronization = openedFromBreedingCheck && String(form.breedingTreatmentType || '').includes('同期化');
 
+  const checkLinkedTreatmentExpenses = async () => {
+    if (mode !== 'edit' || !id || !legacyLinkRecord || expenseAuditBusy) return;
+    const context = treatmentFormContext();
+    setExpenseAuditBusy(true);
+    setExpenseAuditMessage('');
+    try {
+      const records = await getExpensesList();
+      if (JSON.stringify(treatmentFormContext()) !== JSON.stringify(context)) {
+        throw new Error('農場またはログイン状態が変わりました。もう一度確認してください。');
+      }
+      const results = ([
+        ['医薬品費', Number(legacyLinkRecord.medicineCost || 0)],
+        ['診療費', Number(legacyLinkRecord.medicalFee || 0)],
+      ] as const).filter(([, amount]) => amount > 0).map(([category, amount]) => {
+        const related = records.filter(record => record.sourceType === 'treatment'
+          && String(record.sourceId || '') === String(legacyLinkRecord.id)
+          && record.category === category && !(record.sourceDetail?.trim() || ''));
+        if (!related.length) return `${category} ${amount.toLocaleString('ja-JP')}円：紐付く経費記録なし`;
+        if (related.length !== 1) return `${category}：紐付く経費が${related.length}件あります（重複の確認が必要）`;
+        return Number(related[0].amount) === amount
+          ? `${category} ${amount.toLocaleString('ja-JP')}円：経費への登録を確認`
+          : `${category}：投薬記録${amount.toLocaleString('ja-JP')}円／経費記録${related[0].amount}円（金額不一致）`;
+      });
+      if (!results.length) {
+        setExpenseAuditMessage('この投薬記録に、正の金額の医薬品費・診療費は登録されていません。');
+        setExpenseAuditWarning(false);
+        return;
+      }
+      setExpenseAuditMessage(results.join(' ／ '));
+      setExpenseAuditWarning(results.some(result => !result.includes('経費への登録を確認')));
+    } catch (error) {
+      setExpenseAuditWarning(true);
+      setExpenseAuditMessage(error instanceof Error ? error.message : '経費一覧の読み取りができませんでした。');
+    } finally {
+      setExpenseAuditBusy(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (savingRef.current) return;
     setSaveError('');
@@ -859,6 +901,18 @@ export function TreatmentForm({ mode }: Props) {
             helperText="金額が未確定の場合は空欄で保存し、後から修正できます。" fullWidth />
         </Grid>
       </Grid>
+      {mode === 'edit' && legacyLinkRecord?.recordType === '投薬' && (
+        <Stack spacing={0.75}>
+          <Button type="button" variant="outlined" disabled={expenseAuditBusy || saving}
+            onClick={() => void checkLinkedTreatmentExpenses()}>
+            {expenseAuditBusy ? '経費を確認中...' : 'この投薬記録の経費反映を確認'}
+          </Button>
+          {expenseAuditMessage && <Alert severity={expenseAuditWarning ? 'warning' : 'success'}>
+            {expenseAuditMessage}
+            {expenseAuditWarning && '　確認のみです。経費の追加・修正・削除はしていません。別経路の経費登録がないかも確認してください。'}
+          </Alert>}
+        </Stack>
+      )}
       {selectedMedicine && <Alert severity={automaticWithdrawalAvailable ? 'info' : 'warning'}>
         {automaticWithdrawalAvailable
           ? `薬品マスターの肉・出荷 ${selectedMedicine.meatWithdrawalDays}日を基に休薬終了日の目安を入力します。製品表示・獣医師の指示を確認してください。`

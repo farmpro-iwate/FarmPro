@@ -262,6 +262,20 @@ describe('投薬専用フォーム', () => {
     }));
   });
 
+  it('保存済み投薬の経費反映漏れを読み取りだけで検出し、経費を追加しない', async () => {
+    vi.spyOn(expensesApi, 'getExpensesList').mockResolvedValue([]);
+    const user = userEvent.setup();
+    mount('edit');
+    await screen.findByRole('heading', { name: '投薬記録を編集' });
+    await user.click(screen.getByRole('button', { name: 'この投薬記録の経費反映を確認' }));
+    expect(await screen.findByText(/医薬品費 1,200円：紐付く経費記録なし/)).toBeInTheDocument();
+    expect(screen.getByText(/経費の追加・修正・削除はしていません/)).toBeInTheDocument();
+    expect(expensesApi.getExpensesList).toHaveBeenCalledOnce();
+    expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
+    expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
+    expect(treatmentApi.updateTreatment).not.toHaveBeenCalled();
+  });
+
   it('既存投薬を農場在庫へ変更すると登録済み費用を確認でき、医薬品費を明示修正してから保存する', async () => {
     const existing = storedMedication();
     vi.mocked(treatmentApi.getTreatment).mockResolvedValue(existing);
