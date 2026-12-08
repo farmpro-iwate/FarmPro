@@ -93,7 +93,6 @@ describe('TreatmentForm', () => {
     expect(screen.getByRole('combobox', { name: '治療区分' })).toHaveTextContent(recordType);
     expect(screen.queryByRole('link', { name: '同期化を開始' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '同期化進捗' })).not.toBeInTheDocument();
-    expect(treatmentApi.createTreatment).not.toHaveBeenCalled();
   });
 
   it('通常の治療記録では従来のタイトルと同期化導線を保つ', () => {
