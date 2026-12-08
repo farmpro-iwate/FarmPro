@@ -935,7 +935,7 @@ export function TreatmentForm({ mode }: Props) {
       navigate(returnTo || '/treatments');
     } catch (cause) {
       setPartiallySavedTreatmentId(savedTreatmentId);
-      const explanation = cause instanceof Error ? cause.message : '保存または経費反映を確認できませんでした。';
+      const explanation = cause instanceof Error ? cause.message : '治療記録の保存を確認できませんでした。入力内容と通信状態を確認してください。';
       setSaveError(savedTreatmentId
         ? `投薬・治療記録（ID: ${savedTreatmentId}）は保存された可能性がありますが、経費反映または後続処理を確認できませんでした。重複登録を防ぐため新規登録し直さず、元記録を開いて経費反映を確認してください。詳細：${explanation}`
         : explanation);
