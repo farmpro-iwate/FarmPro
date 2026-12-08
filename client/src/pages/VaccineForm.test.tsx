@@ -211,6 +211,47 @@ describe('VaccineForm', () => {
     expect(await screen.findByText('一覧へ戻った')).toBeInTheDocument();
   });
 
+  it('保存された耳標状態は自動変更せず、子牛台帳の名号を照合して表示する', async () => {
+    vi.mocked(calfApi.getCalfList).mockResolvedValue([{
+      id: 9, calfNumber: '6892', temporaryCalfNumber: '', birthday: '2026-11-11', name: 'こはる',
+    }] as any);
+    vi.spyOn(vaccineApi, 'getVaccine').mockResolvedValue({
+      id: 70, targetType: '子牛', targetNumber: '6892', targetName: '耳標未装着',
+      vaccineName: '5種混合', vaccineCost: '', paymentMethod: '精算書払い',
+      vaccinationDate: '2026-11-25', nextDueDate: '', status: '接種済み', note: '',
+    });
+    const update = vi.spyOn(vaccineApi, 'updateVaccine');
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/vaccines/70/edit']}><Routes>
+      <Route path="/vaccines/:id/edit" element={<VaccineForm mode="edit" />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByText(/子牛台帳の名号：こはる/)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('耳標未装着');
+    expect(update).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '台帳の名号を入力欄に反映' }));
+    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('こはる');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('子牛台帳の名号が空欄なら名号未登録を示し、既存ワクチン記録は保持する', async () => {
+    vi.mocked(calfApi.getCalfList).mockResolvedValue([{
+      id: 9, calfNumber: '6892', temporaryCalfNumber: '', birthday: '2026-11-11', name: '',
+    }] as any);
+    vi.spyOn(vaccineApi, 'getVaccine').mockResolvedValue({
+      id: 70, targetType: '子牛', targetNumber: '6892', targetName: '耳標未装着',
+      vaccineName: '5種混合', vaccineCost: '', paymentMethod: '',
+      vaccinationDate: '2026-11-25', nextDueDate: '', status: '接種済み', note: '',
+    });
+    const update = vi.spyOn(vaccineApi, 'updateVaccine');
+    render(<MemoryRouter initialEntries={['/vaccines/70/edit']}><Routes>
+      <Route path="/vaccines/:id/edit" element={<VaccineForm mode="edit" />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByText(/子牛台帳の名号：名号未登録/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '台帳の名号を入力欄に反映' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: /対象名/ })).toHaveValue('耳標未装着');
+    expect(update).not.toHaveBeenCalled();
+  });
+
   function renderEdit() {
     vi.spyOn(vaccineApi, 'getVaccine').mockResolvedValue({
       id: 123, targetType: '成牛', targetNumber: '9130', targetName: 'はな',
