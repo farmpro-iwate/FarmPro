@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { Vaccine, VaccineInput, type VaccinePaymentMethod } from '../types/vaccine';
+import { Vaccine, VaccineInput } from '../types/vaccine';
 import { createVaccine, deleteVaccine, getVaccine, updateVaccine, VaccineExpenseCleanupError } from '../services/vaccineApi';
 import { deleteExpenseBySource, upsertExpenseBySource } from '../services/expensesApi';
 import { getCattleList } from '../services/api';
@@ -55,8 +55,6 @@ export function VaccineForm({ mode }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState('');
-  const [originalCost, setOriginalCost] = useState('');
-  const [originalPaymentMethod, setOriginalPaymentMethod] = useState('');
   const operationRef = useRef(false);
   const [cattleOptions, setCattleOptions] = useState<Awaited<ReturnType<typeof getCattleList>>>([]);
   const [calfOptions, setCalfOptions] = useState<Awaited<ReturnType<typeof getCalfList>>>([]);
@@ -75,8 +73,6 @@ export function VaccineForm({ mode }: Props) {
 
     if (mode === 'edit' && id) {
       getVaccine(id).then((data) => {
-        setOriginalCost(data.vaccineCost || '');
-        setOriginalPaymentMethod(data.paymentMethod || '');
         setForm({
           targetType: data.targetType,
           targetNumber: data.targetNumber,
@@ -145,7 +141,7 @@ export function VaccineForm({ mode }: Props) {
       return false;
     }
 
-    if (form.paymentMethod === '現金払い' && form.vaccineCost.trim()) {
+    if (form.vaccineCost.trim()) {
       const cost = Number(form.vaccineCost);
       if (!Number.isFinite(cost) || cost < 0) {
         alert('ワクチン費用は0以上の数字で入力してください');
@@ -155,12 +151,6 @@ export function VaccineForm({ mode }: Props) {
         alert('ワクチン費用を経費へ反映するには接種日を入力してください');
         return false;
       }
-    }
-
-    if (mode === 'edit' && Number(originalCost || 0) > 0 &&
-        originalPaymentMethod !== form.paymentMethod && form.paymentMethod !== '現金払い') {
-      alert('以前のワクチン費用に関連する経費が存在する可能性があります。二重計上を防ぐため、支払方法の変更を中止しました。先に経費管理の関連記録をご確認ください。');
-      return false;
     }
 
     return true;
@@ -207,6 +197,8 @@ export function VaccineForm({ mode }: Props) {
     const sourceId = String(vaccine.id);
     const cost = Number(form.vaccineCost || 0);
 
+    // Older settlement/invoice-paid records remain managed by their own
+    // documents. Retain this safeguard to avoid posting the same cost twice.
     if (form.paymentMethod === '精算書払い' || form.paymentMethod === '請求書払い') return;
 
     if (form.status !== '接種済み' || cost <= 0) {
@@ -242,11 +234,9 @@ export function VaccineForm({ mode }: Props) {
     setSaving(true);
     try {
       aiDraft.assertCurrent();
-      // Preserve historical amounts on edits, even when the field is hidden.
-      // New non-cash records never carry an invented fee.
-      const input = mode === 'create' && form.paymentMethod !== '現金払い'
-        ? { ...form, vaccineCost: '' }
-        : form;
+      // Retain legacy payment metadata in existing records, but never discard
+      // entered amounts based on payment method. New records leave it unset.
+      const input = form;
       const saved = mode === 'create'
         ? await createVaccine(input)
         : id
@@ -363,42 +353,25 @@ export function VaccineForm({ mode }: Props) {
               </Grid>
             </Grid>
 
-             <TextField
-              select
-              label="支払方法"
-              value={form.paymentMethod || ''}
-              onChange={(e) => setValue('paymentMethod', e.target.value as VaccinePaymentMethod | '')}
-              helperText="現金払いのみ費用欄が表示されます。精算書払い・請求書払いの費用は各書類に基づき別途処理します。"
+            <TextField
+              label="ワクチン費用（円）"
+              type="number"
+              value={form.vaccineCost}
+              onChange={(e) => setValue('vaccineCost', e.target.value)}
+              inputProps={{ min: 0, step: 1 }}
+              helperText="金額が未確定なら空欄で保存し、後から修正できます。支払方法の選択は不要です。"
               fullWidth
-            >
-              <MenuItem value="">未設定（既存記録）</MenuItem>
-              <MenuItem value="精算書払い">精算書払い（販売代金から控除）</MenuItem>
-              <MenuItem value="請求書払い">請求書払い（後日支払い）</MenuItem>
-              <MenuItem value="現金払い">現金払い</MenuItem>
-            </TextField>
-
-            {form.paymentMethod === '現金払い' && (
-              <TextField
-                label="ワクチン費用（円）"
-                type="number"
-                value={form.vaccineCost}
-                onChange={(e) => setValue('vaccineCost', e.target.value)}
-                inputProps={{ min: 0, step: 1 }}
-                helperText="接種済みで保存すると「医薬品費」に反映します。"
-                fullWidth
-              />
+            />
+            {(form.paymentMethod === '精算書払い' || form.paymentMethod === '請求書払い') ? (
+              <Typography color="text.secondary" variant="body2">
+                この既存記録は{form.paymentMethod}として保存されています。ここで金額を確認・修正できますが、経費は従来どおり別の書類から処理し、ここでは自動登録しません。二重計上にご注意ください。
+              </Typography>
+            ) : (
+              <Typography color="text.secondary" variant="body2">
+                接種済み・金額確定で保存すると、医薬品費として経費管理に登録します。販売精算書などで同じ注射代を計上する場合は二重登録を避けてください。
+              </Typography>
             )}
-            {(form.paymentMethod === '精算書払い' || form.paymentMethod === '請求書払い') && (
-              <Alert severity="info">
-                費用はここでは入力しません。{form.paymentMethod === '精算書払い'
-                  ? '販売精算書の控除額から処理します。'
-                  : '請求書に基づいて経費管理に登録します。'}
-                {mode === 'edit' && Number(originalCost || 0) > 0
-                  ? ' 以前登録した費用は削除せず保持します。既存の経費との重複をご確認ください。'
-                  : ''}
-              </Alert>
-            )}
-            {form.paymentMethod === '現金払い' && form.status === '未接種' && Number(form.vaccineCost || 0) > 0 && (
+            {form.status === '未接種' && Number(form.vaccineCost || 0) > 0 && (
               <Alert severity="info">未接種の予定段階では経費へ反映しません。接種後に「接種済み」へ変更して保存すると反映されます。</Alert>
             )}
 

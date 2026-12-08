@@ -68,8 +68,6 @@ describe('VaccineForm', () => {
     await user.type(screen.getByLabelText('ワクチン名'), '5種混合');
     await user.click(screen.getByRole('combobox', { name: /状態/ }));
     await user.click(screen.getByRole('option', { name: '接種済み' }));
-    await user.click(screen.getByRole('combobox', { name: /支払方法/ }));
-    await user.click(screen.getByRole('option', { name: /現金払い/ }));
     await user.type(screen.getByLabelText('ワクチン費用（円）'), '2500');
     await user.click(screen.getByRole('button', { name: '保存' }));
 
@@ -104,8 +102,6 @@ describe('VaccineForm', () => {
     await user.type(screen.getByLabelText('次回予定日'), '2027-09-29');
     await user.click(screen.getByRole('combobox', { name: /状態/ }));
     await user.click(screen.getByRole('option', { name: '接種済み' }));
-    await user.click(screen.getByRole('combobox', { name: /支払方法/ }));
-    await user.click(screen.getByRole('option', { name: /現金払い/ }));
     await user.type(screen.getByLabelText('ワクチン費用（円）'), '2500');
     await user.click(screen.getByRole('button', { name: '保存' }));
 
@@ -145,8 +141,6 @@ describe('VaccineForm', () => {
     );
 
     await user.type(screen.getByLabelText('ワクチン名'), '5種混合');
-    await user.click(screen.getByRole('combobox', { name: /支払方法/ }));
-    await user.click(screen.getByRole('option', { name: /現金払い/ }));
     await user.type(screen.getByLabelText('ワクチン費用（円）'), '2500');
     await user.click(screen.getByRole('button', { name: '保存' }));
 
@@ -154,24 +148,67 @@ describe('VaccineForm', () => {
     expect(deleteExpense).toHaveBeenCalledWith('vaccine', '56', '医薬品費');
   });
 
-  it('精算書払いは費用欄を出さず関連経費を自動登録しない', async () => {
-    const create = vi.spyOn(vaccineApi, 'createVaccine').mockResolvedValue({ id: 60 } as any);
+  it('支払方法なしでも金額欄を表示し、接種済みなら経費に登録する', async () => {
+    const create = vi.spyOn(vaccineApi, 'createVaccine').mockImplementation(async input => ({ ...input, id: 60 }));
     const upsert = vi.spyOn(expensesApi, 'upsertExpenseBySource');
-    const deleteExpense = vi.spyOn(expensesApi, 'deleteExpenseBySource');
     const user = userEvent.setup();
     render(<MemoryRouter initialEntries={['/vaccines/new?targetNumber=9130&targetName=%E3%81%AF%E3%81%AA']}>
       <VaccineForm mode="create" />
     </MemoryRouter>);
     await user.type(screen.getByLabelText('ワクチン名'), '5種混合');
+    expect(screen.queryByLabelText('支払方法')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('ワクチン費用（円）')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('接種日'), '2026-12-04');
     await user.click(screen.getByRole('combobox', { name: /状態/ }));
     await user.click(screen.getByRole('option', { name: '接種済み' }));
-    await user.click(screen.getByRole('combobox', { name: /支払方法/ }));
-    await user.click(screen.getByRole('option', { name: /精算書払い/ }));
-    expect(screen.queryByLabelText('ワクチン費用（円）')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('ワクチン費用（円）'), '1719');
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ paymentMethod: '精算書払い', vaccineCost: '' }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      paymentMethod: '', vaccineCost: '1719',
+    }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      sourceType: 'vaccine', category: '医薬品費', amount: '1719', paymentMethod: '',
+    }));
+  });
+
+  it('金額未確定の接種済み記録を空欄で保存し、経費を作らない', async () => {
+    const create = vi.spyOn(vaccineApi, 'createVaccine').mockImplementation(async input => ({ ...input, id: 61 }));
+    const upsert = vi.spyOn(expensesApi, 'upsertExpenseBySource');
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/vaccines/new?targetNumber=9130&targetName=%E3%81%AF%E3%81%AA']}>
+      <VaccineForm mode="create" />
+    </MemoryRouter>);
+    await user.type(screen.getByLabelText('ワクチン名'), '5種混合');
+    await user.type(screen.getByLabelText('接種日'), '2026-12-04');
+    await user.click(screen.getByRole('combobox', { name: /状態/ }));
+    await user.click(screen.getByRole('option', { name: '接種済み' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ vaccineCost: '' }));
     expect(upsert).not.toHaveBeenCalled();
-    expect(deleteExpense).not.toHaveBeenCalled();
+  });
+
+  it('以前の精算書払いは金額を編集できるが、経費を自動二重登録しない', async () => {
+    vi.spyOn(vaccineApi, 'getVaccine').mockResolvedValue({
+      id: 70, targetType: '子牛', targetNumber: '6892', targetName: '耳標未装着',
+      vaccineName: '5種混合', vaccineCost: '', paymentMethod: '精算書払い',
+      vaccinationDate: '2026-11-25', nextDueDate: '', status: '接種済み', note: '',
+    });
+    const update = vi.spyOn(vaccineApi, 'updateVaccine').mockImplementation(async (id, input) => ({ ...input, id: Number(id) }));
+    const upsert = vi.spyOn(expensesApi, 'upsertExpenseBySource');
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/vaccines/70/edit']}><Routes>
+      <Route path="/vaccines/:id/edit" element={<VaccineForm mode="edit" />} />
+      <Route path="/vaccines" element={<div>一覧へ戻った</div>} />
+    </Routes></MemoryRouter>);
+    const costField = await screen.findByLabelText('ワクチン費用（円）');
+    expect(screen.queryByLabelText('支払方法')).not.toBeInTheDocument();
+    await user.type(costField, '2500');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(update).toHaveBeenCalledWith('70', expect.objectContaining({
+      paymentMethod: '精算書払い', vaccineCost: '2500',
+    }));
+    expect(upsert).not.toHaveBeenCalled();
+    expect(await screen.findByText('一覧へ戻った')).toBeInTheDocument();
   });
 
   function renderEdit() {
