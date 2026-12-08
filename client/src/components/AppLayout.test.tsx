@@ -677,3 +677,16 @@ describe('AppLayout other management grouping', () => {
     expect(screen.getByRole('menuitem', { name: '過去データ入力' })).toHaveAttribute('href', '/past-data-entry');
   });
 });
+
+
+describe('AppLayout quick record menu additional entries', () => {
+  it('opens existing weaning, castration and hoof trimming forms without creating new save routes', () => {
+    render(<MemoryRouter initialEntries={['/']}><AppLayout><div>home</div></AppLayout></MemoryRouter>);
+    fireEvent.click(screen.getAllByRole('button', { name: /記録する/ })[0]);
+    expect(screen.getByRole('menuitem', { name: '離乳' })).toHaveAttribute('href', '/calf-feeding-weaning');
+    expect(screen.getByRole('menuitem', { name: '去勢' })).toHaveAttribute('href', '/treatments/new?recordType=去勢');
+    expect(screen.getByRole('menuitem', { name: '削蹄' })).toHaveAttribute('href', '/treatments/new?recordType=削蹄');
+    expect(screen.getByRole('menuitem', { name: '治療' })).toHaveAttribute('href', '/treatments/new');
+    expect(screen.getByRole('menuitem', { name: '投薬' })).toHaveAttribute('href', '/treatments/new?recordType=投薬');
+  });
+});
