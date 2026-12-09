@@ -58,4 +58,22 @@ describe('FarmPro account data isolation', () => {
     setFarm('farm-a', 'a@example.com');
     expect((await getAllRecords<TestRecord>('cattle')).map((row) => row.id)).toEqual(['cow-a']);
   });
+  it('FreeからStandardへ切り替えても同じ農場の記録はそのまま残る', async () => {
+    setFarm('farm-a', 'a@example.com');
+    await saveRecord<TestRecord>('cattle', { id: 'cow-before-upgrade', label: 'Free時の母牛' });
+    await saveRecord<TestRecord>('breedings', { id: 'breeding-before-upgrade', label: 'Free時の繁殖記録' });
+
+    const freeUser = JSON.parse(window.localStorage.getItem(AUTH_USER_KEY) || '{}');
+    window.localStorage.setItem(AUTH_USER_KEY, JSON.stringify({ ...freeUser, plan: 'standard' }));
+
+    expect((await getAllRecords<TestRecord>('cattle')).map((row) => row.id)).toEqual(['cow-before-upgrade']);
+    expect((await getAllRecords<TestRecord>('breedings')).map((row) => row.id)).toEqual(['breeding-before-upgrade']);
+
+    await saveRecord<TestRecord>('cattle', { id: 'cow-after-upgrade', label: 'Standard時の母牛' });
+    expect((await getAllRecords<TestRecord>('cattle')).map((row) => row.id).sort()).toEqual([
+      'cow-after-upgrade',
+      'cow-before-upgrade',
+    ]);
+  });
+
 });
