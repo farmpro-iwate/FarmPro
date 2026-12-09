@@ -15,7 +15,10 @@ describe('LoginPage', () => {
   it('LINE APIが利用不可ならLINEボタンを表示しない', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ available: false }) }));
     render(<MemoryRouter><LoginPage /></MemoryRouter>);
-    expect(await screen.findByText('初めての方')).toBeInTheDocument();
+    expect(await screen.findByText('初めての方はこちら')).toBeInTheDocument();
+    const registration = screen.getByRole('link', { name: '無料で新規登録する' });
+    expect(registration).toHaveAttribute('href', '/register');
+    expect(screen.getAllByRole('link', { name: '無料で新規登録する' })).toHaveLength(1);
     expect(screen.queryByRole('link', { name: 'LINEでログイン' })).not.toBeInTheDocument();
   });
 
