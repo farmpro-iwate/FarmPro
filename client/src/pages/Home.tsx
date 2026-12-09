@@ -817,6 +817,32 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         </CardContent>
       </Card>
 
+      <Card component="section" aria-label="利用者サポート" variant="outlined" sx={{ borderRadius: 3 }}>
+        <CardContent sx={{ p: { xs: 2, sm: 2.5 }, '&:last-child': { pb: { xs: 2, sm: 2.5 } } }}>
+          <Stack spacing={1.25}>
+            <Typography variant="h6" fontWeight={900}>お困りのことはありませんか？</Typography>
+            <Typography color="text.secondary">
+              使い方の質問、不具合の報告、ご意見・ご要望をお聞かせください。
+            </Typography>
+            <Button
+              component="a"
+              href="https://docs.google.com/forms/d/e/1FAIpQLSfnVbG6EPMSQDvdKe7K1wac4K_58nOxm9KlvoAIsaj_jm-HEA/viewform?usp=header"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="contained"
+              size="large"
+              sx={{ minHeight: 52, fontWeight: 800, alignSelf: { xs: 'stretch', sm: 'flex-start' } }}
+            >
+              お問い合わせ・不具合を報告
+            </Button>
+            <Typography variant="caption" color="text.secondary">
+              Googleフォームが開きます。FarmProの農場データが自動送信されることはありません。
+              個人情報やパスワードは送らないでください。
+            </Typography>
+          </Stack>
+        </CardContent>
+      </Card>
+
       <Card component="section" aria-label="機能メニュー" sx={{ borderRadius: 3 }}>
         <CardContent sx={{ p: { xs: 1.5, sm: 2 }, '&:last-child': { pb: { xs: 1.5, sm: 2 } } }}>
           <Stack spacing={1.5}>
