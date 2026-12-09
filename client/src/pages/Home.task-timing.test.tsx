@@ -389,4 +389,14 @@ describe('home timing integration with real task components', () => {
     expect(rows[0]).toEqual(original);
     expect(rows).toHaveLength(2);
   });
+  it('shows a direct support form entrypoint without exposing farm data', async () => {
+    renderHome();
+    const supportLink = await screen.findByRole('link', { name: 'お問い合わせ・不具合を報告' });
+    expect(supportLink).toHaveAttribute('href',
+      'https://docs.google.com/forms/d/e/1FAIpQLSfnVbG6EPMSQDvdKe7K1wac4K_58nOxm9KlvoAIsaj_jm-HEA/viewform?usp=header');
+    expect(supportLink).toHaveAttribute('target', '_blank');
+    expect(supportLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByText(/農場データが自動送信されることはありません/)).toBeInTheDocument();
+  });
+
 });
