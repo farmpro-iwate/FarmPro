@@ -137,4 +137,20 @@ describe('LoginPage', () => {
     expect(screen.getByText('新しいパスワードの確認入力が一致しません。')).toBeInTheDocument();
     expect(verifyReset).not.toHaveBeenCalled();
   });
+  it('初めての方はログイン画面上部のボタンから登録画面へ進める', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ available: false }) }));
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<div>新規登録画面</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole('link', { name: '無料で新規登録する' }));
+    expect(await screen.findByText('新規登録画面')).toBeInTheDocument();
+  });
+
 });
