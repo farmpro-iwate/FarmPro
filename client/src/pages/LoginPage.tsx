@@ -112,6 +112,16 @@ export function LoginPage() {
     <Stack minHeight="100vh" alignItems="center" justifyContent="center" px={2} py={4}>
       <Card sx={{ width: '100%', maxWidth: 420 }}>
         <CardContent>
+          <Stack spacing={1} sx={{ mb: 2 }}>
+            <Typography fontWeight={900}>初めての方はこちら</Typography>
+            <Button component={RouterLink} to="/register" variant="contained" size="large" fullWidth sx={{ minHeight: 52, fontWeight: 900 }}>
+              無料で新規登録する
+            </Button>
+            <Typography variant="body2" color="text.secondary" textAlign="center">
+              Freeプランの登録画面へ進みます。
+            </Typography>
+          </Stack>
+          <Divider sx={{ mb: 2 }} />
           {lineAvailable && <Stack spacing={1.5} sx={{ mb: 2 }}><Typography fontWeight={800}>LINEでログイン</Typography><Button component="a" href="/api/auth/line/start" variant="contained" fullWidth>LINEでログイン</Button></Stack>}
           <Stack spacing={2}>
             <Stack component="form" spacing={2} onSubmit={handleSubmit}>
@@ -228,13 +238,6 @@ export function LoginPage() {
               </Card>
             )}
 
-            <Divider>初めての方</Divider>
-            <Button component={RouterLink} to="/register" variant="outlined" size="large" fullWidth>
-              無料で利用登録する
-            </Button>
-            <Typography variant="body2" color="text.secondary" textAlign="center">
-              Freeプランとして登録されます。
-            </Typography>
           </Stack>
         </CardContent>
       </Card>
