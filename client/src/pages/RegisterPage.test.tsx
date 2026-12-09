@@ -102,4 +102,41 @@ describe('RegisterPage', () => {
     expect(start).toHaveBeenCalledTimes(2);
     expect(screen.getByText('確認コードを再送信しました。新しく届いた6桁のコードを入力してください。')).toBeInTheDocument();
   });
+  it('メール送信失敗時は確認コード入力へ進まずエラーを表示する', async () => {
+    vi.spyOn(authClient, 'startFreeRegistration').mockRejectedValue(new Error('確認メールを送信できませんでした。時間をおいてもう一度お試しください'));
+    const user = userEvent.setup();
+    render(<MemoryRouter><RegisterPage /></MemoryRouter>);
+
+    await user.type(screen.getByLabelText(/農場名/), 'テスト農場');
+    await user.type(screen.getByLabelText(/お名前/), 'テスト担当');
+    await user.type(screen.getByLabelText(/メールアドレス/), 'test@example.com');
+    await user.type(screen.getByLabelText(/パスワード（8文字以上）/), 'password123');
+    await user.click(screen.getByRole('button', { name: '確認コードをメール送信' }));
+
+    expect(await screen.findByText('確認メールを送信できませんでした。時間をおいてもう一度お試しください')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/6桁の確認コード/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '確認コードをメール送信' })).toBeEnabled();
+  });
+
+  it('確認コード再送信に失敗しても既存コード入力画面を保持し失敗を表示する', async () => {
+    const start = vi.spyOn(authClient, 'startFreeRegistration')
+      .mockResolvedValueOnce({ email: 'test@example.com' } as any)
+      .mockRejectedValueOnce(new Error('確認メールを送信できませんでした'));
+    const user = userEvent.setup();
+    render(<MemoryRouter><RegisterPage /></MemoryRouter>);
+
+    await user.type(screen.getByLabelText(/農場名/), 'テスト農場');
+    await user.type(screen.getByLabelText(/お名前/), 'テスト担当');
+    await user.type(screen.getByLabelText(/メールアドレス/), 'test@example.com');
+    await user.type(screen.getByLabelText(/パスワード（8文字以上）/), 'password123');
+    await user.click(screen.getByRole('button', { name: '確認コードをメール送信' }));
+    expect(await screen.findByLabelText(/6桁の確認コード/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '確認コードを再送信' }));
+
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('確認メールを送信できませんでした')).toBeInTheDocument();
+    expect(screen.getByLabelText(/6桁の確認コード/)).toBeInTheDocument();
+    expect(screen.queryByText(/確認コードを再送信しました/)).not.toBeInTheDocument();
+  });
+
 });
