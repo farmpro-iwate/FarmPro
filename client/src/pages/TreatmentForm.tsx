@@ -1316,7 +1316,7 @@ export function TreatmentForm({ mode }: Props) {
                   <Grid container spacing={1} alignItems="center">
                     <Grid item xs={12} sm={3}><Typography fontWeight={900}>対象個体</Typography></Grid>
                     <Grid item xs={7} sm={5}><Typography variant="h6" fontWeight={900}>{form.targetName}</Typography></Grid>
-                    <Grid item xs={5} sm={4}><Typography color="text.secondary">耳標番号：{form.targetNumber}</Typography></Grid>
+                    <Grid item xs={5} sm={4}><Typography color="text.secondary">耳標番号：{verifiedCalf ? formatTemporaryCalfNumber(verifiedCalf.number, verifiedCalf.birthday) : formatTemporaryCalfNumber(form.targetNumber)}</Typography></Grid>
                   </Grid>
                 </CardContent>
               </Card>
