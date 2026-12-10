@@ -344,8 +344,8 @@ describe('TreatmentForm', () => {
 
     const medicineCost = await screen.findByLabelText('医薬品費（円）');
     const medicalFee = screen.getByLabelText('診療費（円）');
-    expect(medicineCost).toHaveValue('1200');
-    expect(medicalFee).toHaveValue('3000');
+    expect(medicineCost).toHaveValue(1200);
+    expect(medicalFee).toHaveValue(3000);
     await user.clear(medicineCost);
     await user.type(medicineCost, '0');
     await user.clear(medicalFee);
