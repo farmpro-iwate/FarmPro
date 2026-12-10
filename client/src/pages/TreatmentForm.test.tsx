@@ -325,6 +325,43 @@ describe('TreatmentForm', () => {
     expect(await screen.findByText('個体カルテへ戻った')).toBeInTheDocument();
   });
 
+  it('編集で両方の費用を0円にした場合は同じ治療IDの経費だけ削除し再登録しない', async () => {
+    const create = vi.spyOn(treatmentApi, 'createTreatment');
+    const update = vi.spyOn(treatmentApi, 'updateTreatment')
+      .mockImplementation(async (id, input) => ({ ...input, id: Number(id) }));
+    vi.spyOn(treatmentApi, 'getTreatment').mockResolvedValue({
+      id: 125, recordType: '治療', targetNumber: '9130', targetName: 'はな',
+      treatmentDate: '2026-11-03', symptom: '食欲低下', diagnosis: '診察',
+      treatmentProcedure: '', medicine: '', dosage: '', medicineSource: '',
+      medicineCost: '1200', medicalFee: '3000', withdrawalEndDate: '',
+      veterinarian: '', progress: '経過観察', note: '',
+    } as any);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/treatments/125/edit?returnTo=%2Ffinished']}><Routes>
+      <Route path="/treatments/:id/edit" element={<TreatmentForm mode="edit" />} />
+      <Route path="/finished" element={<div>費用変更を保存しました</div>} />
+    </Routes></MemoryRouter>);
+
+    const medicineCost = await screen.findByLabelText('医薬品費（円）');
+    const medicalFee = screen.getByLabelText('診療費（円）');
+    expect(medicineCost).toHaveValue(1200);
+    expect(medicalFee).toHaveValue(3000);
+    await user.clear(medicineCost);
+    await user.type(medicineCost, '0');
+    await user.clear(medicalFee);
+    await user.type(medicalFee, '0');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByText('費用変更を保存しました')).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledExactlyOnceWith('125', expect.objectContaining({
+      medicineCost: '0', medicalFee: '0',
+    }));
+    expect(expensesApi.deleteExpenseBySource).toHaveBeenNthCalledWith(1, 'treatment', '125', '医薬品費');
+    expect(expensesApi.deleteExpenseBySource).toHaveBeenNthCalledWith(2, 'treatment', '125', '診療費');
+    expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
+  });
+
   it.each(['create', 'edit'] as const)('%s の保存が競合した場合は入力を残してエラーを表示し、経費・予定・画面遷移へ進まない', async mode => {
     const message = 'この治療記録は削除済みです。端末の変更を保持して保存を中止しました。';
     const save = mode === 'create'
