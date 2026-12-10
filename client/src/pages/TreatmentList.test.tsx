@@ -57,6 +57,17 @@ describe('TreatmentList deletion preserves records on failure', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
 
+  it('治療・投薬一覧のPC・スマホ表示では内部TEMP番号を表示しない', async () => {
+    const temporaryNumber = 'TEMP-calving_1794356714728_bx44a9';
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([{
+      ...treatment, id: 144, targetName: '名号未登録', targetNumber: temporaryNumber,
+      recordType: '投薬',
+    }]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    expect(await screen.findAllByText('仮番号')).toHaveLength(2);
+    expect(screen.queryByText(temporaryNumber)).not.toBeInTheDocument();
+  });
+
   it('sorts by treatment date newest first regardless of storage order', async () => {
     vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([
       treatment,
