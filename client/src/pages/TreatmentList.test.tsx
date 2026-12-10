@@ -75,6 +75,10 @@ describe('TreatmentList deletion preserves records on failure', () => {
 
     expect(await screen.findByText(/治療記録との対応を確認できない関連経費が1件/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '経費一覧を確認' })).toHaveAttribute('href', '/expenses');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '確認対象の経費を表示' }));
+    expect(screen.getByText(/元治療ID：123.*診療費.*2000円/)).toBeInTheDocument();
+    expect(screen.getByText(/経費日：2026-09-23.*治療費/)).toBeInTheDocument();
     expect(treatmentApi.deleteTreatment).not.toHaveBeenCalled();
     expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
   });
