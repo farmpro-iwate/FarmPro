@@ -1315,8 +1315,17 @@ export function TreatmentForm({ mode }: Props) {
                 <CardContent sx={{ py: 1.25, px: 1.5, '&:last-child': { pb: 1.25 } }}>
                   <Grid container spacing={1} alignItems="center">
                     <Grid item xs={12} sm={3}><Typography fontWeight={900}>対象個体</Typography></Grid>
-                    <Grid item xs={7} sm={5}><Typography variant="h6" fontWeight={900}>{form.targetName}</Typography></Grid>
-                    <Grid item xs={5} sm={4}><Typography color="text.secondary">耳標番号：{verifiedCalf ? formatTemporaryCalfNumber(verifiedCalf.number, verifiedCalf.birthday) : formatTemporaryCalfNumber(form.targetNumber)}</Typography></Grid>
+                    <Grid item xs={12} sm={9}>
+                      <Stack spacing={0.5} sx={{ minWidth: 0 }}>
+                        <Typography variant="body1" fontWeight={800}>{form.targetName || (verifiedCalf ? '名号未登録' : '')}</Typography>
+                        <Typography color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                          耳標番号：{verifiedCalf ? formatTemporaryCalfNumber(verifiedCalf.number, verifiedCalf.birthday) : formatTemporaryCalfNumber(form.targetNumber)}
+                        </Typography>
+                        {verifiedCalf && verifiedCalf.number.startsWith('TEMP-') && !/^\d{4}-\d{2}-\d{2}/.test(verifiedCalf.birthday) && (
+                          <Typography variant="caption" color="text.secondary">子牛台帳に生年月日の記録がないため、仮番号の日付を表示できません。</Typography>
+                        )}
+                      </Stack>
+                    </Grid>
                   </Grid>
                 </CardContent>
               </Card>
