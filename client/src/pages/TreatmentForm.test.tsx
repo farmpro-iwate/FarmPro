@@ -659,6 +659,20 @@ describe('TreatmentForm', () => {
     expect(screen.queryByText(/TEMP-calving_/)).not.toBeInTheDocument();
   });
 
+  it('通常治療の旧リンクでもTEMP番号を子牛台帳で照合し仮-MMDDに変換する', async () => {
+    const calf = { id: 44, calfNumber: 'TEMP-calving_1794356714728_old',
+      name: '', birthday: '2026-11-11' };
+    vi.mocked(calfApi.getCalfList).mockResolvedValue([calf] as any);
+    const query = new URLSearchParams({ targetNumber: calf.calfNumber,
+      targetName: '', returnTo: '/calves/44' });
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}>
+      <TreatmentForm mode="create" />
+    </MemoryRouter>);
+    expect(await screen.findByText('耳標番号：仮-1111')).toBeInTheDocument();
+    expect(screen.getByText('名号未登録')).toBeInTheDocument();
+    expect(screen.queryByText(/TEMP-calving_/)).not.toBeInTheDocument();
+  });
+
   it('子牛カルテから通常の治療を開いた場合も内部TEMP番号を表示しない', async () => {
     const calf = { id: 42, calfNumber: 'TEMP-calving_1794356714728_bx44a9',
       name: '', birthday: '2026-11-11' };
