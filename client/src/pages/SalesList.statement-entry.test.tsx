@@ -11,7 +11,14 @@ import { readSaleStatementDocument } from '../services/saleStatementDocumentRead
 
 vi.mock('../services/salesApi', () => ({ getSalesList: vi.fn(), createSale: vi.fn(), deleteSale: vi.fn() }));
 vi.mock('../services/expensesApi', () => ({ getExpensesList: vi.fn() }));
-vi.mock('../services/saleCostSnapshot', () => ({ getOrCreateSaleCostSnapshot: vi.fn() }));
+vi.mock('../services/saleCostSnapshot', () => ({
+  getOrCreateSaleCostSnapshot: vi.fn(),
+  readSaleCostSnapshotForList: vi.fn((record: SaleRecord) => (
+    typeof record.productionCostSnapshot === 'number' && typeof record.profitSnapshot === 'number'
+      ? { productionCost: record.productionCostSnapshot, profit: record.profitSnapshot }
+      : null
+  )),
+}));
 vi.mock('../services/manualSettlementSave', () => ({ saveManualSettlement: vi.fn() }));
 vi.mock('../services/saleStatementDocumentReader', () => ({ readSaleStatementDocument: vi.fn() }));
 
