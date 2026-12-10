@@ -68,6 +68,26 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(screen.queryByText(temporaryNumber)).not.toBeInTheDocument();
   });
 
+  it('再表示時に治療記録のない関連経費を通知するが自動削除しない', async () => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([]);
+    vi.mocked(repository.getAllRecords).mockResolvedValue([expense]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+
+    expect(await screen.findByText(/治療記録との対応を確認できない関連経費が1件/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '経費一覧を確認' })).toHaveAttribute('href', '/expenses');
+    expect(treatmentApi.deleteTreatment).not.toHaveBeenCalled();
+    expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
+  });
+
+  it('対応する治療記録が存在する経費は警告対象にしない', async () => {
+    vi.mocked(repository.getAllRecords).mockResolvedValue([expense]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+
+    expect(await screen.findAllByText('はなみつ')).not.toHaveLength(0);
+    expect(screen.queryByText(/治療記録との対応を確認できない関連経費/)).not.toBeInTheDocument();
+    expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
+  });
+
   it('sorts by treatment date newest first regardless of storage order', async () => {
     vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([
       treatment,
