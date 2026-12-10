@@ -205,6 +205,7 @@ export function CalfList() {
   const [weaningFilter, setWeaningFilter] = useState('すべて');
   const [message, setMessage] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [residencyAuditOpen, setResidencyAuditOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
   const [menuRow, setMenuRow] = useState<Calf | null>(null);
   const [recoveryCandidates, setRecoveryCandidates] = useState<CalfRecoveryCandidate[]>([]);
@@ -298,6 +299,21 @@ export function CalfList() {
     weaned: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳済み').length,
     retained: residentRows.filter((row) => !isAnimalBreedingInactive(row) && row.managementStatus === '繁殖候補として留保').length,
   }), [residentRows]);
+
+  const residenceAudit = useMemo(() => rows.map(row => {
+    const deceased = isAnimalDeceased(row);
+    const sold = isSoldCalfRow(row, parentSales);
+    const promoted = displayedCalfStatus(row, cattleRows) === '牛台帳へ移行済み';
+    const included = !deceased && !sold && !promoted;
+    const weaning = row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前');
+    const reason = deceased ? '死亡履歴' : sold ? '販売済み判定' :
+      promoted ? '牛台帳へ移行済み判定' : '在籍集計に含む';
+    return { row, included, weaning, reason };
+  }), [rows, parentSales, cattleRows]);
+
+  const unexplainedWeaning = residenceAudit.filter(item =>
+    item.included && item.weaning !== '離乳前' && item.weaning !== '離乳済み'
+  ).length;
 
   const clearFilters = () => {
     setSearch('');
@@ -416,6 +432,25 @@ export function CalfList() {
         <Chip label={`離乳済み ${summary.weaned}頭`} color="success" variant="outlined" />
         <Chip label={`繁殖候補 ${summary.retained}頭`} color="primary" variant="outlined" />
       </Stack>
+      <Button variant="outlined" onClick={() => setResidencyAuditOpen(value => !value)} sx={{ alignSelf: 'flex-start' }}>
+        {residencyAuditOpen ? '頭数の内訳を閉じる' : '頭数の内訳を確認'}
+      </Button>
+      {residencyAuditOpen && <Card variant="outlined">
+        <CardContent>
+          <Stack spacing={1}>
+            <Typography fontWeight={800}>子牛台帳の頭数確認（閲覧のみ）</Typography>
+            <Typography variant="body2">台帳の全登録：{rows.length}頭 ／ 在籍判定：{residentRows.length}頭 ／ 離乳前：{summary.nursing}頭 ／ 離乳済み：{summary.weaned}頭 ／ 離乳状態を分類できない在籍子牛：{unexplainedWeaning}頭</Typography>
+            {parentSales === null && <Alert severity="info">販売履歴を読み込めなかったため、販売済みの判定は未確定です。</Alert>}
+            {residenceAudit.map(({ row, included, weaning, reason }) =>
+              <Box key={row.id} sx={{ py: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Typography fontWeight={700}>{formatTemporaryCalfNumber(row.calfNumber, row.birthday)} ／ {calfDisplayName(row)}</Typography>
+                <Typography variant="body2">判定：{reason} ／ 離乳状態：{weaning || '未設定'} ／ {included ? '在籍集計に含む' : '在籍集計から除外'}</Typography>
+              </Box>
+            )}
+            <Typography variant="body2" color="text.secondary">表示・照合だけです。販売履歴や子牛台帳の登録内容は変更しません。</Typography>
+          </Stack>
+        </CardContent>
+      </Card>}
 
       {recoveryCandidates.length > 0 && (
         <Alert severity="warning">
