@@ -380,6 +380,7 @@ it('rejects a stale PC deletion after an independent browser updated the treatme
   });
   await showTreatmentList();
   await screen.findByText('表示：1件 / 全1件');
+  await screen.findAllByRole('button', { name: '削除' });
   const boundary = requests.length;
   const user = userEvent.setup();
 
