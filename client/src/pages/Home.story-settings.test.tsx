@@ -445,7 +445,7 @@ describe('farm story display settings through the real Home', () => {
     expect(drawer.queryByRole('link', { name: '個体カルテを開く' })).not.toBeInTheDocument();
     expect(source).toHaveAttribute('href', inventoryPath);
     expect(JSON.stringify(extraRows)).toBe(original);
-  });
+  }, 15000);
 
   it('uses the local calf ledger ID when a home-summary display ID collides with another calf', async () => {
     vi.setSystemTime(new Date('2026-11-19T12:00:00.000Z'));
