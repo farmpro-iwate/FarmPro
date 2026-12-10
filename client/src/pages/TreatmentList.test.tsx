@@ -92,6 +92,20 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
   });
 
+  it('別端末から同期された治療の元IDに紐づく経費は誤警告しない', async () => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([{
+      ...treatment, id: 999, syncRecordId: 'treatment:123',
+    }]);
+    vi.mocked(repository.getAllRecords).mockResolvedValue([expense]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+
+    expect(await screen.findAllByText('はなみつ')).not.toHaveLength(0);
+    await screen.findByText('表示：1件 / 全1件');
+    expect(screen.queryByText(/治療記録との対応を確認できない関連経費/)).not.toBeInTheDocument();
+    expect(treatmentApi.deleteTreatment).not.toHaveBeenCalled();
+    expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
+  });
+
   it('sorts by treatment date newest first regardless of storage order', async () => {
     vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([
       treatment,

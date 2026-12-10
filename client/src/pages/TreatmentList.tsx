@@ -149,6 +149,13 @@ export function TreatmentList() {
               const expenses = await getAllRecords<ExpenseRecord>('expenses');
               if (!active || !currentContext() || deletingRef.current || mutationVersion.current !== version) return;
               const known = new Set(records.map(record => String(record.id)));
+              // A cloud-imported treatment can have a different device-local ID.
+              // Expenses created on the original device retain that source ID.
+              for (const record of records) {
+                if (record.syncRecordId?.startsWith('treatment:')) {
+                  known.add(record.syncRecordId.slice('treatment:'.length));
+                }
+              }
               const unmatched = expenses.filter(expense =>
                 expense.sourceType === 'treatment' &&
                 (expense.category === '医薬品費' || expense.category === '診療費') &&
