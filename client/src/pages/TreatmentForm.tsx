@@ -296,12 +296,12 @@ export function TreatmentForm({ mode }: Props) {
     return () => { active = false; };
   }, [mode, linkedCalfId, initialTargetNumber]);
 
-  // An older calf-card recording route may carry the raw temporary number
-  // without calfId. Resolve it only by exact, unique identity in this farm.
+  // Older recording links may carry a raw temporary number without calfId,
+  // including ordinary treatment links. Resolve only by unique identity in this farm.
   // Never choose a calf by the ambiguous display number such as 仮-1111.
   useEffect(() => {
     if (mode !== 'create' || linkedCalfId ||
-        initialRecordType !== '投薬' || !initialTargetNumber.startsWith('TEMP-')) return;
+        !initialTargetNumber.startsWith('TEMP-')) return;
     let active = true;
     const context = treatmentFormContext();
     setLinkedCalfLoading(true);
@@ -832,7 +832,7 @@ export function TreatmentForm({ mode }: Props) {
     if (savingRef.current) return;
     setSaveError('');
     setPartiallySavedTreatmentId(null);
-    if ((linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) &&
+    if ((linkedCalfId || initialTargetNumber.startsWith('TEMP-')) &&
         (linkedCalfLoading || linkedCalfError || !verifiedCalf)) {
       setSaveError(linkedCalfError || '子牛台帳との照合が完了していません。');
       return;
@@ -870,7 +870,7 @@ export function TreatmentForm({ mode }: Props) {
         assertSafeLinkedCalfMedication(selectedCalf.id, calf, selectedCalf.number,
           form.targetNumber, form.targetName, calves);
       }
-      if (linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) {
+      if (linkedCalfId || initialTargetNumber.startsWith('TEMP-')) {
         // Re-read the source of truth immediately before writing: stale links,
         // changed records and ambiguous displayed temporary numbers must fail closed.
         if (!verifiedCalf) throw new Error('子牛台帳との照合が完了していません。');
@@ -1460,7 +1460,7 @@ export function TreatmentForm({ mode }: Props) {
             {legacyLinkNotice && <Alert severity="success">{legacyLinkNotice}</Alert>}
 
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent={isMedication ? 'flex-end' : undefined}>
-              <Button variant="contained" size="large" onClick={handleSubmit} disabled={saving || Boolean((linkedCalfId || (initialRecordType === '投薬' && initialTargetNumber.startsWith('TEMP-'))) &&
+              <Button variant="contained" size="large" onClick={handleSubmit} disabled={saving || Boolean((linkedCalfId || initialTargetNumber.startsWith('TEMP-')) &&
                 (linkedCalfLoading || linkedCalfError || !verifiedCalf))} fullWidth
                 sx={isMedication ? { width: { xs: '100%', sm: 200 }, minHeight: 48 } : undefined}>
                 {saving
