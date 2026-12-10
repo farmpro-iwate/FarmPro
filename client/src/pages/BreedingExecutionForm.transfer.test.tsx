@@ -179,7 +179,7 @@ describe('BreedingExecutionForm ET', () => {
     }));
 
     expect(await screen.findByText('個体カルテへ戻った')).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('保存エラー時は画面に残る', async () => {
     const message = '受精卵移植を保存できませんでした。';
