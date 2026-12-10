@@ -8,7 +8,14 @@ import { getOrCreateSaleCostSnapshot } from '../services/saleCostSnapshot';
 
 vi.mock('../services/salesApi', () => ({ getSalesList: vi.fn(), deleteSale: vi.fn() }));
 vi.mock('../services/expensesApi', () => ({ getExpensesList: vi.fn() }));
-vi.mock('../services/saleCostSnapshot', () => ({ getOrCreateSaleCostSnapshot: vi.fn() }));
+vi.mock('../services/saleCostSnapshot', () => ({
+  getOrCreateSaleCostSnapshot: vi.fn(),
+  readSaleCostSnapshotForList: vi.fn((record: SaleRecord) => (
+    typeof record.productionCostSnapshot === 'number' && typeof record.profitSnapshot === 'number'
+      ? { productionCost: record.productionCostSnapshot, profit: record.profitSnapshot }
+      : null
+  )),
+}));
 
 const sale = {
   id: 'local-sale', syncRecordId: 'sale:shared', status: '販売済み', targetType: '子牛',
