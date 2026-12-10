@@ -90,7 +90,7 @@ describe('TreatmentList deletion preserves records on failure', () => {
     await user.dblClick(screen.getAllByRole('button', { name: '削除' })[0]);
     await waitFor(() => expect(treatmentApi.deleteTreatment).toHaveBeenCalledOnce());
     expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledWith('/api/expenses/record-sync', expect.anything());
     screen.getAllByRole('button', { name: '削除中…' }).forEach((button) => expect(button).toBeDisabled());
     expect(window.confirm).toHaveBeenCalledOnce();
 
@@ -126,6 +126,20 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(treatmentApi.deleteTreatment).not.toHaveBeenCalled();
     expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('端末に関連経費がなくてもクラウドの精算確定済み経費を確認し削除を止める', async () => {
+    vi.mocked(repository.getAllRecords).mockResolvedValue([]);
+    vi.mocked(fetch).mockResolvedValue(expenseResponse([{ ...expense, settlementSaleId: 'sale-final' }]));
+    const user = await showList();
+    await user.click(screen.getAllByRole('button', { name: '削除' })[0]);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('精算確定済みの関連経費');
+    expect(fetch).toHaveBeenCalledWith('/api/expenses/record-sync', expect.objectContaining({
+      headers: { Authorization: 'Bearer test-token' }, cache: 'no-store',
+    }));
+    expect(treatmentApi.deleteTreatment).not.toHaveBeenCalled();
+    expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
   });
 
   it('関連経費がある場合は最新の精算状態を確認し、別端末での精算確定を保護する', async () => {
@@ -165,7 +179,7 @@ describe('TreatmentList deletion preserves records on failure', () => {
 
     await screen.findByText('表示：0件 / 全0件');
     expect(treatmentApi.deleteTreatment).toHaveBeenCalledWith(123);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledWith('/api/expenses/record-sync', expect.anything());
   });
 
   it.each(['farm', 'user', 'token'] as const)('精算確認の待機中に %s が変わったら削除へ進まない', async (field) => {

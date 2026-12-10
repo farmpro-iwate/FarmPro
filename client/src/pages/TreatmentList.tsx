@@ -51,7 +51,7 @@ async function checkRelatedExpenseDeletion(sourceId: string, context: DeletionCo
   const local = await getAllRecords<ExpenseRecord>('expenses');
   assertDeletionContext(context);
   rejectSettled(local);
-  if (!context.cloudEnabled || !local.some(isRelated)) return;
+  if (!context.cloudEnabled) return;
 
   let current: ExpenseRecord[];
   try {
