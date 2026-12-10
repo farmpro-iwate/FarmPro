@@ -14,6 +14,7 @@ import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { daysUntil, judgeWithdrawal } from '../utils/treatment';
 import { matchesAnyText, matchesSelect } from '../utils/search';
+import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 
 type DeletionContext = { farmId: string | null; userId: string | null; token: string | null; cloudEnabled: boolean; planId: string };
 type ExpenseCleanup = { sourceId: string; context: DeletionContext };
@@ -355,7 +356,7 @@ export function TreatmentList() {
               const syncState = getTreatmentSyncStatus(item);
               const type = item.recordType || '治療';
               return <TableRow key={item.id}>
-                <TableCell>{item.targetName}<br /><Typography variant="caption" color="text.secondary">{item.targetNumber}</Typography></TableCell>
+                <TableCell>{item.targetName}<br /><Typography variant="caption" color="text.secondary">{formatTemporaryCalfNumber(item.targetNumber)}</Typography></TableCell>
                 <TableCell>{type === '投薬' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>投薬日</Typography>}{item.treatmentDate}</TableCell>
                 <TableCell><Chip size="small" label={type} color={recordTypeColor(type) as any} /></TableCell>
                 <TableCell><Typography>{item.diagnosis || '-'}</Typography>{item.treatmentProcedure && <Typography variant="caption" color="text.secondary">処置：{item.treatmentProcedure}</Typography>}</TableCell>
@@ -382,7 +383,7 @@ export function TreatmentList() {
             const withdrawal = judgeWithdrawal(item.withdrawalEndDate);
             const syncState = getTreatmentSyncStatus(item);
             return <Card key={item.id}><CardContent><Stack spacing={1}>
-              <Stack direction="row" justifyContent="space-between" alignItems="flex-start"><Box><Typography fontWeight={800}>{item.targetName}</Typography><Typography variant="body2" color="text.secondary">{item.targetNumber || '-'}</Typography></Box><Stack spacing={0.5} alignItems="flex-end">
+              <Stack direction="row" justifyContent="space-between" alignItems="flex-start"><Box><Typography fontWeight={800}>{item.targetName}</Typography><Typography variant="body2" color="text.secondary">{formatTemporaryCalfNumber(item.targetNumber)}</Typography></Box><Stack spacing={0.5} alignItems="flex-end">
                 {item.progress && <Chip size="small" label={item.progress} color={progressColor(item.progress) as any} />}
                 {(syncState.pending || syncState.warning) && <Chip size="small" variant="outlined" color="warning" label={syncState.warning ? '同期の確認が必要' : '未送信'} />}
               </Stack></Stack>
