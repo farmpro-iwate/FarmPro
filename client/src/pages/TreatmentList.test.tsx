@@ -68,6 +68,26 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(screen.queryByText(temporaryNumber)).not.toBeInTheDocument();
   });
 
+  it('再表示時に治療記録のない関連経費を通知するが自動削除しない', async () => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([]);
+    vi.mocked(repository.getAllRecords).mockResolvedValue([expense]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+
+    expect(await screen.findByText(/治療記録との対応を確認できない関連経費が1件/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '経費一覧を確認' })).toHaveAttribute('href', '/expenses');
+    expect(treatmentApi.deleteTreatment).not.toHaveBeenCalled();
+    expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
+  });
+
+  it('対応する治療記録が存在する経費は警告対象にしない', async () => {
+    vi.mocked(repository.getAllRecords).mockResolvedValue([expense]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+
+    expect(await screen.findAllByText('はなみつ')).not.toHaveLength(0);
+    expect(screen.queryByText(/治療記録との対応を確認できない関連経費/)).not.toBeInTheDocument();
+    expect(expensesApi.deleteExpenseBySource).not.toHaveBeenCalled();
+  });
+
   it('sorts by treatment date newest first regardless of storage order', async () => {
     vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([
       treatment,
@@ -221,14 +241,14 @@ describe('TreatmentList deletion preserves records on failure', () => {
     const user = await showList();
     await user.click(screen.getAllByRole('button', { name: '削除' })[0]);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('治療記録の削除は完了しましたが、関連経費の削除を完了できませんでした');
-    expect(screen.getByRole('alert')).toHaveTextContent('再読み込み後も経費一覧に残ります');
+    expect(await screen.findByText(/治療記録の削除は完了しましたが、関連経費の削除を完了できませんでした/)).toBeInTheDocument();
+    expect(screen.getByText(/再読み込み後も経費一覧に残ります/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '経費一覧' })).toHaveAttribute('href', '/expenses');
     await screen.findByText('表示：0件 / 全0件');
     expect(expensesApi.deleteExpenseBySource).toHaveBeenCalledOnce();
 
     await user.click(screen.getByRole('button', { name: '関連経費の削除を再試行' }));
-    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/治療記録の削除は完了しましたが、関連経費の削除を完了できませんでした/)).not.toBeInTheDocument());
     expect(treatmentApi.deleteTreatment).toHaveBeenCalledOnce();
     expect(expensesApi.deleteExpenseBySource).toHaveBeenCalledTimes(3);
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -250,6 +270,6 @@ describe('TreatmentList deletion preserves records on failure', () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     expect(expensesApi.deleteExpenseBySource).toHaveBeenCalledOnce();
     expect(treatmentApi.deleteTreatment).toHaveBeenCalledOnce();
-    expect(screen.getByRole('alert')).toHaveTextContent('関連経費の削除を完了できませんでした');
+    expect(screen.getByText(/治療記録の削除は完了しましたが、関連経費の削除を完了できませんでした/)).toBeInTheDocument();
   });
 });
