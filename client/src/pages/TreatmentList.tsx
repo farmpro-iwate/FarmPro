@@ -93,6 +93,7 @@ export function TreatmentList() {
   const [synchronizationOpen, setSynchronizationOpen] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [unmatchedExpenseCount, setUnmatchedExpenseCount] = useState(0);
   const [pendingExpenseCleanup, setPendingExpenseCleanup] = useState<ExpenseCleanup | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const deletingRef = useRef(false);
@@ -114,6 +115,7 @@ export function TreatmentList() {
     setItems([]);
     setLoading(true);
     setLoadError('');
+    setUnmatchedExpenseCount(0);
     if (!pendingExpenseCleanup || pendingExpenseCleanup.context.farmId !== syncContext.farmId ||
         pendingExpenseCleanup.context.userId !== syncContext.userId) {
       setPendingExpenseCleanup(null);
@@ -138,6 +140,27 @@ export function TreatmentList() {
             if (!deletingRef.current && mutationVersion.current === version) {
               setItems(records);
               setLoadError('');
+            }
+            // Read-only recovery check. Never infer permission to delete an
+            // expense from an absent treatment: another device may still hold it.
+            try {
+              const expenses = await getAllRecords<ExpenseRecord>('expenses');
+              if (!active || !currentContext() || deletingRef.current || mutationVersion.current !== version) return;
+              const known = new Set(records.map(record => String(record.id)));
+              const unmatched = expenses.filter(expense =>
+                expense.sourceType === 'treatment' &&
+                (expense.category === '医薬品費' || expense.category === '診療費') &&
+                !(expense.sourceDetail?.trim() || '') &&
+                Boolean(String(expense.sourceId || '').trim()) &&
+                !known.has(String(expense.sourceId))
+              );
+              setUnmatchedExpenseCount(unmatched.length);
+            } catch {
+              // An unavailable expense store does not prove that there are no
+              // unmatched records. Keep the result unknown instead of clearing it.
+              if (active && currentContext() && mutationVersion.current === version) {
+                setUnmatchedExpenseCount(0);
+              }
             }
           } catch {
             if (active && currentContext() && !deletingRef.current && mutationVersion.current === version) {
@@ -306,6 +329,10 @@ export function TreatmentList() {
           <Button color="inherit" size="small" disabled={deletingId !== null} onClick={() => void retryExpenseCleanup()}>関連経費の削除を再試行</Button>
           <Button component={RouterLink} to="/expenses" color="inherit" size="small">経費一覧</Button>
         </Stack>}
+      </Alert>}
+      {unmatchedExpenseCount > 0 && <Alert severity="warning">
+        治療記録との対応を確認できない関連経費が{unmatchedExpenseCount}件あります。削除が途中で止まった可能性がありますが、別端末の未同期記録の場合もあります。経費一覧で確認してください。自動削除はしません。
+        <Button component={RouterLink} to="/expenses" color="inherit" size="small" sx={{ ml: 1 }}>経費一覧を確認</Button>
       </Alert>}
       {(pendingCount > 0 || syncWarnings.length > 0) && <Alert severity={syncWarnings.length > 0 ? 'warning' : 'info'}>
         <Stack spacing={0.5}>
