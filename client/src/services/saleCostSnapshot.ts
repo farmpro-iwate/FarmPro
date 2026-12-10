@@ -58,6 +58,11 @@ function readSnapshot(record: SaleRecordWithCostSnapshot): SaleCostSnapshot | nu
   };
 }
 
+/** Existing historical cost only. No recalculation, persistence or cloud writes. */
+export function readSaleCostSnapshotForList(record: SaleRecord): SaleCostSnapshot | null {
+  return readSnapshot(record as SaleRecordWithCostSnapshot);
+}
+
 function reconcileCalfBreakdown(
   record: SaleRecordWithCostSnapshot,
   breakdown: SaleProductionCostBreakdown | undefined,
