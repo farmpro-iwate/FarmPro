@@ -24,7 +24,7 @@ import {
   TextField,
   Typography
 } from '@mui/material';
-import { getOrCreateSaleCostSnapshot, type SaleCostSnapshot } from '../services/saleCostSnapshot';
+import { readSaleCostSnapshotForList, type SaleCostSnapshot } from '../services/saleCostSnapshot';
 import { getExpensesList, type ExpenseRecord } from '../services/expensesApi';
 import { checkCloudSettlementStatus } from '../services/cloudSettlementStatus';
 import { getSavedSettlement } from '../services/manualSettlementSave';
@@ -191,30 +191,14 @@ export function SalesList() {
         setSellingFeesLoadFailed(true);
       }
 
-      const soldRows = data.filter((row) =>
-        row.status === '販売済み' &&
-        ((Number.isFinite(row.productionCostSnapshot) && Number.isFinite(row.profitSnapshot)) ||
-          (row.targetType === '子牛' && Boolean(row.calfId)) ||
-          (row.targetType === '成牛' && Boolean(row.cattleId)))
-      );
-
-      const costEntries = await Promise.all(soldRows.map(async (row) => {
-        try {
-          // An existing snapshot is fixed evidence. Viewing a sale must not
-          // recalculate a zero cost or attach today's expenses to old costs.
-          const snapshot = Number.isFinite(row.productionCostSnapshot) && Number.isFinite(row.profitSnapshot)
-            ? { productionCost: row.productionCostSnapshot!, profit: row.profitSnapshot!,
-              breakdown: row.productionCostBreakdownSnapshot as SaleCostSnapshot['breakdown'] }
-            : await getOrCreateSaleCostSnapshot(row);
-          if (!snapshot) return null;
-          return [row.id, snapshot] as const;
-        } catch (costError) {
-          console.warn(`販売記録 ${row.id} の生産費を取得できませんでした。`, costError);
-          return null;
-        }
-      }));
-
-      setSaleCosts(Object.fromEntries(costEntries.filter((entry): entry is NonNullable<typeof entry> => entry !== null)));
+      // Merely opening a historical sales list must never rewrite sale/cost
+      // snapshots or cloud records. A missing saved snapshot stays unconfirmed.
+      const savedCosts = data.flatMap(row => {
+        if (row.status !== '販売済み') return [];
+        const saved = readSaleCostSnapshotForList(row);
+        return saved ? [[row.id, saved] as const] : [];
+      });
+      setSaleCosts(Object.fromEntries(savedCosts));
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : '出荷・販売記録を取得できませんでした。');
