@@ -345,7 +345,7 @@ async function pullSaleChangesFromCloud() {
   return applied;
 }
 
-function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
+export function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
   if (record.targetType !== '子牛') return [];
 
   const calfId = String(record.calfId || '').trim();
@@ -357,13 +357,30 @@ function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
   const motherName = String(record.motherName || '').trim();
 
   const directMatches = calves.filter((calf) => {
-    if (calvingId && String(calf.calvingId || '') === calvingId) return true;
+    const sameCalving = Boolean(calvingId && String(calf.calvingId || '') === calvingId);
 
     const calfNumbers = [calf.calfNumber, calf.earTag, calf.identificationNumber]
       .map((value) => String(value || '').trim())
       .filter(Boolean);
     const calfBirthday = String(calf.birthday || calf.birthDate || '').slice(0, 10);
     const calfName = String(calf.name || '').trim();
+
+    // A local calf ID or matching name alone is never enough to override an
+    // explicit and conflicting calving link, ear tag or date of birth.
+    if (calvingId && !sameCalving) return false;
+    if (targetNumber && calfNumbers.length > 0 && !calfNumbers.includes(targetNumber)) return false;
+    if (birthday && calfBirthday && birthday !== calfBirthday) return false;
+    if (targetName && calfName && calfName !== '耳標未装着' && targetName !== calfName) return false;
+
+    // A historical calving link may be reused by another child record.
+    // Never bind a sale to an explicitly different ear tag, birth date
+    // or registered name solely because the calving ID matches.
+    if (sameCalving) {
+      if (targetNumber && calfNumbers.length > 0 && !calfNumbers.includes(targetNumber)) return false;
+      if (birthday && calfBirthday && birthday !== calfBirthday) return false;
+      if (targetName && calfName && calfName !== '耳標未装着' && targetName !== calfName) return false;
+      return Boolean(targetNumber || birthday || targetName);
+    }
 
     if (calfId && String(calf.id) === calfId) {
       const comparableNumber = Boolean(targetNumber && calfNumbers.length > 0);
@@ -386,7 +403,9 @@ function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
   });
 
   if (directMatches.length > 0) return directMatches;
-  if (!birthday) return [];
+  // Explicit calving links with conflicting identity must not fall back to
+  // approximate birth-date/sex matching and reattach to a different calf.
+  if (calvingId || !birthday) return [];
 
   const legacyMatches = calves.filter((calf) => {
     const calfBirthday = String(calf.birthday || calf.birthDate || '').slice(0, 10);
