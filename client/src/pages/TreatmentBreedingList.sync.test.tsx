@@ -92,6 +92,7 @@ beforeEach(() => {
   fixture.deleteBreeding.mockReset().mockResolvedValue();
   fixture.deleteBlvTest.mockReset().mockResolvedValue();
   fixture.deleteExpense.mockReset().mockResolvedValue();
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })));
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
