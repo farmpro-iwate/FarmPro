@@ -447,6 +447,7 @@ it('deletes an unchanged treatment and both linked expenses through the real lis
   const user = userEvent.setup();
   await showTreatmentList();
   await screen.findByText('表示：1件 / 全1件');
+  await screen.findAllByRole('button', { name: '削除' });
   await user.click(screen.getAllByRole('button', { name: '削除' })[0]);
   await screen.findByText('表示：0件 / 全0件');
   await waitFor(async () => expect(await client.repository.getAllRecords('expenses')).toEqual([]));
