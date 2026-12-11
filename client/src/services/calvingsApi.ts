@@ -539,7 +539,8 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
     const calves = await getAllRecords<StoredCalfRecord>('calves');
     assertAnimalSyncContext(context);
     const linkedCalf = calves.find((calf) => String(calf.calvingId || '') === record.id);
-    if (record.registeredToCalfLedger && linkedCalf) {
+    // A stale registeredToCalfLedger flag cannot override a real linked child.
+    if (linkedCalf) {
       throw new Error('この分娩記録はすでに子牛台帳へ登録済みです。');
     }
     if (isDuplicateCalf(calves, record)) {
@@ -623,7 +624,9 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       const calvingStore = transaction.objectStore('calvings');
       const currentCalf = calfStore.get(calf.id);
       const currentCalving = calvingStore.get(id);
-      let remaining = 2;
+      // Check the original rows atomically with the insertion to block late duplicates.
+      const currentCalves = calfStore.getAll() as IDBRequest<StoredCalfRecord[]>;
+      let remaining = 3;
       let failure: unknown;
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => { failure ??= transaction.error; };
@@ -632,7 +635,9 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
         if (--remaining !== 0) return;
         try {
           assertAnimalSyncContext(context);
-          if (currentCalf.result !== undefined || !sameAnimalSyncRecord(currentCalving.result, record)) {
+          if (currentCalf.result !== undefined || !sameAnimalSyncRecord(currentCalving.result, record) ||
+              currentCalves.result.some(existing =>
+                String(existing.calvingId || '').trim() === id || isDuplicateCalf([existing], record))) {
             throw new Error('登録対象の記録が変更されました。子牛台帳と分娩記録を確認してください。');
           }
           calfStore.put(calf);
@@ -644,6 +649,7 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       };
       currentCalf.onsuccess = commit;
       currentCalving.onsuccess = commit;
+      currentCalves.onsuccess = commit;
     });
     assertAnimalSyncContext(context);
     await syncSavedCalfIfEnabled(calf, context);
