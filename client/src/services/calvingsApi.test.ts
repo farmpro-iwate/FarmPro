@@ -135,6 +135,44 @@ describe('calvingsApi registration, edit, calf linkage and delete', () => {
     expect(await getRecordById('calvings', String(created.id))).toMatchObject({ registeredToCalfLedger: false });
   });
 
+  it('同じ分娩IDの子牛が存在すれば登録済みフラグがfalseでも二重登録しない', async () => {
+    const calving = await createCalving({
+      cowId: 'mother-1', cowName: '母牛A', actualCalvingDate: '2026-11-11',
+      calfName: '', calfSex: 'メス', calvingResult: '自然分娩',
+      registeredToCalfLedger: false,
+    });
+    await saveRecord('calves', {
+      id: 8, calvingId: String(calving.id), calfNumber: `TEMP-${calving.id}`,
+      birthday: '2026-11-11', motherCowId: 'mother-1',
+    });
+    await expect(registerCalvingToCalfLedger(String(calving.id))).rejects.toThrow('すでに子牛台帳へ登録済み');
+    const rows = await repository.getAllRecords<any>('calves');
+    expect(rows).toHaveLength(1);
+    expect(await getRecordById('calvings', String(calving.id))).toMatchObject({ registeredToCalfLedger: false });
+  });
+
+  it('同じ分娩IDの子牛が準備中に別操作で追加されても原本と分娩を変更しない', async () => {
+    const calving = await createCalving({
+      cowId: 'mother-2', cowName: '母牛B', actualCalvingDate: '2026-11-11',
+      calfName: '', calfSex: 'メス', calvingResult: '自然分娩',
+      registeredToCalfLedger: false,
+    });
+    const originalGetAll = repository.getAllRecords;
+    vi.spyOn(repository, 'getAllRecords').mockImplementationOnce(async (store) => {
+      const before = await originalGetAll(store);
+      await saveRecord('calves', {
+        id: 8, calvingId: String(calving.id), calfNumber: `TEMP-${calving.id}`,
+        birthday: '2026-11-11', motherCowId: 'mother-2',
+      });
+      return before;
+    });
+    await expect(registerCalvingToCalfLedger(String(calving.id))).rejects.toThrow('登録対象の記録が変更されました');
+    const rows = await originalGetAll<any>('calves');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 8, calvingId: String(calving.id) });
+    expect(await getRecordById('calvings', String(calving.id))).toMatchObject({ registeredToCalfLedger: false });
+  });
+
   it('繁殖記録に連携した分娩を削除すると繁殖記録を受胎へ戻し、子牛は自動削除しない', async () => {
     await saveRecord('breedings', {
       id: 'breed-1',
