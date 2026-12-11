@@ -871,6 +871,18 @@ export async function deleteCalf(id: number) {
     const existing = await getRecordById<StoredCalf>('calves', id);
     assertAnimalSyncContext(context);
     if (!existing) return;
+    // Issue #947: never delete either side of a duplicate calving linkage
+    // through ordinary calf-list deletion. The correct original and all
+    // indirect references must be reviewed before any separate repair flow.
+    const calvingId = String(existing.calvingId || '').trim();
+    if (calvingId) {
+      const originals = await getAllRecords<StoredCalf>('calves');
+      assertAnimalSyncContext(context);
+      if (originals.some(row => row.id !== existing.id &&
+          String(row.calvingId || '').trim() === calvingId)) {
+        throw new Error('同じ分娩記録に紐づく子牛が複数あります。関連履歴の確認が終わるまで削除できません。');
+      }
+    }
     if (context.cloudEnabled) await syncCalfDeletionToCloud(existing, context);
     if (!await changeMatchingAnimal('calves', context, id, existing, undefined)) {
       throw new Error('子牛が変更されたため、端末内の記録を保持しています。画面を開き直してください。');

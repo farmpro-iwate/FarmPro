@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearStore, saveRecord } from '../storage/repository';
+import { clearStore, getAllRecords, saveRecord, saveRecordPreservingTimestamps } from '../storage/repository';
 import { createCalf, deleteCalf, getCalf, getCalfList, registerCalfEarTag, updateCalf, updateCalfFeedingWeaning } from './calfApi';
 import type { CalfInput } from '../types/calf';
 
@@ -508,6 +508,28 @@ describe('calfApi create edit ear-tag and delete flow', () => {
     await expect(registerCalfEarTag(String(second.id), 'CALF-2001')).rejects.toThrow(
       '耳標番号「CALF-2001」はすでに子牛台帳へ登録されています。',
     );
+  });
+
+  it('同じ分娩に紐づく子牛が2件ある場合は両方の削除を拒否し原本を保護する', async () => {
+    await saveRecordPreservingTimestamps('calves', {
+      id: 61, calfNumber: 'TEMP-c1', birthday: '2026-11-11', calvingId: 'c1',
+    });
+    await saveRecordPreservingTimestamps('calves', {
+      id: 62, calfNumber: 'TEMP-c1', birthday: '2026-11-11', calvingId: 'c1',
+    });
+    const before = await getAllRecords('calves');
+    for (const id of [61, 62]) {
+      await expect(deleteCalf(id)).rejects.toThrow('同じ分娩記録に紐づく子牛が複数');
+    }
+    expect(await getAllRecords('calves')).toEqual(before);
+  });
+
+  it('分娩参照がない独立した子牛の通常削除は従来どおり動作する', async () => {
+    await saveRecordPreservingTimestamps('calves', {
+      id: 63, calfNumber: 'TEST-63', birthday: '2026-11-12',
+    });
+    await deleteCalf(63);
+    expect((await getAllRecords('calves')).some(record => record.id === 63)).toBe(false);
   });
 
   it('Freeでは子牛を端末内から削除し、再取得できなくなる', async () => {
