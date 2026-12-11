@@ -106,7 +106,7 @@ export function AnimalIdentityReviewPage() {
                     <Box component="th">個体識別番号</Box>
                     <Box component="th">生年月日</Box>
                     <Box component="th">分娩参照</Box>
-                  </Box></Box></Box>
+                  </Box></Box>
                   <Box component="tbody">
                     {calfRows.map(row => <Box component="tr" key={row.rowNumber}>
                       <Box component="td">{row.displayedEarTag}</Box>
