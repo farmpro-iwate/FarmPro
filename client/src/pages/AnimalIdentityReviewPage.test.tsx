@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnimalIdentityReviewPage } from './AnimalIdentityReviewPage';
 
 const read = vi.fn();
@@ -20,6 +20,7 @@ const fixture = {
 
 describe('Issue #947 opt-in readonly individual-device review screen', () => {
   beforeEach(() => read.mockReset());
+  afterEach(() => cleanup());
 
   it('never performs an IndexedDB read until a user explicitly clicks the button', async () => {
     read.mockResolvedValue(fixture);
