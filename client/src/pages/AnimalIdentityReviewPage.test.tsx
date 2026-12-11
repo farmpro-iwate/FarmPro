@@ -36,10 +36,10 @@ describe('Issue #947 opt-in readonly individual-device review screen', () => {
   });
 
   it('shows a read error without inventing an identity result', async () => {
-    read.mockImplementation(() => { throw new Error('既存の農場データベースが見つかりません。'); });
+    read.mockResolvedValue({ snapshot: { calves: null, cattle: [] } });
     render(<AnimalIdentityReviewPage />);
     fireEvent.click(screen.getByRole('button', { name: 'この端末の原本を読み取って確認' }));
-    expect(await screen.findByText('既存の農場データベースが見つかりません。')).toBeTruthy();
+    expect(await screen.findByText('診断用の個体情報が不正です。')).toBeTruthy();
     expect(screen.queryByText('この端末の診断結果')).toBeNull();
   });
 });
