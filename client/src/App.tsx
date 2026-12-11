@@ -24,6 +24,7 @@ import { SoldCattleList } from './pages/SoldCattleList';
 import { CattleForm } from './pages/CattleForm';
 import { CattleDetail } from './pages/CattleDetail';
 import { CalfList } from './pages/CalfList';
+import { AnimalIdentityReviewPage } from './pages/AnimalIdentityReviewPage';
 import { CalfForm } from './pages/CalfForm';
 import { CalfDetail } from './pages/CalfDetail';
 import { CalfFeedingWeaningList } from './pages/CalfFeedingWeaningList';
@@ -170,6 +171,7 @@ export default function App() {
       <Route path="/cattle/:id" element={<RequireRegistration><AppLayout><CattleDetail /></AppLayout></RequireRegistration>} />
       <Route path="/cattle/:id/edit" element={<RequireRegistration><AppLayout><CattleForm mode="edit" /></AppLayout></RequireRegistration>} />
 
+      <Route path="/animal-identity-review" element={<RequireRegistration><AppLayout><AnimalIdentityReviewPage /></AppLayout></RequireRegistration>} />
       <Route path="/calves" element={<RequireRegistration><AppLayout><CalfList /></AppLayout></RequireRegistration>} />
       <Route path="/calves/new" element={<RequireRegistration><AppLayout><CalfForm mode="create" /></AppLayout></RequireRegistration>} />
       <Route path="/calves/:id" element={<RequireRegistration><AppLayout><CalfDetail /></AppLayout></RequireRegistration>} />
