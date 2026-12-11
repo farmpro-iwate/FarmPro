@@ -12,6 +12,10 @@ import { clearStore, saveRecord } from './repository';
 
 describe('FarmPro backup export', () => {
   beforeEach(async () => {
+    window.localStorage.clear();
+    window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+      id: 'backup-test-user', farmId: 'backup-test-farm', active: true, plan: 'free',
+    }));
     await clearStore('cattle');
     await clearStore('metadata');
   });
