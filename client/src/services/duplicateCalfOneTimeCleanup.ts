@@ -31,6 +31,8 @@ export type DuplicateCleanupOutcome = {
 
 function verifySingleDuplicate(originals: AllRows): { a: Row; b: Row } {
   const calves = originals.calves;
+  if (calves.length !== 13)
+    throw new Error('子牛の原本件数が確認時の13件と違います。変更しません。');
   const candidateA = calves.filter(c => c.birthday === TARGET_BIRTHDAY && c.createdAt === A_CREATED);
   const candidateB = calves.filter(c => c.birthday === TARGET_BIRTHDAY && c.createdAt === B_CREATED);
   if (candidateA.length !== 1 || candidateB.length !== 1 ||
@@ -53,17 +55,20 @@ function verifySingleDuplicate(originals: AllRows): { a: Row; b: Row } {
   if (evidence.groups.length !== 1 ||
       evidence.groups[0].unresolvedRecords !== 0 ||
       evidence.groups[0].candidates.find(c => c.registeredAt === A_CREATED)?.directLinkTotal !== 0 ||
-      evidence.groups[0].candidates.find(c => c.registeredAt === B_CREATED)?.directLinkTotal !== 4)
+      evidence.groups[0].candidates.find(c => c.registeredAt === B_CREATED)?.directLinkTotal !== 4 ||
+      !['sales', 'treatments', 'activityRecords', 'expenses'].every(store =>
+        evidence.groups[0].candidates.find(c => c.registeredAt === B_CREATED)
+          ?.directLinkCounts[store as LinkStoreName] === 1))
     throw new Error('関連履歴の件数が前回の確認結果と異なります。変更しません。');
 
   // Conservatively reject references not counted by the diagnostic, including
   // nested named references. Exclude each record's own primary key ('id').
   const aId = asText(a.id);
   const aSyncId = asText(a.syncRecordId);
-  const referenced = new Set([aId, aSyncId].filter(Boolean));
+  const referenced = new Set([aId, aSyncId, asText(a.temporaryCalfNumber)].filter(Boolean));
   for (const store of FARM_PRO_STORE_NAMES) {
-    if (store === 'calves') continue;
     for (const record of originals[store]) {
+      if (store === 'calves' && record.id === a.id) continue;
       if (mentionsCalfReference(record, referenced)) {
         throw new Error(`${store} に候補Aを参照する可能性がある記録があります。変更しません。`);
       }
