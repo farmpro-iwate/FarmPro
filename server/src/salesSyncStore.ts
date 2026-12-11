@@ -77,20 +77,33 @@ function normalizeRecord(
 }
 
 /**
- * A sale and its shipping plan are one lifecycle, never two active records.
- * Compare internal calf IDs first; if unavailable, require both ear tag and
- * birth date. Do not use the animal's name as an identity.
+ * A device-local calfId is not a farm-wide identity. Explicit ear tags and
+ * dates must never be overridden by an equal (recycled) numeric calf ID.
+ * This only detects duplicate sales; it never rewrites either record.
  */
-function sameSaleAnimal(a: SyncedSaleRecord, b: SyncedSaleRecord): boolean {
+export function sameSaleAnimal(a: SyncedSaleRecord, b: SyncedSaleRecord): boolean {
   if (a.targetType !== '子牛' || b.targetType !== '子牛') return false;
-  const calfA = String(a.calfId || '').trim();
-  const calfB = String(b.calfId || '').trim();
-  if (calfA && calfB) return calfA === calfB;
   const numberA = String(a.targetNumber || '').trim();
   const numberB = String(b.targetNumber || '').trim();
   const birthdayA = String(a.birthday || '').slice(0, 10);
   const birthdayB = String(b.birthday || '').slice(0, 10);
-  return Boolean(numberA && numberA === numberB && birthdayA && birthdayA === birthdayB);
+  const calvingA = String(a.calvingId || '').trim();
+  const calvingB = String(b.calvingId || '').trim();
+
+  // A formal ear tag or actual birth date contradiction disproves a bare ID match.
+  if (numberA && numberB && numberA !== numberB) return false;
+  if (birthdayA && birthdayB && birthdayA !== birthdayB) return false;
+
+  // Stable ear-tag + date evidence takes priority, even across devices with
+  // different local numeric IDs. Likewise for calving linkage + child label.
+  if (numberA && numberB && birthdayA && birthdayB) return true;
+  if (calvingA && calvingA === calvingB && numberA && numberB) return true;
+
+  const calfA = String(a.calfId || '').trim();
+  const calfB = String(b.calfId || '').trim();
+  // Equal local IDs are not sufficient alone. Require an independent match.
+  return Boolean(calfA && calfB && calfA === calfB &&
+    ((numberA && numberB) || (birthdayA && birthdayB) || (calvingA && calvingA === calvingB)));
 }
 
 function isActiveSale(row: SyncedSaleRecord): boolean {
