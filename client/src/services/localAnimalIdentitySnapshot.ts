@@ -123,6 +123,15 @@ export async function readLocalDuplicateCalfLinkReport(
     });
     assertOwner();
     const originals = prepareAnimalIdentitySnapshot(farmId, source, rows.calves, []);
+    // Keep original timestamps/status in a local-only, allowlisted projection.
+    // Never send the original records, notes, numeric IDs, or amounts to the UI.
+    const calvesWithEvidence = originals.snapshot.calves.map((calf, index) => ({
+      ...calf,
+      createdAt: rows.calves[index].createdAt,
+      updatedAt: rows.calves[index].updatedAt,
+      deletedAt: rows.calves[index].deletedAt,
+      cloudSyncPending: rows.calves[index].cloudSyncPending,
+    }));
     // Project each history row to association evidence only. No medical detail,
     // notes, payments, amounts or other history fields reach audit/report.
     const related = Object.fromEntries(LINK_STORES.map(store => [
@@ -136,8 +145,8 @@ export async function readLocalDuplicateCalfLinkReport(
         calvingId: row.calvingId,
       })),
     ]));
-    const calvings = rows.calvings.map(row => ({ id: row.id }));
-    return auditDuplicateCalfLinks(originals.snapshot.calves, calvings, related);
+    const calvings = rows.calvings.map(row => ({ id: row.id, calfId: row.calfId }));
+    return auditDuplicateCalfLinks(calvesWithEvidence, calvings, related);
   } finally {
     db.close();
   }
