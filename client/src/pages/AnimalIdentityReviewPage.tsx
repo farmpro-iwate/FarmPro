@@ -30,6 +30,10 @@ export function AnimalIdentityReviewPage() {
     setShowDetails(false);
     try {
       const snapshot = await readLocalAnimalIdentitySnapshot(source);
+      if (!snapshot?.snapshot || !Array.isArray(snapshot.snapshot.calves) ||
+          !Array.isArray(snapshot.snapshot.cattle)) {
+        throw new Error('診断用の個体情報が不正です。');
+      }
       // The snapshot remains in memory only; no JSON transfer or remote call.
       setReport(auditAnimalUidReadiness(snapshot.snapshot.calves, snapshot.snapshot.cattle));
     } catch (e) {
