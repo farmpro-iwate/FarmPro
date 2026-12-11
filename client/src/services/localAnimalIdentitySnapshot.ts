@@ -9,6 +9,7 @@ import { FARM_PRO_DB_NAME } from '../storage/db';
 import { isLegacyDbClaimValidForFarm } from '../storage/legacyDbOwnership';
 import type { StoredRecord } from '../storage/types';
 import { prepareAnimalIdentitySnapshot, type SnapshotPreparation } from './animalSnapshotPreparation';
+import { auditDuplicateCalfLinks, LINK_STORES, type DuplicateCalfLinkReport } from './duplicateCalfLinkAudit';
 
 function currentFarmDatabaseName(farmId: string): string {
   return isLegacyDbClaimValidForFarm(farmId)
@@ -74,6 +75,69 @@ export async function readLocalAnimalIdentitySnapshot(
         currentFarmDatabaseName(farmId) !== dbName)
       throw new Error('読み取り中に農場のログイン情報が変わりました。');
     return prepareAnimalIdentitySnapshot(farmId, source, rows.calves, rows.cattle);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Explicit operator action only. All records come from one farm-scoped,
+ * read-only transaction. No write, cloud pull, export, or duplicate cleanup.
+ * Never exposes internal IDs or the underlying related rows to the caller.
+ */
+export async function readLocalDuplicateCalfLinkReport(
+  source: 'pc' | 'phone',
+): Promise<DuplicateCalfLinkReport> {
+  if (source !== 'pc' && source !== 'phone')
+    throw new Error('取得元はPCまたはスマホを指定してください。');
+  const initial = getStoredAuthUser();
+  const farmId = String(initial?.farmId ?? '').trim();
+  const userId = String(initial?.id ?? '').trim();
+  if (!farmId || !userId || !initial?.active)
+    throw new Error('農場とログイン状態を確認できません。');
+  if (window.localStorage.getItem(`farmpro.withdrawnFarm.${encodeURIComponent(farmId)}`))
+    throw new Error('退会済みの農場データは参照できません。');
+
+  const dbName = currentFarmDatabaseName(farmId);
+  const assertOwner = () => {
+    const user = getStoredAuthUser();
+    if (!user?.active || user.farmId !== farmId || user.id !== userId ||
+        currentFarmDatabaseName(farmId) !== dbName ||
+        window.localStorage.getItem(`farmpro.withdrawnFarm.${encodeURIComponent(farmId)}`))
+      throw new Error('読み取り中に農場のログイン情報が変わりました。');
+  };
+  const db = await openExistingDatabase(dbName);
+  try {
+    assertOwner();
+    const stores = ['calves', 'calvings', ...LINK_STORES] as const;
+    if (!stores.every(name => db.objectStoreNames.contains(name)))
+      throw new Error('関連履歴の保存領域が不足しています。');
+    const rows = await new Promise<Record<string, StoredRecord[]>>((resolve, reject) => {
+      const tx = db.transaction([...stores], 'readonly');
+      const requests = Object.fromEntries(stores.map(name =>
+        [name, tx.objectStore(name).getAll() as IDBRequest<StoredRecord[]>]
+      )) as Record<string, IDBRequest<StoredRecord[]>>;
+      tx.oncomplete = () => resolve(Object.fromEntries(stores.map(name => [name, requests[name].result])));
+      tx.onerror = () => reject(tx.error ?? new Error('履歴の読み取りに失敗しました。'));
+      tx.onabort = () => reject(tx.error ?? new Error('履歴の読み取りが中断されました。'));
+    });
+    assertOwner();
+    const originals = prepareAnimalIdentitySnapshot(farmId, source, rows.calves, []);
+    // Project each history row to association evidence only. No medical detail,
+    // notes, payments, amounts or other history fields reach audit/report.
+    const related = Object.fromEntries(LINK_STORES.map(store => [
+      store, rows[store].map(row => ({
+        calfId: row.calfId,
+        targetCalfId: row.targetCalfId,
+        animalId: row.animalId,
+        animalKind: row.animalKind,
+        animalType: row.animalType,
+        targetType: row.targetType,
+        calvingId: row.calvingId,
+      })),
+    ]));
+    const calvings = rows.calvings.map(row => ({ id: row.id }));
+    return auditDuplicateCalfLinks(originals.snapshot.calves, calvings, related);
   } finally {
     db.close();
   }
