@@ -23,6 +23,21 @@ describe('Issue #947 duplicate calf link audit', () => {
     expect(JSON.stringify(report)).not.toContain('TEMP-c1');
   });
 
+  it('reports the current plan cloud capability separately from the legacy pending flag', () => {
+    const originals = [
+      { ...calves[0], cloudSyncPending: true },
+      { ...calves[1], cloudSyncPending: true },
+    ];
+    const free = auditDuplicateCalfLinks(originals, [{ id: 'c1', calfId: '15' }], {}, false);
+    expect(free.cloudSyncEnabled).toBe(false);
+    expect(free.groups[0].candidates[1].cloudSyncPending).toBe(true);
+    expect(free.canDeleteOrMerge).toBe(false);
+    const standard = auditDuplicateCalfLinks(originals, [{ id: 'c1', calfId: '15' }], {}, true);
+    expect(standard.cloudSyncEnabled).toBe(true);
+    expect(standard.groups[0].candidates[1].cloudSyncPending).toBe(true);
+    expect(standard.canDeleteOrMerge).toBe(false);
+  });
+
   it('reports timestamps and the calving backlink without exposing device-local IDs', () => {
     const records = [
       { ...calves[0], createdAt: '2026-11-11T01:00:00.000Z', updatedAt: '2026-11-11T01:10:00.000Z' },
