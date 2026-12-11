@@ -22,7 +22,7 @@ const FIELDS = ['id', 'animalUid', 'identificationNumber', 'calfNumber', 'earTag
   'calvingId', 'sourceCalfId', 'birthday', 'syncRecordId'] as const;
 const ID_REGEX = /^[a-zA-Z0-9_-]{4,64}$/;
 const utcMillis = (value: unknown): number => {
-  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value))
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value))
     throw new Error('取得時刻の形式が不正です。');
   const time = Date.parse(value);
   if (!Number.isFinite(time) || new Date(time).toISOString() !== value)
