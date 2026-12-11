@@ -1,0 +1,104 @@
+/**
+ * Issue #947: read-only analysis of two or more calf originals sharing a
+ * calving. This module never chooses a record to keep, merges or deletes rows.
+ * An ID refers only to the currently inspected farm's IndexedDB.
+ */
+import type { AuditAnimalRow } from './animalUidReadinessAudit';
+
+export type LinkStoreName =
+  | 'sales' | 'treatments' | 'feedingAlertActions' | 'feedings'
+  | 'activityRecords' | 'expenses' | 'vaccines';
+
+export const LINK_STORES: readonly LinkStoreName[] = [
+  'sales', 'treatments', 'feedingAlertActions', 'feedings',
+  'activityRecords', 'expenses', 'vaccines',
+];
+type Row = Readonly<Record<string, unknown>>;
+export type DuplicateCalfLinkCandidate = {
+  /** Scoped to this report only; not a stable animal identity. */
+  label: string;
+  birthday: string;
+  hasEarTag: boolean;
+  directLinkCounts: Record<LinkStoreName, number>;
+  directLinkTotal: number;
+};
+export type DuplicateCalfLinkGroup = {
+  birthday: string;
+  candidates: DuplicateCalfLinkCandidate[];
+  sharedCalvingRecordCount: number;
+  /** Not attributable to either original by a confirmed local ID. */
+  unresolvedRecords: number;
+};
+export type DuplicateCalfLinkReport = {
+  originalCalves: number;
+  groups: DuplicateCalfLinkGroup[];
+  /** A warning is required before any manual data repair. */
+  manualReviewRequired: true;
+  canDeleteOrMerge: false;
+};
+
+const field = (value: unknown) => typeof value === 'string' || typeof value === 'number'
+  ? String(value).trim() : '';
+
+function isExplicitCalfRef(record: Row, id: string): boolean {
+  if (field(record.targetCalfId) === id && id) return true;
+  if (field(record.calfId) === id && id) return true;
+  // Only explicitly typed calf-level animal references are meaningful.
+  if (['calf', '子牛'].includes(field(record.animalKind || record.targetType || record.animalType)) &&
+      field(record.animalId) === id && id) return true;
+  return false;
+}
+
+/** No fallback by birthday, ear tag or coincident numeric ID in another device. */
+export function auditDuplicateCalfLinks(
+  calves: readonly AuditAnimalRow[],
+  calvings: readonly Row[],
+  related: Partial<Record<LinkStoreName, readonly Row[]>>,
+): DuplicateCalfLinkReport {
+  const byCalving = new Map<string, AuditAnimalRow[]>();
+  for (const calf of calves) {
+    const calvingId = field(calf.calvingId);
+    if (!calvingId) continue;
+    const list = byCalving.get(calvingId) ?? [];
+    list.push(calf);
+    byCalving.set(calvingId, list);
+  }
+  const groups: DuplicateCalfLinkGroup[] = [];
+  for (const [calvingId, group] of byCalving) {
+    if (group.length < 2) continue;
+    const ordered = [...group].sort((a, b) => field(a.id).localeCompare(field(b.id), 'ja', { numeric: true }));
+    const candidateIds = new Set(ordered.map(calf => field(calf.id)));
+    const countsPerCalf = ordered.map((calf, index) => {
+      const counts = Object.fromEntries(LINK_STORES.map(store => [
+        store, (related[store] ?? []).filter(record => isExplicitCalfRef(record, field(calf.id))).length,
+      ])) as Record<LinkStoreName, number>;
+      return {
+        label: `候補${String.fromCharCode(65 + index)}`,
+        birthday: field(calf.birthday),
+        hasEarTag: Boolean(field(calf.calfNumber || calf.earTag) &&
+          !field(calf.calfNumber || calf.earTag).startsWith('TEMP-')),
+        directLinkCounts: counts,
+        directLinkTotal: Object.values(counts).reduce((sum, count) => sum + count, 0),
+      };
+    });
+    const unresolvedRecords = LINK_STORES.reduce((sum, store) => sum +
+      (related[store] ?? []).filter(record => {
+        // Shared calving reference without a specific calf ID cannot be allocated.
+        const matchesSharedCalving = field(record.calvingId) === calvingId;
+        const refersToOne = [...candidateIds].some(id => isExplicitCalfRef(record, id));
+        return matchesSharedCalving && !refersToOne;
+      }).length, 0);
+    groups.push({
+      birthday: field(ordered[0].birthday) || '未登録',
+      candidates: countsPerCalf,
+      sharedCalvingRecordCount: calvings.filter(record => field(record.id) === calvingId).length,
+      unresolvedRecords,
+    });
+  }
+  return {
+    originalCalves: calves.length,
+    groups,
+    manualReviewRequired: true,
+    canDeleteOrMerge: false,
+  };
+}
