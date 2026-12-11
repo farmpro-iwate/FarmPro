@@ -640,6 +640,8 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
                 String(existing.calvingId || '').trim() === id || isDuplicateCalf([existing], record))) {
             throw new Error('登録対象の記録が変更されました。子牛台帳と分娩記録を確認してください。');
           }
+          // Keep manual and calving-based registrations on one identity rule.
+          assertUniqueCalfIdentity(currentCalves.result, calf, undefined);
           calfStore.put(calf);
           calvingStore.put(updatedCalving);
         } catch (error) {
