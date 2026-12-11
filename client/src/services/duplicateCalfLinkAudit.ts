@@ -62,7 +62,9 @@ export function auditDuplicateCalfLinks(
   calvings: readonly Row[],
   related: Partial<Record<LinkStoreName, readonly Row[]>>,
 ): DuplicateCalfLinkReport {
-  const byCalving = new Map<string, AuditAnimalRow[]>();
+  const byCalving = new Map<string, (AuditAnimalRow & {
+    createdAt?: unknown; updatedAt?: unknown; deletedAt?: unknown; cloudSyncPending?: unknown;
+  })[]>();
   for (const calf of calves) {
     const calvingId = field(calf.calvingId);
     if (!calvingId) continue;
@@ -76,7 +78,9 @@ export function auditDuplicateCalfLinks(
     const ordered = [...group].sort((a, b) => field(a.id).localeCompare(field(b.id), 'ja', { numeric: true }));
     const candidateIds = new Set(ordered.map(calf => field(calf.id)));
     const matchingCalvings = calvings.filter(record => field(record.id) === calvingId);
-    const linkedFromCalving = matchingCalvings.length === 1 ? field(matchingCalvings[0].calfId) : '';
+    const referencedCalfId = matchingCalvings.length === 1 ? field(matchingCalvings[0].calfId) : '';
+    // Invalid/dangling backlink must not be interpreted as proof of another calf.
+    const linkedFromCalving = candidateIds.has(referencedCalfId) ? referencedCalfId : '';
     const countsPerCalf = ordered.map((calf, index) => {
       const counts = Object.fromEntries(LINK_STORES.map(store => [
         store, (related[store] ?? []).filter(record => isExplicitCalfRef(record, field(calf.id))).length,
