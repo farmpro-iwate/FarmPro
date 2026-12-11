@@ -85,13 +85,17 @@ export function parseIdentityExchange(input: string): IdentityExchange {
     throw new Error('診断記録の形式が不正です。');
   const payload = raw.preparation;
   const snapshot = payload.snapshot;
+  const rawCounts = payload.rawCounts;
+  // Retain explicit narrowing for TypeScript after the nested payload check.
+  if (!isObject(snapshot) || !isObject(rawCounts))
+    throw new Error('診断記録の形式が不正です。');
   if (!Object.keys(snapshot).every(k => ['farmId', 'source', 'calves', 'cattle'].includes(k)) ||
       !Object.keys(payload).every(k => ['snapshot', 'duplicateLocalKeys', 'rawCounts'].includes(k)) ||
       !SOURCES.includes(snapshot.source as AnimalSnapshotSource))
     throw new Error('取得元または診断項目が不正です。');
   const farmId = requiredString(snapshot.farmId);
-  const calves = checkRows(snapshot.calves, payload.rawCounts.calves);
-  const cattle = checkRows(snapshot.cattle, payload.rawCounts.cattle);
+  const calves = checkRows(snapshot.calves, rawCounts.calves);
+  const cattle = checkRows(snapshot.cattle, rawCounts.cattle);
   const clean = prepareAnimalIdentitySnapshot(farmId, snapshot.source as AnimalSnapshotSource, calves, cattle);
   if (JSON.stringify(payload.duplicateLocalKeys) !== JSON.stringify(clean.duplicateLocalKeys))
     throw new Error('端末内IDの重複情報が一致しません。');
