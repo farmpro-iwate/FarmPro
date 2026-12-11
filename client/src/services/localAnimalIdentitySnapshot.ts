@@ -5,6 +5,8 @@
  * may create / upgrade the database. No network, export, data writes or logs.
  */
 import { getStoredAuthUser } from './authClient';
+import { getCurrentFarmProPlanId } from '../plans/current-plan';
+import { getFarmProPlan } from '../plans/policy';
 import { FARM_PRO_DB_NAME } from '../storage/db';
 import { isLegacyDbClaimValidForFarm } from '../storage/legacyDbOwnership';
 import type { StoredRecord } from '../storage/types';
@@ -99,10 +101,13 @@ export async function readLocalDuplicateCalfLinkReport(
     throw new Error('退会済みの農場データは参照できません。');
 
   const dbName = currentFarmDatabaseName(farmId);
+  const initialPlan = getCurrentFarmProPlanId();
+  const cloudSyncEnabled = getFarmProPlan(initialPlan).multiDeviceSync;
   const assertOwner = () => {
     const user = getStoredAuthUser();
     if (!user?.active || user.farmId !== farmId || user.id !== userId ||
         currentFarmDatabaseName(farmId) !== dbName ||
+        getCurrentFarmProPlanId() !== initialPlan ||
         window.localStorage.getItem(`farmpro.withdrawnFarm.${encodeURIComponent(farmId)}`))
       throw new Error('読み取り中に農場のログイン情報が変わりました。');
   };
@@ -146,7 +151,7 @@ export async function readLocalDuplicateCalfLinkReport(
       })),
     ]));
     const calvings = rows.calvings.map(row => ({ id: row.id, calfId: row.calfId }));
-    return auditDuplicateCalfLinks(calvesWithEvidence, calvings, related);
+    return auditDuplicateCalfLinks(calvesWithEvidence, calvings, related, cloudSyncEnabled);
   } finally {
     db.close();
   }
