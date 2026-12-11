@@ -11,7 +11,7 @@ import {
 } from '../storage/repository';
 import type { StoredRecord } from '../storage/types';
 import {
-  assertAnimalSyncContext, canRetryAnimalSyncOnPage, changeMatchingAnimal,
+  assertAnimalSyncContext, canRetryAnimalSyncOnPage, changeMatchingAnimal, deleteMatchingUnsharedCalf,
   getAnimalSyncContext, isOwnedAnimalSyncPending, newAnimalSyncOrigin, sameAnimalSyncRecord,
   withAnimalSync, withAnimalSyncRequest, type AnimalSyncContext, type AnimalSyncOrigin,
 } from './animalRecordSyncSafety';
@@ -884,7 +884,7 @@ export async function deleteCalf(id: number) {
       }
     }
     if (context.cloudEnabled) await syncCalfDeletionToCloud(existing, context);
-    if (!await changeMatchingAnimal('calves', context, id, existing, undefined)) {
+    if (!await deleteMatchingUnsharedCalf(context, id, existing)) {
       throw new Error('子牛が変更されたため、端末内の記録を保持しています。画面を開き直してください。');
     }
   });

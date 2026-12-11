@@ -131,6 +131,55 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
   });
 }
 
+/**
+ * Deletion-specific guard for Issue #947. Checking duplicates before opening
+ * the write transaction is not enough: a restore/other tab can add a child
+ * after the first read. A single readwrite transaction rechecks *all* calves
+ * and the expected original before deleting one row.
+ */
+export async function deleteMatchingUnsharedCalf<T extends StoredRecord & { calvingId?: string }>(
+  context: AnimalSyncContext,
+  id: string | number,
+  expected: T,
+): Promise<boolean> {
+  assertAnimalSyncContext(context);
+  const database = await openFarmProDatabase();
+  assertAnimalSyncContext(context);
+  return new Promise((resolve, reject) => {
+    const tx = database.transaction('calves', 'readwrite');
+    const store = tx.objectStore('calves');
+    const current = store.get(id) as IDBRequest<T | undefined>;
+    const all = store.getAll() as IDBRequest<T[]>;
+    let changed = false;
+    let failure: unknown;
+    const verifyAndDelete = () => {
+      if (current.readyState !== 'done' || all.readyState !== 'done') return;
+      try {
+        assertAnimalSyncContext(context);
+        if (!sameAnimalSyncRecord(current.result, expected)) return;
+        const calvingId = String(expected.calvingId || '').trim();
+        if (calvingId && all.result.some(row => row.id !== id &&
+            String(row.calvingId || '').trim() === calvingId)) {
+          throw new Error('同じ分娩記録に紐づく子牛が複数あります。関連履歴の確認が終わるまで削除できません。');
+        }
+        store.delete(id);
+        changed = true;
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => {
+      try { assertAnimalSyncContext(context); resolve(changed); }
+      catch (error) { reject(error); }
+    };
+    tx.onerror = () => { failure ??= tx.error; };
+    tx.onabort = () => reject(failure ?? tx.error ?? new Error('子牛の削除を中止しました。'));
+    current.onsuccess = verifyAndDelete;
+    all.onsuccess = verifyAndDelete;
+  });
+}
+
 function animalSyncOwner(farmId: string, create = false): string | null {
   try {
     const key = `farmpro.animalSyncOwner.${encodeURIComponent(farmId)}`;
