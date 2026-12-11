@@ -21,6 +21,11 @@ export type DuplicateCalfLinkCandidate = {
   hasEarTag: boolean;
   directLinkCounts: Record<LinkStoreName, number>;
   directLinkTotal: number;
+  registeredAt: string;
+  lastUpdatedAt: string;
+  recordDeleted: boolean;
+  cloudSyncPending: boolean;
+  calvingRecordPointsToThis: 'yes' | 'no' | 'unknown';
 };
 export type DuplicateCalfLinkGroup = {
   birthday: string;
@@ -51,11 +56,15 @@ function isExplicitCalfRef(record: Row, id: string): boolean {
 
 /** No fallback by birthday, ear tag or coincident numeric ID in another device. */
 export function auditDuplicateCalfLinks(
-  calves: readonly AuditAnimalRow[],
+  calves: readonly (AuditAnimalRow & {
+    createdAt?: unknown; updatedAt?: unknown; deletedAt?: unknown; cloudSyncPending?: unknown;
+  })[],
   calvings: readonly Row[],
   related: Partial<Record<LinkStoreName, readonly Row[]>>,
 ): DuplicateCalfLinkReport {
-  const byCalving = new Map<string, AuditAnimalRow[]>();
+  const byCalving = new Map<string, (AuditAnimalRow & {
+    createdAt?: unknown; updatedAt?: unknown; deletedAt?: unknown; cloudSyncPending?: unknown;
+  })[]>();
   for (const calf of calves) {
     const calvingId = field(calf.calvingId);
     if (!calvingId) continue;
@@ -68,7 +77,11 @@ export function auditDuplicateCalfLinks(
     if (group.length < 2) continue;
     const ordered = [...group].sort((a, b) => field(a.id).localeCompare(field(b.id), 'ja', { numeric: true }));
     const candidateIds = new Set(ordered.map(calf => field(calf.id)));
-    const countsPerCalf = ordered.map((calf, index) => {
+    const matchingCalvings = calvings.filter(record => field(record.id) === calvingId);
+    const referencedCalfId = matchingCalvings.length === 1 ? field(matchingCalvings[0].calfId) : '';
+    // Invalid/dangling backlink must not be interpreted as proof of another calf.
+    const linkedFromCalving = candidateIds.has(referencedCalfId) ? referencedCalfId : '';
+    const countsPerCalf: DuplicateCalfLinkCandidate[] = ordered.map((calf, index) => {
       const counts = Object.fromEntries(LINK_STORES.map(store => [
         store, (related[store] ?? []).filter(record => isExplicitCalfRef(record, field(calf.id))).length,
       ])) as Record<LinkStoreName, number>;
@@ -79,6 +92,12 @@ export function auditDuplicateCalfLinks(
           !field(calf.calfNumber || calf.earTag).startsWith('TEMP-')),
         directLinkCounts: counts,
         directLinkTotal: Object.values(counts).reduce((sum, count) => sum + count, 0),
+        registeredAt: field(calf.createdAt) || '記録なし',
+        lastUpdatedAt: field(calf.updatedAt) || '記録なし',
+        recordDeleted: Boolean(field(calf.deletedAt)),
+        cloudSyncPending: calf.cloudSyncPending === true,
+        calvingRecordPointsToThis: !linkedFromCalving ? 'unknown' :
+          linkedFromCalving === field(calf.id) ? 'yes' : 'no',
       };
     });
     const unresolvedRecords = LINK_STORES.reduce((sum, store) => sum +
@@ -91,7 +110,7 @@ export function auditDuplicateCalfLinks(
     groups.push({
       birthday: field(ordered[0].birthday) || '未登録',
       candidates: countsPerCalf,
-      sharedCalvingRecordCount: calvings.filter(record => field(record.id) === calvingId).length,
+      sharedCalvingRecordCount: matchingCalvings.length,
       unresolvedRecords,
     });
   }

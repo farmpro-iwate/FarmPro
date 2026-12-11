@@ -161,6 +161,9 @@ export function AnimalIdentityReviewPage() {
                   {group.candidates.map(candidate => (
                     <Box key={candidate.label} sx={{ mt: 1, pl: 1, borderLeft: '3px solid #ccc' }}>
                       <Typography fontWeight={700}>{candidate.label}：明示的な関連履歴 {candidate.directLinkTotal}件</Typography>
+                      <Typography variant="body2">登録日時：{candidate.registeredAt} ／ 最終更新：{candidate.lastUpdatedAt}</Typography>
+                      <Typography variant="body2">分娩原本からの参照：{candidate.calvingRecordPointsToThis === 'yes' ? 'この候補' : candidate.calvingRecordPointsToThis === 'no' ? '別の候補' : '参照先不明'}</Typography>
+                      <Typography variant="body2">削除済みの印：{candidate.recordDeleted ? 'あり' : 'なし'} ／ クラウド同期保留：{candidate.cloudSyncPending ? 'あり' : 'なし'}</Typography>
                       <Typography variant="body2">
                         {Object.entries(candidate.directLinkCounts)
                           .filter(([, count]) => count > 0)

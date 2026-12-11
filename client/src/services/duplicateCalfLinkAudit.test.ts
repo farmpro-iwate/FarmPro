@@ -23,6 +23,33 @@ describe('Issue #947 duplicate calf link audit', () => {
     expect(JSON.stringify(report)).not.toContain('TEMP-c1');
   });
 
+  it('reports timestamps and the calving backlink without exposing device-local IDs', () => {
+    const records = [
+      { ...calves[0], createdAt: '2026-11-11T01:00:00.000Z', updatedAt: '2026-11-11T01:10:00.000Z' },
+      { ...calves[1], createdAt: '2026-11-12T02:00:00.000Z', updatedAt: '2026-12-01T02:00:00.000Z',
+        cloudSyncPending: true },
+    ];
+    const report = auditDuplicateCalfLinks(records, [{ id: 'c1', calfId: '15' }], {});
+    expect(report.groups[0].candidates.map(x => x.calvingRecordPointsToThis)).toEqual(['no', 'yes']);
+    expect(report.groups[0].candidates.map(x => x.registeredAt)).toEqual([
+      '2026-11-11T01:00:00.000Z', '2026-11-12T02:00:00.000Z',
+    ]);
+    expect(report.groups[0].candidates[1].cloudSyncPending).toBe(true);
+    expect(report.groups[0].candidates[0].recordDeleted).toBe(false);
+    expect(JSON.stringify(report)).not.toContain('"15"');
+  });
+
+  it('leaves an ambiguous or absent calving backlink unknown, never choosing a record', () => {
+    for (const records of [[], [{ id: 'c1' }], [{ id: 'c1', calfId: '999' }], [
+      { id: 'c1', calfId: '11' }, { id: 'c1', calfId: '15' },
+    ]]) {
+      const report = auditDuplicateCalfLinks(calves, records, {});
+      const expected = ['unknown', 'unknown'];
+      expect(report.groups[0].candidates.map(x => x.calvingRecordPointsToThis)).toEqual(expected);
+      expect(report.canDeleteOrMerge).toBe(false);
+    }
+  });
+
   it('does not allocate shared calving-only sales to either calf', () => {
     const report = auditDuplicateCalfLinks(calves, [], {
       sales: [{ id: 's1', targetType: '子牛', calvingId: 'c1', targetNumber: '' }],
