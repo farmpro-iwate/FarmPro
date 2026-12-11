@@ -1,0 +1,31 @@
+name: Issue 947 isolated characterization
+
+on:
+  push:
+    branches:
+      - audit/issue-947-identity-characterization
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  characterize:
+    name: Characterize legacy calf identity behavior
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci
+      - name: Run only Issue 947 tests
+        working-directory: client
+        run: npx vitest run src/services/issue947IdentityCharacterization.test.ts --reporter=verbose
