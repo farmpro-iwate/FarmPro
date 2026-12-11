@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
-import { changeMatchingAnimal, getAnimalSyncContext } from './animalRecordSyncSafety';
+import { assertUniqueCalfIdentity, changeMatchingAnimal, getAnimalSyncContext } from './animalRecordSyncSafety';
 
 type TestCalf = { id: number; calvingId?: string; calfNumber?: string;
   identificationNumber?: string; note?: string; };
@@ -15,6 +15,23 @@ describe('Issue #947 shared atomic identity protection', () => {
       id: 'identity-test-user', farmId: 'identity-test-farm', active: true, plan: 'free',
     }));
     await clearStore('calves');
+  });
+
+  it('shares strong identity checks for calving and ET registration without confusing same-day siblings', () => {
+    const prior = { id: 1, calvingId: 'calving-one', calfNumber: 'TEMP-ONE', identificationNumber: 'JP100' };
+    expect(() => assertUniqueCalfIdentity([prior],
+      { id: 2, calvingId: 'calving-two', calfNumber: 'TEMP-TWO', identificationNumber: 'JP100' },
+      undefined)).toThrow('個体識別番号');
+    expect(() => assertUniqueCalfIdentity([prior],
+      { id: 2, calvingId: 'calving-one', calfNumber: 'TEMP-TWO' }, undefined)).toThrow('分娩記録');
+    expect(() => assertUniqueCalfIdentity([prior],
+      { id: 2, calvingId: 'calving-two', calfNumber: 'TEMP-TWO' }, undefined)).not.toThrow();
+  });
+
+  it('allows unchanged identity for legacy duplicates during ordinary editing', () => {
+    const a = { id: 1, calvingId: 'calving-one', calfNumber: 'TAG-A' };
+    const b = { id: 2, calvingId: 'calving-one', calfNumber: 'TAG-B', note: 'first' };
+    expect(() => assertUniqueCalfIdentity([a, b], { ...b, note: 'new' }, b)).not.toThrow();
   });
 
   it('blocks a second child from the same calving in the actual write transaction', async () => {
