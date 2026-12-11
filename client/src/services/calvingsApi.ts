@@ -10,7 +10,7 @@ import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import type { CalfRecordForSync } from './calfRecordSync';
 import { prepareCalfSyncRecord, syncSavedCalfIfEnabled } from './calfApi';
-import { assertAnimalSyncContext, sameAnimalSyncRecord, withAnimalSync } from './animalRecordSyncSafety';
+import { assertAnimalSyncContext, assertUniqueCalfIdentity, sameAnimalSyncRecord, withAnimalSync } from './animalRecordSyncSafety';
 import {
   assertCalvingSyncContext,
   calvingSyncContext,
