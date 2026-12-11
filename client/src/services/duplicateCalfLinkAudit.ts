@@ -37,6 +37,8 @@ export type DuplicateCalfLinkGroup = {
 export type DuplicateCalfLinkReport = {
   originalCalves: number;
   groups: DuplicateCalfLinkGroup[];
+  /** Current plan capability, not evidence that cloud has any matching record. */
+  cloudSyncEnabled: boolean;
   /** A warning is required before any manual data repair. */
   manualReviewRequired: true;
   canDeleteOrMerge: false;
@@ -61,6 +63,7 @@ export function auditDuplicateCalfLinks(
   })[],
   calvings: readonly Row[],
   related: Partial<Record<LinkStoreName, readonly Row[]>>,
+  cloudSyncEnabled = false,
 ): DuplicateCalfLinkReport {
   const byCalving = new Map<string, (AuditAnimalRow & {
     createdAt?: unknown; updatedAt?: unknown; deletedAt?: unknown; cloudSyncPending?: unknown;
@@ -117,6 +120,7 @@ export function auditDuplicateCalfLinks(
   return {
     originalCalves: calves.length,
     groups,
+    cloudSyncEnabled,
     manualReviewRequired: true,
     canDeleteOrMerge: false,
   };
