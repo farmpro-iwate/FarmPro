@@ -4,6 +4,7 @@ import { readLocalAnimalIdentitySnapshot, readLocalDuplicateCalfLinkReport } fro
 import type { DuplicateCalfLinkReport, LinkStoreName } from '../services/duplicateCalfLinkAudit';
 import { auditAnimalUidReadiness, type AnimalUidReadinessReport, type AuditFindingKind } from '../services/animalUidReadinessAudit';
 import { buildCalfOriginalDiagnosticRows, type CalfOriginalDiagnosticRow } from '../services/calfOriginalDiagnosticRows';
+import { previewOneTimeDuplicateCleanup, commitOneTimeDuplicateCleanup, type DuplicateCleanupOutcome } from '../services/duplicateCalfOneTimeCleanup';
 
 const linkLabels: Record<LinkStoreName, string> = {
   sales: '販売', treatments: '治療・投薬', feedingAlertActions: '給与アラート対応',
@@ -34,6 +35,12 @@ export function AnimalIdentityReviewPage() {
   const [links, setLinks] = useState<DuplicateCalfLinkReport | null>(null);
   const [linkError, setLinkError] = useState('');
   const [linkRunning, setLinkRunning] = useState(false);
+  const [cleanupPreview, setCleanupPreview] = useState<DuplicateCleanupOutcome | null>(null);
+  const [cleanupConfirmation, setCleanupConfirmation] = useState('');
+  const [cleanupBackupConfirmed, setCleanupBackupConfirmed] = useState(false);
+  const [cleanupRunning, setCleanupRunning] = useState(false);
+  const [cleanupError, setCleanupError] = useState('');
+  const [cleanupDone, setCleanupDone] = useState<DuplicateCleanupOutcome | null>(null);
 
   const start = async () => {
     setRunning(true);
@@ -44,6 +51,11 @@ export function AnimalIdentityReviewPage() {
     setCalfRows([]);
     setLinks(null);
     setLinkError('');
+    setCleanupPreview(null);
+    setCleanupDone(null);
+    setCleanupError('');
+    setCleanupBackupConfirmed(false);
+    setCleanupConfirmation('');
     try {
       const snapshot = await readLocalAnimalIdentitySnapshot(source);
       if (!snapshot?.snapshot || !Array.isArray(snapshot.snapshot.calves) ||
@@ -73,6 +85,30 @@ export function AnimalIdentityReviewPage() {
     }
   };
 
+  const previewCleanup = async () => {
+    setCleanupRunning(true);
+    setCleanupError('');
+    setCleanupPreview(null);
+    setCleanupDone(null);
+    try { setCleanupPreview(await previewOneTimeDuplicateCleanup()); }
+    catch (e) { setCleanupError(e instanceof Error ? e.message : '整理対象を特定できません。'); }
+    finally { setCleanupRunning(false); }
+  };
+  const executeCleanup = async () => {
+    if (!cleanupPreview || !cleanupBackupConfirmed || cleanupConfirmation !== '候補Aを1件整理') return;
+    setCleanupRunning(true);
+    setCleanupError('');
+    setCleanupPreview(null);
+    try {
+      setCleanupDone(await commitOneTimeDuplicateCleanup());
+      // The former snapshot is stale after cleanup. No implicit cloud read.
+      setReport(null);
+      setLinks(null);
+      setCalfRows([]);
+    } catch (e) { setCleanupError(e instanceof Error ? e.message : '整理処理を中止しました。'); }
+    finally { setCleanupRunning(false); }
+  };
+
   return (
     <Stack spacing={2} sx={{ maxWidth: 760, mx: 'auto', p: 2 }}>
       <Typography variant="h5" component="h1">個体IDの確認（読み取り専用）</Typography>
@@ -87,7 +123,7 @@ export function AnimalIdentityReviewPage() {
       <Card variant="outlined"><CardContent>
         <Stack spacing={2}>
           <TextField select label="現在操作している端末" value={source}
-            onChange={event => { setSource(event.target.value as 'pc' | 'phone'); setReport(null); setCalfRows([]); setShowCalfRows(false); setLinks(null); setLinkError(''); setError(''); }}
+            onChange={event => { setSource(event.target.value as 'pc' | 'phone'); setReport(null); setCalfRows([]); setShowCalfRows(false); setLinks(null); setLinkError(''); setCleanupPreview(null); setCleanupDone(null); setCleanupError(''); setCleanupConfirmation(''); setCleanupBackupConfirmed(false); setError(''); }}
             disabled={running} fullWidth>
             <MenuItem value="pc">PC</MenuItem>
             <MenuItem value="phone">スマホ（iPhoneなど）</MenuItem>
@@ -183,6 +219,44 @@ export function AnimalIdentityReviewPage() {
                 候補A/Bは診断内での仮の区別で、正しい個体や削除対象を示していません。
               </Typography>
             </Box>}
+            {source === 'pc' && links && links.groups.some(group => group.birthday === '2026-11-11') && (
+              <Box sx={{ border: '1px solid #c77830', borderRadius: 2, p: 2 }}>
+                <Typography variant="h6">2026年11月11日の重複1件を整理</Typography>
+                <Alert severity="warning" sx={{ my: 1 }}>
+                  この操作は元に戻せません。保存済みバックアップをPC上で確認してください。
+                  候補Bと販売・治療・活動・経費は変更しません。2026年11月11日の候補Aだけが対象です。
+                  条件が一致しなければ一切削除しません。
+                </Alert>
+                <Stack spacing={1.5}>
+                  <Button variant="outlined" disabled={cleanupRunning || Boolean(cleanupDone)}
+                    onClick={() => { void previewCleanup(); }}>
+                    整理対象の最終安全確認（変更なし）
+                  </Button>
+                  {cleanupPreview && (
+                    <>
+                      <Typography>最終確認OK：子牛原本 {cleanupPreview.originalsBefore}件 → 整理後12件（予定）</Typography>
+                      <Box component="label" sx={{ display: 'flex', gap: 1, alignItems: 'start' }}>
+                        <input type="checkbox" checked={cleanupBackupConfirmed}
+                          onChange={e => setCleanupBackupConfirmed(e.target.checked)}/>
+                        PCでバックアップJSONを保存し、ファイルがあることを確認しました
+                      </Box>
+                      <TextField label="確認のため「候補Aを1件整理」と入力" fullWidth
+                        value={cleanupConfirmation} onChange={e => setCleanupConfirmation(e.target.value)}/>
+                      <Button variant="contained" color="error" disabled={cleanupRunning ||
+                        !cleanupBackupConfirmed || cleanupConfirmation !== '候補Aを1件整理'}
+                        onClick={() => { void executeCleanup(); }}>
+                        最終確認して候補Aのみ1件整理
+                      </Button>
+                    </>
+                  )}
+                </Stack>
+              </Box>
+            )}
+            {cleanupError && <Alert severity="error">{cleanupError}</Alert>}
+            {cleanupDone && <Alert severity="success">
+              子牛原本 {cleanupDone.originalsBefore}件 → {cleanupDone.originalsAfter}件。候補Bと履歴は変更していません。
+              もう一度「この端末の原本を読み取って確認」で件数を確認してください。
+            </Alert>}
             {showDetails && <Box component="ul" sx={{ pl: 3, m: 0 }}>
               {report.findings.map((item, index) => (
                 <Box component="li" key={index} sx={{ mb: 1 }}>
