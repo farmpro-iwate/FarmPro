@@ -99,11 +99,9 @@ export function sameSaleAnimal(a: SyncedSaleRecord, b: SyncedSaleRecord): boolea
   if (numberA && numberB && birthdayA && birthdayB) return true;
   if (calvingA && calvingA === calvingB && numberA && numberB) return true;
 
-  const calfA = String(a.calfId || '').trim();
-  const calfB = String(b.calfId || '').trim();
-  // Equal local IDs are not sufficient alone. Require an independent match.
-  return Boolean(calfA && calfB && calfA === calfB &&
-    ((numberA && numberB) || (birthdayA && birthdayB) || (calvingA && calvingA === calvingB)));
+  // A recycled numeric ID (or a shared birthday alone) cannot prove that
+  // two calves are identical. Leave ambiguous legacy records unresolved.
+  return false;
 }
 
 function isActiveSale(row: SyncedSaleRecord): boolean {
