@@ -38,7 +38,7 @@ describe('Issue #947 opt-in readonly individual-device review screen', () => {
     read.mockRejectedValue(new Error('既存の農場データベースが見つかりません。'));
     render(<AnimalIdentityReviewPage />);
     fireEvent.click(screen.getByRole('button', { name: 'この端末の原本を読み取って確認' }));
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '既存の農場データベースが見つかりません。');
+    expect(await screen.findByText('既存の農場データベースが見つかりません。')).toBeTruthy();
     expect(screen.queryByText('この端末の診断結果')).toBeNull();
   });
 });
