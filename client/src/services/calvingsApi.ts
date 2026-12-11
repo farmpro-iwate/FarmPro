@@ -10,7 +10,7 @@ import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import type { CalfRecordForSync } from './calfRecordSync';
 import { prepareCalfSyncRecord, syncSavedCalfIfEnabled } from './calfApi';
-import { assertAnimalSyncContext, sameAnimalSyncRecord, withAnimalSync } from './animalRecordSyncSafety';
+import { assertAnimalSyncContext, assertUniqueCalfIdentity, sameAnimalSyncRecord, withAnimalSync } from './animalRecordSyncSafety';
 import {
   assertCalvingSyncContext,
   calvingSyncContext,
@@ -640,6 +640,8 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
                 String(existing.calvingId || '').trim() === id || isDuplicateCalf([existing], record))) {
             throw new Error('登録対象の記録が変更されました。子牛台帳と分娩記録を確認してください。');
           }
+          // Keep manual and calving-based registrations on one identity rule.
+          assertUniqueCalfIdentity(currentCalves.result, calf, undefined);
           calfStore.put(calf);
           calvingStore.put(updatedCalving);
         } catch (error) {

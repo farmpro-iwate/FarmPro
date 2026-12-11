@@ -121,7 +121,7 @@ function changedCalfIdentity(before: CalfIdentity | undefined, next: CalfIdentit
  * Reject only new/changed strong-identity conflicts. Legacy duplicate records
  * remain editable for feeding/status without destroying history.
  */
-function assertUniqueCalfIdentity(
+export function assertUniqueCalfIdentity(
   existing: readonly CalfIdentity[], next: CalfIdentity, previous: CalfIdentity | undefined,
 ): void {
   if (!changedCalfIdentity(previous, next)) return;
