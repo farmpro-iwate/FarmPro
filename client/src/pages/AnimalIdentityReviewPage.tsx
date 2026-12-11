@@ -1,8 +1,14 @@
 import { useState } from 'react';
 import { Alert, Box, Button, Card, CardContent, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { readLocalAnimalIdentitySnapshot } from '../services/localAnimalIdentitySnapshot';
+import { readLocalAnimalIdentitySnapshot, readLocalDuplicateCalfLinkReport } from '../services/localAnimalIdentitySnapshot';
+import type { DuplicateCalfLinkReport, LinkStoreName } from '../services/duplicateCalfLinkAudit';
 import { auditAnimalUidReadiness, type AnimalUidReadinessReport, type AuditFindingKind } from '../services/animalUidReadinessAudit';
 import { buildCalfOriginalDiagnosticRows, type CalfOriginalDiagnosticRow } from '../services/calfOriginalDiagnosticRows';
+
+const linkLabels: Record<LinkStoreName, string> = {
+  sales: '販売', treatments: '治療・投薬', feedingAlertActions: '給与アラート対応',
+  feedings: '哺育', activityRecords: '活動記録', expenses: '経費', vaccines: 'ワクチン',
+};
 
 const findingLabel: Record<AuditFindingKind, string> = {
   'duplicate-uid': '共通IDの重複候補',
@@ -25,6 +31,9 @@ export function AnimalIdentityReviewPage() {
   const [showDetails, setShowDetails] = useState(false);
   const [showCalfRows, setShowCalfRows] = useState(false);
   const [calfRows, setCalfRows] = useState<CalfOriginalDiagnosticRow[]>([]);
+  const [links, setLinks] = useState<DuplicateCalfLinkReport | null>(null);
+  const [linkError, setLinkError] = useState('');
+  const [linkRunning, setLinkRunning] = useState(false);
 
   const start = async () => {
     setRunning(true);
@@ -33,6 +42,8 @@ export function AnimalIdentityReviewPage() {
     setShowDetails(false);
     setShowCalfRows(false);
     setCalfRows([]);
+    setLinks(null);
+    setLinkError('');
     try {
       const snapshot = await readLocalAnimalIdentitySnapshot(source);
       if (!snapshot?.snapshot || !Array.isArray(snapshot.snapshot.calves) ||
@@ -46,6 +57,19 @@ export function AnimalIdentityReviewPage() {
       setError(e instanceof Error ? e.message : '診断の読み取りに失敗しました。');
     } finally {
       setRunning(false);
+    }
+  };
+
+  const loadLinks = async () => {
+    setLinkRunning(true);
+    setLinks(null);
+    setLinkError('');
+    try {
+      setLinks(await readLocalDuplicateCalfLinkReport(source));
+    } catch (e) {
+      setLinkError(e instanceof Error ? e.message : '関連履歴を読み取れませんでした。');
+    } finally {
+      setLinkRunning(false);
     }
   };
 
@@ -63,7 +87,7 @@ export function AnimalIdentityReviewPage() {
       <Card variant="outlined"><CardContent>
         <Stack spacing={2}>
           <TextField select label="現在操作している端末" value={source}
-            onChange={event => { setSource(event.target.value as 'pc' | 'phone'); setReport(null); setCalfRows([]); setShowCalfRows(false); setError(''); }}
+            onChange={event => { setSource(event.target.value as 'pc' | 'phone'); setReport(null); setCalfRows([]); setShowCalfRows(false); setLinks(null); setLinkError(''); setError(''); }}
             disabled={running} fullWidth>
             <MenuItem value="pc">PC</MenuItem>
             <MenuItem value="phone">スマホ（iPhoneなど）</MenuItem>
@@ -118,6 +142,39 @@ export function AnimalIdentityReviewPage() {
                 </Box>
               </Box>
             )}
+            <Button variant="outlined" disabled={linkRunning} onClick={() => { void loadLinks(); }} sx={{ minHeight: 44 }}>
+              {linkRunning ? '関連履歴を確認中…' : '重複子牛の関連履歴を確認（読み取り専用）'}
+            </Button>
+            {linkError && <Alert severity="error">{linkError}</Alert>}
+            {links && <Box sx={{ border: '1px solid #ddd', borderRadius: 2, p: 2 }}>
+              <Typography variant="h6">重複子牛の関連履歴</Typography>
+              <Alert severity="warning" sx={{ my: 1 }}>
+                この端末の明示的な子牛ID参照だけを確認した結果です。0件でも履歴がない証明にはなりません。
+                耳標未装着の個体を自動判断しません。削除・統合・再登録は行わないでください。
+              </Alert>
+              {links.groups.length === 0 ? (
+                <Typography>同じ分娩記録を参照する子牛原本は、この端末では検出されませんでした。</Typography>
+              ) : links.groups.map((group, i) => (
+                <Box key={i} sx={{ mb: 2 }}>
+                  <Typography fontWeight={700}>重複候補 {i + 1}：生年月日 {group.birthday}</Typography>
+                  <Typography>分娩原本の参照：{group.sharedCalvingRecordCount}件</Typography>
+                  {group.candidates.map(candidate => (
+                    <Box key={candidate.label} sx={{ mt: 1, pl: 1, borderLeft: '3px solid #ccc' }}>
+                      <Typography fontWeight={700}>{candidate.label}：明示的な関連履歴 {candidate.directLinkTotal}件</Typography>
+                      <Typography variant="body2">
+                        {Object.entries(candidate.directLinkCounts)
+                          .filter(([, count]) => count > 0)
+                          .map(([name, count]) => `${linkLabels[name as LinkStoreName]} ${count}件`).join(' ／ ') || '明示的な関連履歴なし'}
+                      </Typography>
+                    </Box>
+                  ))}
+                  <Typography sx={{ mt: 1 }}>紐付け未判定の履歴：{group.unresolvedRecords}件</Typography>
+                </Box>
+              ))}
+              <Typography color="text.secondary" variant="body2">
+                候補A/Bは診断内での仮の区別で、正しい個体や削除対象を示していません。
+              </Typography>
+            </Box>}
             {showDetails && <Box component="ul" sx={{ pl: 3, m: 0 }}>
               {report.findings.map((item, index) => (
                 <Box component="li" key={index} sx={{ mb: 1 }}>
