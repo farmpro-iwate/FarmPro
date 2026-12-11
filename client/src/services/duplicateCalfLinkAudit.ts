@@ -81,7 +81,7 @@ export function auditDuplicateCalfLinks(
     const referencedCalfId = matchingCalvings.length === 1 ? field(matchingCalvings[0].calfId) : '';
     // Invalid/dangling backlink must not be interpreted as proof of another calf.
     const linkedFromCalving = candidateIds.has(referencedCalfId) ? referencedCalfId : '';
-    const countsPerCalf = ordered.map((calf, index) => {
+    const countsPerCalf: DuplicateCalfLinkCandidate[] = ordered.map((calf, index) => {
       const counts = Object.fromEntries(LINK_STORES.map(store => [
         store, (related[store] ?? []).filter(record => isExplicitCalfRef(record, field(calf.id))).length,
       ])) as Record<LinkStoreName, number>;
