@@ -1,6 +1,5 @@
 import { getStoredAuthUser } from '../services/authClient';
-import { FARM_PRO_DB_VERSION, FARM_PRO_STORE_NAMES } from './db';
-import { getAllRecords } from './repository';
+import { FARM_PRO_DB_VERSION, FARM_PRO_STORE_NAMES, openFarmProDatabase } from './db';
 import type { StoredRecord, StoreName } from './types';
 
 export interface FarmProBackup {
@@ -18,12 +17,33 @@ export interface FarmProBackup {
 export async function createFarmProBackup(
   appVersion: string,
 ): Promise<FarmProBackup> {
-  const storeEntries = await Promise.all(
-    FARM_PRO_STORE_NAMES.map(async (storeName) => {
-      const records = await getAllRecords<StoredRecord>(storeName);
-      return [storeName, records] as const;
-    }),
-  );
+  const startUser = getStoredAuthUser();
+  const startFarmId = String(startUser?.farmId ?? '').trim();
+  const startUserId = String(startUser?.id ?? '').trim();
+  if (!startFarmId || !startUserId || !startUser?.active)
+    throw new Error('バックアップ対象の農場とログイン状態を確認できません。');
+
+  const database = await openFarmProDatabase();
+  const sameOwner = () => {
+    const user = getStoredAuthUser();
+    return user?.active && String(user.farmId ?? '').trim() === startFarmId &&
+      String(user.id ?? '').trim() === startUserId &&
+      !window.localStorage.getItem(`farmpro.withdrawnFarm.${encodeURIComponent(startFarmId)}`);
+  };
+  if (!sameOwner()) throw new Error('読み取り中にログイン農場が変更されました。');
+  // All stores share a single IndexedDB read transaction, preventing a
+  // write in another tab from interleaving calves, calvings and histories.
+  const storeEntries = await new Promise<[StoreName, StoredRecord[]][]>((resolve, reject) => {
+    const transaction = database.transaction(FARM_PRO_STORE_NAMES, 'readonly');
+    const requests = FARM_PRO_STORE_NAMES.map(storeName => [
+      storeName, transaction.objectStore(storeName).getAll() as IDBRequest<StoredRecord[]>,
+    ] as const);
+    transaction.oncomplete = () => resolve(requests.map(([storeName, request]) =>
+      [storeName, request.result]));
+    transaction.onerror = () => reject(transaction.error ?? new Error('バックアップの読み取りに失敗しました。'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('バックアップの読み取りが中断されました。'));
+  });
+  if (!sameOwner()) throw new Error('読み取り中にログイン農場が変更されました。');
 
   const metadataRecords =
     storeEntries.find(([storeName]) => storeName === 'metadata')?.[1] ?? [];
@@ -33,8 +53,8 @@ export async function createFarmProBackup(
       record.farmName.trim().length > 0,
   );
 
-  const authUser = getStoredAuthUser();
-  const authenticatedFarmId = String(authUser?.farmId || '').trim();
+  const authUser = startUser;
+  const authenticatedFarmId = startFarmId;
   const farmName =
     typeof farmSettingsRecord?.farmName === 'string'
       ? farmSettingsRecord.farmName.trim()
