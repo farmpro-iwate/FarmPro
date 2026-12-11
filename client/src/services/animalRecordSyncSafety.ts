@@ -91,6 +91,53 @@ export function sameAnimalSyncRecord(left: unknown, right: unknown): boolean {
   return JSON.stringify(stableValue(left)) === JSON.stringify(stableValue(right));
 }
 
+/** Common strong identity across manual registration, calving, edits and cloud writes. */
+type CalfIdentity = StoredRecord & {
+  calvingId?: unknown;
+  identificationNumber?: unknown;
+  calfNumber?: unknown;
+  earTag?: unknown;
+  deletedAt?: unknown;
+};
+function normalId(value: unknown): string {
+  return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+}
+function strongCalfIdentity(record: CalfIdentity) {
+  const tag = normalId(record.calfNumber || record.earTag);
+  return {
+    calvingId: normalId(record.calvingId),
+    identification: normalId(record.identificationNumber),
+    tag: tag && !/^TEMP-/i.test(tag) ? tag : '',
+  };
+}
+function changedCalfIdentity(before: CalfIdentity | undefined, next: CalfIdentity): boolean {
+  if (!before) return true;
+  const left = strongCalfIdentity(before);
+  const right = strongCalfIdentity(next);
+  return left.calvingId !== right.calvingId || left.identification !== right.identification ||
+    left.tag !== right.tag;
+}
+/**
+ * Reject only new/changed strong-identity conflicts. Legacy duplicate records
+ * remain editable for feeding/status without destroying history.
+ */
+function assertUniqueCalfIdentity(
+  existing: readonly CalfIdentity[], next: CalfIdentity, previous: CalfIdentity | undefined,
+): void {
+  if (!changedCalfIdentity(previous, next)) return;
+  const id = strongCalfIdentity(next);
+  for (const row of existing) {
+    if (row.id === next.id || row.deletedAt) continue;
+    const other = strongCalfIdentity(row);
+    if (id.calvingId && id.calvingId === other.calvingId)
+      throw new Error('この分娩記録から子牛がすでに登録されています。');
+    if (id.identification && id.identification === other.identification)
+      throw new Error(`個体識別番号「${id.identification}」はすでに子牛台帳へ登録されています。`);
+    if (id.tag && id.tag === other.tag)
+      throw new Error(`耳標番号「${id.tag}」はすでに子牛台帳へ登録されています。`);
+  }
+}
+
 /** A restore or another local writer can bypass the lock. Compare and mutate atomically. */
 export async function changeMatchingAnimal<T extends StoredRecord>(
   storeName: AnimalSyncStore,
@@ -114,12 +161,21 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
     transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('牛・子牛の記録更新を中止しました。'));
     transaction.onerror = () => { failure ??= transaction.error; };
     const request = store.get(id);
-    request.onsuccess = () => {
+    // For every write to calves, validate identity in this same transaction.
+    // This covers registration, editing, cloud pull and automatic retries, not
+    // just the form's pre-flight duplicate check.
+    const allCalves = storeName === 'calves' && next
+      ? store.getAll() as IDBRequest<CalfIdentity[]> : null;
+    const commit = () => {
+      if (request.readyState !== 'done' || (allCalves && allCalves.readyState !== 'done')) return;
       try {
         assertAnimalSyncContext(context);
         if (!sameAnimalSyncRecord(request.result, expected)) return;
         if (next) {
           if (next.id !== id) throw new Error('更新対象の牛・子牛が一致しません。');
+          if (allCalves) assertUniqueCalfIdentity(
+            allCalves.result, next as CalfIdentity, request.result as CalfIdentity | undefined,
+          );
           store.put(next);
         } else store.delete(id);
         changed = true;
@@ -128,6 +184,8 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
         transaction.abort();
       }
     };
+    request.onsuccess = commit;
+    if (allCalves) allCalves.onsuccess = commit;
   });
 }
 
