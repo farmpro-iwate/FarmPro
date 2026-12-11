@@ -56,7 +56,9 @@ function isExplicitCalfRef(record: Row, id: string): boolean {
 
 /** No fallback by birthday, ear tag or coincident numeric ID in another device. */
 export function auditDuplicateCalfLinks(
-  calves: readonly AuditAnimalRow[],
+  calves: readonly (AuditAnimalRow & {
+    createdAt?: unknown; updatedAt?: unknown; deletedAt?: unknown; cloudSyncPending?: unknown;
+  })[],
   calvings: readonly Row[],
   related: Partial<Record<LinkStoreName, readonly Row[]>>,
 ): DuplicateCalfLinkReport {
