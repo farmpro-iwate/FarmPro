@@ -21,6 +21,11 @@ export type DuplicateCalfLinkCandidate = {
   hasEarTag: boolean;
   directLinkCounts: Record<LinkStoreName, number>;
   directLinkTotal: number;
+  registeredAt: string;
+  lastUpdatedAt: string;
+  recordDeleted: boolean;
+  cloudSyncPending: boolean;
+  calvingRecordPointsToThis: 'yes' | 'no' | 'unknown';
 };
 export type DuplicateCalfLinkGroup = {
   birthday: string;
@@ -68,6 +73,8 @@ export function auditDuplicateCalfLinks(
     if (group.length < 2) continue;
     const ordered = [...group].sort((a, b) => field(a.id).localeCompare(field(b.id), 'ja', { numeric: true }));
     const candidateIds = new Set(ordered.map(calf => field(calf.id)));
+    const matchingCalvings = calvings.filter(record => field(record.id) === calvingId);
+    const linkedFromCalving = matchingCalvings.length === 1 ? field(matchingCalvings[0].calfId) : '';
     const countsPerCalf = ordered.map((calf, index) => {
       const counts = Object.fromEntries(LINK_STORES.map(store => [
         store, (related[store] ?? []).filter(record => isExplicitCalfRef(record, field(calf.id))).length,
@@ -79,6 +86,12 @@ export function auditDuplicateCalfLinks(
           !field(calf.calfNumber || calf.earTag).startsWith('TEMP-')),
         directLinkCounts: counts,
         directLinkTotal: Object.values(counts).reduce((sum, count) => sum + count, 0),
+        registeredAt: field(calf.createdAt) || '記録なし',
+        lastUpdatedAt: field(calf.updatedAt) || '記録なし',
+        recordDeleted: Boolean(field(calf.deletedAt)),
+        cloudSyncPending: calf.cloudSyncPending === true,
+        calvingRecordPointsToThis: !linkedFromCalving ? 'unknown' :
+          linkedFromCalving === field(calf.id) ? 'yes' : 'no',
       };
     });
     const unresolvedRecords = LINK_STORES.reduce((sum, store) => sum +
@@ -91,7 +104,7 @@ export function auditDuplicateCalfLinks(
     groups.push({
       birthday: field(ordered[0].birthday) || '未登録',
       candidates: countsPerCalf,
-      sharedCalvingRecordCount: calvings.filter(record => field(record.id) === calvingId).length,
+      sharedCalvingRecordCount: matchingCalvings.length,
       unresolvedRecords,
     });
   }
