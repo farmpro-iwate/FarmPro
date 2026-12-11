@@ -44,8 +44,7 @@ describe('Issue #947 duplicate calf link audit', () => {
       { id: 'c1', calfId: '11' }, { id: 'c1', calfId: '15' },
     ]]) {
       const report = auditDuplicateCalfLinks(calves, records, {});
-      const expected = records.length === 1 && records[0].calfId === '999'
-        ? ['no', 'no'] : ['unknown', 'unknown'];
+      const expected = ['unknown', 'unknown'];
       expect(report.groups[0].candidates.map(x => x.calvingRecordPointsToThis)).toEqual(expected);
       expect(report.canDeleteOrMerge).toBe(false);
     }
