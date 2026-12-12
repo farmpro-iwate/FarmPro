@@ -636,3 +636,44 @@ describe('calfApi feeding-only updates with pre-existing temporary number duplic
     expect(await getCalf(String(duplicate.id))).toEqual(duplicateBefore);
   });
 });
+
+describe('Issue #947 manual registration replay safety', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-manual-replay-fixture');
+    await clearStore('calves');
+  });
+
+  it('rejects repeated registration of the same ear tag without modifying the original', async () => {
+    const input = { ...etCalfInput(), calfNumber: 'EAR-947-REPLAY', birthday: '2026-12-01' };
+    const first = await createCalf(input);
+    const before = await getAllRecords('calves');
+
+    await expect(createCalf(input)).rejects.toThrow('すでに子牛台帳へ登録されています');
+    expect(await getAllRecords('calves')).toEqual(before);
+    expect((await getCalf(String(first.id))).calfNumber).toBe('EAR-947-REPLAY');
+  });
+
+  it('rejects a second ear tag using an existing individual identification number', async () => {
+    await createCalf({
+      ...etCalfInput(), calfNumber: 'EAR-947-A', identificationNumber: 'IND-947-UNIQUE',
+    });
+    const before = await getAllRecords('calves');
+
+    await expect(createCalf({
+      ...etCalfInput(), calfNumber: 'EAR-947-B', identificationNumber: 'IND-947-UNIQUE',
+    })).rejects.toThrow('すでに子牛台帳へ登録されています');
+    expect(await getAllRecords('calves')).toEqual(before);
+  });
+
+  it('allows distinct untagged twins without falsely merging them', async () => {
+    const input = { ...etCalfInput(), calfNumber: '', identificationNumber: '', birthday: '2026-12-01' };
+    const first = await createCalf(input);
+    const second = await createCalf(input);
+
+    expect(first.id).not.toBe(second.id);
+    expect(first.calfNumber).not.toBe(second.calfNumber);
+    expect((await getAllRecords('calves')).length).toBe(2);
+  });
+});
