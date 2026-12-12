@@ -732,6 +732,7 @@ describe('Issue #947 cloud pull must not overwrite another tab local calf ID', (
     const concurrent = {
       id: 1, calfNumber: 'OTHER-LOCAL-1', birthday: '2026-11-01',
       name: '別操作の原本', syncRecordId: 'manual-calf:other-tab',
+      createdAt: '2026-11-01T00:00:00.000Z',
       updatedAt: '2026-12-01T00:00:00.000Z',
     };
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
