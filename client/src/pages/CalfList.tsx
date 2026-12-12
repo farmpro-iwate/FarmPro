@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
-import { confirmLegacyCalfFirstSync, deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
+import { confirmLegacyCalfFirstSync, deleteCalf, diagnosePendingCalfSync, getCalfList, promoteCalf, type CalfPendingDiagnosis, type StoredCalf } from '../services/calfApi';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
@@ -217,6 +217,8 @@ export function CalfList() {
   const [recoveryCandidates, setRecoveryCandidates] = useState<CalfRecoveryCandidate[]>([]);
   const [recoveringCalvingId, setRecoveringCalvingId] = useState('');
   const [firstSyncCalfId, setFirstSyncCalfId] = useState<number | null>(null);
+  const [diagnosingCalfId, setDiagnosingCalfId] = useState<number | null>(null);
+  const [syncDiagnosis, setSyncDiagnosis] = useState<{ id: number; result: CalfPendingDiagnosis } | null>(null);
   const [dismissingCalvingId, setDismissingCalvingId] = useState('');
 
   const [loadError, setLoadError] = useState('');
@@ -359,6 +361,22 @@ export function CalfList() {
       alert(error instanceof Error ? error.message : '子牛の復旧に失敗しました。');
     } finally {
       setRecoveringCalvingId('');
+    }
+  };
+
+  const handleDiagnoseCalf = async (row: StoredCalf) => {
+    setDiagnosingCalfId(row.id);
+    setSyncDiagnosis(null);
+    try {
+      const result = await diagnosePendingCalfSync(row.id);
+      setSyncDiagnosis({ id: row.id, result });
+    } catch (error) {
+      setSyncDiagnosis({ id: row.id, result: {
+        summary: '診断できませんでした',
+        detail: error instanceof Error ? error.message : '通信状態とログイン情報を確認してください。',
+      } });
+    } finally {
+      setDiagnosingCalfId(null);
     }
   };
 
@@ -549,6 +567,17 @@ export function CalfList() {
                     <TableCell>
                       <Typography fontWeight={800}>{calfDisplayName(row)}</Typography>
                       {cloudEnabled && row.cloudSyncPending && <Chip size="small" color="warning" label="同期保留" />}
+                      {cloudEnabled && row.cloudSyncPending && (
+                        <Button size="small" variant="text" disabled={diagnosingCalfId === row.id}
+                          onClick={() => void handleDiagnoseCalf(row)}>
+                          {diagnosingCalfId === row.id ? '確認中' : '保留理由を確認'}
+                        </Button>
+                      )}
+                      {syncDiagnosis?.id === row.id && (
+                        <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                          同期診断：{syncDiagnosis.result.summary} — {syncDiagnosis.result.detail}
+                        </Typography>
+                      )}
                   {cloudEnabled && row.cloudSyncPending && row.calvingId &&
                     !row.animalSyncOrigin && !row.animalSyncAttempt &&
                     row.animalSyncBase === undefined && !row.cloudUpdatedAt &&
@@ -648,6 +677,17 @@ export function CalfList() {
                 <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1}>
                   <Typography variant="h6" fontWeight={800}>{calfDisplayName(row)}</Typography>
                   {cloudEnabled && row.cloudSyncPending && <Chip size="small" color="warning" label="同期保留" />}
+                      {cloudEnabled && row.cloudSyncPending && (
+                        <Button size="small" variant="text" disabled={diagnosingCalfId === row.id}
+                          onClick={() => void handleDiagnoseCalf(row)}>
+                          {diagnosingCalfId === row.id ? '確認中' : '保留理由を確認'}
+                        </Button>
+                      )}
+                      {syncDiagnosis?.id === row.id && (
+                        <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
+                          同期診断：{syncDiagnosis.result.summary} — {syncDiagnosis.result.detail}
+                        </Typography>
+                      )}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                     <Chip label={formatSex(row.sex)} size="small" />
                     {showSoldHistory ? <Chip label="販売済み" size="small" color="success" /> : status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}

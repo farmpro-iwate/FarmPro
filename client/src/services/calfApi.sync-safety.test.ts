@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openFarmProDatabase } from '../storage/db';
 import { deleteRecord, getAllRecords, getRecordById, saveRecordPreservingTimestamps } from '../storage/repository';
 import type { CalfInput } from '../types/calf';
-import { confirmLegacyCalfFirstSync, createCalf, deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, retryPendingCalfSync, updateCalf, type StoredCalf } from './calfApi';
+import { confirmLegacyCalfFirstSync, diagnosePendingCalfSync, createCalf, deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, retryPendingCalfSync, updateCalf, type StoredCalf } from './calfApi';
 import * as cattleApi from './api';
 import * as acquisitionCost from './cattleAcquisitionCost';
 
@@ -340,6 +340,34 @@ it('never auto-uploads an unlinked legacy row without a stable calving identity'
   expect(await confirmLegacyCalfFirstSync(original.id)).toBe('ineligible');
   expect(await getRecordById<StoredCalf>('calves', original.id)).toEqual(original);
   expect(transport).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['missing', [], '初回クラウド登録待ち'],
+  ['matched', 'matched', '内容一致・確認待ち'],
+  ['changed', 'changed', 'クラウドと内容不一致'],
+  ['deleted', 'deleted', 'クラウド側で削除済み'],
+  ['duplicate', 'duplicate', '重複・競合の可能性'],
+] as const)('reports pending calf diagnosis %s without writing any records', async (_scenario, fixture, summary) => {
+  const local = await seedCalf({
+    calvingId: 'calving-diagnose-old', syncRecordId: undefined, cloudUpdatedAt: undefined,
+    cloudSyncPending: true, animalSyncOrigin: undefined, animalSyncBase: undefined,
+    animalSyncAttempt: undefined, calfNumber: 'TEMP-calving-diagnose-old',
+  });
+  const remote = { ...remoteCalf(local), id: 'calving:calving-diagnose-old' };
+  const records = Array.isArray(fixture) ? fixture : fixture === 'matched' ? [remote]
+    : fixture === 'changed' ? [{ ...remote, note: 'Another edit' }]
+    : fixture === 'deleted' ? [{ ...remote, deletedAt: cloudTime }]
+    : [{ ...remote, id: 'other-calf:duplicate' }];
+  const transport = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    expect(init?.method || 'GET').toBe('GET');
+    return Response.json(records);
+  });
+  vi.stubGlobal('fetch', transport);
+  const original = await getRecordById<StoredCalf>('calves', local.id);
+  expect((await diagnosePendingCalfSync(local.id)).summary).toBe(summary);
+  expect(await getRecordById<StoredCalf>('calves', local.id)).toEqual(original);
+  expect(transport).toHaveBeenCalledTimes(1);
 });
 
 it('retries a failed formal registration with the same ID and create-only condition, then stops resending', async () => {
