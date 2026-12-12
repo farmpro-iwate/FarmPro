@@ -189,6 +189,21 @@ describe('CalfList parent ear tags', () => {
     expectParentLinks(container, 24, '販売削除母', '2401');
   });
 
+  it('既存備考の内部連携IDだけを隠し、農場の備考内容は残す', async () => {
+    calves = [calf(947, { note: [
+      '分娩記録ID: calving_1794356714728_bx44a9',
+      '繁殖記録ID: 682577cc-4ab6-4314-8ad2-9a52bc3c7e1f',
+      '初乳確認: 確認済み',
+      '飼養上の注意',
+    ].join('\n') })];
+    const { container } = await showList();
+    expect(container.textContent).toContain('初乳確認: 確認済み');
+    expect(container.textContent).toContain('飼養上の注意');
+    expect(container.textContent).not.toContain('分娩記録ID:');
+    expect(container.textContent).not.toContain('繁殖記録ID:');
+    expect(calves[0].note).toContain('分娩記録ID:');
+  });
+
   it('販売記録の読取に失敗しても子牛一覧と母牛・代理母の名前を保持する', async () => {
     cattle = [cow(31, '3101', '確認できる母'), cow(32, '3201', '確認できる代理母')];
     calves = [calf(401, { breedingMethod: '受精卵移植', geneticMotherCowId: '31',
