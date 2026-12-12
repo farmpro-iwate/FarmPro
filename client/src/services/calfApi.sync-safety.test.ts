@@ -3,12 +3,12 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openFarmProDatabase } from '../storage/db';
 import { deleteRecord, getAllRecords, getRecordById, saveRecordPreservingTimestamps } from '../storage/repository';
-import type { Calf, CalfInput } from '../types/calf';
+import type { CalfInput } from '../types/calf';
 import { createCalf, deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, retryPendingCalfSync, updateCalf, type StoredCalf } from './calfApi';
 import * as cattleApi from './api';
 import * as acquisitionCost from './cattleAcquisitionCost';
 
-type SyncedCalf = Calf & { syncRecordId: string; cloudUpdatedAt: string };
+type SyncedCalf = StoredCalf & { syncRecordId: string; cloudUpdatedAt: string };
 const beforeTime = '2026-10-30T08:00:00.000Z';
 const cloudTime = '2026-10-31T08:00:00.000Z';
 let sequence = 0;
@@ -341,6 +341,53 @@ it.each([false, true])('recognizes its lost response before %s a later edit, wit
   expect(local[0].syncRecordId).toBe(first.syncRecordId);
   expect(local[0].cloudSyncPending).toBe(false);
 });
+
+it('clears a restored pending calf only when the exact cloud revision and content already exist', async () => {
+  const original = await seedCalf({
+    cloudSyncPending: true, cloudUpdatedAt: undefined,
+    animalSyncOrigin: undefined, animalSyncBase: undefined, animalSyncAttempt: undefined,
+  });
+  const cloud = remoteCalf(original);
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    expect(init?.method || 'GET').toBe('GET');
+    return Response.json([cloud]);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const rows = await getCalfList();
+  expect(rows).toHaveLength(1);
+  const confirmed = await getRecordById<StoredCalf>('calves', original.id);
+  expect(confirmed).toMatchObject({
+    id: original.id, note: original.note, syncRecordId: original.syncRecordId,
+    cloudSyncPending: false, cloudUpdatedAt: cloudTime,
+  });
+  expect(confirmed?.animalSyncOrigin).toBeUndefined();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(await retryPendingCalfSync()).toBe(0);
+});
+
+it.each(['changed', 'deleted', 'different-id'] as const)(
+  'keeps restored pending original when cloud record is %s', async (scenario) => {
+    const original = await seedCalf({
+      cloudSyncPending: true, cloudUpdatedAt: undefined,
+      animalSyncOrigin: undefined, animalSyncBase: undefined, animalSyncAttempt: undefined,
+    });
+    const remote = remoteCalf(original);
+    const incoming = scenario === 'changed'
+      ? { ...remote, note: 'Other device version' }
+      : scenario === 'deleted'
+        ? { ...remote, deletedAt: cloudTime }
+        : { ...remote, id: 'manual-calf:other-animal' };
+    const before = await getRecordById<StoredCalf>('calves', original.id);
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.method || 'GET').toBe('GET');
+      return Response.json([incoming]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await getCalfList();
+    expect(await getRecordById<StoredCalf>('calves', original.id)).toEqual(before);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  },
+);
 
 it.each(['edited', 'deleted'] as const)('holds pending edits when another device has %s the cloud record', async (remoteState) => {
   const original = await seedCalf();

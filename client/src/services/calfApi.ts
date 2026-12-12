@@ -467,8 +467,27 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
       if (legacy.length > 1) continue;
       local = legacy[0];
     }
-    // Pending records, including copied queues, are never overwritten by a read.
-    if (local && hasUnconfirmedCalfChanges(local)) continue;
+    // A pending record must not be overwritten by a cloud read. It may be
+    // acknowledged only when the SAME stable cloud ID carries the exact saved
+    // content (including updatedAt), with a valid server revision. This also
+    // resolves restored/copied queues that have no automatic retry ownership.
+    if (local && hasUnconfirmedCalfChanges(local)) {
+      if (local.cloudSyncPending === true && !remote.deletedAt &&
+          calfSyncId(local) === remote.id &&
+          Number.isFinite(parseTimestamp(remote.cloudUpdatedAt)) &&
+          sameCalfContent(remote, calfRecordForCloud(local), true)) {
+        const confirmed: StoredCalf = {
+          ...local, cloudUpdatedAt: remote.cloudUpdatedAt, cloudSyncPending: false,
+          animalSyncOrigin: undefined, animalSyncBase: undefined,
+          animalSyncAttempt: undefined, syncWarning: undefined,
+        };
+        if (await changeMatchingAnimal('calves', context, local.id, local, confirmed)) {
+          localRecords = localRecords.map(item => item.id === local!.id ? confirmed : item);
+          applied += 1;
+        }
+      }
+      continue;
+    }
     if (remote.deletedAt) {
       if (!local) continue;
       const deletedTime = parseTimestamp(remote.deletedAt || remote.updatedAt);
