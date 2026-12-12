@@ -16,7 +16,7 @@ import { withAnimalSync } from './animalRecordSyncSafety';
 const context = vi.hoisted(() => ({ plan: 'free', token: 'lifecycle-test-token', farmId: 'lifecycle-test-farm', userId: 'lifecycle-test-user' }));
 vi.mock('../plans/current-plan', () => ({ getCurrentFarmProPlanId: () => context.plan }));
 vi.mock('./authClient', () => ({ getAuthToken: () => context.token,
-  getStoredAuthUser: () => ({ id: context.userId, farmId: context.farmId, plan: context.plan }) }));
+  getStoredAuthUser: () => ({ id: context.userId, farmId: context.farmId, plan: context.plan, active: true }) }));
 
 const stamp = '2026-10-01T00:00:00.000Z';
 const cow: Cattle & { syncId: string; cloudUpdatedAt: string } = {
