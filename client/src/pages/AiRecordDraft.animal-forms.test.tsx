@@ -118,7 +118,7 @@ describe('AI candidates in animal forms', () => {
     expect(screen.getByLabelText('生年月日')).toHaveValue('2026-10-01');
     expectNoSave();
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(calfApi.createCalf).toHaveBeenCalledWith(expect.objectContaining({ calfNumber: '2003', startWeight: 31.5, motherName: '入力された母牛', motherCowId: '', breedingId: '' }));
+    expect(calfApi.createCalf).toHaveBeenCalledWith(expect.objectContaining({ calfNumber: '2003', startWeight: 31.5, motherName: '入力された母牛', motherCowId: '', breedingId: '' }), expect.any(String));
   });
 
   it('keeps BLV result and test date through form initialization and explicit save', async () => {
