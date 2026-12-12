@@ -477,7 +477,7 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
       const localRevision = parseTimestamp(local.cloudUpdatedAt);
       if (!Number.isFinite(deletedTime) || (Number.isFinite(localTime) && localTime > deletedTime) ||
           (Number.isFinite(localRevision) && (!Number.isFinite(remoteRevision) || remoteRevision < localRevision))) continue;
-      if (await changeMatchingAnimal('calves', context, local.id, local, undefined)) {
+      if (await deleteMatchingUnsharedCalf(context, local.id, local)) {
         localRecords = localRecords.filter(item => item.id !== local.id);
         applied += 1;
       }
