@@ -542,8 +542,6 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       : 0;
     const memoLines = [
       record.memo || '',
-      `分娩記録ID: ${record.id}`,
-      record.breedingId ? `繁殖記録ID: ${record.breedingId}` : '',
       isEt ? '繁殖方法: 受精卵移植' : breeding?.breedingMethod ? `繁殖方法: ${breeding.breedingMethod}` : '',
       isEt ? `分娩母・受卵牛: ${record.cowId || '-'} ${record.cowName || ''}`.trim() : '',
       geneticMotherCowName || geneticMotherCowId
