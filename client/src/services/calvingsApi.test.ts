@@ -115,6 +115,10 @@ describe('calvingsApi registration, edit, calf linkage and delete', () => {
     expect(result.calf.recipientCowName).toBe('はな');
     expect(result.calf.birthDate).toBe('2026-09-29');
     expect(result.calf.birthWeightKg).toBe(34);
+    expect(result.calf.calvingId).toBe(String(created.id));
+    expect(String(result.calf.memo)).not.toContain('分娩記録ID:');
+    expect(String(result.calf.memo)).not.toContain('繁殖記録ID:');
+    expect(String(result.calf.memo)).toContain('子牛連携テスト');
   });
 
   it('耳標未装着の分娩から登録しても名号へ耳標の状態を入れない', async () => {
