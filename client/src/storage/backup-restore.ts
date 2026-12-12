@@ -1,4 +1,5 @@
 import { FARM_PRO_STORE_NAMES, openFarmProDatabase } from './db';
+import { getStoredAuthUser } from '../services/authClient';
 import type { FarmProBackup } from './backup';
 import type { StoredRecord } from './types';
 
@@ -13,7 +14,31 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
     }
   }
 
+  // Explicit farm identities from recent backups must never be restored
+  // into another user's farm. Old 'local-farm'/absent IDs have no verified
+  // owner, so preserve their existing manual legacy import behavior.
+  const currentUser = getStoredAuthUser();
+  const currentFarmId = String(currentUser?.farmId || '').trim();
+  const currentUserId = String(currentUser?.id || '').trim();
+  const backupFarmId = String(backup.farm?.id || '').trim();
+  if (!currentFarmId || !currentUserId || !currentUser?.active) {
+    throw new Error('復元先の農場とログイン状態を確認できません。');
+  }
+  if (backupFarmId && backupFarmId !== 'local-farm' && backupFarmId !== currentFarmId) {
+    throw new Error('別の農場のバックアップは復元できません。農場を確認してください。');
+  }
+  const verifyOwner = () => {
+    const user = getStoredAuthUser();
+    if (!user?.active || String(user.farmId || '').trim() !== currentFarmId ||
+        String(user.id || '').trim() !== currentUserId ||
+        window.localStorage.getItem(`farmpro.withdrawnFarm.${encodeURIComponent(currentFarmId)}`)) {
+      throw new Error('復元中にログイン農場が変更されました。現在のデータを保持してください。');
+    }
+  };
+  verifyOwner();
+
   const database = await openFarmProDatabase();
+  verifyOwner();
   await new Promise<void>((resolve, reject) => {
     const transaction = database.transaction(FARM_PRO_STORE_NAMES, 'readwrite');
     const fail = (message: string) => {
@@ -26,6 +51,7 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
 
     const replaceStores = () => {
       try {
+        verifyOwner();
         for (const storeName of FARM_PRO_STORE_NAMES) {
           const store = transaction.objectStore(storeName);
           store.clear();
