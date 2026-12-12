@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
-import { deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
+import { confirmLegacyCalfFirstSync, deleteCalf, getCalfList, promoteCalf, type StoredCalf } from '../services/calfApi';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
@@ -216,6 +216,7 @@ export function CalfList() {
   const [menuRow, setMenuRow] = useState<Calf | null>(null);
   const [recoveryCandidates, setRecoveryCandidates] = useState<CalfRecoveryCandidate[]>([]);
   const [recoveringCalvingId, setRecoveringCalvingId] = useState('');
+  const [firstSyncCalfId, setFirstSyncCalfId] = useState<number | null>(null);
   const [dismissingCalvingId, setDismissingCalvingId] = useState('');
 
   const [loadError, setLoadError] = useState('');
@@ -358,6 +359,23 @@ export function CalfList() {
       alert(error instanceof Error ? error.message : '子牛の復旧に失敗しました。');
     } finally {
       setRecoveringCalvingId('');
+    }
+  };
+
+  const handleConfirmedFirstSync = async (row: StoredCalf) => {
+    if (!confirm('この子牛をクラウドに初回登録します。ほかの端末・農場との重複がないことを確認済みですか？\\n端末内の原本は削除しません。')) return;
+    setFirstSyncCalfId(row.id);
+    try {
+      const result = await confirmLegacyCalfFirstSync(row.id);
+      if (result === 'synced') setMessage('子牛の初回クラウド同期を確認しました。');
+      else if (result === 'conflict') alert('クラウドとの重複・変更があるため自動登録を止めました。端末内の記録は保持されています。');
+      else alert('この記録は初回同期の対象外です。既存の同期保留を維持します。');
+      await load();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : '初回同期できませんでした。端末内の記録は保持されています。');
+      await load();
+    } finally {
+      setFirstSyncCalfId(null);
     }
   };
 
@@ -531,6 +549,14 @@ export function CalfList() {
                     <TableCell>
                       <Typography fontWeight={800}>{calfDisplayName(row)}</Typography>
                       {cloudEnabled && row.cloudSyncPending && <Chip size="small" color="warning" label="同期保留" />}
+                  {cloudEnabled && row.cloudSyncPending && row.calvingId &&
+                    !row.animalSyncOrigin && !row.animalSyncAttempt &&
+                    row.animalSyncBase === undefined && !row.cloudUpdatedAt &&
+                    (!row.syncRecordId || row.syncRecordId === `calving:${row.calvingId}`) &&
+                    <Button size="small" variant="outlined" disabled={firstSyncCalfId === row.id}
+                      onClick={() => void handleConfirmedFirstSync(row)}>
+                      {firstSyncCalfId === row.id ? '同期確認中' : '初回クラウド同期を確認'}
+                    </Button>}
                       <Typography variant="body2" color="text.secondary">
                         {row.calfNumber?.startsWith('TEMP-') ? '耳標未装着' : `耳標 ${row.calfNumber || '-'}`}
                       </Typography>
