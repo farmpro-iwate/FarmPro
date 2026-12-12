@@ -370,6 +370,31 @@ it.each([
   expect(transport).toHaveBeenCalledTimes(1);
 });
 
+it('shows field differences for a pending calf without editing either original', async () => {
+  const local = await seedCalf({
+    cloudSyncPending: true, cloudUpdatedAt: undefined,
+    animalSyncOrigin: undefined, animalSyncBase: undefined, animalSyncAttempt: undefined,
+    note: '初乳確認: 済み', calfNumber: 'CALF-112',
+  });
+  const remote = { ...remoteCalf(local), calfNumber: 'CALF-113',
+    note: '初乳確認: 未確認', updatedAt: cloudTime };
+  const network = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    expect(init?.method || 'GET').toBe('GET');
+    return Response.json([remote]);
+  });
+  vi.stubGlobal('fetch', network);
+  const original = await getRecordById<StoredCalf>('calves', local.id);
+  const diagnosis = await diagnosePendingCalfSync(local.id);
+  expect(diagnosis.summary).toBe('クラウドと内容不一致');
+  expect(diagnosis.differences).toEqual(expect.arrayContaining([
+    { field: '耳標番号', device: 'CALF-112', cloud: 'CALF-113' },
+    { field: '備考', device: '初乳確認: 済み', cloud: '初乳確認: 未確認' },
+  ]));
+  expect(diagnosis.differences?.some(item => item.field.includes('ID'))).toBe(false);
+  expect(await getRecordById<StoredCalf>('calves', local.id)).toEqual(original);
+  expect(network).toHaveBeenCalledTimes(1);
+});
+
 it('retries a failed formal registration with the same ID and create-only condition, then stops resending', async () => {
   let connected = false;
   const cloud = new Map<string, Record<string, unknown>>();
