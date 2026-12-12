@@ -578,6 +578,22 @@ export function CalfList() {
                           同期診断：{syncDiagnosis.result.summary} — {syncDiagnosis.result.detail}
                         </Typography>
                       )}
+                      {syncDiagnosis?.id === row.id && Boolean(syncDiagnosis.result.differences?.length) && (
+                        <Box sx={{ mt: 0.5, overflowX: 'auto', maxWidth: '100%' }}>
+                          <Table size="small" aria-label="同期保留の項目別比較">
+                            <TableHead><TableRow>
+                              <TableCell>項目</TableCell><TableCell>この端末</TableCell><TableCell>クラウド</TableCell>
+                            </TableRow></TableHead>
+                            <TableBody>{syncDiagnosis.result.differences!.map((difference, index) => (
+                              <TableRow key={index}>
+                                <TableCell sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{difference.field}</TableCell>
+                                <TableCell sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{difference.device}</TableCell>
+                                <TableCell sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{difference.cloud}</TableCell>
+                              </TableRow>
+                            ))}</TableBody>
+                          </Table>
+                        </Box>
+                      )}
                   {cloudEnabled && row.cloudSyncPending && row.calvingId &&
                     !row.animalSyncOrigin && !row.animalSyncAttempt &&
                     row.animalSyncBase === undefined && !row.cloudUpdatedAt &&
@@ -687,6 +703,22 @@ export function CalfList() {
                         <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
                           同期診断：{syncDiagnosis.result.summary} — {syncDiagnosis.result.detail}
                         </Typography>
+                      )}
+                      {syncDiagnosis?.id === row.id && Boolean(syncDiagnosis.result.differences?.length) && (
+                        <Box sx={{ mt: 0.5, overflowX: 'auto', maxWidth: '100%' }}>
+                          <Table size="small" aria-label="同期保留の項目別比較">
+                            <TableHead><TableRow>
+                              <TableCell>項目</TableCell><TableCell>この端末</TableCell><TableCell>クラウド</TableCell>
+                            </TableRow></TableHead>
+                            <TableBody>{syncDiagnosis.result.differences!.map((difference, index) => (
+                              <TableRow key={index}>
+                                <TableCell sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>{difference.field}</TableCell>
+                                <TableCell sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{difference.device}</TableCell>
+                                <TableCell sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{difference.cloud}</TableCell>
+                              </TableRow>
+                            ))}</TableBody>
+                          </Table>
+                        </Box>
                       )}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                     <Chip label={formatSex(row.sex)} size="small" />

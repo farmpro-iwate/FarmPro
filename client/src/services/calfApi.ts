@@ -362,10 +362,69 @@ export async function confirmLegacyCalfFirstSync(id: number): Promise<'synced' |
   });
 }
 
+export type CalfPendingDifference = {
+  field: string;
+  device: string;
+  cloud: string;
+};
+
 export type CalfPendingDiagnosis = {
   summary: string;
   detail: string;
+  differences?: CalfPendingDifference[];
 };
+
+const calfDiffLabels: Record<string, string> = {
+  name: '名号', calfNumber: '耳標番号', temporaryCalfNumber: '仮管理番号',
+  identificationNumber: '個体識別番号', birthday: '生年月日', sex: '性別',
+  motherName: '母牛', motherCowName: '母牛名',
+  geneticMotherCowName: '遺伝的母牛', recipientCowName: '代理母',
+  sireName: '父牛', breedingMethod: '繁殖方法', startWeight: '出生時体重',
+  currentWeight: '現在体重', elapsedDays: '日齢', feedingMethod: '哺育方法',
+  milkAmount: 'ミルク量', starterAmount: 'スターター量',
+  weaningPlannedDate: '離乳予定日', weaningDate: '離乳日', weaningStatus: '離乳状態',
+  weaningWeight: '離乳時体重', weaningStarterAmount: '離乳時スターター量',
+  milkEndDate: 'ミルク終了日', motherSeparationDate: '母牛との分離日',
+  managementStatus: '管理状態', note: '備考', createdAt: '登録日時', updatedAt: '更新日時',
+  birthWeightKg: '出生時体重', calvingResult: '分娩結果', colostrumStatus: '初乳確認',
+};
+
+function readableCalfDiffValue(key: string, value: unknown): string {
+  if (value === null || value === undefined || value === '') return '未登録';
+  if (key === 'note') {
+    const visible = String(value).split(/\r?\n/)
+      .filter(line => !/^\s*(?:分娩記録ID|繁殖記録ID)\s*[:：]/.test(line)).join('\n').trim();
+    return visible || '未登録';
+  }
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return String(value);
+  return '構造化された記録';
+}
+
+function comparePendingCalfFields(local: StoredCalf, remote: CloudCalfRecord): CalfPendingDifference[] {
+  // Use precisely the same normalized comparison as sync acknowledgement.
+  const device = calfContent(calfRecordForCloud(local), true);
+  const cloud = calfContent(remote, true);
+  const fields = new Set([...Object.keys(device), ...Object.keys(cloud)]);
+  const differences: CalfPendingDifference[] = [];
+  let hiddenCount = 0;
+  for (const key of [...fields].sort()) {
+    if (sameAnimalSyncRecord(device[key], cloud[key])) continue;
+    const label = calfDiffLabels[key];
+    if (!label) { hiddenCount += 1; continue; }
+    differences.push({
+      field: label,
+      device: readableCalfDiffValue(key, device[key]),
+      cloud: readableCalfDiffValue(key, cloud[key]),
+    });
+  }
+  if (hiddenCount) differences.push({
+    field: 'その他の保存項目',
+    device: `${hiddenCount}項目に差があります`,
+    cloud: '内部参照情報は表示しません',
+  });
+  return differences;
+}
 
 /**
  * Read-only diagnosis. Never label a row synced without a server ACK.
@@ -398,7 +457,7 @@ export async function diagnosePendingCalfSync(id: number): Promise<CalfPendingDi
     if (exact) {
       if (sameCalfContent(exact, calfRecordForCloud(local), true))
         return { summary: '内容一致・確認待ち', detail: '保存内容は一致しています。クラウドの更新情報や同期確認状態を確認してください。' };
-      return { summary: 'クラウドと内容不一致', detail: '端末とクラウドの記録が異なります。どちらも自動上書きしません。' };
+      return { summary: 'クラウドと内容不一致', detail: '端末とクラウドの記録が異なります。どちらも自動上書きしません。', differences: comparePendingCalfFields(local, exact) };
     }
     if (isOwnedAnimalSyncPending(local, context))
       return { summary: '送信再試行待ち', detail: 'この端末に再送可能な記録があります。自動再送の成功をまだ確認できていません。' };
