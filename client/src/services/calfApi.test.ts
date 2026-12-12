@@ -717,3 +717,41 @@ describe('Issue #947 idempotent manual calf submission', () => {
     expect(await getAllRecords('calves')).toEqual(snapshot);
   });
 });
+
+describe('Issue #947 cloud pull must not overwrite another tab local calf ID', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-cloud-local-id-race-fixture');
+    await clearStore('calves');
+  });
+
+  it('allocates a new local ID when a separate writer occupies the proposed ID during cloud GET', async () => {
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    const concurrent = {
+      id: 1, calfNumber: 'OTHER-LOCAL-1', birthday: '2026-11-01',
+      name: '別操作の原本', syncRecordId: 'manual-calf:other-tab',
+      createdAt: '2026-11-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/calves/record-sync' && (!init?.method || init.method === 'GET')) {
+        await saveRecordPreservingTimestamps('calves', concurrent);
+        return { ok: true, status: 200, json: async () => [{
+          id: 'manual-calf:cloud-animal-947', calfNumber: 'CLOUD-947',
+          birthday: '2026-11-02', name: 'クラウドの別個体',
+          updatedAt: '2026-12-02T00:00:00.000Z',
+          cloudUpdatedAt: '2026-12-02T00:00:00.000Z',
+        }] } as Response;
+      }
+      throw new Error('Unexpected request');
+    });
+    await getCalfList();
+    const stored = await getAllRecords<any>('calves');
+    expect(stored).toHaveLength(2);
+    expect(stored.find(item => item.id === 1)).toEqual(concurrent);
+    const cloud = stored.find(item => item.syncRecordId === 'manual-calf:cloud-animal-947');
+    expect(cloud).toMatchObject({ id: 2, calfNumber: 'CLOUD-947' });
+  });
+});
