@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openFarmProDatabase } from '../storage/db';
 import { deleteRecord, getAllRecords, getRecordById, saveRecordPreservingTimestamps } from '../storage/repository';
 import type { CalfInput } from '../types/calf';
-import { createCalf, deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, retryPendingCalfSync, updateCalf, type StoredCalf } from './calfApi';
+import { confirmLegacyCalfFirstSync, createCalf, deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, retryPendingCalfSync, updateCalf, type StoredCalf } from './calfApi';
 import * as cattleApi from './api';
 import * as acquisitionCost from './cattleAcquisitionCost';
 
@@ -276,6 +276,70 @@ it.each(['GET', 'PUT'] as const)('keeps both farms separate when switching accou
   const after = await getRecordById<SyncedCalf>('calves', 1);
   expect(after?.note).toBe(method === 'GET' ? original.note : 'Original farm edit');
   expect(after?.syncRecordId).toBe(original.syncRecordId);
+});
+
+it('uploads a confirmed legacy calving calf once with create-only, without changing the original', async () => {
+  const original = await seedCalf({
+    calvingId: 'calving-old-free', syncRecordId: undefined, cloudUpdatedAt: undefined,
+    cloudSyncPending: true, animalSyncOrigin: undefined, animalSyncBase: undefined,
+    animalSyncAttempt: undefined, calfNumber: 'TEMP-calving-old-free',
+  });
+  const puts: Array<{ body: Record<string, unknown>; headers: Headers }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body));
+      puts.push({ body, headers: new Headers(init.headers) });
+      return Response.json({ ...body, cloudUpdatedAt: cloudTime });
+    }
+    return Response.json([]);
+  }));
+  expect(await confirmLegacyCalfFirstSync(original.id)).toBe('synced');
+  expect(puts).toHaveLength(1);
+  expect(puts[0].body.id).toBe('calving:calving-old-free');
+  expect(puts[0].headers.get('If-None-Match')).toBe('*');
+  const confirmed = await getRecordById<StoredCalf>('calves', original.id);
+  expect(confirmed).toMatchObject({
+    id: original.id, note: original.note, calvingId: original.calvingId,
+    cloudSyncPending: false, cloudUpdatedAt: cloudTime,
+  });
+  expect(await confirmLegacyCalfFirstSync(original.id)).toBe('ineligible');
+});
+
+it.each(['same-calving', 'same-formal-tag', 'deleted-tombstone'] as const)(
+  'refuses legacy first upload for %s without changing local original', async scenario => {
+    const original = await seedCalf({
+      calvingId: 'calving-old-free', syncRecordId: undefined, cloudUpdatedAt: undefined,
+      cloudSyncPending: true, animalSyncOrigin: undefined, animalSyncBase: undefined,
+      animalSyncAttempt: undefined, calfNumber: 'FORMAL-4472',
+    });
+    const remote = {
+      ...remoteCalf(original),
+      id: scenario === 'deleted-tombstone' ? 'calving:calving-old-free' : 'manual-calf:other',
+      ...(scenario === 'same-formal-tag' ? { calvingId: 'different-calving' } : {}),
+      ...(scenario === 'deleted-tombstone' ? { deletedAt: cloudTime } : {}),
+    };
+    const transport = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.method || 'GET').toBe('GET');
+      return Response.json([remote]);
+    });
+    vi.stubGlobal('fetch', transport);
+    expect(await confirmLegacyCalfFirstSync(original.id)).toBe('conflict');
+    expect(await getRecordById<StoredCalf>('calves', original.id)).toEqual(original);
+    expect(transport).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('never auto-uploads an unlinked legacy row without a stable calving identity', async () => {
+  const original = await seedCalf({
+    calvingId: undefined, syncRecordId: undefined, cloudUpdatedAt: undefined,
+    cloudSyncPending: true, animalSyncOrigin: undefined, animalSyncBase: undefined,
+    animalSyncAttempt: undefined,
+  });
+  const transport = vi.fn();
+  vi.stubGlobal('fetch', transport);
+  expect(await confirmLegacyCalfFirstSync(original.id)).toBe('ineligible');
+  expect(await getRecordById<StoredCalf>('calves', original.id)).toEqual(original);
+  expect(transport).not.toHaveBeenCalled();
 });
 
 it('retries a failed formal registration with the same ID and create-only condition, then stops resending', async () => {
