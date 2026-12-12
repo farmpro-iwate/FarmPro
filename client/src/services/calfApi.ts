@@ -329,6 +329,39 @@ export async function retryPendingCalfSync(): Promise<number> {
   });
 }
 
+/**
+ * Explicitly approved first upload for a legacy calf created before cloud sync.
+ * Never infer a new cloud identity from an ear tag, birthday or mother name.
+ * A calving-linked deterministic ID and a conflict-free cloud snapshot are required.
+ */
+export async function confirmLegacyCalfFirstSync(id: number): Promise<'synced' | 'conflict' | 'ineligible'> {
+  return withAnimalSync('calves', async context => {
+    assertAnimalSyncContext(context);
+    if (!context.cloudEnabled || !context.token || !context.farmId || !context.userId) return 'ineligible';
+    const source = await getRecordById<StoredCalf>('calves', id);
+    assertAnimalSyncContext(context);
+    if (!source || !source.cloudSyncPending || source.deletedAt ||
+        source.animalSyncOrigin || source.animalSyncAttempt || source.animalSyncBase !== undefined ||
+        source.cloudUpdatedAt || !String(source.calvingId || '').trim() ||
+        (source.syncRecordId && source.syncRecordId !== `calving:${source.calvingId}`)) return 'ineligible';
+    const stableId = `calving:${source.calvingId}`;
+    const cloud = await fetchCloudCalves(context);
+    assertAnimalSyncContext(context);
+    const candidates = cloud.filter(remote => remote.id === stableId ||
+      (!remote.deletedAt && sameStrongCalfIdentity(source, remote)));
+    // A duplicate or a deleted tombstone must never be recreated by an old backup.
+    if (candidates.length !== 0) return 'conflict';
+    const prepared = prepareCalfSyncRecord<StoredCalf>(
+      { ...source, syncRecordId: stableId }, undefined, context,
+    );
+    if (!prepared.animalSyncOrigin) return 'ineligible';
+    // Persist the owned, create-only queue atomically before requesting PUT.
+    if (!await changeMatchingAnimal('calves', context, id, source, prepared)) return 'conflict';
+    // Failure retains the original data with a safe retryable queue.
+    return await sendSavedCalf(prepared, context, cloud) ? 'synced' : 'conflict';
+  });
+}
+
 async function syncCalfDeletionToCloud(record: StoredCalf, context: AnimalSyncContext) {
   const stableId = calfSyncId(record);
   if (!stableId) throw new Error('同期先の子牛を特定できないため、削除を保留しました。端末の記録は保持されています。');
