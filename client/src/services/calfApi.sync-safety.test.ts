@@ -342,6 +342,53 @@ it.each([false, true])('recognizes its lost response before %s a later edit, wit
   expect(local[0].cloudSyncPending).toBe(false);
 });
 
+it('clears a restored pending calf only when the exact cloud revision and content already exist', async () => {
+  const original = await seedCalf({
+    cloudSyncPending: true, cloudUpdatedAt: undefined,
+    animalSyncOrigin: undefined, animalSyncBase: undefined, animalSyncAttempt: undefined,
+  });
+  const cloud = remoteCalf(original);
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    expect(init?.method || 'GET').toBe('GET');
+    return Response.json([cloud]);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const rows = await getCalfList();
+  expect(rows).toHaveLength(1);
+  const confirmed = await getRecordById<StoredCalf>('calves', original.id);
+  expect(confirmed).toMatchObject({
+    id: original.id, note: original.note, syncRecordId: original.syncRecordId,
+    cloudSyncPending: false, cloudUpdatedAt: cloudTime,
+  });
+  expect(confirmed?.animalSyncOrigin).toBeUndefined();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(await retryPendingCalfSync()).toBe(0);
+});
+
+it.each(['changed', 'deleted', 'different-id'] as const)(
+  'keeps restored pending original when cloud record is %s', async (scenario) => {
+    const original = await seedCalf({
+      cloudSyncPending: true, cloudUpdatedAt: undefined,
+      animalSyncOrigin: undefined, animalSyncBase: undefined, animalSyncAttempt: undefined,
+    });
+    const remote = remoteCalf(original);
+    const incoming = scenario === 'changed'
+      ? { ...remote, note: 'Other device version' }
+      : scenario === 'deleted'
+        ? { ...remote, deletedAt: cloudTime }
+        : { ...remote, id: 'manual-calf:other-animal' };
+    const before = await getRecordById<StoredCalf>('calves', original.id);
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.method || 'GET').toBe('GET');
+      return Response.json([incoming]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await getCalfList();
+    expect(await getRecordById<StoredCalf>('calves', original.id)).toEqual(before);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  },
+);
+
 it.each(['edited', 'deleted'] as const)('holds pending edits when another device has %s the cloud record', async (remoteState) => {
   const original = await seedCalf();
   let putCount = 0;
