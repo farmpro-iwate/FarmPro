@@ -698,11 +698,22 @@ async function saveAndSyncCalf(next: StoredCalf, previous: StoredCalf | undefine
   return { ...(current ?? saved), syncWarning };
 }
 
-export async function createCalf(input: CalfInput) {
+// The optional token belongs to one form submission, not to the animal's attributes.
+// Reuse it on retry, but generate a new token for a distinct animal (including twins).
+export async function createCalf(input: CalfInput, submissionId?: string) {
+  const stableSyncId = submissionId
+    ? `manual-calf:${submissionId}`
+    : `manual-calf:${crypto.randomUUID()}`;
   return withAnimalSync('calves', async context => {
     const normalized = normalizeInput(input);
     const calves = await getAllRecords<StoredCalf>('calves');
     assertAnimalSyncContext(context);
+    const alreadySaved = calves.find(item => item.syncRecordId === stableSyncId);
+    if (alreadySaved) {
+      // A repeated operation must not overwrite a previously saved original.
+      // This also handles a failed cloud acknowledgement after local persistence.
+      return alreadySaved;
+    }
     const nextId = calves.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
     const temporaryCalfNumber = normalized.calfNumber ? undefined : `TEMP-MANUAL-${nextId}`;
     const prepared: CalfInput = {
@@ -710,7 +721,7 @@ export async function createCalf(input: CalfInput) {
     };
     await validateCalfUniqueness(prepared);
     return saveAndSyncCalf({
-      id: nextId, ...prepared, temporaryCalfNumber, syncRecordId: `manual-calf:${crypto.randomUUID()}`,
+      id: nextId, ...prepared, temporaryCalfNumber, syncRecordId: stableSyncId,
     }, undefined, context);
   });
 }

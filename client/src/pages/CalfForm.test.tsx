@@ -80,7 +80,7 @@ describe('CalfForm', () => {
       birthday: '2026-09-01',
       sex: '雌',
       managementStatus: '育成中',
-    }));
+    }), expect.any(String));
     expect((await screen.findAllByText('登録しました。')).length).toBeGreaterThan(0);
   });
 

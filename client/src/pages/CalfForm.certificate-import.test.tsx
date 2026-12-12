@@ -125,7 +125,7 @@ describe('子牛登録証明書から子牛フォームへ反映して保存す�
     expect(calfApi.createCalf).toHaveBeenCalledWith(expect.objectContaining({
       identificationNumber: '0123456789', calfNumber: '0456', name: '証明書の確認用子牛',
       birthday: '2026-04-15', sex: '雄', motherName: '確認用血統母', sireName: '証明書の父牛',
-    }));
+    }), expect.any(String));
     expect(repository.getAllRecords).toHaveBeenCalledWith('calves');
     expect(repository.getAllRecords).toHaveBeenCalledWith('cattle');
     expect(calfApi.getCalfList).not.toHaveBeenCalled();
@@ -309,7 +309,7 @@ describe('子牛登録証明書から子牛フォームへ反映して保存す�
     expect(calfApi.createCalf).toHaveBeenCalledWith(expect.objectContaining({
       identificationNumber: '0987654321', calfNumber: '0999', name: '新規の確認用子牛',
       breedingId: '', recipientCowId: '', startWeight: 0, currentWeight: 0,
-    }));
+    }), expect.any(String));
     expect(calfApi.updateCalf).not.toHaveBeenCalled();
     expect(cattleApi.createCattle).not.toHaveBeenCalled();
   });
