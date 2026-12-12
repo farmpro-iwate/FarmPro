@@ -362,6 +362,57 @@ export async function confirmLegacyCalfFirstSync(id: number): Promise<'synced' |
   });
 }
 
+export type CalfPendingDiagnosis = {
+  summary: string;
+  detail: string;
+};
+
+/**
+ * Read-only diagnosis. Never label a row synced without a server ACK.
+ * Cloud fetch failures are reported rather than silently treated as absence.
+ */
+export async function diagnosePendingCalfSync(id: number): Promise<CalfPendingDiagnosis> {
+  return withAnimalSync('calves', async context => {
+    if (!context.cloudEnabled) return { summary: 'クラウド対象外', detail: '現在のプランではクラウド同期が利用できません。' };
+    const local = await getRecordById<StoredCalf>('calves', id);
+    assertAnimalSyncContext(context);
+    if (!local) return { summary: '記録なし', detail: 'この端末に子牛の記録が見つかりません。' };
+    if (!local.cloudSyncPending) return { summary: '保留なし', detail: 'この端末では同期保留になっていません。' };
+    if (!context.token || !context.farmId || !context.userId)
+      return { summary: 'ログイン情報不足', detail: 'クラウドを照合できるログイン情報がありません。' };
+    if (local.deletedAt) return { summary: '削除済み記録', detail: '削除済みの記録は自動送信しません。' };
+    let cloud: CloudCalfRecord[];
+    try { cloud = await fetchCloudCalves(context); }
+    catch (error) {
+      assertAnimalSyncContext(context);
+      return { summary: 'クラウド照合失敗', detail: error instanceof Error ? error.message : 'クラウドから記録を取得できませんでした。' };
+    }
+    assertAnimalSyncContext(context);
+    const stableId = calfSyncId(local);
+    const matches = cloud.filter(remote => remote.id === stableId);
+    const identityMatches = cloud.filter(remote => !remote.deletedAt && sameStrongCalfIdentity(local, remote));
+    if (matches.length > 1 || identityMatches.some(remote => remote.id !== stableId))
+      return { summary: '重複・競合の可能性', detail: '同じ個体と考えられる別のクラウド記録が見つかりました。自動登録を止めています。' };
+    const exact = matches[0];
+    if (exact?.deletedAt) return { summary: 'クラウド側で削除済み', detail: '削除済み記録があるため再登録を止めています。' };
+    if (exact) {
+      if (sameCalfContent(exact, calfRecordForCloud(local), true))
+        return { summary: '内容一致・確認待ち', detail: '保存内容は一致しています。クラウドの更新情報や同期確認状態を確認してください。' };
+      return { summary: 'クラウドと内容不一致', detail: '端末とクラウドの記録が異なります。どちらも自動上書きしません。' };
+    }
+    if (isOwnedAnimalSyncPending(local, context))
+      return { summary: '送信再試行待ち', detail: 'この端末に再送可能な記録があります。自動再送の成功をまだ確認できていません。' };
+    const eligibleLegacy = Boolean(local.calvingId) && !local.animalSyncOrigin &&
+      !local.animalSyncAttempt && local.animalSyncBase === undefined && !local.cloudUpdatedAt &&
+      (!local.syncRecordId || local.syncRecordId === `calving:${local.calvingId}`);
+    if (eligibleLegacy)
+      return { summary: '初回クラウド登録待ち', detail: 'この端末の子牛はクラウド未登録です。重複確認後に初回同期を操作できます。' };
+    return { summary: '自動送信の対象外', detail: stableId
+      ? 'クラウドに同じ保存IDがなく、この端末から安全に送信できる条件を満たしていません。'
+      : 'クラウドへの保存IDを特定できないため、自動登録を止めています。' };
+  });
+}
+
 async function syncCalfDeletionToCloud(record: StoredCalf, context: AnimalSyncContext) {
   const stableId = calfSyncId(record);
   if (!stableId) throw new Error('同期先の子牛を特定できないため、削除を保留しました。端末の記録は保持されています。');
