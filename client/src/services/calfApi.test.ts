@@ -677,3 +677,43 @@ describe('Issue #947 manual registration replay safety', () => {
     expect((await getAllRecords('calves')).length).toBe(2);
   });
 });
+
+describe('Issue #947 idempotent manual calf submission', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-idempotent-manual-fixture');
+    await clearStore('calves');
+  });
+
+  it('a repeated untagged submission returns the original without creating a second row', async () => {
+    const input = { ...etCalfInput(), calfNumber: '', identificationNumber: '' };
+    const first = await createCalf(input, 'submission-947-same');
+    const snapshot = await getAllRecords('calves');
+    const repeated = await createCalf(input, 'submission-947-same');
+
+    expect(repeated.id).toBe(first.id);
+    expect(repeated.syncRecordId).toBe(first.syncRecordId);
+    expect(await getAllRecords('calves')).toEqual(snapshot);
+    expect(snapshot).toHaveLength(1);
+  });
+
+  it('distinct submission identities allow separate untagged twins', async () => {
+    const input = { ...etCalfInput(), calfNumber: '', identificationNumber: '' };
+    const first = await createCalf(input, 'submission-947-twin-a');
+    const second = await createCalf(input, 'submission-947-twin-b');
+    expect(first.id).not.toBe(second.id);
+    expect(first.syncRecordId).not.toBe(second.syncRecordId);
+    expect(await getAllRecords('calves')).toHaveLength(2);
+  });
+
+  it('a replay must preserve an edited original rather than overwrite it with old form data', async () => {
+    const input = { ...etCalfInput(), calfNumber: '', identificationNumber: '' };
+    const first = await createCalf(input, 'submission-947-edit-safe');
+    await registerCalfEarTag(String(first.id), 'EAR-947-EDITED');
+    const snapshot = await getAllRecords('calves');
+    const repeated = await createCalf(input, 'submission-947-edit-safe');
+    expect(repeated.calfNumber).toBe('EAR-947-EDITED');
+    expect(await getAllRecords('calves')).toEqual(snapshot);
+  });
+});
