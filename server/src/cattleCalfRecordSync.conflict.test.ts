@@ -118,6 +118,48 @@ test('calf: a live PUT after confirmed deletion cannot clear the tombstone', asy
   });
 });
 
+test('Issue #947: stale smartphone edit cannot overwrite a PC calf update', async () => {
+  await runWithFarm('calf-cross-device-stale-edit-947', async () => {
+    // Both devices originally downloaded the same cloud revision. Their
+    // device-local numeric IDs are different and must never identify cloud rows.
+    const cloudId = 'manual-calf:stable-across-devices-947';
+    const initial = await syncCalf(cloudId, {
+      id: cloudId, calfNumber: 'CALF-947-CROSS', name: 'Original calf',
+      birthday: '2026-11-01', feedingMethod: '人工哺育',
+      createdAt: firstTime, updatedAt: firstTime,
+    }, { ifNoneMatch: '*' });
+    // Device-local numeric IDs (PC: 18, phone: 1) are deliberately
+    // excluded from the cloud payload; both use the same stable ID.
+    const pcSnapshot = { ...initial };
+    const phoneSnapshot = { ...initial };
+
+    const pcSaved = await syncCalf(cloudId, {
+      ...pcSnapshot, id: cloudId, name: 'Updated on PC',
+      updatedAt: oldEditTime,
+    }, { ifMatch: initial.cloudUpdatedAt });
+    const beforeRejectedEdit = await listSyncedCalves();
+
+    await assert.rejects(syncCalf(cloudId, {
+      ...phoneSnapshot, id: cloudId, name: 'Original calf',
+      feedingMethod: '自然哺育', updatedAt: latestEditTime,
+    }, { ifMatch: initial.cloudUpdatedAt }), /PRECONDITION_FAILED/);
+
+    assert.deepEqual(await listSyncedCalves(), beforeRejectedEdit);
+    assert.equal((await listSyncedCalves()).length, 1);
+    assert.equal((await listSyncedCalves())[0].name, 'Updated on PC');
+
+    // A fresh smartphone read permits an intentional edit based on the new
+    // server revision while retaining the PC's updated calf name.
+    const refreshed = (await listSyncedCalves())[0];
+    const phoneSaved = await syncCalf(cloudId, {
+      ...refreshed, feedingMethod: '自然哺育', updatedAt: latestEditTime,
+    }, { ifMatch: pcSaved.cloudUpdatedAt });
+    assert.equal(phoneSaved.name, 'Updated on PC');
+    assert.equal(phoneSaved.feedingMethod, '自然哺育');
+    assert.equal((await listSyncedCalves()).length, 1);
+  });
+});
+
 for (const kind of ['cattle', 'calf'] as const) {
   const fileName = kind === 'cattle' ? 'cattle-record-sync.json' : 'calves-sync.json';
   const sync = (input: object = {}, conditions: CattleRecordSyncConditions = {}) => kind === 'cattle'
