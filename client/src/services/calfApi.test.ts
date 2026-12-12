@@ -443,6 +443,46 @@ describe('calfApi cloud tombstone safety', () => {
   });
 });
 
+describe('Issue #947 duplicate originals versus cloud tombstone', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser('farm-cloud-duplicate-tombstone-fixture');
+    await clearStore('calves');
+  });
+
+  it('does not remove either original when cloud marks one linked calf deleted', async () => {
+    const first = {
+      id: 81, calvingId: 'birth-947', calfNumber: 'TEMP-A',
+      syncRecordId: 'calving:birth-947', birthday: '2026-11-11',
+      createdAt: '2026-11-11T00:25:15.282Z', updatedAt: '2026-11-12T00:00:00.000Z',
+      cloudUpdatedAt: '2026-11-12T00:00:00.000Z', cloudSyncPending: false,
+    };
+    const second = {
+      id: 82, calvingId: 'birth-947', calfNumber: 'TEMP-B',
+      syncRecordId: 'manual-calf:other-947', birthday: '2026-11-11',
+      createdAt: '2026-11-19T03:49:05.716Z', updatedAt: '2026-11-19T04:00:00.000Z',
+      cloudUpdatedAt: '2026-11-19T04:00:00.000Z', cloudSyncPending: false,
+    };
+    await saveRecordPreservingTimestamps('calves', first);
+    await saveRecordPreservingTimestamps('calves', second);
+    window.localStorage.setItem('farmpro.plan', 'standard');
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input) === '/api/calves/record-sync' && (!init?.method || init.method === 'GET')) {
+        return { ok: true, status: 200, json: async () => [{
+          id: 'calving:birth-947', deletedAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          cloudUpdatedAt: '2026-12-01T00:00:00.000Z',
+        }] } as Response;
+      }
+      throw new Error('Unexpected request');
+    });
+    await getCalfList();
+    expect((await getAllRecords('calves')).map(row => row.id).sort()).toEqual([81, 82]);
+  });
+});
+
 describe('calfApi create edit ear-tag and delete flow', () => {
   beforeEach(async () => {
     vi.restoreAllMocks();
