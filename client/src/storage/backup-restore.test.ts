@@ -121,6 +121,35 @@ describe('atomic backup restore', () => {
     expect(record[originKey]).toBeDefined();
   });
 
+  it('復元した子牛の未送信記録は元端末の自動再送権限を継承しない', async () => {
+    await seedExistingData();
+    const input = backup();
+    const original = {
+      id: 81, calfNumber: 'TEMP-947', birthday: '2026-11-11',
+      syncRecordId: 'manual-calf:restore-947', cloudSyncPending: true,
+      animalSyncOrigin: {
+        version: 1, farmId: 'atomic-restore-test-farm', userId: 'test-user', ownerId: 'old-device',
+      },
+      animalSyncBase: null,
+      animalSyncAttempt: { id: 'manual-calf:restore-947', calfNumber: 'TEMP-947' },
+      createdAt: '2026-11-11T00:00:00.000Z', updatedAt: '2026-11-11T01:00:00.000Z',
+    };
+    input.stores.calves = [original];
+    await restoreFarmProBackup(input);
+    const restored = (await getAllRecords('calves'))[0] as typeof original;
+    expect(restored).toMatchObject({
+      id: 81, calfNumber: 'TEMP-947',
+      syncRecordId: 'manual-calf:restore-947',
+      cloudSyncPending: true,
+      animalSyncBase: null,
+      animalSyncAttempt: original.animalSyncAttempt,
+      createdAt: original.createdAt,
+      updatedAt: original.updatedAt,
+    });
+    expect(restored).not.toHaveProperty('animalSyncOrigin');
+    expect(input.stores.calves[0]).toEqual(original);
+  });
+
   it('rolls back every store if a later store fails to write', async () => {
     await seedExistingData();
     const input = backup();
