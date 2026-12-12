@@ -434,6 +434,41 @@ it('repairs only missing cloud mother name with a precondition and does not crea
   expect(requests).toHaveLength(1);
 });
 
+it('reconciles missing cloud motherCowName while preserving the motherName and timestamp history', async () => {
+  const local = await seedCalf({
+    cloudSyncPending: true, motherName: '', motherCowName: 'りつか',
+    createdAt: cloudTime, updatedAt: cloudTime, cloudUpdatedAt: beforeTime,
+  });
+  const remote = {
+    ...remoteCalf(local), motherCowName: '', createdAt: beforeTime,
+    updatedAt: beforeTime,
+  };
+  let stored = { ...remote };
+  let writes = 0;
+  vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      writes += 1;
+      expect(new Headers(init.headers).get('If-Match')).toBe(JSON.stringify(remote.cloudUpdatedAt));
+      const body = JSON.parse(String(init.body));
+      expect(body.motherCowName).toBe('りつか');
+      expect(body.motherName).toBe('');
+      expect(body.createdAt).toBe(beforeTime);
+      stored = { ...body, cloudUpdatedAt: '2026-11-30T08:00:00.000Z' };
+      return Response.json(stored);
+    }
+    return Response.json([stored]);
+  }));
+  const diagnosis = await diagnosePendingCalfSync(local.id);
+  expect(diagnosis.canReconcileMotherName).toBe(true);
+  expect(await reconcilePendingCalfMotherName(local.id)).toBe('synced');
+  const saved = await getRecordById<StoredCalf>('calves', local.id);
+  expect(saved?.cloudSyncPending).toBe(false);
+  expect(saved?.motherCowName).toBe('りつか');
+  expect(saved?.createdAt).toBe(beforeTime);
+  expect(writes).toBe(1);
+  expect(await getAllRecords<StoredCalf>('calves')).toHaveLength(1);
+});
+
 it('never changes cloud or the local original when mother name also conflicts with another calf field', async () => {
   const local = await seedCalf({
     cloudSyncPending: true, motherName: 'りつか', updatedAt: cloudTime,

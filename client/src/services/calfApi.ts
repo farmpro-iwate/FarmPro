@@ -434,11 +434,14 @@ function comparePendingCalfFields(local: StoredCalf, remote: CloudCalfRecord): C
 function canReconcilePendingMotherName(local: StoredCalf, remote: CloudCalfRecord): boolean {
   if (!local.cloudSyncPending || local.deletedAt || remote.deletedAt ||
       !calfSyncId(local) || calfSyncId(local) !== remote.id ||
-      !Number.isFinite(parseTimestamp(remote.cloudUpdatedAt)) ||
-      !String(local.motherName || '').trim() || String(remote.motherName || '').trim()) return false;
+      !Number.isFinite(parseTimestamp(remote.cloudUpdatedAt))) return false;
   const device = calfContent(calfRecordForCloud(local), true);
   const cloud = calfContent(remote, true);
-  for (const field of ['createdAt', 'updatedAt', 'motherName']) {
+  const missingMotherFields = (['motherName', 'motherCowName'] as const).filter(field =>
+    String(device[field] || '').trim() && !String(cloud[field] || '').trim(),
+  );
+  if (!missingMotherFields.length) return false;
+  for (const field of ['createdAt', 'updatedAt', ...missingMotherFields]) {
     delete device[field];
     delete cloud[field];
   }
@@ -466,16 +469,20 @@ export async function reconcilePendingCalfMotherName(id: number): Promise<CalfMo
     const remote = matches[0];
     if (!canReconcilePendingMotherName(local, remote)) return 'conflict';
     if (!sameAnimalSyncRecord(await getRecordById<StoredCalf>('calves', id), local)) return 'conflict';
-    const motherName = String(local.motherName).trim();
+    const missingMotherFields = Object.fromEntries(
+      (['motherName', 'motherCowName'] as const)
+        .filter(field => String(local[field] || '').trim() && !String(remote[field] || '').trim())
+        .map(field => [field, String(local[field]).trim()]),
+    );
     const updatedAt = new Date(Math.max(Date.now(), (parseTimestamp(remote.updatedAt) || 0) + 1)).toISOString();
     const patched = await syncCalfCreatedFromCalving(
-      { ...remote, id: local.id, syncRecordId: stableId, motherName, updatedAt },
+      { ...remote, ...missingMotherFields, id: local.id, syncRecordId: stableId, updatedAt },
       { context, ifMatch: remote.cloudUpdatedAt },
     ) as CloudCalfRecord;
     assertAnimalSyncContext(context);
     if (patched.id !== stableId || patched.deletedAt ||
         !Number.isFinite(parseTimestamp(patched.cloudUpdatedAt)) ||
-        !sameCalfContent(patched, { ...remote, motherName, updatedAt }, true)) return 'conflict';
+        !sameCalfContent(patched, { ...remote, ...missingMotherFields, updatedAt }, true)) return 'conflict';
     // Keep the original timestamp and record fields in the local audit snapshot
     // while adopting the server-confirmed revision only after its ACK.
     const adopted = normalizeCloudCalf(patched, local.id, local);
