@@ -3,12 +3,12 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openFarmProDatabase } from '../storage/db';
 import { deleteRecord, getAllRecords, getRecordById, saveRecordPreservingTimestamps } from '../storage/repository';
-import type { Calf, CalfInput } from '../types/calf';
+import type { CalfInput } from '../types/calf';
 import { createCalf, deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, retryPendingCalfSync, updateCalf, type StoredCalf } from './calfApi';
 import * as cattleApi from './api';
 import * as acquisitionCost from './cattleAcquisitionCost';
 
-type SyncedCalf = Calf & { syncRecordId: string; cloudUpdatedAt: string };
+type SyncedCalf = StoredCalf & { syncRecordId: string; cloudUpdatedAt: string };
 const beforeTime = '2026-10-30T08:00:00.000Z';
 const cloudTime = '2026-10-31T08:00:00.000Z';
 let sequence = 0;
