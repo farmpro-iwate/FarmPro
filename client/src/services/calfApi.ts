@@ -372,6 +372,7 @@ export type CalfPendingDiagnosis = {
   summary: string;
   detail: string;
   differences?: CalfPendingDifference[];
+  canReconcileMotherName?: boolean;
 };
 
 const calfDiffLabels: Record<string, string> = {
@@ -427,6 +428,63 @@ function comparePendingCalfFields(local: StoredCalf, remote: CloudCalfRecord): C
 }
 
 /**
+ * Only a cloud-missing mother name and independent save timestamps may differ.
+ * Never infer that a populated conflicting mother name is safe to overwrite.
+ */
+function canReconcilePendingMotherName(local: StoredCalf, remote: CloudCalfRecord): boolean {
+  if (!local.cloudSyncPending || local.deletedAt || remote.deletedAt ||
+      !calfSyncId(local) || calfSyncId(local) !== remote.id ||
+      !Number.isFinite(parseTimestamp(remote.cloudUpdatedAt)) ||
+      !String(local.motherName || '').trim() || String(remote.motherName || '').trim()) return false;
+  const device = calfContent(calfRecordForCloud(local), true);
+  const cloud = calfContent(remote, true);
+  for (const field of ['createdAt', 'updatedAt', 'motherName']) {
+    delete device[field];
+    delete cloud[field];
+  }
+  return sameAnimalSyncRecord(device, cloud);
+}
+
+export type CalfMotherReconciliationResult = 'synced' | 'conflict' | 'ineligible';
+
+/**
+ * Explicit opt-in, concurrency-safe repair for the single missing field.
+ * Never erase a local pending original when a network or local race occurs.
+ */
+export async function reconcilePendingCalfMotherName(id: number): Promise<CalfMotherReconciliationResult> {
+  return withAnimalSync('calves', async context => {
+    if (!context.cloudEnabled || !context.token || !context.farmId || !context.userId) return 'ineligible';
+    const local = await getRecordById<StoredCalf>('calves', id);
+    assertAnimalSyncContext(context);
+    if (!local?.cloudSyncPending) return 'ineligible';
+    const cloud = await fetchCloudCalves(context);
+    assertAnimalSyncContext(context);
+    const stableId = calfSyncId(local);
+    const matches = cloud.filter(remote => remote.id === stableId);
+    const identityMatches = cloud.filter(remote => !remote.deletedAt && sameStrongCalfIdentity(local, remote));
+    if (matches.length !== 1 || identityMatches.some(remote => remote.id !== stableId)) return 'conflict';
+    const remote = matches[0];
+    if (!canReconcilePendingMotherName(local, remote)) return 'conflict';
+    if (!sameAnimalSyncRecord(await getRecordById<StoredCalf>('calves', id), local)) return 'conflict';
+    const motherName = String(local.motherName).trim();
+    const updatedAt = new Date(Math.max(Date.now(), (parseTimestamp(remote.updatedAt) || 0) + 1)).toISOString();
+    const patched = await syncCalfCreatedFromCalving(
+      { ...remote, id: local.id, syncRecordId: stableId, motherName, updatedAt },
+      { context, ifMatch: remote.cloudUpdatedAt },
+    ) as CloudCalfRecord;
+    assertAnimalSyncContext(context);
+    if (patched.id !== stableId || patched.deletedAt ||
+        !Number.isFinite(parseTimestamp(patched.cloudUpdatedAt)) ||
+        !sameCalfContent(patched, { ...remote, motherName, updatedAt }, true)) return 'conflict';
+    // Keep the original timestamp and record fields in the local audit snapshot
+    // while adopting the server-confirmed revision only after its ACK.
+    const adopted = normalizeCloudCalf(patched, local.id, local);
+    if (!await changeMatchingAnimal('calves', context, id, local, adopted)) return 'conflict';
+    return 'synced';
+  });
+}
+
+/**
  * Read-only diagnosis. Never label a row synced without a server ACK.
  * Cloud fetch failures are reported rather than silently treated as absence.
  */
@@ -457,7 +515,7 @@ export async function diagnosePendingCalfSync(id: number): Promise<CalfPendingDi
     if (exact) {
       if (sameCalfContent(exact, calfRecordForCloud(local), true))
         return { summary: '内容一致・確認待ち', detail: '保存内容は一致しています。クラウドの更新情報や同期確認状態を確認してください。' };
-      return { summary: 'クラウドと内容不一致', detail: '端末とクラウドの記録が異なります。どちらも自動上書きしません。', differences: comparePendingCalfFields(local, exact) };
+      return { summary: 'クラウドと内容不一致', detail: '端末とクラウドの記録が異なります。どちらも自動上書きしません。', differences: comparePendingCalfFields(local, exact), canReconcileMotherName: canReconcilePendingMotherName(local, exact) };
     }
     if (isOwnedAnimalSyncPending(local, context))
       return { summary: '送信再試行待ち', detail: 'この端末に再送可能な記録があります。自動再送の成功をまだ確認できていません。' };

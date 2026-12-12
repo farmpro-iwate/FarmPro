@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
-import { confirmLegacyCalfFirstSync, deleteCalf, diagnosePendingCalfSync, getCalfList, promoteCalf, type CalfPendingDiagnosis, type StoredCalf } from '../services/calfApi';
+import { confirmLegacyCalfFirstSync, deleteCalf, diagnosePendingCalfSync, reconcilePendingCalfMotherName, getCalfList, promoteCalf, type CalfPendingDiagnosis, type StoredCalf } from '../services/calfApi';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
@@ -218,6 +218,7 @@ export function CalfList() {
   const [recoveringCalvingId, setRecoveringCalvingId] = useState('');
   const [firstSyncCalfId, setFirstSyncCalfId] = useState<number | null>(null);
   const [diagnosingCalfId, setDiagnosingCalfId] = useState<number | null>(null);
+  const [reconcilingCalfId, setReconcilingCalfId] = useState<number | null>(null);
   const [syncDiagnosis, setSyncDiagnosis] = useState<{ id: number; result: CalfPendingDiagnosis } | null>(null);
   const [dismissingCalvingId, setDismissingCalvingId] = useState('');
 
@@ -377,6 +378,23 @@ export function CalfList() {
       } });
     } finally {
       setDiagnosingCalfId(null);
+    }
+  };
+
+  const handleReconcileMother = async (row: StoredCalf) => {
+    if (!syncDiagnosis?.result.canReconcileMotherName || syncDiagnosis.id !== row.id) return;
+    if (!confirm('この端末の母牛名を、未登録のクラウド記録へ反映します。\\nほかの記録項目は上書きせず、更新日時の違いはクラウド側を維持します。\\n通信中にクラウドが変わった場合は中止します。実行しますか？')) return;
+    setReconcilingCalfId(row.id);
+    try {
+      const outcome = await reconcilePendingCalfMotherName(row.id);
+      if (outcome === 'synced') setMessage('母牛名を安全に反映し、クラウドとの同期を確認しました。');
+      else alert('別の変更または照合できない項目があるため、安全のため処理を中止しました。元の記録は保持しています。');
+      setSyncDiagnosis(null);
+      await load();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : '同期できませんでした。端末の記録は保持されています。');
+    } finally {
+      setReconcilingCalfId(null);
     }
   };
 
@@ -578,6 +596,13 @@ export function CalfList() {
                           同期診断：{syncDiagnosis.result.summary} — {syncDiagnosis.result.detail}
                         </Typography>
                       )}
+                      {syncDiagnosis?.id === row.id && syncDiagnosis.result.canReconcileMotherName && (
+                        <Button size="small" variant="outlined" color="primary"
+                          disabled={reconcilingCalfId === row.id}
+                          onClick={() => void handleReconcileMother(row)}>
+                          {reconcilingCalfId === row.id ? '照合・同期中' : '母牛名の不一致を安全に解決'}
+                        </Button>
+                      )}
                       {syncDiagnosis?.id === row.id && Boolean(syncDiagnosis.result.differences?.length) && (
                         <Box sx={{ mt: 0.5, overflowX: 'auto', maxWidth: '100%' }}>
                           <Table size="small" aria-label="同期保留の項目別比較">
@@ -703,6 +728,13 @@ export function CalfList() {
                         <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'pre-wrap' }}>
                           同期診断：{syncDiagnosis.result.summary} — {syncDiagnosis.result.detail}
                         </Typography>
+                      )}
+                      {syncDiagnosis?.id === row.id && syncDiagnosis.result.canReconcileMotherName && (
+                        <Button size="small" variant="outlined" color="primary"
+                          disabled={reconcilingCalfId === row.id}
+                          onClick={() => void handleReconcileMother(row)}>
+                          {reconcilingCalfId === row.id ? '照合・同期中' : '母牛名の不一致を安全に解決'}
+                        </Button>
                       )}
                       {syncDiagnosis?.id === row.id && Boolean(syncDiagnosis.result.differences?.length) && (
                         <Box sx={{ mt: 0.5, overflowX: 'auto', maxWidth: '100%' }}>

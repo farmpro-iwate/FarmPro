@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openFarmProDatabase } from '../storage/db';
 import { deleteRecord, getAllRecords, getRecordById, saveRecordPreservingTimestamps } from '../storage/repository';
 import type { CalfInput } from '../types/calf';
-import { confirmLegacyCalfFirstSync, diagnosePendingCalfSync, createCalf, deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, retryPendingCalfSync, updateCalf, type StoredCalf } from './calfApi';
+import { confirmLegacyCalfFirstSync, diagnosePendingCalfSync, reconcilePendingCalfMotherName, createCalf, deleteCalf, getCalfList, getCalfListForHomeSummary, promoteCalf, retryPendingCalfSync, updateCalf, type StoredCalf } from './calfApi';
 import * as cattleApi from './api';
 import * as acquisitionCost from './cattleAcquisitionCost';
 
@@ -393,6 +393,74 @@ it('shows field differences for a pending calf without editing either original',
   expect(diagnosis.differences?.some(item => item.field.includes('ID'))).toBe(false);
   expect(await getRecordById<StoredCalf>('calves', local.id)).toEqual(original);
   expect(network).toHaveBeenCalledTimes(1);
+});
+
+it('repairs only missing cloud mother name with a precondition and does not create a second calf', async () => {
+  const local = await seedCalf({
+    cloudSyncPending: true, motherName: 'りつか', createdAt: cloudTime,
+    updatedAt: cloudTime, cloudUpdatedAt: beforeTime,
+  });
+  const remote = {
+    ...remoteCalf(local), motherName: '', createdAt: beforeTime,
+    updatedAt: beforeTime,
+  };
+  let stored = { ...remote };
+  const requests: RequestInit[] = [];
+  const transport = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      requests.push(init);
+      const header = new Headers(init.headers);
+      expect(header.get('If-Match')).toBe(JSON.stringify(remote.cloudUpdatedAt));
+      const body = JSON.parse(String(init.body));
+      expect(body.motherName).toBe('りつか');
+      expect(body.createdAt).toBe(beforeTime);
+      expect(body.id).toBe(local.syncRecordId);
+      stored = { ...body, cloudUpdatedAt: '2026-11-30T08:00:00.000Z' };
+      return Response.json(stored);
+    }
+    return Response.json([stored]);
+  });
+  vi.stubGlobal('fetch', transport);
+  const diagnosis = await diagnosePendingCalfSync(local.id);
+  expect(diagnosis.canReconcileMotherName).toBe(true);
+  expect((await getRecordById<StoredCalf>('calves', local.id))?.cloudSyncPending).toBe(true);
+  expect(await reconcilePendingCalfMotherName(local.id)).toBe('synced');
+  const saved = await getRecordById<StoredCalf>('calves', local.id);
+  expect(saved?.cloudSyncPending).toBe(false);
+  expect(saved?.motherName).toBe('りつか');
+  expect(saved?.createdAt).toBe(beforeTime);
+  expect(saved?.cloudUpdatedAt).toBe(stored.cloudUpdatedAt);
+  expect((await getAllRecords<StoredCalf>('calves'))).toHaveLength(1);
+  expect(requests).toHaveLength(1);
+});
+
+it('never changes cloud or the local original when mother name also conflicts with another calf field', async () => {
+  const local = await seedCalf({
+    cloudSyncPending: true, motherName: 'りつか', updatedAt: cloudTime,
+  });
+  const remote = { ...remoteCalf(local), motherName: '', note: 'Cloud edit' };
+  const transport = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    expect(init?.method || 'GET').toBe('GET');
+    return Response.json([remote]);
+  });
+  vi.stubGlobal('fetch', transport);
+  const original = await getRecordById<StoredCalf>('calves', local.id);
+  expect((await diagnosePendingCalfSync(local.id)).canReconcileMotherName).toBe(false);
+  expect(await reconcilePendingCalfMotherName(local.id)).toBe('conflict');
+  expect(await getRecordById<StoredCalf>('calves', local.id)).toEqual(original);
+  expect(transport).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the pending original if cloud revision changed before a confirmed mother-name repair', async () => {
+  const local = await seedCalf({ cloudSyncPending: true, motherName: 'りつか' });
+  const remote = { ...remoteCalf(local), motherName: '' };
+  const original = await getRecordById<StoredCalf>('calves', local.id);
+  vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') return new Response(JSON.stringify({ message: 'Changed on another device' }), { status: 412 });
+    return Response.json([remote]);
+  }));
+  await expect(reconcilePendingCalfMotherName(local.id)).rejects.toThrow();
+  expect(await getRecordById<StoredCalf>('calves', local.id)).toEqual(original);
 });
 
 it('retries a failed formal registration with the same ID and create-only condition, then stops resending', async () => {
