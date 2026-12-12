@@ -63,7 +63,10 @@ describe('atomic backup restore', () => {
   it('restoring the same backup twice does not append duplicate calf rows', async () => {
     await seedExistingData();
     const input = backup();
-    input.stores.calves = [{ id: 81, calvingId: 'birth-947', calfNumber: 'TEMP-A' }];
+    input.stores.calves = [{
+      id: 81, calvingId: 'birth-947', calfNumber: 'TEMP-A',
+      createdAt: '2026-11-11T00:00:00.000Z', updatedAt: '2026-11-11T00:00:00.000Z',
+    }];
     await restoreFarmProBackup(input);
     const once = await getAllRecords('calves');
     await restoreFarmProBackup(input);
