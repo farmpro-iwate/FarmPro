@@ -7,6 +7,7 @@ import {
   createCalving,
   deleteCalving,
   fetchCalving,
+  fetchCalvings,
   registerCalvingToCalfLedger,
   updateCalving,
 } from './calvingsApi';
@@ -19,6 +20,41 @@ describe('calvingsApi registration, edit, calf linkage and delete', () => {
     await clearStore('calvings');
     await clearStore('calves');
     await clearStore('breedings');
+  });
+
+
+  it('分娩一覧の繰り返し取得では未登録の子牛を自動生成せず、原本を変更しない', async () => {
+    const calving = await createCalving({
+      cowId: 'mother-readonly-947', cowName: '確認用母牛',
+      actualCalvingDate: '2026-12-01', calfName: '',
+      calfSex: '雌', calvingResult: '自然分娩', registeredToCalfLedger: false,
+    });
+    const beforeCalvings = await repository.getAllRecords('calvings');
+    const beforeCalves = await repository.getAllRecords('calves');
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const rows = await fetchCalvings();
+      expect(rows.some(row => String(row.id) === String(calving.id))).toBe(true);
+    }
+    expect(await repository.getAllRecords('calvings')).toEqual(beforeCalvings);
+    expect(await repository.getAllRecords('calves')).toEqual(beforeCalves);
+    expect(beforeCalves).toHaveLength(0);
+  });
+
+  it('明示登録後の分娩一覧再取得でも子牛を重複生成しない', async () => {
+    const calving = await createCalving({
+      cowId: 'mother-confirmed-947', cowName: '確認用母牛',
+      actualCalvingDate: '2026-12-02', calfName: 'CALF-947-1',
+      calfSex: '雌', calvingResult: '自然分娩', registeredToCalfLedger: false,
+    });
+    await registerCalvingToCalfLedger(String(calving.id));
+    const beforeCalvings = await repository.getAllRecords('calvings');
+    const beforeCalves = await repository.getAllRecords('calves');
+    await fetchCalvings();
+    await fetchCalvings();
+    expect(await repository.getAllRecords('calvings')).toEqual(beforeCalvings);
+    expect(await repository.getAllRecords('calves')).toEqual(beforeCalves);
+    expect(beforeCalves).toHaveLength(1);
   });
 
   it('分娩記録を登録して編集できる', async () => {
