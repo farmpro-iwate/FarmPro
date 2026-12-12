@@ -70,6 +70,8 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
   const [certificateDuplicates, setCertificateDuplicates] = useState<CalfCertificateDuplicate[]>([]);
   const certificateSavedRef = useRef(false);
   const savingRef = useRef(false);
+  // Stable for this form instance, including retries after a lost acknowledgement.
+  const submissionIdRef = useRef(crypto.randomUUID());
   const certificateRouteRef = useRef(0);
   const certificateErrorRef = useRef<HTMLDivElement | null>(null);
   const certificateNoticeRef = useRef<HTMLDivElement | null>(null);
@@ -421,7 +423,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
       if (!currentSave()) return;
       assertCertificateOwner(saveOwner);
       if (mode === 'create' && !savedLocalId) {
-        const created = await createCalf(form);
+        const created = await createCalf(form, submissionIdRef.current);
         if (!currentSave()) return;
         if (certificateApplied) certificateSavedRef.current = true;
         aiDraft.assertCurrent();
