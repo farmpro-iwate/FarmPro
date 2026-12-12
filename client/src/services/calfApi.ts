@@ -392,8 +392,8 @@ const calfDiffLabels: Record<string, string> = {
 function readableCalfDiffValue(key: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return '未登録';
   if (key === 'note') {
-    const visible = String(value).split(/\\r?\\n/)
-      .filter(line => !/^\\s*(?:分娩記録ID|繁殖記録ID)\\s*[:：]/.test(line)).join('\\n').trim();
+    const visible = String(value).split(/\r?\n/)
+      .filter(line => !/^\s*(?:分娩記録ID|繁殖記録ID)\s*[:：]/.test(line)).join('\n').trim();
     return visible || '未登録';
   }
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
