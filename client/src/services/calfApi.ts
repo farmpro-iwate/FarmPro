@@ -497,10 +497,32 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
         continue;
       }
     }
-    const imported = normalizeCloudCalf(remote, local?.id ?? nextId++, local);
-    if (await changeMatchingAnimal('calves', context, imported.id, local, imported)) {
-      localRecords = local ? localRecords.map(item => item.id === local.id ? imported : item) : [...localRecords, imported];
-      applied += 1;
+    if (local) {
+      const imported = normalizeCloudCalf(remote, local.id, local);
+      if (await changeMatchingAnimal('calves', context, imported.id, local, imported)) {
+        localRecords = localRecords.map(item => item.id === local.id ? imported : item);
+        applied += 1;
+      }
+      continue;
+    }
+
+    // A different tab may have assigned the next local numeric ID while the
+    // cloud GET was in flight. Never overwrite its calf. Recheck actual rows
+    // and retry a fresh *local* ID; the remote stable ID remains unchanged.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const imported = normalizeCloudCalf(remote, nextId++, undefined);
+      if (await changeMatchingAnimal('calves', context, imported.id, undefined, imported)) {
+        localRecords = [...localRecords, imported];
+        applied += 1;
+        break;
+      }
+      const latest = await getAllRecords<StoredCalf>('calves');
+      assertAnimalSyncContext(context);
+      // Another tab may have imported this same cloud animal already.
+      // Do not create a second original or adopt an ambiguous identity.
+      if (latest.some(item => calfSyncId(item) === remote.id) ||
+          latest.some(item => sameStrongCalfIdentity(item, remote))) break;
+      nextId = Math.max(nextId, ...latest.map(item => (Number(item.id) || 0) + 1));
     }
   }
   return applied;
