@@ -195,7 +195,7 @@ describe('CalfList parent ear tags', () => {
       '繁殖記録ID: 682577cc-4ab6-4314-8ad2-9a52bc3c7e1f',
       '初乳確認: 確認済み',
       '飼養上の注意',
-    ].join('\\n') })];
+    ].join('\n') })];
     const { container } = await showList();
     expect(container.textContent).toContain('初乳確認: 確認済み');
     expect(container.textContent).toContain('飼養上の注意');
