@@ -6,7 +6,7 @@ import { restoreFarmProBackup } from './backup-restore';
 import { getAllRecords, saveRecordPreservingTimestamps } from './repository';
 
 vi.mock('../services/authClient', () => ({
-  getStoredAuthUser: () => ({ id: 'test-user', farmId: 'atomic-restore-test-farm' }),
+  getStoredAuthUser: () => ({ id: 'test-user', farmId: 'atomic-restore-test-farm', active: true }),
 }));
 
 function backup(): FarmProBackup {
@@ -34,6 +34,23 @@ async function seedExistingData() {
 }
 
 describe('atomic backup restore', () => {
+  it('rejects another farm backup before opening a destructive transaction', async () => {
+    await seedExistingData();
+    const otherFarm = backup();
+    otherFarm.farm = { id: 'another-farm', name: '別農場' };
+    await expect(restoreFarmProBackup(otherFarm)).rejects.toThrow('別の農場');
+    expect((await getAllRecords('cattle')).map(row => row.id)).toEqual(['old-cow']);
+    expect((await getAllRecords('supplyInventory')).map(row => row.id)).toEqual(['old-medicine']);
+  });
+
+  it('allows a verified matching farm backup without losing existing restore behavior', async () => {
+    await seedExistingData();
+    const ownFarm = backup();
+    ownFarm.farm = { id: 'atomic-restore-test-farm', name: '自農場' };
+    await restoreFarmProBackup(ownFarm);
+    expect((await getAllRecords('cattle')).map(row => row.id)).toEqual(['new-cow']);
+  });
+
   it('replaces all stores together on success', async () => {
     await seedExistingData();
     await restoreFarmProBackup(backup());
