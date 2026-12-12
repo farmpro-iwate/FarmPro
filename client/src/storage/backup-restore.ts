@@ -14,6 +14,21 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
     }
   }
 
+  // IndexedDB put() silently overwrites rows sharing a primary key. Reject
+  // malformed backups before opening a write transaction so no original is lost.
+  // Do not deduplicate by calvingId: historical duplicate originals must remain
+  // recoverable until an explicit, reviewed reconciliation.
+  for (const storeName of FARM_PRO_STORE_NAMES) {
+    const ids = new Set<string>();
+    for (const record of backup.stores[storeName] as StoredRecord[]) {
+      const key = `${typeof record.id}:${String(record.id)}`;
+      if (ids.has(key)) {
+        throw new Error(`${storeName} に同じ保存IDの記録が複数あります。原本を保護するため復元を中止しました。`);
+      }
+      ids.add(key);
+    }
+  }
+
   // Explicit farm identities from recent backups must never be restored
   // into another user's farm. Old 'local-farm'/absent IDs have no verified
   // owner, so preserve their existing manual legacy import behavior.
