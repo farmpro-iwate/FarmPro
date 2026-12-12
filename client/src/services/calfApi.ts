@@ -377,7 +377,7 @@ export type CalfPendingDiagnosis = {
 const calfDiffLabels: Record<string, string> = {
   name: '名号', calfNumber: '耳標番号', temporaryCalfNumber: '仮管理番号',
   identificationNumber: '個体識別番号', birthday: '生年月日', sex: '性別',
-  motherName: '母牛', motherCowId: '母牛の参照情報', motherCowName: '母牛名',
+  motherName: '母牛', motherCowName: '母牛名',
   geneticMotherCowName: '遺伝的母牛', recipientCowName: '代理母',
   sireName: '父牛', breedingMethod: '繁殖方法', startWeight: '出生時体重',
   currentWeight: '現在体重', elapsedDays: '日齢', feedingMethod: '哺育方法',
