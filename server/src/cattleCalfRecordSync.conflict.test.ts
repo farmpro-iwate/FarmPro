@@ -128,8 +128,10 @@ test('Issue #947: stale smartphone edit cannot overwrite a PC calf update', asyn
       birthday: '2026-11-01', feedingMethod: '人工哺育',
       createdAt: firstTime, updatedAt: firstTime,
     }, { ifNoneMatch: '*' });
-    const pcSnapshot = { ...initial, localId: 18 };
-    const phoneSnapshot = { ...initial, localId: 1 };
+    // Device-local numeric IDs (PC: 18, phone: 1) are deliberately
+    // excluded from the cloud payload; both use the same stable ID.
+    const pcSnapshot = { ...initial };
+    const phoneSnapshot = { ...initial };
 
     const pcSaved = await syncCalf(cloudId, {
       ...pcSnapshot, id: cloudId, name: 'Updated on PC',
