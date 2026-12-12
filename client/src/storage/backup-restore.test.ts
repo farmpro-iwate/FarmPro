@@ -34,6 +34,42 @@ async function seedExistingData() {
 }
 
 describe('atomic backup restore', () => {
+  it('rejects duplicate calf primary keys without changing any existing ledger', async () => {
+    await seedExistingData();
+    const input = backup();
+    input.stores.calves = [
+      { id: 81, calvingId: 'birth-947', calfNumber: 'TEMP-A' },
+      { id: 81, calvingId: 'birth-947', calfNumber: 'TEMP-B' },
+    ];
+    const beforeCattle = await getAllRecords('cattle');
+    const beforeInventory = await getAllRecords('supplyInventory');
+    await expect(restoreFarmProBackup(input)).rejects.toThrow('calves に同じ保存ID');
+    expect(await getAllRecords('cattle')).toEqual(beforeCattle);
+    expect(await getAllRecords('supplyInventory')).toEqual(beforeInventory);
+    expect(await getAllRecords('calves')).toEqual([]);
+  });
+
+  it('preserves distinct historical calf originals linked to one calving when restoring', async () => {
+    await seedExistingData();
+    const input = backup();
+    input.stores.calves = [
+      { id: 81, calvingId: 'birth-947', calfNumber: 'TEMP-A' },
+      { id: 82, calvingId: 'birth-947', calfNumber: 'TEMP-B' },
+    ];
+    await restoreFarmProBackup(input);
+    expect((await getAllRecords('calves')).map(row => row.id).sort()).toEqual([81, 82]);
+  });
+
+  it('restoring the same backup twice does not append duplicate calf rows', async () => {
+    await seedExistingData();
+    const input = backup();
+    input.stores.calves = [{ id: 81, calvingId: 'birth-947', calfNumber: 'TEMP-A' }];
+    await restoreFarmProBackup(input);
+    const once = await getAllRecords('calves');
+    await restoreFarmProBackup(input);
+    expect(await getAllRecords('calves')).toEqual(once);
+  });
+
   it('rejects another farm backup before opening a destructive transaction', async () => {
     await seedExistingData();
     const otherFarm = backup();
