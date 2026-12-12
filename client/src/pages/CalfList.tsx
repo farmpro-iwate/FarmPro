@@ -33,7 +33,6 @@ import { getAllRecords } from '../storage/repository';
 import type { Calf, CalfStatus } from '../types/calf';
 import { planAnimalMatch } from '../utils/cattleBreedingPlans';
 import { formatSex } from '../utils/sex';
-import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 import type { AnimalLifecycle } from '../types/animalLifecycle';
 import { ageDaysJst } from '../utils/jstCalendarAge';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
@@ -525,9 +524,7 @@ export function CalfList() {
                       <Typography fontWeight={800}>{calfDisplayName(row)}</Typography>
                       {cloudEnabled && row.cloudSyncPending && <Chip size="small" color="warning" label="同期保留" />}
                       <Typography variant="body2" color="text.secondary">
-                        {row.calfNumber?.startsWith('TEMP-')
-                          ? formatTemporaryCalfNumber(row.calfNumber, row.birthday)
-                          : `耳標 ${row.calfNumber || '-'}`}
+                        {row.calfNumber?.startsWith('TEMP-') ? '耳標未装着' : `耳標 ${row.calfNumber || '-'}`}
                       </Typography>
                     </TableCell>
                     <TableCell>
@@ -625,9 +622,7 @@ export function CalfList() {
                   </Stack>
                 </Stack>
                 <Typography>耳標番号：{row.calfNumber?.startsWith('TEMP-') ? '未装着' : row.calfNumber || '-'}</Typography>
-                {row.calfNumber?.startsWith('TEMP-') && (
-                  <Typography color="text.secondary">仮管理番号：{formatTemporaryCalfNumber(row.calfNumber, row.birthday)}</Typography>
-                )}
+
                 <Typography color="text.secondary">個体識別番号：{row.identificationNumber || '-'}</Typography>
                 <Typography color="text.secondary">生年月日：{row.birthday || '-'} / 日齢：{displayedAgeDays(row) ?? '-'}日{isAnimalDeceased(row) && row.lifecycle?.death?.date ? '（死亡時）' : ''}</Typography>
                 <Typography color="text.secondary">繁殖区分：{breedingLabel}</Typography>
