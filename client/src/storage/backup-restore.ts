@@ -75,6 +75,7 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
             const restored = { ...record };
             // A restored row is not a new formal save by this browser, even
             // when the backup came from this same browser and farm.
+            if (storeName === 'calves') delete restored.animalSyncOrigin;
             if (storeName === 'treatments') delete restored.treatmentSyncOrigin;
             if (storeName === 'breedings') delete restored.breedingSyncOrigin;
             if (storeName === 'blvTests') delete restored.blvSyncOrigin;
