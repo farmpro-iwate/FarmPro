@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { findCattle } from '../dataStore';
 import { findCalf } from '../calfStore';
 import { hasActiveQrAddon } from '../qrAddonEntitlement';
+import { resolveCurrentFarmQrToken } from '../qrTokenStore';
 import { createQrPen, moveQrPenAnimal, readQrPenRoster } from '../qrPenStore';
 import type { PenAnimalRef } from '../qrPenRoster';
 
@@ -16,6 +17,56 @@ qrPenRouter.use(async (_req, res, next) => {
     return;
   }
   next();
+});
+
+/**
+ * QR scan lookup is read-only. The global requireAuth middleware and the QR
+ * add-on gate above must both pass before a token can be resolved.
+ * Never return an animal's record ID to the client: these numeric IDs can
+ * collide with device-local IndexedDB identities.
+ */
+qrPenRouter.post('/resolve', async (req, res) => {
+  const token = req.body?.token;
+  if (typeof token !== 'string' || token.length > 128) {
+    res.status(400).json({ message: 'QRコードの読み取り内容が不正です。' });
+    return;
+  }
+  try {
+    const subject = await resolveCurrentFarmQrToken(token);
+    if (!subject) {
+      res.status(404).json({ message: 'QRコードが見つからないか、無効になっています。' });
+      return;
+    }
+    if (subject.kind === 'pen') {
+      const roster = await readQrPenRoster();
+      if (!roster.pens.some(pen => pen.id === subject.recordId)) {
+        res.status(404).json({ message: '牛房が見つかりません。' });
+        return;
+      }
+      res.json({ kind: 'pen', penId: subject.recordId });
+      return;
+    }
+    // Individual-QR navigation will require a separate, safe mapping between
+    // server and device records. Do not expose or navigate by a numeric ID.
+    const id = Number(subject.recordId);
+    const animal = Number.isSafeInteger(id) && id > 0
+      ? subject.kind === 'cattle' ? await findCattle(id) : await findCalf(id)
+      : undefined;
+    if (!animal) {
+      res.status(404).json({ message: '対象の個体が見つかりません。' });
+      return;
+    }
+    res.json({
+      kind: subject.kind,
+      animal: {
+        earTag: subject.kind === 'cattle' ? ('earTag' in animal ? animal.earTag : '') : ('calfNumber' in animal ? animal.calfNumber : ''),
+        identificationNumber: animal.identificationNumber,
+        name: animal.name, birthday: animal.birthday, sex: animal.sex,
+      },
+    });
+  } catch {
+    res.status(503).json({ message: 'QRコードの安全性を確認できませんでした。' });
+  }
 });
 
 qrPenRouter.get('/pens', async (_req, res) => {
