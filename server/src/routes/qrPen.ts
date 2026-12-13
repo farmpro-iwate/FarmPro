@@ -23,6 +23,36 @@ qrPenRouter.get('/pens', async (_req, res) => {
   catch { res.status(503).json({ message: '牛房情報を読み込めませんでした。' }); }
 });
 
+/**
+ * Return pen members with server-confirmed display identities. A client must
+ * never infer identity from a potentially colliding local database ID alone.
+ */
+qrPenRouter.get('/pens/:penId/animals', async (req, res) => {
+  try {
+    const roster = await readQrPenRoster();
+    const pen = roster.pens.find(row => row.id === req.params.penId);
+    if (!pen) { res.status(404).json({ message: '牛房が見つかりません。' }); return; }
+    const memberships = roster.placements.filter(row => row.penId === pen.id);
+    const animals = [];
+    for (const membership of memberships) {
+      const id = Number(membership.recordId);
+      const row = membership.kind === 'cattle' ? await findCattle(id) : await findCalf(id);
+      if (!row) continue; // Stale pen membership never creates an animal record.
+      animals.push({
+        kind: membership.kind, id: row.id,
+        earTag: membership.kind === 'cattle'
+          ? ('earTag' in row ? row.earTag : '')
+          : ('calfNumber' in row ? row.calfNumber : ''),
+        name: row.name, birthday: row.birthday, sex: row.sex,
+        identificationNumber: row.identificationNumber,
+      });
+    }
+    res.json({ pen: { id: pen.id, name: pen.name }, animals, revision: roster.revision });
+  } catch {
+    res.status(503).json({ message: '牛房の個体一覧を確認できませんでした。' });
+  }
+});
+
 qrPenRouter.post('/pens', async (req, res) => {
   if (res.locals.authUser?.role !== 'owner') {
     res.status(403).json({ message: '牛房の設定は農場の代表アカウントで行ってください。' }); return;
