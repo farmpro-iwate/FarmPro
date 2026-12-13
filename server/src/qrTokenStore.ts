@@ -1,14 +1,11 @@
 import { currentFarmId } from './farmContext';
-import { readJson } from './jsonStore';
-import { digestQrToken, isQrToken, resolveQrToken, type QrSubject, type QrTokenRecord } from './qrToken';
+import { readJson, writeJson } from './jsonStore';
+import { createQrToken, digestQrToken, isQrToken, resolveQrToken, type QrSubject, type QrTokenRecord } from './qrToken';
 
-/**
- * QR tokens are stored only as SHA-256 digests in the current farm's
- * private server storage. Issuance/revocation are deliberately NOT exposed.
- */
+/** QR tokens persist only as SHA-256 digests inside the authenticated farm. */
 const FILE = 'qr-tokens.json';
 
-export async function resolveCurrentFarmQrToken(token: unknown): Promise<QrSubject | null> {
+async function readLedger(): Promise<QrTokenRecord[]> {
   const farmId = currentFarmId();
   if (!farmId) throw new Error('QR_FARM_CONTEXT_REQUIRED');
   const raw = await readJson<unknown>(FILE, []);
@@ -25,7 +22,13 @@ export async function resolveCurrentFarmQrToken(token: unknown): Promise<QrSubje
       throw new Error('QR_TOKEN_LEDGER_INVALID');
     }
   }
-  const records = raw as QrTokenRecord[];
+  return raw as QrTokenRecord[];
+}
+
+export async function resolveCurrentFarmQrToken(token: unknown): Promise<QrSubject | null> {
+  const farmId = currentFarmId();
+  if (!farmId) throw new Error('QR_FARM_CONTEXT_REQUIRED');
+  const records = await readLedger();
   if (!isQrToken(token)) return null;
   const digest = digestQrToken(token);
   // A duplicate digest is ambiguous even when all records refer to one subject.
@@ -33,4 +36,41 @@ export async function resolveCurrentFarmQrToken(token: unknown): Promise<QrSubje
   const found = resolveQrToken(token, records, farmId);
   if (!found) return null;
   return found;
+}
+
+/** Only the QR issuer response receives the raw token. It is never persisted. */
+export async function rotateCurrentFarmQrToken(subject: Pick<QrSubject, 'kind' | 'recordId'>): Promise<string> {
+  const farmId = currentFarmId();
+  if (!farmId) throw new Error('QR_FARM_CONTEXT_REQUIRED');
+  const records = await readLedger();
+  if (!['pen', 'cattle', 'calf'].includes(subject.kind) || !subject.recordId) throw new Error('QR_SUBJECT_INVALID');
+  const now = new Date().toISOString();
+  const token = createQrToken();
+  const digest = digestQrToken(token);
+  if (records.some(r => r.tokenDigest === digest)) throw new Error('QR_TOKEN_COLLISION');
+  const next = records.map(r =>
+    r.kind === subject.kind && r.recordId === subject.recordId && !r.revokedAt
+      ? { ...r, revokedAt: now } : r);
+  next.push({ farmId, kind: subject.kind, recordId: subject.recordId, tokenDigest: digest, createdAt: now });
+  await writeJson(FILE, next);
+  return token;
+}
+
+/** Revokes every current QR label for this subject without exposing its token. */
+export async function revokeCurrentFarmQrTokens(subject: Pick<QrSubject, 'kind' | 'recordId'>): Promise<number> {
+  const farmId = currentFarmId();
+  if (!farmId) throw new Error('QR_FARM_CONTEXT_REQUIRED');
+  if (!['pen', 'cattle', 'calf'].includes(subject.kind) || !subject.recordId) throw new Error('QR_SUBJECT_INVALID');
+  const records = await readLedger();
+  let changed = 0;
+  const now = new Date().toISOString();
+  const next = records.map(r => {
+    if (r.kind === subject.kind && r.recordId === subject.recordId && !r.revokedAt) {
+      changed++;
+      return { ...r, revokedAt: now };
+    }
+    return r;
+  });
+  if (changed) await writeJson(FILE, next);
+  return changed;
 }
