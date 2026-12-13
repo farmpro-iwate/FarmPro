@@ -1,6 +1,6 @@
 import { currentFarmId } from './farmContext';
 import { readJson } from './jsonStore';
-import { resolveQrToken, type QrSubject, type QrTokenRecord } from './qrToken';
+import { digestQrToken, isQrToken, resolveQrToken, type QrSubject, type QrTokenRecord } from './qrToken';
 
 /**
  * QR tokens are stored only as SHA-256 digests in the current farm's
@@ -26,10 +26,11 @@ export async function resolveCurrentFarmQrToken(token: unknown): Promise<QrSubje
     }
   }
   const records = raw as QrTokenRecord[];
+  if (!isQrToken(token)) return null;
+  const digest = digestQrToken(token);
+  // A duplicate digest is ambiguous even when all records refer to one subject.
+  if (records.filter(r => r.tokenDigest === digest).length !== 1) return null;
   const found = resolveQrToken(token, records, farmId);
   if (!found) return null;
-  // Never accept multiple live records for the same digest, even if the subject matches.
-  const digest = records.find(r => r.kind === found.kind && r.recordId === found.recordId && !r.revokedAt)?.tokenDigest;
-  if (digest && records.filter(r => r.tokenDigest === digest && !r.revokedAt).length !== 1) return null;
   return found;
 }
