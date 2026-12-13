@@ -182,3 +182,50 @@ test('individual QR returns verified identity fields without server record IDs',
   assert.equal('farmId' in data.animal, false);
   assert.equal((await request('owner-b', '/resolve', 'POST', { token })).status, 404);
 });
+
+test('only owner can rotate a real pen QR; old QR becomes unusable', async () => {
+  const roster = await (await request('owner-a', '/pens')).json() as { pens: Array<{ id: string }> };
+  const penId = roster.pens[0].id;
+  const issue = (actor: string, kind: string, recordId: string) =>
+    request(actor, '/labels/rotate', 'POST', { kind, recordId });
+  assert.equal((await issue('member-a', 'pen', penId)).status, 403);
+  assert.equal((await issue('free', 'pen', penId)).status, 403);
+  assert.equal((await issue('owner-a', 'pen', 'not-a-pen')).status, 400);
+  assert.equal((await issue('owner-a', 'cattle', '9999')).status, 404);
+  const first = await issue('owner-a', 'pen', penId);
+  assert.equal(first.status, 201);
+  const firstLabel = await first.json() as { token: string; kind: string };
+  assert.equal(firstLabel.kind, 'pen');
+  assert.equal(firstLabel.token.startsWith('fpqr1_'), true);
+  const second = await issue('owner-a', 'pen', penId);
+  assert.equal(second.status, 201);
+  const nextLabel = await second.json() as { token: string };
+  assert.notEqual(firstLabel.token, nextLabel.token);
+  assert.equal((await request('owner-a', '/resolve', 'POST', { token: firstLabel.token })).status, 404);
+  assert.equal((await request('owner-a', '/resolve', 'POST', { token: nextLabel.token })).status, 200);
+  const saved = JSON.stringify(JSON.parse(await fs.readFile(fixturePath(farmA, 'qr-tokens.json'), 'utf8')));
+  assert.equal(saved.includes(firstLabel.token), false);
+  assert.equal(saved.includes(nextLabel.token), false);
+  assert.equal(saved.includes(digestQrToken(nextLabel.token)), true);
+  assert.equal((await request('owner-b', '/resolve', 'POST', { token: nextLabel.token })).status, 404);
+  assert.equal((await request('member-a', '/labels/revoke', 'POST', { kind: 'pen', recordId: penId })).status, 403);
+  const revoked = await request('owner-a', '/labels/revoke', 'POST', { kind: 'pen', recordId: penId });
+  assert.equal(revoked.status, 200);
+  assert.deepEqual(await revoked.json(), { revoked: 1 });
+  assert.equal((await request('owner-a', '/resolve', 'POST', { token: nextLabel.token })).status, 404);
+});
+
+test('a calf QR requires an actual animal and can be revoked without modifying calf data', async () => {
+  const before = await fs.readFile(fixturePath(farmA, 'calves.json'), 'utf8');
+  const issued = await request('owner-a', '/labels/rotate', 'POST', { kind: 'calf', recordId: '21' });
+  assert.equal(issued.status, 201);
+  const { token } = await issued.json() as { token: string };
+  const resolved = await request('owner-a', '/resolve', 'POST', { token });
+  assert.equal(resolved.status, 200);
+  const result = await resolved.json() as { kind: string; animal: { name: string } };
+  assert.equal(result.kind, 'calf');
+  assert.equal(result.animal.name, '子牛');
+  assert.equal((await request('owner-a', '/labels/revoke', 'POST', { kind: 'calf', recordId: '21' })).status, 200);
+  assert.equal((await request('owner-a', '/resolve', 'POST', { token })).status, 404);
+  assert.equal(await fs.readFile(fixturePath(farmA, 'calves.json'), 'utf8'), before);
+});
