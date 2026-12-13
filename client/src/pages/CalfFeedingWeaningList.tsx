@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
@@ -62,7 +63,7 @@ export function CalfFeedingWeaningList() {
   }, []);
 
   const activeRows = useMemo(
-    () => rows.filter((row) => !isAnimalDeceased(row) && !['販売済み', '牛台帳へ移行済み'].includes(String(row.managementStatus || ''))),
+    () => sortChronologically(rows.filter((row) => !isAnimalDeceased(row) && !['販売済み', '牛台帳へ移行済み'].includes(String(row.managementStatus || ''))),
     [rows],
   );
 
