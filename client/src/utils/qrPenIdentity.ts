@@ -37,7 +37,9 @@ export function resolveQrPenAnimalsForDevice(
       if (!localName || localName !== String(remote.name || '').trim()
         || local.birthday !== remote.birthday) return false;
       const localOfficial = String(local.identificationNumber || '').trim();
-      if (exactId && localOfficial) return localOfficial === exactId;
+      // A missing local official ID cannot confirm a remote official ID.
+      // Never fall back to a matching ear tag in that case.
+      if (exactId) return Boolean(localOfficial && localOfficial === exactId);
       const localTag = remote.kind === 'cattle'
         ? (local as Cattle).earTag
         : (local as Calf).calfNumber;
