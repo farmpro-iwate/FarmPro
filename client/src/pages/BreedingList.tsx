@@ -112,23 +112,6 @@ function cautionMessages(item: Breeding) {
   return messages;
 }
 
-function priorityRank(item: Breeding) {
-  if (item.breedingStatus === '分娩済み') return 10;
-  const today = new Date();
-  const actionDate = parseDate(nextAction(item).date);
-  if (actionDate) {
-    const diff = dateDiffDays(today, actionDate);
-    if (diff < 0) return 0;
-    if (diff <= 3) return 1;
-  }
-  if (currentStage(item) === '妊娠鑑定待ち') return 2;
-  if (item.pregnancyResult === '受胎' && item.expectedCalvingDate) {
-    const calving = parseDate(item.expectedCalvingDate);
-    if (calving && dateDiffDays(today, calving) <= 14) return 3;
-  }
-  return 9;
-}
-
 function stageColor(stage: string) {
   if (stage === '妊娠鑑定待ち' || stage === '分娩待ち') return 'warning';
   if (stage === '受胎確認' || stage === '完了' || stage === '分娩済み') return 'success';
