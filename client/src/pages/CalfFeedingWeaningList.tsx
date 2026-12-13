@@ -63,7 +63,7 @@ export function CalfFeedingWeaningList() {
   }, []);
 
   const activeRows = useMemo(
-    () => sortChronologically(rows.filter((row) => !isAnimalDeceased(row) && !['販売済み', '牛台帳へ移行済み'].includes(String(row.managementStatus || ''))),
+    () => sortChronologically(rows.filter((row) => !isAnimalDeceased(row) && !['販売済み', '牛台帳へ移行済み'].includes(String(row.managementStatus || ''))), row => row.birthday || row.createdAt),
     [rows],
   );
 
