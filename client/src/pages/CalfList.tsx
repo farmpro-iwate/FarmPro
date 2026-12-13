@@ -303,7 +303,7 @@ export function CalfList() {
     const feedingOk = feedingFilter === 'すべて' || feedingMethod === feedingFilter;
     const weaningOk = weaningFilter === 'すべて' || weaningStatus === weaningFilter;
     return keywordOk && sexOk && statusOk && feedingOk && weaningOk;
-  ), row => row.birthday || row.createdAt), [activeRows, cattleRows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
+  }), row => row.birthday || row.createdAt), [activeRows, cattleRows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
 
   const summary = useMemo(() => ({
     nursing: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳前').length,
