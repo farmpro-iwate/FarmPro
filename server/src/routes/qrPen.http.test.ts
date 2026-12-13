@@ -8,6 +8,7 @@ import type { Server } from 'node:http';
 import express from 'express';
 import { runWithFarm } from '../farmContext';
 import { qrPenRouter } from './qrPen';
+import { digestQrToken } from '../qrToken';
 
 // Isolated HTTP integration tests; never start app.ts or touch production data.
 const previousDataDir = process.env.FARMPRO_DATA_DIR;
@@ -135,4 +136,49 @@ test('validated movement reports real animal identities, rejects duplicates, sta
   assert.equal((await request('owner-b', '/pens/' + penId + '/animals')).status, 404);
   const cattleBytes = await fs.readFile(fixturePath(farmA, 'cattle.json'), 'utf8');
   assert.equal(JSON.parse(cattleBytes)[0].name, 'さくら');
+});
+
+test('QR token resolver enforces add-on, farm membership, revoked status and current pen', async () => {
+  const token = 'fpqr1_' + 'A'.repeat(43);
+  const record = {
+    farmId: farmA, kind: 'pen', recordId: (await (await request('owner-a', '/pens')).json() as {
+      pens: Array<{ id: string }>;
+    }).pens[0].id,
+    tokenDigest: digestQrToken(token), createdAt: '2026-12-13T00:00:00.000Z',
+  };
+  const call = (actor: string, raw: unknown) => request(actor, '/resolve', 'POST', { token: raw });
+  await putFixture(farmA, 'qr-tokens.json', [record]);
+  assert.equal((await call('free', token)).status, 403);
+  assert.equal((await call('owner-b', token)).status, 404);
+  assert.equal((await call('owner-a', 'bad-token')).status, 404);
+  const valid = await call('owner-a', token);
+  assert.equal(valid.status, 200);
+  assert.deepEqual(await valid.json(), { kind: 'pen', penId: record.recordId });
+  assert.equal((await call('owner-a', 123)).status, 400);
+
+  await putFixture(farmA, 'qr-tokens.json', [{ ...record, revokedAt: '2026-12-13T01:00:00.000Z' }]);
+  assert.equal((await call('owner-a', token)).status, 404);
+  await putFixture(farmA, 'qr-tokens.json', [record, { ...record }]);
+  assert.equal((await call('owner-a', token)).status, 404);
+  await putFixture(farmA, 'qr-tokens.json', [{ ...record, farmId: farmB }]);
+  assert.equal((await call('owner-a', token)).status, 503);
+  await putFixture(farmA, 'qr-tokens.json', [record]);
+});
+
+test('individual QR returns verified identity fields without server record IDs', async () => {
+  const token = 'fpqr1_' + 'B'.repeat(43);
+  await putFixture(farmA, 'qr-tokens.json', [{
+    farmId: farmA, kind: 'cattle', recordId: '11',
+    tokenDigest: digestQrToken(token), createdAt: '2026-12-13T00:00:00.000Z',
+  }]);
+  const response = await request('owner-a', '/resolve', 'POST', { token });
+  assert.equal(response.status, 200);
+  const data = await response.json() as { kind: string; animal: Record<string, unknown> };
+  assert.equal(data.kind, 'cattle');
+  assert.equal(data.animal.earTag, '9001');
+  assert.equal(data.animal.name, 'さくら');
+  assert.equal('id' in data.animal, false);
+  assert.equal('recordId' in data.animal, false);
+  assert.equal('farmId' in data.animal, false);
+  assert.equal((await request('owner-b', '/resolve', 'POST', { token })).status, 404);
 });
