@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { findCattle } from '../dataStore';
+import { issueQrPenLocator, revokeQrPenLocator, resolveQrPenLocator } from '../qrLocatorStore';
 import { findCalf } from '../calfStore';
 import { hasActiveQrAddon } from '../qrAddonEntitlement';
 import { createQrPen, moveQrPenAnimal, readQrPenRoster } from '../qrPenStore';
@@ -16,6 +17,61 @@ qrPenRouter.use(async (_req, res, next) => {
     return;
   }
   next();
+});
+
+// Pen QR issue, replacement and revocation are owner-only. Printed URLs are
+// locators, not credentials; the common router gate verifies paid entitlement.
+qrPenRouter.post('/pens/:penId/qr', async (req, res) => {
+  if (res.locals.authUser?.role !== 'owner') {
+    res.status(403).json({ message: 'QRコードの発行は農場の代表アカウントで行ってください。' }); return;
+  }
+  if (!req.body || Array.isArray(req.body) || typeof req.body !== 'object' ||
+      Object.keys(req.body).length !== 0) {
+    res.status(400).json({ message: 'QRコード発行条件が不正です。' }); return;
+  }
+  try {
+    const roster = await readQrPenRoster();
+    if (!roster.pens.some(pen => pen.id === req.params.penId)) {
+      res.status(404).json({ message: '牛房が見つかりません。' }); return;
+    }
+    const { token, issuedAt } = await issueQrPenLocator(req.params.penId);
+    res.status(201).json({ token, issuedAt, replacementInvalidatesPrevious: true });
+  } catch {
+    res.status(503).json({ message: 'QRコードを発行できませんでした。' });
+  }
+});
+
+qrPenRouter.delete('/pens/:penId/qr', async (req, res) => {
+  if (res.locals.authUser?.role !== 'owner') {
+    res.status(403).json({ message: 'QRコードの失効は農場の代表アカウントで行ってください。' }); return;
+  }
+  try {
+    const roster = await readQrPenRoster();
+    if (!roster.pens.some(pen => pen.id === req.params.penId)) {
+      res.status(404).json({ message: '牛房が見つかりません。' }); return;
+    }
+    res.json(await revokeQrPenLocator(req.params.penId));
+  } catch {
+    res.status(503).json({ message: 'QRコードを失効できませんでした。' });
+  }
+});
+
+qrPenRouter.post('/resolve', async (req, res) => {
+  const token = req.body?.token;
+  if (typeof token !== 'string' || !/^fpqr1_[A-Za-z0-9_-]{43}$/.test(token)) {
+    res.status(400).json({ message: 'QRコードの形式を確認してください。' }); return;
+  }
+  try {
+    const result = await resolveQrPenLocator(token);
+    if (!result) { res.status(404).json({ message: 'QRコードが見つからないか、使用できません。' }); return; }
+    const roster = await readQrPenRoster();
+    if (!roster.pens.some(pen => pen.id === result.penId)) {
+      res.status(404).json({ message: '対象の牛房が見つかりません。' }); return;
+    }
+    res.json(result);
+  } catch {
+    res.status(503).json({ message: 'QRコードの確認ができませんでした。' });
+  }
 });
 
 qrPenRouter.get('/pens', async (_req, res) => {
