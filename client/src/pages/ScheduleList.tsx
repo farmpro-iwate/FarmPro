@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Chip, IconButton, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
@@ -113,12 +114,12 @@ export function ScheduleList() {
   useEffect(() => { load(); }, []);
 
   const filteredItems = useMemo(() => (
-    items.filter((item) =>
+    sortChronologically(items.filter((item) =>
       (includeStopped || status === '停止' || !stoppedScheduleIds.has(item.id)) &&
       matchesAnyText([item.title, item.targetName, item.targetNumber, item.note], keyword) &&
       matchesSelect(item.scheduleType, scheduleType) &&
       matchesSelect(stoppedScheduleIds.has(item.id) ? '停止' : item.status, status),
-    )
+    ), row => row.dueDate || row.createdAt, 'upcoming')
   ), [items, keyword, scheduleType, status, stoppedScheduleIds, includeStopped]);
 
   const handleDelete = async (item: Schedule) => {
