@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Chip, IconButton, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
@@ -81,11 +82,11 @@ export function VaccineList() {
   const pendingCount = syncStates.filter(state => state.pending).length;
   const syncWarnings = [...new Set(syncStates.map(state => state.warning).filter((warning): warning is string => Boolean(warning)))];
 
-  const filteredItems = useMemo(() => items.filter((item) =>
+  const filteredItems = useMemo(() => sortChronologically(items.filter((item) =>
     (!focusedRecordId || String(item.id) === focusedRecordId) &&
     matchesAnyText([item.targetNumber, item.targetName, item.vaccineName, item.note], keyword) &&
     matchesSelect(item.status, status)
-  ), [items, keyword, status, focusedRecordId]);
+  ), row => row.vaccinationDate || row.createdAt), [items, keyword, status, focusedRecordId]);
 
   const handleDelete = async (item: Vaccine) => {
     if (deletingRef.current) return;
