@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/AppLayout';
+import { QrPenPage } from './pages/QrPenPage';
 import { SupplyInventoryPage } from './pages/SupplyInventoryPage';
 import { SupplyInventoryForm } from './pages/SupplyInventoryForm';
 import { getStoredAuthUser, hasAuthToken } from './services/authClient';
@@ -164,6 +165,7 @@ export default function App() {
       <Route path="/treatments/new" element={<RequireRegistration><AppLayout><TreatmentForm mode="create" /></AppLayout></RequireRegistration>} />
       <Route path="/treatments/:id/edit" element={<RequireRegistration><AppLayout><TreatmentForm mode="edit" /></AppLayout></RequireRegistration>} />
 
+      <Route path="/qr-management/pens/:penId" element={<RequireRegistration><AppLayout><QrPenPage /></AppLayout></RequireRegistration>} />
       <Route path="/cattle" element={<RequireRegistration><AppLayout><CattleList /></AppLayout></RequireRegistration>} />
       <Route path="/cattle/growing" element={<RequireRegistration><AppLayout><CattleList stageFilter="育成牛" /></AppLayout></RequireRegistration>} />
       <Route path="/cattle/sold" element={<RequireRegistration><AppLayout><SoldCattleList /></AppLayout></RequireRegistration>} />
