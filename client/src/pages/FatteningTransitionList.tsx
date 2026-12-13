@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 import { Link as RouterLink } from 'react-router-dom';
 import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
@@ -46,6 +47,7 @@ export function FatteningTransitionList() {
     deleteFailure: '肥育移行記録を削除できませんでした。',
     confirmDelete: (record: FatteningTransitionRecord) => `${record.targetName || '対象牛'}（耳標 ${record.targetNumber || '-'}）の肥育移行記録を削除しますか？`,
   });
+  const orderedRecords = sortChronologically(records, row => row.startDate || row.createdAt);
   const syncStates = records.map(getFatteningTransitionSyncStatus);
   const pendingCount = syncStates.filter(state => state.pending).length;
   const syncWarnings = [...new Set(syncStates.map(state => state.warning).filter((warning): warning is string => Boolean(warning)))];
@@ -91,7 +93,7 @@ export function FatteningTransitionList() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {records.map((record) => (
+                  {orderedRecords.map((record) => (
                     <TableRow key={record.id} hover>
                       <TableCell>
                         <Typography fontWeight={800}>{record.targetName || '-'}</Typography>
