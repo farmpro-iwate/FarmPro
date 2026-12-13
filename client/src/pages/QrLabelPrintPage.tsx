@@ -26,6 +26,7 @@ export function QrLabelPrintPage() {
   const [showName, setShowName] = useState(true);
   const [token, setToken] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
   const actor = getStoredAuthUser();
@@ -40,6 +41,7 @@ export function QrLabelPrintPage() {
     setSelectedId('');
     setSubjects([]);
     setError('');
+    setNotice('');
     const auth = getAuthToken();
     const user = getStoredAuthUser();
     if (!auth || !user || user.plan === 'free') return;
@@ -86,6 +88,7 @@ export function QrLabelPrintPage() {
     setToken('');
     setLoading(true);
     setError('');
+    setNotice('');
     try {
       const response = await fetch('/api/qr-management/labels/rotate', {
         method: 'POST', cache: 'no-store', redirect: 'error',
@@ -103,6 +106,7 @@ export function QrLabelPrintPage() {
       // Never show or print a QR that cannot be encoded by this offline renderer.
       createFarmProQrMatrix(buildFarmProQrLabelUrl(nextToken));
       setToken(nextToken);
+      setNotice('QRを発行しました。印刷した後、この画面を閉じると再表示できません。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '発行できませんでした。');
     } finally { setLoading(false); }
@@ -115,6 +119,7 @@ export function QrLabelPrintPage() {
     setToken('');
     setLoading(true);
     setError('');
+    setNotice('');
     try {
       const response = await fetch('/api/qr-management/labels/revoke', {
         method: 'POST', cache: 'no-store', redirect: 'error',
@@ -122,6 +127,7 @@ export function QrLabelPrintPage() {
         body: JSON.stringify({ kind: chosen.kind, recordId: chosen.id }),
       });
       if (!response.ok) throw new Error('QRを失効できませんでした。');
+      setNotice('この対象のQRを失効しました。以前のラベルは破棄してください。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'QRを失効できませんでした。');
     } finally { setLoading(false); }
@@ -139,7 +145,7 @@ export function QrLabelPrintPage() {
         <Typography variant="h5" fontWeight={900}>QRラベル発行・印刷</Typography>
         <Alert severity="warning">再発行すると以前のQRは使えなくなります。新しいQRはこの画面で一度だけ表示します。印刷前に対象を確認してください。</Alert>
         {!canIssue && <Alert severity="info">QR発行にはStandard・ProのQR追加契約と農場代表者の権限が必要です。</Alert>}
-        <TextField select label="QRの種類" value={kind} onChange={e => { setKind(e.target.value as Kind); setToken(''); }} fullWidth>
+        <TextField select label="QRの種類" value={kind} disabled={loading} onChange={e => { setKind(e.target.value as Kind); setToken(''); }} fullWidth>
           <MenuItem value="pen">牛房QR</MenuItem>
           <MenuItem value="cattle">牛台帳・個体QR</MenuItem>
           <MenuItem value="calf">子牛台帳・個体QR</MenuItem>
@@ -160,6 +166,7 @@ export function QrLabelPrintPage() {
         </Button>
         {loading && <CircularProgress size={22} />}
         {error && <Alert severity="error">{error}</Alert>}
+        {notice && <Alert severity="success">{notice}</Alert>}
       </Stack>
       {chosen && path && (
         <Paper className="qr-label" sx={{ my: 3, p: 3, textAlign: 'center' }}>
