@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { findCattle } from '../dataStore';
 import { findCalf } from '../calfStore';
 import { hasActiveQrAddon } from '../qrAddonEntitlement';
-import { resolveCurrentFarmQrToken } from '../qrTokenStore';
+import { resolveCurrentFarmQrToken, rotateCurrentFarmQrToken, revokeCurrentFarmQrTokens } from '../qrTokenStore';
 import { createQrPen, moveQrPenAnimal, readQrPenRoster } from '../qrPenStore';
 import type { PenAnimalRef } from '../qrPenRoster';
 
@@ -66,6 +66,49 @@ qrPenRouter.post('/resolve', async (req, res) => {
     });
   } catch {
     res.status(503).json({ message: 'QRコードの安全性を確認できませんでした。' });
+  }
+});
+
+/** Representative-only QR label issuance; never store or log the raw token. */
+qrPenRouter.post('/labels/rotate', async (req, res) => {
+  if (res.locals.authUser?.role !== 'owner') {
+    res.status(403).json({ message: 'QRの発行は農場の代表者のみ行えます。' }); return;
+  }
+  const kind = req.body?.kind;
+  const recordId = req.body?.recordId;
+  if ((kind !== 'pen' && kind !== 'cattle' && kind !== 'calf') || typeof recordId !== 'string' ||
+      !(kind === 'pen' ? /^[0-9a-f-]{36}$/i.test(recordId) : /^[0-9]{1,15}$/.test(recordId))) {
+    res.status(400).json({ message: 'QRの発行対象が不正です。' }); return;
+  }
+  try {
+    const exists = kind === 'pen'
+      ? (await readQrPenRoster()).pens.some(p => p.id === recordId)
+      : kind === 'cattle' ? Boolean(await findCattle(Number(recordId)))
+        : Boolean(await findCalf(Number(recordId)));
+    if (!exists) { res.status(404).json({ message: '発行対象が見つかりません。' }); return; }
+    const token = await rotateCurrentFarmQrToken({ kind, recordId });
+    res.set('Cache-Control', 'no-store');
+    res.status(201).json({ token, kind });
+  } catch {
+    res.status(503).json({ message: 'QRを発行できませんでした。' });
+  }
+});
+
+qrPenRouter.post('/labels/revoke', async (req, res) => {
+  if (res.locals.authUser?.role !== 'owner') {
+    res.status(403).json({ message: 'QRの失効は農場の代表者のみ行えます。' }); return;
+  }
+  const kind = req.body?.kind;
+  const recordId = req.body?.recordId;
+  if ((kind !== 'pen' && kind !== 'cattle' && kind !== 'calf') || typeof recordId !== 'string' ||
+      !(kind === 'pen' ? /^[0-9a-f-]{36}$/i.test(recordId) : /^[0-9]{1,15}$/.test(recordId))) {
+    res.status(400).json({ message: 'QRの対象が不正です。' }); return;
+  }
+  try {
+    const revoked = await revokeCurrentFarmQrTokens({ kind, recordId });
+    res.json({ revoked });
+  } catch {
+    res.status(503).json({ message: 'QRを失効できませんでした。' });
   }
 });
 
