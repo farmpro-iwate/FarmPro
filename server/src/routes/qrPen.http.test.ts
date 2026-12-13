@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
+import type { Server } from 'node:http';
+import express from 'express';
+import { runWithFarm } from '../farmContext';
+import { qrPenRouter } from './qrPen';
+
+// Isolated HTTP integration tests; never start app.ts or touch production data.
+const previousDataDir = process.env.FARMPRO_DATA_DIR;
+let temporaryDataDir = '';
+let server: Server;
+let origin = '';
+const farmA = 'qr-test-farm-a';
+const farmB = 'qr-test-farm-b';
+type Actor = { id: string; farmId: string; plan: 'free' | 'standard' | 'pro'; role: 'owner' | 'member' };
+const ownerA: Actor = { id: 'owner-a', farmId: farmA, plan: 'standard', role: 'owner' };
+const ownerB: Actor = { id: 'owner-b', farmId: farmB, plan: 'pro', role: 'owner' };
+const memberA: Actor = { ...ownerA, id: 'member-a', role: 'member' };
+const actors: Record<string, Actor> = { 'owner-a': ownerA, 'owner-b': ownerB, 'member-a': memberA, free: { ...ownerA, id: 'free', plan: 'free' } };
+const fixturePath = (farm: string, name: string) => path.join(temporaryDataDir, 'farms', farm, name);
+async function putFixture(farm: string, name: string, data: unknown) {
+  const target = fixturePath(farm, name);
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, JSON.stringify(data), 'utf8');
+}
+const contract = (farmId: string, expiresAt = '2099-01-01T00:00:00.000Z') => ({
+  version: 1, farmId, status: 'active', paymentSource: 'stripe',
+  providerContractId: 'sub_qr_fixture', expiresAt,
+});
+const request = (actor: string | null, url: string, method = 'GET', body?: unknown) =>
+  fetch(origin + '/api/qr-management' + url, {
+    method,
+    headers: { ...(actor ? { 'X-Test-Actor': actor } : {}), 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+before(async () => {
+  temporaryDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-qr-http-'));
+  process.env.FARMPRO_DATA_DIR = temporaryDataDir;
+  await putFixture(farmA, 'cattle.json', [
+    { id: 11, earTag: '9001', identificationNumber: 'official-9001', name: 'さくら',
+      birthday: '2020-01-01', sex: '雌' },
+  ]);
+  await putFixture(farmA, 'calves.json', [
+    { id: 21, calfNumber: 'TEMP-021', identificationNumber: '',
+      name: '子牛', birthday: '2026-01-01', sex: '雌' },
+  ]);
+  await putFixture(farmB, 'cattle.json', [
+    { id: 11, earTag: 'B-11', identificationNumber: 'official-b', name: '別農場の牛',
+      birthday: '2021-01-01', sex: '雌' },
+  ]);
+  await putFixture(farmB, 'calves.json', []);
+  const app = express();
+  app.use(express.json());
+  app.use('/api/qr-management', (req, res, next) => {
+    const actor = actors[String(req.header('X-Test-Actor') || '')];
+    if (!actor) { res.status(401).json({ message: 'Login required' }); return; }
+    res.locals.authUser = actor as typeof res.locals.authUser;
+    runWithFarm(actor.farmId, next);
+  }, qrPenRouter);
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  origin = 'http://127.0.0.1:' + address.port;
+});
+after(async () => {
+  server?.closeAllConnections();
+  if (server) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  if (previousDataDir === undefined) delete process.env.FARMPRO_DATA_DIR;
+  else process.env.FARMPRO_DATA_DIR = previousDataDir;
+  if (temporaryDataDir) await fs.rm(temporaryDataDir, { recursive: true, force: true });
+});
+
+test('missing login, missing paid addon, Free and expired contract cannot access pens', async () => {
+  assert.equal((await request(null, '/pens')).status, 401);
+  assert.equal((await request('owner-a', '/pens')).status, 403);
+  await putFixture(farmA, 'qr-addon-contract.json', contract(farmA));
+  assert.equal((await request('free', '/pens')).status, 403);
+  await putFixture(farmA, 'qr-addon-contract.json', contract(farmA, '2020-01-01T00:00:00.000Z'));
+  assert.equal((await request('owner-a', '/pens')).status, 403);
+  await putFixture(farmA, 'qr-addon-contract.json', contract(farmA));
+  assert.equal((await request('owner-a', '/pens')).status, 200);
+});
+
+test('farm contracts and pen rosters remain separate even with same record IDs', async () => {
+  await putFixture(farmB, 'qr-addon-contract.json', contract(farmB));
+  assert.equal((await request('member-a', '/pens', 'POST', { name: '不可', expectedRevision: 0 })).status, 403);
+  const created = await request('owner-a', '/pens', 'POST', { name: '第1牛房', expectedRevision: 0 });
+  assert.equal(created.status, 201);
+  const a = await created.json() as { pens: Array<{ id: string; name: string }>; revision: number };
+  assert.equal(a.revision, 1);
+  assert.equal(a.pens[0].name, '第1牛房');
+  const ownB = await request('owner-b', '/pens');
+  assert.equal(ownB.status, 200);
+  const b = await ownB.json() as { pens: unknown[]; revision: number };
+  assert.deepEqual(b.pens, []);
+  assert.equal(b.revision, 0);
+  assert.equal((await request('owner-b', '/pens/' + a.pens[0].id + '/animals')).status, 404);
+  const forbiddenContract = contract(farmB);
+  await putFixture(farmA, 'qr-addon-contract.json', forbiddenContract);
+  assert.equal((await request('owner-a', '/pens')).status, 403);
+  await putFixture(farmA, 'qr-addon-contract.json', contract(farmA));
+});
+
+test('validated movement reports real animal identities, rejects duplicates, stale revision and TEMP IDs', async () => {
+  const list = await (await request('owner-a', '/pens')).json() as { pens: Array<{ id: string }>; revision: number };
+  const penId = list.pens[0].id;
+  const move = (animal: { kind: string; recordId: string }, revision: number, from: string | null, to: string | null) =>
+    request('owner-a', '/pens/move-animal', 'POST', {
+      animal, expectedRevision: revision, expectedFromPenId: from, toPenId: to,
+    });
+  assert.equal((await request('member-a', '/pens/move-animal', 'POST', {
+    animal: { kind: 'cattle', recordId: '11' }, expectedRevision: 1, expectedFromPenId: null, toPenId: penId,
+  })).status, 403);
+  assert.equal((await move({ kind: 'cattle', recordId: '9999' }, 1, null, penId)).status, 404);
+  assert.equal((await move({ kind: 'calf', recordId: 'TEMP-021' }, 1, null, penId)).status, 400);
+  const accepted = await move({ kind: 'cattle', recordId: '11' }, 1, null, penId);
+  assert.equal(accepted.status, 200);
+  const updated = await accepted.json() as { revision: number; placements: Array<{ penId: string }> };
+  assert.equal(updated.revision, 2);
+  assert.equal(updated.placements.length, 1);
+  assert.equal((await move({ kind: 'cattle', recordId: '11' }, 1, null, penId)).status, 409);
+  assert.equal((await move({ kind: 'cattle', recordId: '11' }, 2, null, penId)).status, 409);
+  const detail = await request('owner-a', '/pens/' + penId + '/animals');
+  assert.equal(detail.status, 200);
+  const data = await detail.json() as { animals: Array<{ id: number; name: string; earTag: string }>; revision: number };
+  assert.deepEqual(data.animals.map(a => [a.id, a.name, a.earTag]), [[11, 'さくら', '9001']]);
+  assert.equal(data.revision, 2);
+  assert.equal(detail.headers.get('cache-control'), 'no-store');
+  assert.equal((await request('owner-b', '/pens/' + penId + '/animals')).status, 404);
+  const cattleBytes = await fs.readFile(fixturePath(farmA, 'cattle.json'), 'utf8');
+  assert.equal(JSON.parse(cattleBytes)[0].name, 'さくら');
+});
