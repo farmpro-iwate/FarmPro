@@ -22,6 +22,7 @@ import { getBreedingList } from '../services/breedingApi';
 import { getCattleList } from '../services/api';
 import { isLifecycleAlertSuppressed } from '../utils/animalLifecycleAlerts';
 import type { Breeding } from '../types/breeding';
+import { sortChronologically } from '../utils/search';
 
 type PregnancyRow = Breeding & { lifecycleInactive?: boolean };
 
@@ -139,23 +140,7 @@ function checkStatusColor(status: string) {
 }
 
 function sortRecords(records: PregnancyRow[]) {
-  return [...records].sort((a, b) => {
-    const priority: Record<string, number> = {
-      期限切れ: 1,
-      今日鑑定: 2,
-      再確認: 3,
-      鑑定待ち: 4,
-      予定日なし: 5,
-      妊娠: 6,
-      不受胎: 7,
-      流産: 8,
-    };
-    const statusA = checkStatus(a);
-    const statusB = checkStatus(b);
-    const diff = (priority[statusA] || 99) - (priority[statusB] || 99);
-    if (diff !== 0) return diff;
-    return statusDate(a).localeCompare(statusDate(b));
-  });
+  return sortChronologically(records, row => statusDate(row) || serviceDate(row) || row.createdAt);
 }
 
 function StatCard({ title, count }: { title: string; count: number }) {
