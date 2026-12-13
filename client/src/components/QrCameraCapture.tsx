@@ -47,17 +47,35 @@ export function QrCameraCapture({ disabled, onScan }: {
     setStarting(false);
   }
 
-  useEffect(() => () => {
-    generation.current++;
-    if (frame.current !== null) cancelAnimationFrame(frame.current);
-    for (const track of stream.current?.getTracks() || []) track.stop();
-    if (video.current) video.current.srcObject = null;
+  useEffect(() => {
+    const release = () => {
+      generation.current++;
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      for (const track of stream.current?.getTracks() || []) track.stop();
+      stream.current = null;
+      if (video.current) {
+        video.current.pause();
+        video.current.srcObject = null;
+      }
+      setActive(false);
+      setStarting(false);
+    };
+    // Camera must not continue recording when the user switches apps/tabs.
+    const onVisibility = () => { if (document.visibilityState !== 'visible') release(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', release);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', release);
+      release();
+    };
   }, []);
 
   useEffect(() => { if (disabled) stop(); }, [disabled]);
 
   async function start() {
-    if (active || starting || disabled) return;
+    if (active || starting || disabled || document.visibilityState !== 'visible') return;
     const Detector = getQrDetector();
     if (!Detector || !navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
       setError('この端末ではアプリ内カメラを利用できません。標準カメラからQRを開いてください。');
@@ -71,11 +89,11 @@ export function QrCameraCapture({ disabled, onScan }: {
         const formats = await Detector.getSupportedFormats();
         if (!formats.includes('qr_code')) throw new Error('このブラウザはQRの検出に対応していません。');
       }
-      if (ticket !== generation.current || disabled) return;
+      if (ticket !== generation.current || disabled || document.visibilityState !== 'visible') return;
       const media = await navigator.mediaDevices.getUserMedia({
         audio: false, video: { facingMode: { ideal: 'environment' } },
       });
-      if (ticket !== generation.current || disabled) {
+      if (ticket !== generation.current || disabled || document.visibilityState !== 'visible') {
         media.getTracks().forEach(track => track.stop());
         return;
       }
@@ -84,7 +102,7 @@ export function QrCameraCapture({ disabled, onScan }: {
       if (!element) throw new Error('カメラの表示を準備できませんでした。');
       element.srcObject = media;
       await element.play();
-      if (ticket !== generation.current) return;
+      if (ticket !== generation.current || document.visibilityState !== 'visible') { stop(); return; }
       setStarting(false);
       setActive(true);
       const detector = new Detector({ formats: ['qr_code'] });
@@ -137,9 +155,9 @@ export function QrCameraCapture({ disabled, onScan }: {
         <CircularProgress size={20} /><Typography>カメラを準備しています</Typography>
       </Stack>}
       {error && <Alert severity="warning">{error}</Alert>}
-      <Button variant="outlined" size="large" disabled={!supported || disabled || starting}
-        onClick={() => { if (active) stop(); else void start(); }}>
-        {active ? 'カメラを停止' : 'カメラでQRを読み取る'}
+      <Button variant="outlined" size="large" disabled={!supported || disabled}
+        onClick={() => { if (active || starting) stop(); else void start(); }}>
+        {starting ? 'カメラの準備を中止' : active ? 'カメラを停止' : 'カメラでQRを読み取る'}
       </Button>
     </Stack>
   );
