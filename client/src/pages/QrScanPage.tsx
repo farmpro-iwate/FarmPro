@@ -6,6 +6,7 @@ import { resolveQrScan } from '../services/qrScanApi';
 import { getCattleList } from '../services/api';
 import { getCalfList } from '../services/calfApi';
 import { resolveQrPenAnimalsForDevice } from '../utils/qrPenIdentity';
+import { QrCameraCapture } from '../components/QrCameraCapture';
 
 /**
  * QR scan landing page. The phone's camera app can open the QR URL; in-app
@@ -89,6 +90,7 @@ export function QrScanPage() {
       <Typography variant="h5" fontWeight={900}>QR管理・読み取り</Typography>
       <Typography>スマートフォンのカメラでFarm ProのQRコードを開くか、QRの内容を貼り付けて確認できます。</Typography>
       <Alert severity="info">QR管理オプションの有効な契約とログインが必要です。読み取りだけでは牛の記録を変更しません。</Alert>
+      <QrCameraCapture disabled={busy} onScan={value => { setRaw(value); void openScan(value); }} />
       <TextField
         label="QRコードの内容"
         value={raw}
