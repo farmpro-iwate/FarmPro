@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
@@ -92,7 +93,7 @@ export function FeedingList() {
 
   const filteredRows = useMemo(() => {
     const q = keyword.trim().toLowerCase();
-    return rows.filter((row) => {
+    return sortChronologically(rows.filter((row) => {
       if (q) {
         const text = [row.feedingDate,row.target,row.feedName,row.amount,row.unit,row.unitPrice,row.totalPrice,row.purpose,row.memo].join(' ').toLowerCase();
         if (!text.includes(q)) return false;
@@ -101,7 +102,7 @@ export function FeedingList() {
       if (unitFilter && row.unit !== unitFilter) return false;
       if ((startDate || endDate) && !isDateInRange(row.feedingDate, startDate, endDate)) return false;
       return true;
-    });
+    }), row => row.feedingDate || row.createdAt);
   }, [rows, keyword, purposeFilter, unitFilter, startDate, endDate]);
 
   const totalAmount = useMemo(() => filteredRows.reduce((sum, row) => sum + numberValue(row.amount), 0), [filteredRows]);
