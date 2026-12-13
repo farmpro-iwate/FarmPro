@@ -3,6 +3,7 @@ import { AppLayout } from './components/AppLayout';
 import { QrPenPage } from './pages/QrPenPage';
 import { QrLabelPrintPage } from './pages/QrLabelPrintPage';
 import { QrScanPage } from './pages/QrScanPage';
+import { rememberPendingQrLogin } from './utils/qrPendingLogin';
 import { SupplyInventoryPage } from './pages/SupplyInventoryPage';
 import { SupplyInventoryForm } from './pages/SupplyInventoryForm';
 import { getStoredAuthUser, hasAuthToken } from './services/authClient';
@@ -94,6 +95,13 @@ import { AnimalLifecycleForm } from './pages/AnimalLifecycleForm';
 
 function RequireRegistration({ children }: { children: React.ReactNode }) {
   const registered = Boolean(getStoredAuthUser() && hasAuthToken());
+  if (!registered && window.location.pathname === '/qr-management/scan') {
+    // An unauthenticated QR link must not be lost across the sign-in flow.
+    // Only the validated opaque token enters this-tab, time-limited storage.
+    rememberPendingQrLogin(window.location.search, window.sessionStorage);
+    // Remove the bearer-style locator from browser history before redirect.
+    window.history.replaceState(window.history.state, '', '/qr-management/scan');
+  }
   return registered ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
