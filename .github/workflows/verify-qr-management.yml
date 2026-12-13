@@ -1,0 +1,49 @@
+name: Verify QR management safely
+
+on:
+  pull_request:
+    branches:
+      - agent/paid-mainline-sync
+    paths:
+      - 'server/**'
+      - 'client/**'
+      - '.github/workflows/verify-qr-management.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qr-verification:
+    name: QR tests and builds (no deployment)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout pull request code
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+      - name: Run QR HTTP isolation and authorization tests
+        working-directory: server
+        run: npx tsx --test src/qrAddonEntitlement.test.ts src/qrPenRoster.test.ts src/routes/qrPen.http.test.ts
+      - name: Build server with TypeScript
+        working-directory: server
+        run: npm run build
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Run QR local identity tests
+        working-directory: client
+        run: npx vitest run src/utils/qrPenIdentity.test.ts
+      - name: Build client
+        working-directory: client
+        run: npm run build
