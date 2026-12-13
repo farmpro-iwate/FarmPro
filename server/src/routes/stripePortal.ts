@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { createStripePortal } from '../stripePortalStore';
+import { qrCheckoutPreflight } from '../qrCheckoutPreflight';
 export const stripePortalRouter = Router();
 stripePortalRouter.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 const attempts = new Map<string,{ count:number; until:number }>();
@@ -20,4 +21,20 @@ stripePortalRouter.post('/portal',async(req,res)=>{
     };
     res.status(messages[code]?409:503).json({message:messages[code] || 'Stripeの契約管理を開けません。時間をおいて再確認してください。',code:messages[code]?code:'STRIPE_PORTAL_UNAVAILABLE'});
   }
+});
+
+/** Read-only pricing and eligibility check; never creates a Stripe session. */
+stripePortalRouter.post('/qr-checkout/preflight', (req, res) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
+      Object.keys(req.body).some(key => key !== 'period')) {
+    res.status(400).json({ available: false, code: 'QR_INVALID_REQUEST' });
+    return;
+  }
+  const actor = res.locals.authUser;
+  if (!actor) {
+    res.status(401).json({ available: false, code: 'QR_LOGIN_REQUIRED' });
+    return;
+  }
+  const result = qrCheckoutPreflight(actor, req.body.period);
+  res.status(result.code === 'QR_INVALID_PERIOD' ? 400 : 200).json(result);
 });
