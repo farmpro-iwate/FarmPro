@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Chip, IconButton, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
@@ -106,9 +107,9 @@ export function BlvList() {
   const pendingCount = syncStates.filter(status => status.pending).length;
   const syncWarnings = [...new Set(syncStates.map(status => status.warning).filter((warning): warning is string => Boolean(warning)))];
 
-  const filteredItems = useMemo(() => items.filter((item) =>
+  const filteredItems = useMemo(() => sortChronologically(items.filter((item) =>
     matchesAnyText([item.cowEarTag, item.cowName, item.note, item.isolationMemo], keyword) && matchesSelect(item.result, result)
-  ), [items, keyword, result]);
+  ), row => row.testDate || row.createdAt), [items, keyword, result]);
 
   const handleDelete = async (item: BlvTest) => {
     if (deletingRef.current) return;
