@@ -33,6 +33,17 @@ describe('QR pen animal resolution', () => {
     ], []).animals).toHaveLength(0);
   });
 
+  it('never falls back to an ear tag when the server has an official ID but the device does not', () => {
+    const remote: QrServerAnimal[] = [{
+      id: 7, kind: 'cattle', earTag: '9001', identificationNumber: 'official-9001',
+      name: 'さくら', birthday: '2020-01-01', sex: '雌',
+    }];
+    const uncertain = cattle(99, '9001', 'さくら', '');
+    expect(resolveQrPenAnimalsForDevice(remote, [uncertain], [])).toEqual({
+      animals: [], unavailableCount: 1,
+    });
+  });
+
   it('hides unconfirmed calves lacking an official identity instead of relying on temporary IDs', () => {
     const remote: QrServerAnimal[] = [{
       id: 7, kind: 'calf', earTag: 'TEMP-007', identificationNumber: '',
