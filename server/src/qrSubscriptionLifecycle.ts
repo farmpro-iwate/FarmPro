@@ -51,6 +51,7 @@ export function transitionQrSubscription(
       typeof update.cancelAtPeriodEnd !== 'boolean' ||
       typeof update.livemode !== 'boolean' ||
       !safeTimestamp(update.periodEnd) ||
+      update.periodEnd !== verified.currentPeriodEnd ||
       update.periodEnd > nowSeconds + MAX_PERIOD) return null;
 
   if (previous) {
