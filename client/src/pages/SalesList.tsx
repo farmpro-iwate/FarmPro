@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
@@ -240,13 +241,13 @@ export function SalesList() {
 
   const filteredRows = useMemo(() => {
     const q = keyword.trim().toLowerCase();
-    return (showSupersededPlans ? rows : activeRows).filter((row) => {
+    return sortChronologically((showSupersededPlans ? rows : activeRows).filter((row) => {
       if (statusFilter !== 'すべて' && row.status !== statusFilter) return false;
       if (targetTypeFilter !== 'すべて' && row.targetType !== targetTypeFilter) return false;
       if (!q) return true;
       const text = [row.targetType,row.targetNumber,row.targetName,row.sex,row.motherName,row.shippingPlanDate,row.shippingDate,row.saleDate,row.buyer,row.marketName,row.saleWeight,row.salePrice,row.status,row.reason,row.memo].join(' ').toLowerCase();
       return text.includes(q);
-    });
+    }), row => row.saleDate || row.shippingDate || row.shippingPlanDate || row.createdAt);
   }, [rows, activeRows, showSupersededPlans, keyword, statusFilter, targetTypeFilter]);
 
   const totalPrice = useMemo(() => filteredRows.reduce((sum, row) => { const n = Number(row.salePrice); return Number.isNaN(n) ? sum : sum + n; }, 0), [filteredRows]);
