@@ -1,3 +1,4 @@
+import { qrPenRouter } from './routes/qrPen';
 import { stripePortalRouter } from './routes/stripePortal';
 import { lineSessionRouter } from './routes/lineSession';
 import { linePreviewSignupRouter } from './routes/linePreviewSignup';
@@ -142,6 +143,7 @@ app.use('/api', requireAuth);
 app.use('/api/sale-statement-document-ai', saleStatementDocumentAiRouter);
 app.use('/api/feed-document-ai', feedDocumentAiRouter);
 app.use('/api/billing', stripePortalRouter);
+app.use('/api/qr-management', qrPenRouter);
 
 app.get('/api/operator/access', requireOperator, (_req, res) => {
   res.json({ operator: true });
