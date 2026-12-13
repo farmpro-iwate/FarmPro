@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 import { useMemo, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Chip, Grid, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
@@ -55,7 +56,7 @@ export function FeedingAlertActionList() {
 
   const filteredItems = useMemo(() => {
     const q = keyword.trim().toLowerCase();
-    return items.filter((item) => {
+    return sortChronologically(items.filter((item) => {
       if (focusedRecordId && String(item.id) !== focusedRecordId) return false;
       if (q && ![item.actionDate, item.calfName, item.ageDays, item.alertType, item.actionType, item.memo, item.nextCheckDate, item.status].join(' ').toLowerCase().includes(q)) return false;
       if (alertType && item.alertType !== alertType) return false;
@@ -63,7 +64,7 @@ export function FeedingAlertActionList() {
       if (!inDateRange(item.actionDate || '', actionDateFrom, actionDateTo)) return false;
       if (!inDateRange(item.nextCheckDate || '', nextCheckDateFrom, nextCheckDateTo)) return false;
       return true;
-    });
+    }), row => row.actionDate || row.createdAt);
   }, [items, keyword, alertType, status, actionDateFrom, actionDateTo, nextCheckDateFrom, nextCheckDateTo, focusedRecordId]);
 
   const activeFilterCount = [keyword, alertType, status, actionDateFrom, actionDateTo, nextCheckDateFrom, nextCheckDateTo].filter(Boolean).length;
