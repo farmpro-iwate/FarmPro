@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/AppLayout';
 import { QrPenPage } from './pages/QrPenPage';
+import { QrLabelPrintPage } from './pages/QrLabelPrintPage';
 import { QrScanPage } from './pages/QrScanPage';
 import { SupplyInventoryPage } from './pages/SupplyInventoryPage';
 import { SupplyInventoryForm } from './pages/SupplyInventoryForm';
@@ -167,6 +168,7 @@ export default function App() {
       <Route path="/treatments/:id/edit" element={<RequireRegistration><AppLayout><TreatmentForm mode="edit" /></AppLayout></RequireRegistration>} />
 
       <Route path="/qr-management/scan" element={<RequireRegistration><AppLayout><QrScanPage /></AppLayout></RequireRegistration>} />
+      <Route path="/qr-management/labels" element={<RequireRegistration><AppLayout><QrLabelPrintPage /></AppLayout></RequireRegistration>} />
       <Route path="/qr-management/pens/:penId" element={<RequireRegistration><AppLayout><QrPenPage /></AppLayout></RequireRegistration>} />
       <Route path="/cattle" element={<RequireRegistration><AppLayout><CattleList /></AppLayout></RequireRegistration>} />
       <Route path="/cattle/growing" element={<RequireRegistration><AppLayout><CattleList stageFilter="育成牛" /></AppLayout></RequireRegistration>} />
