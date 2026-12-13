@@ -35,6 +35,7 @@ import type { AnimalLifecycle } from '../types/animalLifecycle';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
 import { formatAnimalAge } from '../utils/animalAge';
+import { sortChronologically } from '../utils/search';
 
 type CattleRow = {
   id: number;
@@ -180,7 +181,7 @@ export function CattleList({ stageFilter = 'all' }: { stageFilter?: 'all' | '育
   }, [residentRows, planSnapshot, today]);
 
   const filteredRows = useMemo(() => {
-    return activeRows.filter((row) => {
+    return sortChronologically(activeRows.filter((row) => {
       if (stageFilter === '育成牛' ? row.stage !== '育成牛' : lifecycleView !== 'culled' && row.stage === '育成牛') return false;
       const keywordOk = !search || [
         row.earTag,
@@ -198,7 +199,7 @@ export function CattleList({ stageFilter = 'all' }: { stageFilter?: 'all' | '育
       const hasAttention = summary ? hasCattlePlanAttention(summary, today) : false;
       const attentionOk = attentionFilter === 'すべて' || hasAttention;
       return keywordOk && attentionOk;
-    });
+    }), row => row.birthday || row.createdAt, 'newest');
   }, [activeRows, search, attentionFilter, planMap, today, stageFilter, lifecycleView]);
 
   const handleDelete = async (id: number) => {
