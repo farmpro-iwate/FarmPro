@@ -25,6 +25,7 @@ import { assertBreedingSyncContext, deleteBreeding, getBreedingList, getBreeding
   getBreedingSyncStatus, BREEDING_SYNC_STATUS_EVENT } from '../services/breedingApi';
 import { daysUntil } from '../utils/breeding';
 import { matchesAnyText, matchesSelect } from '../utils/search';
+import { sortChronologically } from '../utils/search';
 
 function resultColor(result: string) {
   if (result === '受胎') return 'success';
@@ -109,23 +110,6 @@ function cautionMessages(item: Breeding) {
   }
   if (!item.nextHeatExpectedDate && !item.pregnancyCheckExpectedDate && !item.expectedCalvingDate) messages.push('次回予定日が不足しています');
   return messages;
-}
-
-function priorityRank(item: Breeding) {
-  if (item.breedingStatus === '分娩済み') return 10;
-  const today = new Date();
-  const actionDate = parseDate(nextAction(item).date);
-  if (actionDate) {
-    const diff = dateDiffDays(today, actionDate);
-    if (diff < 0) return 0;
-    if (diff <= 3) return 1;
-  }
-  if (currentStage(item) === '妊娠鑑定待ち') return 2;
-  if (item.pregnancyResult === '受胎' && item.expectedCalvingDate) {
-    const calving = parseDate(item.expectedCalvingDate);
-    if (calving && dateDiffDays(today, calving) <= 14) return 3;
-  }
-  return 9;
 }
 
 function stageColor(stage: string) {
@@ -270,14 +254,7 @@ export function BreedingList() {
 
   const filteredItems = useMemo(() => {
     const filtered = items.filter((item) => matchesAnyText([item.cowEarTag, item.cowName, item.breedingMethod, item.breedingStatus, item.pregnancyResult, breedingSire(item), breedingActor(item), breedingPartner(item), item.note], keyword) && matchesSelect(item.pregnancyResult, result) && matchesSelect(item.breedingMethod, method) && matchesSelect(currentStage(item), stage));
-    return filtered.sort((a, b) => {
-      const rankDiff = priorityRank(a) - priorityRank(b);
-      if (rankDiff !== 0) return rankDiff;
-      const aDate = parseDate(nextAction(a).date); const bDate = parseDate(nextAction(b).date);
-      if (aDate && bDate) return aDate.getTime() - bDate.getTime();
-      if (aDate) return -1; if (bDate) return 1;
-      return performedDate(b).localeCompare(performedDate(a));
-    });
+    return sortChronologically(filtered, item => performedDate(item) || item.heatDate || item.createdAt);
   }, [items, keyword, result, method, stage]);
 
   const handleDelete = async (item: Breeding) => {
