@@ -1,3 +1,4 @@
+import { sortChronologically } from '../utils/search';
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
@@ -290,7 +291,7 @@ export function CalfList() {
     !isSoldCalfRow(row, parentSales) &&
     displayedCalfStatus(row, cattleRows) !== '牛台帳へ移行済み'), [rows, cattleRows, parentSales]);
 
-  const filteredRows = useMemo(() => activeRows.filter((row) => {
+  const filteredRows = useMemo(() => sortChronologically(activeRows.filter((row) => {
     const keyword = search.trim().toLowerCase();
     const feedingMethod = row.feedingMethod || '人工哺育';
     const weaningStatus = row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前');
@@ -302,7 +303,7 @@ export function CalfList() {
     const feedingOk = feedingFilter === 'すべて' || feedingMethod === feedingFilter;
     const weaningOk = weaningFilter === 'すべて' || weaningStatus === weaningFilter;
     return keywordOk && sexOk && statusOk && feedingOk && weaningOk;
-  }), [activeRows, cattleRows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
+  ), row => row.birthday || row.createdAt), [activeRows, cattleRows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
 
   const summary = useMemo(() => ({
     nursing: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳前').length,
