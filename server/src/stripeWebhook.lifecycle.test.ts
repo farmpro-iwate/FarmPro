@@ -17,7 +17,7 @@ let savedSecret: string | undefined;
 async function read(name: string) {
   return JSON.parse(await fs.readFile(path.join(root, name), 'utf8'));
 }
-async function sendEvent(type: string, object: Record<string, unknown>, eventId: string) {
+async function sendEvent(type: string, object: Record<string, unknown>, eventId: string, expectedStatus = 200) {
   const body = Buffer.from(JSON.stringify({ id: eventId, type, data: { object } }));
   const timestamp = Math.floor(Date.now() / 1000);
   const signature = crypto.createHmac('sha256', SECRET).update(`${timestamp}.${body.toString('utf8')}`).digest('hex');
@@ -32,7 +32,7 @@ async function sendEvent(type: string, object: Record<string, unknown>, eventId:
     json: (value: unknown) => { payload = value; return res; },
   } as unknown as Response;
   await stripeWebhookHandler(req, res);
-  assert.equal(status, 200, JSON.stringify(payload));
+  assert.equal(status, expectedStatus, JSON.stringify(payload));
 }
 
 beforeEach(async () => {
@@ -79,4 +79,29 @@ test('monthly renewal and cancel-at-period-end preserve Standard until the contr
   assert.equal((await read('users.json'))[0].plan, 'free');
   assert.equal(await getActiveSubscriptionSummary(USER_ID), null);
   assert.equal(await fs.readFile(farmPath, 'utf8'), originalData);
+});
+
+test('QR add-on checkout remains unfulfilled and never changes an existing base plan', async () => {
+  const farmPath = path.join(root, 'farms', 'farm-paid-regression', 'cattle.json');
+  const original = await fs.readFile(farmPath, 'utf8');
+  const checkout = {
+    client_reference_id: USER_ID, currency: 'jpy', amount_total: 2750,
+    subscription: 'sub_QrCheckoutFixture',
+    metadata: { farmpro_product: 'qr_management', farmpro_product_version: '1',
+      billing_period: 'monthly', farm_id: 'farm-paid-regression', user_id: USER_ID },
+  };
+  // Deliberately use a known base-plan amount. Product metadata must win.
+  await sendEvent('checkout.session.completed', checkout, 'evt_qr_held_for_review', 500);
+  assert.equal((await read('users.json'))[0].plan, 'free');
+  assert.equal(await getActiveSubscriptionSummary(USER_ID), null);
+  assert.equal(await fs.readFile(farmPath, 'utf8'), original);
+  const eventsPath = path.join(root, 'stripeWebhookEvents.json');
+  const events = await fs.readFile(eventsPath, 'utf8').then(JSON.parse).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }) as Array<{ id: string }>;
+  assert.equal(events.some(row => row.id === 'evt_qr_held_for_review'), false);
+  // Stripe retry must not silently activate a base subscription.
+  await sendEvent('checkout.session.completed', checkout, 'evt_qr_held_for_review', 500);
+  assert.equal((await read('users.json'))[0].plan, 'free');
 });

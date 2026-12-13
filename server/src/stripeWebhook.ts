@@ -201,6 +201,15 @@ async function deactivateSubscription(subscriptionId: string) {
 }
 
 async function handleCheckoutCompleted(object: Record<string, unknown>) {
+  // QR add-on checkout must never be interpreted as a Standard/Pro upgrade,
+  // even if a coupon or future price happens to match an existing plan.
+  // Until a separately verified QR subscription lifecycle is implemented,
+  // fail with a retryable webhook error and do not mark the event processed.
+  const metadata = object.metadata;
+  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata) &&
+      (metadata as Record<string, unknown>).farmpro_product === 'qr_management') {
+    throw new Error('QR_ADDON_FULFILLMENT_NOT_READY');
+  }
   const offer = checkoutOffer(object);
   if (!offer) throw new Error('UNKNOWN_STRIPE_OFFER');
 
