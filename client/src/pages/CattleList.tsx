@@ -43,6 +43,7 @@ type CattleRow = {
   identificationNumber?: string;
   name: string;
   birthday?: string;
+  createdAt?: string;
   sex?: '雌' | '雄' | '去勢';
   sire?: string;
   dam?: string;
