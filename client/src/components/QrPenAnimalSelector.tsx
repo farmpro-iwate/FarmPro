@@ -37,6 +37,11 @@ export function qrPenAnimalDetailPath(row: QrPenAnimal) {
   return row.kind === 'cattle' ? `/cattle/${row.id}` : `/calves/${row.id}`;
 }
 
+/** Open the cattle's existing activity choices, not an unverified action form. */
+export function qrPenAnimalRecordPath(row: QrPenAnimal) {
+  return row.kind === 'cattle' ? `/cattle/${row.id}?qrAction=record` : `/calves/${row.id}`;
+}
+
 /**
  * Only render after the server has authorized the QR addon and pen membership.
  * Caller must supply actual pen members (never unfiltered cattle/calf ledgers).
