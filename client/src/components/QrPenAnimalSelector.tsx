@@ -39,7 +39,7 @@ export function qrPenAnimalDetailPath(row: QrPenAnimal) {
 
 /** Open the cattle's existing activity choices, not an unverified action form. */
 export function qrPenAnimalRecordPath(row: QrPenAnimal) {
-  return row.kind === 'cattle' ? `/cattle/${row.id}?qrAction=record` : `/calves/${row.id}`;
+  return row.kind === 'cattle' ? `/cattle/${row.id}?qrAction=record` : `/calves/${row.id}?qrAction=record`;
 }
 
 /**
@@ -85,11 +85,9 @@ export function QrPenAnimalSelector({
                 <Button component={RouterLink} to={qrPenAnimalDetailPath(row)} variant="outlined" size="large" aria-label={`${qrPenAnimalLabel(row)}のカルテを開く`}>
                   カルテを開く
                 </Button>
-                {row.kind === 'cattle' && (
-                  <Button component={RouterLink} to={qrPenAnimalRecordPath(row)} variant="contained" size="large" aria-label={`${qrPenAnimalLabel(row)}の活動を登録`}>
-                    活動を登録
-                  </Button>
-                )}
+                <Button component={RouterLink} to={qrPenAnimalRecordPath(row)} variant="contained" size="large" aria-label={`${qrPenAnimalLabel(row)}の活動を登録`}>
+                  活動を登録
+                </Button>
               </Stack>
             </Stack>
           </CardContent>
