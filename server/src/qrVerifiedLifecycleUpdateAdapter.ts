@@ -23,10 +23,12 @@ export function buildVerifiedQrLedgerUpdate(
       candidate.userId !== verified.userId ||
       candidate.period !== verified.period ||
       candidate.livemode !== verified.livemode ||
-      verified.currentPeriodEnd === null ||
-      !Number.isSafeInteger(verified.currentPeriodEnd) ||
-      verified.currentPeriodEnd <= 0 ||
-      verified.currentPeriodEnd > nowSeconds + 370 * 24 * 3600) return null;
+      (verified.currentPeriodEnd !== null &&
+        (!Number.isSafeInteger(verified.currentPeriodEnd) ||
+         verified.currentPeriodEnd <= 0 ||
+         verified.currentPeriodEnd > nowSeconds + 370 * 24 * 3600))) return null;
+  // Only terminal/inactive snapshots may omit Stripe's period end.
+  if (verified.currentPeriodEnd === null && verified.status !== 'inactive') return null;
   if (candidate.eventType === 'customer.subscription.deleted' &&
       verified.status !== 'inactive') return null;
   if (verified.status !== 'active' && verified.status !== 'inactive') return null;
