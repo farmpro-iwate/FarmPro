@@ -67,7 +67,10 @@ export function QrScanPage() {
         throw new Error('この端末の台帳と個体を安全に照合できません。耳標・個体識別番号と同期状態を確認してください。');
       }
       const animal = matched.animals[0];
-      navigate(animal.kind === 'cattle' ? `/cattle/${animal.id}` : `/calves/${animal.id}`, { replace: true });
+      // QR cattle scans land on the existing, guarded activity choices so
+      // the worker can register the observed action without extra navigation.
+      // Scanning never submits or changes a cattle record.
+      navigate(animal.kind === 'cattle' ? `/cattle/${animal.id}?qrAction=record` : `/calves/${animal.id}`, { replace: true });
     } catch (cause) {
       if (!controller.signal.aborted) {
         setError(cause instanceof Error ? cause.message : 'QRコードを確認できませんでした。');

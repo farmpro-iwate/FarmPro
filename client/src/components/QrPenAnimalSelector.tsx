@@ -37,6 +37,11 @@ export function qrPenAnimalDetailPath(row: QrPenAnimal) {
   return row.kind === 'cattle' ? `/cattle/${row.id}` : `/calves/${row.id}`;
 }
 
+/** Open the cattle's existing activity choices, not an unverified action form. */
+export function qrPenAnimalRecordPath(row: QrPenAnimal) {
+  return row.kind === 'cattle' ? `/cattle/${row.id}?qrAction=record` : `/calves/${row.id}`;
+}
+
 /**
  * Only render after the server has authorized the QR addon and pen membership.
  * Caller must supply actual pen members (never unfiltered cattle/calf ledgers).
@@ -76,9 +81,16 @@ export function QrPenAnimalSelector({
                   {row.sex && <Typography variant="body2" color="text.secondary">{row.sex}</Typography>}
                 </Stack>
               </Box>
-              <Button component={RouterLink} to={qrPenAnimalDetailPath(row)} variant="outlined" size="large" aria-label={`${qrPenAnimalLabel(row)}のカルテを開く`}>
-                カルテを開く
-              </Button>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                <Button component={RouterLink} to={qrPenAnimalDetailPath(row)} variant="outlined" size="large" aria-label={`${qrPenAnimalLabel(row)}のカルテを開く`}>
+                  カルテを開く
+                </Button>
+                {row.kind === 'cattle' && (
+                  <Button component={RouterLink} to={qrPenAnimalRecordPath(row)} variant="contained" size="large" aria-label={`${qrPenAnimalLabel(row)}の活動を登録`}>
+                    活動を登録
+                  </Button>
+                )}
+              </Stack>
             </Stack>
           </CardContent>
         </Card>
