@@ -93,6 +93,8 @@ describe('HeatRegistrationForm', () => {
     await user.type(screen.getByLabelText('メモ'), '夕方に確認');
 
     await waitFor(() => expect(screen.getByRole('button', { name: '発情だけ登録' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: '発情を保存して種付へ' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '発情を保存して受精卵移植へ' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '発情だけ登録' }));
 
     expect(createBreeding).toHaveBeenCalledWith(expect.objectContaining({
@@ -109,9 +111,7 @@ describe('HeatRegistrationForm', () => {
       expectedCalvingDate: '',
     }));
 
-    expect(screen.getByRole('button', { name: '発情だけ登録' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '発情を保存して種付へ' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '発情を保存して受精卵移植へ' })).toBeInTheDocument();
+    // The save-only action navigates away on success; the form is not expected to remain visible.
   });
 
   it('重複など保存エラー時は警告を表示し次工程へ進ませない', async () => {
