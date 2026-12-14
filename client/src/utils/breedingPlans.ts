@@ -160,7 +160,15 @@ export function projectBreedingPlans(record: BreedingPlanRecord, options: Breedi
     addAutomatic('next-heat', 'nextHeatExpectedDate', (date) => calculateNextHeatExpectedDate(date, cycleDays));
     addAutomatic('pregnancy-check', 'pregnancyCheckExpectedDate', (date) => calculatePregnancyCheckExpectedDate(date, cycleDays));
   } else if (heat) {
-    add('breeding-choice', null, 'none');
+    // A confirmed heat without insemination is its own observed cycle.
+    // Keep the next expected heat visible when the record explicitly stores it.
+    if (record.breedingMethod === '未選択' &&
+        record.breedingStatus === '発情確認' &&
+        hasValue(record.nextHeatExpectedDate)) {
+      add('next-heat', read('nextHeatExpectedDate'));
+    } else {
+      add('breeding-choice', null, 'none');
+    }
   } else if (['nextHeatExpectedDate', 'pregnancyCheckExpectedDate', 'expectedCalvingDate'].some((field) => hasValue(record[field as keyof BreedingPlanRecord]))) {
     issue('missing-activity');
   }
