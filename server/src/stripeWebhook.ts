@@ -250,6 +250,20 @@ async function processStripeEvent(event: StripeEvent) {
     return;
   }
 
+  // QR subscription lifecycle fulfillment is not connected yet. Do not
+  // acknowledge QR-specific subscription events as processed: that would
+  // permanently lose renewals and cancellation notifications.
+  // The existing Standard/Pro subscription handler remains untouched.
+  if (event.type === 'customer.subscription.updated' ||
+      event.type === 'customer.subscription.deleted' ||
+      event.type === 'customer.subscription.created') {
+    const metadata = object.metadata;
+    if (metadata && typeof metadata === 'object' && !Array.isArray(metadata) &&
+        (metadata as Record<string, unknown>).farmpro_product === 'qr_management') {
+      throw new Error('QR_ADDON_LIFECYCLE_FULFILLMENT_NOT_READY');
+    }
+  }
+
   if (event.type === 'checkout.session.completed') {
     await handleCheckoutCompleted(object);
   } else if (event.type === 'customer.subscription.deleted') {
