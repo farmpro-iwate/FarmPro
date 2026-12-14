@@ -51,6 +51,7 @@ import { findActivityAnimal } from '../utils/activityRecordAnimal';
 import { ACTIVITY_RECORD_SYNC_STATUS_EVENT, getActivityRecords } from '../services/activityRecordsApi';
 
 import { homeCattleBreedingPlans, homeBreedingAttentionCount } from '../utils/homeBreedingAttention';
+import { pregnancyCheckStoryItem } from '../utils/pregnancyCheckStory';
 
 type AnyRow = Record<string, any> & { id: string | number };
 
@@ -529,6 +530,13 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         earTag: row.cowEarTag,
         sourcePath: `/breedings/${row.id}/edit`
       });
+    });
+
+    // Pregnancy examination is independent of insemination/ET history.
+    // Use the examination date, not the breeding date or an edit timestamp.
+    summaryBreedings.forEach((row) => {
+      const entry = pregnancyCheckStoryItem(row, cattle, todayText());
+      if (entry) items.push(entry);
     });
 
     calvings.forEach((row) => {
