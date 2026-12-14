@@ -28,13 +28,13 @@ describe('QrPenAnimalSelector', () => {
     expect(qrPenAnimalDetailPath(animals[0])).toBe('/cattle/1');
     expect(qrPenAnimalDetailPath(animals[2])).toBe('/calves/3');
     expect(qrPenAnimalRecordPath(animals[0])).toBe('/cattle/1?qrAction=record');
-    expect(qrPenAnimalRecordPath(animals[2])).toBe('/calves/3');
+    expect(qrPenAnimalRecordPath(animals[2])).toBe('/calves/3?qrAction=record');
     render(<MemoryRouter><QrPenAnimalSelector penName="第1牛房" animals={animals} /></MemoryRouter>);
     expect(screen.getByText('所属 3頭。耳標番号または名号で探してください。')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /耳標 9001.*さくら.*カルテを開く/ })).toHaveAttribute('href', '/cattle/1');
     expect(screen.getByRole('link', { name: /耳標未装着.*カルテを開く/ })).toHaveAttribute('href', '/calves/3');
     expect(screen.getByRole('link', { name: /耳標 9001.*さくら.*活動を登録/ })).toHaveAttribute('href', '/cattle/1?qrAction=record');
-    expect(screen.queryByRole('link', { name: /耳標未装着.*活動を登録/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /耳標未装着.*活動を登録/ })).toHaveAttribute('href', '/calves/3?qrAction=record');
     fireEvent.change(screen.getByRole('textbox', { name: '耳標番号・名号で検索' }), { target: { value: 'りつか' } });
     expect(screen.getAllByRole('link', { name: /カルテを開く/ })).toHaveLength(1);
     expect(screen.getByRole('link', { name: /カルテを開く/ })).toHaveAttribute('href', '/cattle/2');
