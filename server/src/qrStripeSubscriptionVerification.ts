@@ -60,7 +60,7 @@ export function verifyQrSubscription(
       subscription.status !== 'active' ||
       subscription.currency !== 'jpy' ||
       subscription.collection_method !== 'charge_automatically' ||
-      subscription.cancel_at_period_end === true) return null;
+      typeof subscription.cancel_at_period_end !== 'boolean') return null;
   const metadata = object(subscription.metadata);
   if (metadata?.farmpro_product !== 'qr_management' ||
       metadata.farmpro_product_version !== '1' ||
