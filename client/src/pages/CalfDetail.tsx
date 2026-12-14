@@ -415,6 +415,7 @@ export function CalfDetail() {
   const canPromote = Boolean(calf && !breedingInactive && !promotedCattleId && !isTemporaryCalfNumber);
   const isSold = Boolean(soldSale);
   const canRegisterActivity = !isSold && !isDeceased;
+  const openedForQrRecording = new URLSearchParams(location.search).get('qrAction') === 'record';
   const lifecycleQuery = new URLSearchParams({ animalKind: 'calf', animalId: calfId, returnTo: `/calves/${calfId}` });
   const treatmentQuery = new URLSearchParams({ calfId, targetNumber: calf?.calfNumber || '', targetName: calf?.name || '', returnTo: `/calves/${calfId}` });
   const medicationQuery = new URLSearchParams({ ...Object.fromEntries(treatmentQuery), recordType: '投薬' });
