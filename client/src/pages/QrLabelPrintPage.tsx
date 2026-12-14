@@ -2,13 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, FormControlLabel, MenuItem, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { getAuthToken, getStoredAuthUser } from '../services/authClient';
+import { getCattleList } from '../services/api';
+import { getCalfList } from '../services/calfApi';
+import { canIssueQrForThisDevice } from '../utils/qrLabelReadiness';
 import { buildFarmProQrLabelUrl } from '../utils/qrLabelPayload';
 import { createFarmProQrMatrix, qrMatrixToSvgPath } from '../utils/qrCodeMatrix';
 
 type Kind = 'pen' | 'cattle' | 'calf';
-type Subject = { kind: Kind; id: string; label: string; tag?: string; name?: string };
+type Subject = { kind: Kind; id: string; label: string; tag?: string; name?: string; deviceReady: boolean };
 type PenList = { pens: { id: string; name: string }[] };
-type AnimalRecord = { id: number; earTag?: string; calfNumber?: string; name: string };
+type AnimalRecord = { id: number; earTag?: string; calfNumber?: string; name: string; birthday: string; sex: string; identificationNumber?: string };
 
 const isRealTag = (value?: string) => Boolean(value && !value.startsWith('TEMP-'));
 function printableSubject(s: Subject, showTag: boolean, showName: boolean) {
@@ -55,11 +58,21 @@ export function QrLabelPrintPage() {
       });
       if (!response.ok) throw new Error('発行対象の一覧を確認できませんでした。');
       const raw: unknown = await response.json();
+      // Issuance is unsafe when the current device cannot identify the same
+      // physical animal that the server would later resolve from the QR.
+      const deviceCattle = kind === 'cattle' ? await getCattleList() : [];
+      const deviceCalves = kind === 'calf' ? await getCalfList() : [];
       const list: Subject[] = kind === 'pen'
-        ? ((raw as PenList).pens || []).map(p => ({ kind, id: p.id, label: p.name }))
+        ? ((raw as PenList).pens || []).map(p => ({ kind, id: p.id, label: p.name, deviceReady: true }))
         : ((Array.isArray(raw) ? raw : []) as AnimalRecord[]).map(p => ({
           kind, id: String(p.id), label: p.name,
           tag: kind === 'cattle' ? p.earTag : p.calfNumber, name: p.name,
+          deviceReady: canIssueQrForThisDevice({
+            id: p.id, kind: kind as 'cattle' | 'calf',
+            earTag: kind === 'cattle' ? p.earTag || '' : p.calfNumber || '',
+            identificationNumber: p.identificationNumber,
+            name: p.name, birthday: p.birthday, sex: p.sex,
+          }, deviceCattle, deviceCalves),
         }));
       const current = getStoredAuthUser();
       if (getAuthToken() !== auth || current?.id !== user.id || current.farmId !== user.farmId)
@@ -71,6 +84,7 @@ export function QrLabelPrintPage() {
   }, [kind]);
 
   const chosen = subjects.find(s => s.id === selectedId);
+  const chosenReady = Boolean(chosen?.deviceReady);
   const url = useMemo(() => {
     try { return token ? buildFarmProQrLabelUrl(token) : ''; }
     catch { return ''; }
@@ -81,7 +95,7 @@ export function QrLabelPrintPage() {
   }, [url]);
 
   async function issue() {
-    if (!chosen || !canIssue || loading) return;
+    if (!chosen || !chosenReady || !canIssue || loading) return;
     const auth = getAuthToken();
     const user = getStoredAuthUser();
     if (!auth || !user) return;
@@ -154,11 +168,14 @@ export function QrLabelPrintPage() {
           fullWidth disabled={loading || !subjects.length}>
           {subjects.map(s => <MenuItem key={s.id} value={s.id}>{s.kind === 'pen' ? s.label : `${isRealTag(s.tag) ? s.tag + '　' : ''}${s.name}`}</MenuItem>)}
         </TextField>
+        {kind !== 'pen' && chosen && !chosenReady && <Alert severity="warning">
+          この端末の台帳とサーバーの個体情報が一致しません。耳標・個体識別番号・名号・生年月日と同期状態を確認してください。誤った個体のQR発行を防ぐため、発行を停止しています。
+        </Alert>}
         {kind !== 'pen' && <Stack>
           <FormControlLabel control={<Switch checked={showTag} onChange={(_, value) => setShowTag(value)} />} label="耳標番号をラベルに表示" />
           <FormControlLabel control={<Switch checked={showName} onChange={(_, value) => setShowName(value)} />} label="名号をラベルに表示" />
         </Stack>}
-        <Button disabled={!canIssue || !chosen || loading} variant="contained" size="large" onClick={() => void issue()}>
+        <Button disabled={!canIssue || !chosen || !chosenReady || loading} variant="contained" size="large" onClick={() => void issue()}>
           新しいQRを発行（旧QRは失効）
         </Button>
         <Button disabled={!canIssue || !chosen || loading} variant="outlined" color="error" onClick={() => void revoke()}>
