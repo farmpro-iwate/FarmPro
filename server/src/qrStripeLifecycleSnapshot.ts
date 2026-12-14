@@ -78,6 +78,11 @@ export function verifyQrLifecycleSnapshot(
 
   const status = sub.status;
   const periodEnd = sub.current_period_end;
+  // Out-of-order notifications are common. A deleted event paired with an
+  // active Stripe snapshot is not evidence that the current contract ended;
+  // never turn this discrepancy into a grant or a revocation.
+  if (candidate.eventType === 'customer.subscription.deleted' &&
+      status !== 'canceled') return null;
   // A verified paid active subscription remains usable until its end date,
   // including when cancel_at_period_end has been scheduled.
   if (status === 'active') {
