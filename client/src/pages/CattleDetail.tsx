@@ -216,6 +216,7 @@ function SoldCostPieChart({ breakdown, profit, salePrice }: { breakdown: SoldCos
 
 export function CattleDetail() {
   const { id } = useParams();
+  const location = useLocation();
   const [cattle, setCattle] = useState<AnyRow | null>(null);
   const [planSnapshot, setPlanSnapshot] = useState<CattlePlanSnapshot | null>(null);
   const [readError, setReadError] = useState('');
