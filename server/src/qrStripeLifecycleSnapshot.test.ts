@@ -89,6 +89,6 @@ test('deleted notifications do not establish entitlement by themselves', () => {
   };
   assert.equal(verifyQrLifecycleSnapshot(deleted, { ...sub, status: 'canceled',
     current_period_end: null }, opts)?.status, 'inactive');
-  assert.equal(verifyQrLifecycleSnapshot(deleted, { ...sub, status: 'active' }, opts)?.status, 'active');
-  // A caller must then handle state discrepancies without blindly replaying old events.
+  assert.equal(verifyQrLifecycleSnapshot(deleted, { ...sub, status: 'active' }, opts), null);
+  // A delayed deletion notification cannot revoke an active current Stripe contract.
 });
