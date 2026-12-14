@@ -1,9 +1,13 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HeatRegistrationForm } from './HeatRegistrationForm';
 import * as breedingApi from '../services/breedingApi';
+
+vi.mock('../services/settingsApi', () => ({
+  getFarmSettings: vi.fn().mockResolvedValue({ estrousCycleDays: 21 }),
+}));
 
 vi.mock('../components/CattlePicker', () => ({
   CattlePicker: ({ onSelect }: any) => (
@@ -33,7 +37,8 @@ describe('HeatRegistrationForm', () => {
       </MemoryRouter>,
     );
 
-    await user.click(screen.getByRole('button', { name: '発情を保存' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '発情だけ登録' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: '発情だけ登録' }));
 
     expect(alertSpy).toHaveBeenCalledWith('対象牛を選択してください');
     expect(createBreeding).not.toHaveBeenCalled();
@@ -51,19 +56,21 @@ describe('HeatRegistrationForm', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'テスト牛を選択' }));
-    await user.click(screen.getByRole('button', { name: '発情を保存' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '発情だけ登録' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: '発情だけ登録' }));
 
     expect(alertSpy).toHaveBeenCalledWith('発情日を入力してください');
     expect(createBreeding).not.toHaveBeenCalled();
 
     await user.type(screen.getByLabelText(/発情日/), '2026-09-29');
-    await user.click(screen.getByRole('button', { name: '発情を保存' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '発情だけ登録' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: '発情だけ登録' }));
 
     expect(alertSpy).toHaveBeenLastCalledWith('発情区分を選択してください');
     expect(createBreeding).not.toHaveBeenCalled();
   });
 
-  it('発情を保存すると発情確認として登録し次の作業を表示する', async () => {
+  it('発情だけを保存すると次回発情予定が保存される', async () => {
     const createBreeding = vi.spyOn(breedingApi, 'createBreeding').mockResolvedValue({
       id: 'heat-123',
       cowEarTag: '9130',
@@ -85,7 +92,10 @@ describe('HeatRegistrationForm', () => {
     await user.click(screen.getByRole('checkbox', { name: '粘液' }));
     await user.type(screen.getByLabelText('メモ'), '夕方に確認');
 
-    await user.click(screen.getByRole('button', { name: '発情を保存' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '発情だけ登録' })).toBeEnabled());
+    expect(screen.getByRole('button', { name: '発情を保存して種付へ' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '発情を保存して受精卵移植へ' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '発情だけ登録' }));
 
     expect(createBreeding).toHaveBeenCalledWith(expect.objectContaining({
       cowEarTag: '9130',
@@ -96,12 +106,12 @@ describe('HeatRegistrationForm', () => {
       note: '夕方に確認',
       breedingMethod: '未選択',
       breedingStatus: '発情確認',
+      nextHeatExpectedDate: '2026-10-20',
+      pregnancyCheckExpectedDate: '',
+      expectedCalvingDate: '',
     }));
 
-    expect(await screen.findByText('発情を保存しました。必要な場合だけ次の作業へ進んでください。')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '種付を登録' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '受精卵移植を登録' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '発情登録だけで終了' })).toBeInTheDocument();
+    // The save-only action navigates away on success; the form is not expected to remain visible.
   });
 
   it('重複など保存エラー時は警告を表示し次工程へ進ませない', async () => {
@@ -118,7 +128,8 @@ describe('HeatRegistrationForm', () => {
 
     await user.click(screen.getByRole('combobox', { name: /発情区分/ }));
     await user.click(screen.getByRole('option', { name: '自然発情' }));
-    await user.click(screen.getByRole('button', { name: '発情を保存' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '発情だけ登録' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: '発情だけ登録' }));
 
     expect(alertSpy).toHaveBeenCalledWith(duplicateMessage);
     expect(screen.queryByRole('button', { name: '種付を登録' })).not.toBeInTheDocument();
