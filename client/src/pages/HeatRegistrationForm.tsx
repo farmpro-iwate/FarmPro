@@ -18,6 +18,7 @@ import { createBreeding } from '../services/breedingApi';
 import type { BreedingInput } from '../types/breeding';
 import { getFarmSettings } from '../services/settingsApi';
 import { calculateNextHeatExpectedDate } from '../utils/breeding';
+import { prepareHeatOnlyBreeding } from '../utils/heatRegistrationSchedule';
 
 const initialForm: BreedingInput = {
   cowEarTag: '',
@@ -113,17 +114,9 @@ export function HeatRegistrationForm() {
     savingRef.current = true;
     setSaving(true);
     try {
-      const created = await createBreeding({
-        ...form,
-        cowEarTag,
-        cowName,
-        breedingMethod: '未選択',
-        breedingStatus: '発情確認',
-        // Heat-only records must schedule the next expected heat from the
-        // observed heat date, using this farm's configured estrous cycle.
-        // Do not invent insemination, pregnancy-check or calving dates.
-        nextHeatExpectedDate: nextHeatDate,
-      });
+      const created = await createBreeding(
+        prepareHeatOnlyBreeding(form, cowEarTag, cowName, cycleDays),
+      );
       setSavedId(created.id);
       if (action === 'only') {
         navigate(returnTo);
