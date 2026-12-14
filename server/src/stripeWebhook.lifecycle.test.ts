@@ -105,3 +105,30 @@ test('QR add-on checkout remains unfulfilled and never changes an existing base 
   await sendEvent('checkout.session.completed', checkout, 'evt_qr_held_for_review', 500);
   assert.equal((await read('users.json'))[0].plan, 'free');
 });
+
+test('QR subscription lifecycle notifications are retained for retry, never marked processed', async () => {
+  const farmPath = path.join(root, 'farms', 'farm-paid-regression', 'cattle.json');
+  const original = await fs.readFile(farmPath, 'utf8');
+  const subscription = {
+    id: 'sub_QrLifecycleFixture', status: 'active', cancel_at_period_end: true,
+    metadata: { farmpro_product: 'qr_management', farmpro_product_version: '1',
+      farm_id: 'farm-paid-regression', user_id: USER_ID, billing_period: 'monthly' },
+  };
+  for (const [type, suffix] of [
+    ['customer.subscription.created', 'created'],
+    ['customer.subscription.updated', 'updated'],
+    ['customer.subscription.deleted', 'deleted'],
+  ]) {
+    const id = 'evt_qr_lifecycle_' + suffix;
+    await sendEvent(type, subscription, id, 500);
+    const events = await fs.readFile(path.join(root, 'stripeWebhookEvents.json'), 'utf8')
+      .then(JSON.parse).catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw error;
+      }) as Array<{ id: string }>;
+    assert.equal(events.some(row => row.id === id), false);
+  }
+  assert.equal((await read('users.json'))[0].plan, 'free');
+  assert.equal(await getActiveSubscriptionSummary(USER_ID), null);
+  assert.equal(await fs.readFile(farmPath, 'utf8'), original);
+});
