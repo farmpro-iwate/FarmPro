@@ -78,7 +78,7 @@ describe('one-current-cycle breeding plan projection', () => {
   });
 
   it('shows a method-confirmation task after heat, not a pregnancy or calving appointment', () => {
-    const result = projectBreedingPlans({ ...ai, inseminationDate: '', breedingMethod: '未選択', breedingStatus: '発情確認' }, options);
+    const result = projectBreedingPlans({ ...ai, inseminationDate: '', nextHeatExpectedDate: '', breedingMethod: '未選択', breedingStatus: '発情確認' }, options);
     expect(kinds(result)).toEqual(['breeding-choice']);
     expect(dates(result)).toEqual([null]);
     expect(result.issues).toEqual([]);
