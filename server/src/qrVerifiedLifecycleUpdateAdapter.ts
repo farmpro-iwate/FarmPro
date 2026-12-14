@@ -6,9 +6,8 @@ import type { QrSubscriptionUpdate } from './qrSubscriptionLifecycle';
  * Convert verified Stripe snapshots to updates accepted by the existing
  * strictly validated ledger reducer. This adapter does not mutate a ledger.
  *
- * IMPORTANT: terminal snapshots without currentPeriodEnd are intentionally
- * refused. The current reducer requires a positive periodEnd and must be
- * redesigned for null end dates before such events can be applied safely.
+ * Terminal/inactive snapshots may lack currentPeriodEnd. A null end date
+ * must never be treated as active or replaced with an invented expiry.
  */
 export function buildVerifiedQrLedgerUpdate(
   candidate: QrLifecycleEventCandidate,
