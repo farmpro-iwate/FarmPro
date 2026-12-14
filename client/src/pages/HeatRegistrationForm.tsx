@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert,
@@ -16,6 +16,9 @@ import {
 import { CattlePicker } from '../components/CattlePicker';
 import { createBreeding } from '../services/breedingApi';
 import type { BreedingInput } from '../types/breeding';
+import { getFarmSettings } from '../services/settingsApi';
+import { calculateNextHeatExpectedDate } from '../utils/breeding';
+import { prepareHeatOnlyBreeding } from '../utils/heatRegistrationSchedule';
 
 const initialForm: BreedingInput = {
   cowEarTag: '',
@@ -74,31 +77,57 @@ export function HeatRegistrationForm() {
   }));
   const [saving, setSaving] = useState(false);
   const [savedId, setSavedId] = useState<string | number | null>(null);
+  const [cycleDays, setCycleDays] = useState(21);
+  const [settingsReady, setSettingsReady] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    getFarmSettings()
+      .then((settings) => {
+        if (!active) return;
+        const days = Number(settings.estrousCycleDays);
+        setCycleDays(Number.isInteger(days) && days > 0 ? days : 21);
+      })
+      .catch(() => {
+        if (active) setSettingsError('農場設定を取得できませんでした。発情周期は21日で計算します。');
+      })
+      .finally(() => { if (active) setSettingsReady(true); });
+    return () => { active = false; };
+  }, []);
+
+  const nextHeatDate = form.heatDate ? calculateNextHeatExpectedDate(form.heatDate, cycleDays) : '';
 
   const setValue = (key: keyof BreedingInput, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
-  const handleSave = async () => {
+  const handleSave = async (action: 'only' | 'insemination' | 'transfer') => {
+    if (savingRef.current || !settingsReady) return;
     const cowEarTag = openedFromCattle ? targetNumber : form.cowEarTag;
     const cowName = openedFromCattle ? targetName : form.cowName;
     if (!cowEarTag || !cowName) return alert('対象牛を選択してください');
     if (!form.heatDate) return alert('発情日を入力してください');
     if (!form.estrusType) return alert('発情区分を選択してください');
 
+    savingRef.current = true;
     setSaving(true);
     try {
-      const created = await createBreeding({
-        ...form,
-        cowEarTag,
-        cowName,
-        breedingMethod: '未選択',
-        breedingStatus: '発情確認',
-      });
+      const created = await createBreeding(
+        prepareHeatOnlyBreeding(form, cowEarTag, cowName, cycleDays),
+      );
       setSavedId(created.id);
+      if (action === 'only') {
+        navigate(returnTo);
+      } else {
+        const params = new URLSearchParams({ returnTo });
+        navigate(`/breedings/${created.id}/${action}?${params.toString()}`);
+      }
     } catch (error) {
       alert(error instanceof Error ? error.message : '発情を保存できませんでした。');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -113,7 +142,7 @@ export function HeatRegistrationForm() {
     <Stack spacing={1.25}>
       <Typography variant="h5" fontWeight={800}>発情を登録</Typography>
       <Alert severity="info" sx={{ py: 0.5 }}>
-        発情した日と兆候を記録します。まず発情を保存し、その後に必要な作業へ進みます。
+        発情だけを記録するか、保存後に種付へ進むかを選べます。次回発情予定日は農場設定の発情周期から計算します。
       </Alert>
 
       <Card>
@@ -203,6 +232,13 @@ export function HeatRegistrationForm() {
               fullWidth
             />
 
+            {settingsError && <Alert severity="warning">{settingsError}</Alert>}
+            {form.heatDate && (
+              <Alert severity="info">
+                次回発情予定：{nextHeatDate}（{form.heatDate}から{cycleDays}日後・予測）
+              </Alert>
+            )}
+
             <TextField
               label="メモ"
               value={form.note}
@@ -213,12 +249,20 @@ export function HeatRegistrationForm() {
             />
 
             {!savedId ? (
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                <Button variant="contained" size="large" onClick={handleSave} disabled={saving} fullWidth>
-                  {saving ? '保存中...' : '発情を保存'}
+              <Stack spacing={1}>
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                  <Button variant="contained" size="large" onClick={() => handleSave('only')} disabled={saving || !settingsReady} fullWidth>
+                    {saving ? '保存中...' : '発情だけ登録'}
+                  </Button>
+                  <Button variant="outlined" size="large" onClick={() => handleSave('insemination')} disabled={saving || !settingsReady} fullWidth>
+                    発情を保存して種付へ
+                  </Button>
+                </Stack>
+                <Button variant="text" size="medium" onClick={() => handleSave('transfer')} disabled={saving || !settingsReady}>
+                  発情を保存して受精卵移植へ
                 </Button>
-                <Button variant="outlined" size="large" onClick={() => navigate(returnTo)} fullWidth>
-                  戻る
+                <Button variant="text" onClick={() => navigate(returnTo)} disabled={saving}>
+                  保存せず戻る
                 </Button>
               </Stack>
             ) : (
