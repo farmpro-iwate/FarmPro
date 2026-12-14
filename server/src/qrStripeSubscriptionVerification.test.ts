@@ -54,7 +54,6 @@ test('rejects wrong farm, user, customer, price, interval, quantity and lifecycl
     { ...s, customer: 'cus_Attacker123' },
     { ...s, status: 'canceled' },
     { ...s, status: 'past_due' },
-    { ...s, cancel_at_period_end: true },
     { ...s, current_period_end: now - 1 },
     { ...s, current_period_end: now + 371 * 86400 },
     { ...s, metadata: { ...s.metadata, farm_id: 'farm-two' } },
@@ -105,4 +104,20 @@ test('valid yearly plan needs an actual yearly recurring price with exact price'
   };
   assert.equal(verifyQrSubscription(yearlyCandidate, yearlySubscription, yearlyCheckout,
     { ...expected, amountJpy: 9680 })?.period, 'yearly');
+});
+
+test('paid active subscription scheduled to cancel is verified until period end', () => {
+  const scheduled = { ...subscription, cancel_at_period_end: true };
+  const result = verifyQrSubscription(candidate, scheduled, checkout, expected);
+  assert(result);
+  assert.equal(result.currentPeriodEnd, subscription.current_period_end);
+  assert.equal(verifyQrSubscription(candidate, {
+    ...scheduled, current_period_end: now - 1,
+  }, checkout, expected), null);
+  assert.equal(verifyQrSubscription(candidate, {
+    ...scheduled, status: 'canceled',
+  }, checkout, expected), null);
+  assert.equal(verifyQrSubscription(candidate, {
+    ...scheduled, cancel_at_period_end: 'yes',
+  }, checkout, expected), null);
 });
