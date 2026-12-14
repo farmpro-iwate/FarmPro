@@ -15,7 +15,7 @@ type StripeQrContract = {
   status: 'active' | 'inactive';
   paymentSource: 'stripe';
   providerContractId: string;
-  expiresAt: string;
+  expiresAt: string | null;
   qrLifecycle: QrContractState;
 };
 type BankQrContract = {
@@ -39,8 +39,8 @@ function validStripeLedger(raw: unknown, farmId: string): raw is StripeQrContrac
     (r.status === 'active' || r.status === 'inactive') &&
     typeof r.providerContractId === 'string' &&
     /^sub_[A-Za-z0-9]+$/.test(r.providerContractId) &&
-    typeof r.expiresAt === 'string' &&
-    Number.isFinite(Date.parse(r.expiresAt)) &&
+    ((r.status === 'inactive' && r.expiresAt === null) ||
+      (typeof r.expiresAt === 'string' && Number.isFinite(Date.parse(r.expiresAt)))) &&
     !!s && s.farmId === farmId &&
     s.subscriptionId === r.providerContractId &&
     s.expiresAt === r.expiresAt &&
