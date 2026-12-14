@@ -89,7 +89,7 @@ export type QrLedgerUpdateOutcome = 'applied' | 'duplicate' | 'rejected';
  */
 export async function recordVerifiedQrSubscription(
   update: QrSubscriptionUpdate,
-  verified: VerifiedQrSubscription,
+  verified: Omit<VerifiedQrSubscription, 'currentPeriodEnd'> & { currentPeriodEnd: number | null },
   nowSeconds = Math.floor(Date.now() / 1000),
 ): Promise<QrLedgerUpdateOutcome> {
   const farmId = currentFarmId();
