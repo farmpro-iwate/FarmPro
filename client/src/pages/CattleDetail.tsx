@@ -232,7 +232,14 @@ export function CattleDetail() {
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
   const [acquisitionAllocation, setAcquisitionAllocation] = useState<BreedingCattleUnallocatedAcquisitionCost | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showActivityChoices, setShowActivityChoices] = useState(false);
+  const [showActivityChoices, setShowActivityChoices] = useState(() =>
+    new URLSearchParams(window.location.search).get('qrAction') === 'record');
+
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('qrAction') === 'record') {
+      setShowActivityChoices(true);
+    }
+  }, [location.search]);
 
   useEffect(() => {
     let active = true;
