@@ -39,7 +39,7 @@ export function qrPenAnimalDetailPath(row: QrPenAnimal) {
 
 /** Open the cattle's existing activity choices, not an unverified action form. */
 export function qrPenAnimalRecordPath(row: QrPenAnimal) {
-  return row.kind === 'cattle' ? `/cattle/${row.id}?qrAction=record` : `/calves/${row.id}`;
+  return row.kind === 'cattle' ? `/cattle/${row.id}?qrAction=record` : `/calves/${row.id}?qrAction=record`;
 }
 
 /**
