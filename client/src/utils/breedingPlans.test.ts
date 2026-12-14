@@ -434,3 +434,27 @@ describe('workflow replay and immutable inputs', () => {
     expect(JSON.stringify({ record, suppliedOptions, records })).toBe(before);
   });
 });
+
+describe('heat-only next expected heat regression', () => {
+  it('projects the stored next heat prediction for confirmed heat without service', () => {
+    const result = projectBreedingPlans({
+      id: 'heat-only-naoko', cowEarTag: '0476', cowName: 'なおこ',
+      heatDate: '2026-12-14', breedingMethod: '未選択',
+      breedingStatus: '発情確認', pregnancyResult: '未鑑定',
+      nextHeatExpectedDate: '2027-01-04',
+    }, { today: '2026-12-14', cycleDays: 21 });
+    expect(result.plans).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'next-heat', date: '2027-01-04', dateSource: 'stored' }),
+    ]));
+    expect(result.plans.some((plan) => plan.kind === 'pregnancy-check')).toBe(false);
+    expect(result.plans.some((plan) => plan.kind === 'calving')).toBe(false);
+  });
+
+  it('retains breeding choice for old unscheduled heat records', () => {
+    const result = projectBreedingPlans({
+      id: 'old-heat-only', heatDate: '2026-12-14', breedingMethod: '未選択',
+      breedingStatus: '発情確認', pregnancyResult: '未鑑定',
+    }, { today: '2026-12-14', cycleDays: 21 });
+    expect(result.plans.some((plan) => plan.kind === 'breeding-choice')).toBe(true);
+  });
+});
