@@ -70,7 +70,7 @@ export function QrScanPage() {
       // QR cattle scans land on the existing, guarded activity choices so
       // the worker can register the observed action without extra navigation.
       // Scanning never submits or changes a cattle record.
-      navigate(animal.kind === 'cattle' ? `/cattle/${animal.id}?qrAction=record` : `/calves/${animal.id}`, { replace: true });
+      navigate(animal.kind === 'cattle' ? `/cattle/${animal.id}?qrAction=record` : `/calves/${animal.id}?qrAction=record`, { replace: true });
     } catch (cause) {
       if (!controller.signal.aborted) {
         setError(cause instanceof Error ? cause.message : 'QRコードを確認できませんでした。');
