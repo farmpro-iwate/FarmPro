@@ -277,7 +277,11 @@ export function AlertPage() {
             addBreedingAlert(result, row, '妊娠鑑定', projected.date, alertSettings.pregnancyCheckDays);
           }
         }
-        if (isEmpty) {
+        const isHeatOnly = breedingStatus === '発情確認' &&
+          row.breedingMethod === '未選択' && Boolean(row.heatDate) &&
+          !row.inseminationDate && !row.transferDate && !hasPregnancyCheck &&
+          pregnancyResult === '未鑑定';
+        if (isEmpty || isHeatOnly) {
           addBreedingAlert(result, row, '次回発情確認', row.nextHeatExpectedDate, alertSettings.nextHeatDays);
         }
         if (needsRecheck) {
