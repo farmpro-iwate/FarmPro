@@ -5,11 +5,12 @@ import { getAuthToken, getStoredAuthUser } from '../services/authClient';
 import { getCattleList } from '../services/api';
 import { getCalfList } from '../services/calfApi';
 import { canIssueQrForThisDevice } from '../utils/qrLabelReadiness';
+import type { QrServerAnimal } from '../utils/qrPenIdentity';
 import { buildFarmProQrLabelUrl } from '../utils/qrLabelPayload';
 import { createFarmProQrMatrix, qrMatrixToSvgPath } from '../utils/qrCodeMatrix';
 
 type Kind = 'pen' | 'cattle' | 'calf';
-type Subject = { kind: Kind; id: string; label: string; tag?: string; name?: string; deviceReady: boolean };
+type Subject = { kind: Kind; id: string; label: string; tag?: string; name?: string; deviceReady: boolean; identity?: QrServerAnimal };
 type PenList = { pens: { id: string; name: string }[] };
 type AnimalRecord = { id: number; earTag?: string; calfNumber?: string; name: string; birthday: string; sex: string; identificationNumber?: string };
 
@@ -67,6 +68,10 @@ export function QrLabelPrintPage() {
         : ((Array.isArray(raw) ? raw : []) as AnimalRecord[]).map(p => ({
           kind, id: String(p.id), label: p.name,
           tag: kind === 'cattle' ? p.earTag : p.calfNumber, name: p.name,
+          identity: { id: p.id, kind: kind as 'cattle' | 'calf',
+            earTag: kind === 'cattle' ? p.earTag || '' : p.calfNumber || '',
+            identificationNumber: p.identificationNumber,
+            name: p.name, birthday: p.birthday, sex: p.sex },
           deviceReady: canIssueQrForThisDevice({
             id: p.id, kind: kind as 'cattle' | 'calf',
             earTag: kind === 'cattle' ? p.earTag || '' : p.calfNumber || '',
@@ -104,6 +109,18 @@ export function QrLabelPrintPage() {
     setError('');
     setNotice('');
     try {
+      // A preflight result can become stale while this screen is open.
+      // Re-read the current device ledger before rotating the old QR.
+      if (chosen.kind !== 'pen') {
+        if (!chosen.identity) throw new Error('個体情報を確認できません。対象を選び直してください。');
+        const cattle = chosen.kind === 'cattle' ? await getCattleList() : [];
+        const calves = chosen.kind === 'calf' ? await getCalfList() : [];
+        if (!canIssueQrForThisDevice(chosen.identity, cattle, calves))
+          throw new Error('台帳の個体情報が変わりました。発行せず、対象を選び直してください。');
+      }
+      const currentBeforeIssue = getStoredAuthUser();
+      if (getAuthToken() !== auth || currentBeforeIssue?.id !== user.id || currentBeforeIssue.farmId !== user.farmId)
+        throw new Error('ログイン先の農場が変わりました。発行を中止しました。');
       const response = await fetch('/api/qr-management/labels/rotate', {
         method: 'POST', cache: 'no-store', redirect: 'error',
         headers: { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' },
