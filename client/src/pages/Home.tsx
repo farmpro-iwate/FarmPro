@@ -51,6 +51,8 @@ import { findActivityAnimal } from '../utils/activityRecordAnimal';
 import { ACTIVITY_RECORD_SYNC_STATUS_EVENT, getActivityRecords } from '../services/activityRecordsApi';
 
 import { homeCattleBreedingPlans, homeBreedingAttentionCount } from '../utils/homeBreedingAttention';
+import { pregnancyCheckStoryItem } from '../utils/pregnancyCheckStory';
+import { farmStoryBreedingDetail } from '../utils/farmStoryBreedingDetail';
 
 type AnyRow = Record<string, any> & { id: string | number };
 
@@ -514,7 +516,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
       const confirmedHeatDate = row.breedingStatus === '発情確認' ? dateOnly(row.heatDate) : '';
       const eventDate = performedDate || confirmedHeatDate;
       if (!eventDate || eventDate > todayText()) return;
-      const detailParts = [row.breedingStatus, row.pregnancyResult !== '未鑑定' ? row.pregnancyResult : '', row.transferCancelReason].filter(Boolean);
+      const detail = farmStoryBreedingDetail(row);
       const cattleMatch = cattle.find((animal) => String(animal.earTag) === String(row.cowEarTag));
       items.push({
         id: `breeding-${row.id}`,
@@ -522,13 +524,18 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         categoryId: 'breeding',
         category: '繁殖',
         title: `${value(row.cowEarTag)} ${value(row.cowName)}：${method}`,
-        detail: detailParts.join('・') || '繁殖記録を更新',
+        detail,
         animalKind: 'cattle',
         animalId: cattleMatch?.id,
         animalName: row.cowName,
         earTag: row.cowEarTag,
         sourcePath: `/breedings/${row.id}/edit`
       });
+    });
+
+    summaryBreedings.forEach((row) => {
+      const entry = pregnancyCheckStoryItem(row, cattle, todayText());
+      if (entry) items.push(entry);
     });
 
     calvings.forEach((row) => {
