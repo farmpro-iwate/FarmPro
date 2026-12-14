@@ -209,6 +209,7 @@ function SoldCalfCostChart({ sale }: { sale: SaleRecord }) {
 
 export function CalfDetail() {
   const params = useParams();
+  const location = useLocation();
   const calfId = String(params.id || '');
   const [calf, setCalf] = useState<Calf | null>(null);
   const [actions, setActions] = useState<FeedingAlertAction[]>([]);
