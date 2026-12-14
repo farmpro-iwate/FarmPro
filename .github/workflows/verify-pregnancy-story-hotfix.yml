@@ -27,6 +27,10 @@ jobs:
         working-directory: client
         run: npm ci --no-audit --no-fund
 
+      - name: Install server dependencies from lockfile
+        working-directory: server
+        run: npm ci --no-audit --no-fund
+
       - name: Check pregnancy-story regression tests
         working-directory: client
         run: npx vitest run src/utils/pregnancyCheckStory.test.ts src/utils/farmStoryBreedingDetail.test.ts
@@ -38,10 +42,6 @@ jobs:
       - name: Build exact client release candidate
         working-directory: client
         run: npm run build
-
-      - name: Install server dependencies from lockfile
-        working-directory: server
-        run: npm ci --no-audit --no-fund
 
       - name: Run server regression tests
         working-directory: server
