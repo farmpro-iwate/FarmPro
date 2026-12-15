@@ -30,6 +30,7 @@ import { hasCattlePlanAttention, localCattlePlanToday, planAnimalMatch, resolveC
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { shouldShowFreeBreedingFemaleLimitNotice } from '../utils/freeBreedingFemaleLimitNotice';
+import { FreeBreedingFemaleLimitNotice } from '../components/FreeBreedingFemaleLimitNotice';
 import { formatSex } from '../utils/sex';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
 import type { AnimalLifecycle } from '../types/animalLifecycle';
@@ -281,14 +282,7 @@ export function CattleList({ stageFilter = 'all' }: { stageFilter?: 'all' | '育
           <Button component={RouterLink} to={stageFilter === '育成牛' ? '/cattle/new?stage=growing' : '/cattle/new'} variant="contained">新規登録</Button>
         </Stack>
       </Stack>
-      {showStandardNotice && (
-        <Box role="note" sx={{ px: 1.5, py: 1, bgcolor: 'primary.50', border: 1, borderColor: 'primary.light', borderRadius: 1, fontSize: '0.875rem', lineHeight: 1.6 }}>
-          11頭目も管理したい方へ。Standardなら繁殖雌牛50頭まで登録できます。{' '}
-          <Box component={RouterLink} to="/paid-plan?plan=standard" sx={{ color: 'primary.main', fontWeight: 800, whiteSpace: 'nowrap' }}>
-            ［Standardを見る］
-          </Box>
-        </Box>
-      )}
+      {showStandardNotice && <FreeBreedingFemaleLimitNotice />}
       {loading && <Typography color="text.secondary">読み込み中...</Typography>}
       {readError && <Alert severity="warning">{readError}</Alert>}
       {pendingRows.length > 0 && <Alert severity="warning">
