@@ -381,6 +381,7 @@ export function TreatmentList() {
             <MenuItem value="すべて">すべて</MenuItem>
             <MenuItem value="治療">治療</MenuItem>
             <MenuItem value="投薬">投薬</MenuItem>
+            <MenuItem value="経過観察">経過観察・様子見</MenuItem>
             <MenuItem value="予防">予防</MenuItem>
             <MenuItem value="去勢">去勢</MenuItem>
             <MenuItem value="削蹄">削蹄</MenuItem>
