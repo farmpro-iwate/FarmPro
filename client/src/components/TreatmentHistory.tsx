@@ -63,7 +63,8 @@ export function treatmentCourseDisplay(row: Row, rows: readonly Row[]): string {
     const hasChildren = rows.some(item => item !== row && text(item.treatmentCourseId) === treatmentCourseKey(row));
     return hasChildren ? 'この治療の開始記録' : '';
   }
-  const source = rows.find(item => item !== row && treatmentCourseKey(item) === courseId &&
+  const source = rows.find(item => item !== row &&
+    (text(item.syncRecordId) === courseId || `treatment:${text(item.id)}` === courseId) &&
     !item.deletedAt && !item.treatmentSyncDeletePending);
   return source ? '同じ治療の継続記録' : '元の治療記録は未確認';
 }
