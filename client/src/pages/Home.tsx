@@ -573,7 +573,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         categoryId: 'treatment',
         category: medication ? '投薬' : '治療',
         title: `${value(row.targetNumber)} ${value(row.targetName)}：${medication ? '投薬' : '治療'}`,
-        detail: medication ? medicationHistoryDetail(row) : [row.diagnosis || row.symptom, row.progress].filter(Boolean).join('・') || '治療実施',
+        detail: medication ? `${medicationHistoryDetail(row)}${matched ? '' : '　※個体台帳と照合できません。元の投薬記録を確認してください。'}` : [row.diagnosis || row.symptom, row.progress].filter(Boolean).join('・') || '治療実施',
         ...(medication
           ? matched ? { animalKind: matched.kind, animalId: matched.animal.id, birthday: matched.animal.birthday } : {}
           : animalLink(row.targetNumber)),
@@ -1128,7 +1128,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         <Box sx={{ width: { xs: 320, sm: 460 }, p: 2.5 }}>
           <Stack spacing={2}>
             <Box>
-              <Typography variant="h5" fontWeight={900}>{selectedStory?.earTag ? '個体ストーリー' : '記録の詳細'}</Typography>
+              <Typography variant="h5" fontWeight={900}>{selectedStory?.earTag && !(selectedStory.category === '投薬' && selectedStory.animalId === undefined) ? '個体ストーリー' : '記録の詳細'}</Typography>
               {selectedStory?.earTag && <Typography color="text.secondary">{selectedStoryNumberLabel} {selectedStoryNumber}　{value(selectedStory?.animalName)}</Typography>}
             </Box>
             <Divider />
