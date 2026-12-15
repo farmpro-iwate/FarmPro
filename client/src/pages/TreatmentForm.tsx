@@ -574,7 +574,7 @@ export function TreatmentForm({ mode }: Props) {
   const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity): Promise<Treatment | undefined> => {
     assertSaveAttempt(attempt);
     if (mode === 'create') {
-      const calfIdentity = verifiedCalf || (isMedication ? selectedCalf : null);
+      const calfIdentity = verifiedCalf || (isMedication || isObservation ? selectedCalf : null);
       const input = {
       ...form,
       ...(verifiedCattle || {}),
@@ -901,7 +901,7 @@ export function TreatmentForm({ mode }: Props) {
       aiDraft.assertCurrent();
       // A calf selected from the ledger may have no name. Re-check its ID and
       // identity at save time; never trust a temporary display number alone.
-      if (isMedication && selectedCalf) {
+      if ((isMedication || isObservation) && selectedCalf) {
         const calf = await getCalf(selectedCalf.id);
         assertCurrent();
         const calves = await getCalfList();
