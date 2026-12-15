@@ -3,6 +3,7 @@ import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } 
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, validateAnimalLifecycle } from '../utils/animalLifecycle';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { canRegisterBreedingFemale, getFarmProPlan } from '../plans/policy';
+import { countBreedingFemales, isBreedingFemale } from '../utils/freeBreedingFemaleLimitNotice';
 import {
   getAllRecords,
   getRecordById,
@@ -278,10 +279,10 @@ async function validateCattleUniqueness(input: CattleInput, currentId?: number) 
 }
 
 async function validateBreedingFemalePlanLimit(input: CattleInput) {
-  if (input.sex !== '雌') return;
+  if (!isBreedingFemale(input)) return;
 
   const cattle = await getAllRecords<StoredCattle>('cattle');
-  const currentBreedingFemaleCount = cattle.filter((item) => item.sex === '雌').length;
+  const currentBreedingFemaleCount = countBreedingFemales(cattle);
   const planId = getCurrentFarmProPlanId();
 
   if (!canRegisterBreedingFemale(planId, currentBreedingFemaleCount)) {
