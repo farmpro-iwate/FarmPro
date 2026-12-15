@@ -282,7 +282,7 @@ export function CattleDetail() {
         cattle: [selected, ...cattleLedger.filter(row => String(row.id) !== String(selected.id))], calves: calfData,
       };
       setTreatments((treatmentData as AnyRow[]).filter(row => {
-        if (row.recordType !== '投薬') return sameCow(row, selected);
+        if (row.recordType !== '投薬' && row.recordType !== '経過観察') return sameCow(row, selected);
         const matched = resolveTreatmentAnimal(row, treatmentLedger);
         return matched?.kind === 'cattle' && String(matched.animal.id) === String(selected.id);
       }));
@@ -324,9 +324,10 @@ export function CattleDetail() {
     treatments.forEach((row) => {
       const date = dateOnly(row.treatmentDate);
       const medication = row.recordType === '投薬';
-      if (date) items.push({ id: `treatment-${row.id}`, date, category: medication ? '投薬' : '治療',
-        title: medication ? '投薬を記録' : value(row.symptom || '治療記録'),
-        detail: medication ? medicationHistoryDetail(row) : `薬剤：${value(row.medicine)}　経過：${value(row.progress)}`,
+      const observation = row.recordType === '経過観察';
+      if (date) items.push({ id: `treatment-${row.id}`, date, category: medication ? '投薬' : observation ? '経過観察' : '治療',
+        title: medication ? '投薬を記録' : observation ? value(row.symptom || '経過・様子見を記録') : value(row.symptom || '治療記録'),
+        detail: medication ? medicationHistoryDetail(row) : observation ? `経過：${value(row.progress)}　${value(row.note)}` : `薬剤：${value(row.medicine)}　経過：${value(row.progress)}`,
         to: treatmentHistoryEditPath(row, `/cattle/${cattle?.id || id}`) });
     });
     vaccines.forEach((row) => {
