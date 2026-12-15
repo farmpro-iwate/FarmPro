@@ -581,7 +581,7 @@ export function TreatmentForm({ mode }: Props) {
       ...(calfIdentity ? { targetCalfId: calfIdentity.id, targetCalfNumber: calfIdentity.number } : {}),
       // A new prevention record has no treatment course to track by default.
       // Keep explicit input, AI candidates and existing/continued records intact.
-      progress: form.recordType === '経過観察' && !progressEditedRef.current && form.progress === '治療中' ? '様子見' : form.recordType === '投薬' ? '' : form.recordType === '予防' && form.progress === initialForm.progress
+      progress: form.recordType === '経過観察' && !progressEditedRef.current && (!form.progress || form.progress === '治療中') ? '様子見' : form.recordType === '投薬' ? '' : form.recordType === '予防' && form.progress === initialForm.progress
         && !continuationSource && !progressEditedRef.current && !aiInitialValues.progress
         ? '' : form.progress,
       nextScheduledDate: form.recordType === '投薬' || form.progress === '回復' ? '' : form.nextScheduledDate,
