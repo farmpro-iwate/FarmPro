@@ -898,11 +898,11 @@ export function TreatmentForm({ mode }: Props) {
           form.targetNumber, form.targetName, calves);
       }
       let verifiedCattle: TreatmentCattleIdentity | undefined;
-      if (mode === 'create' && (linkedCattleId || selectedCattleId || targetKind === 'cattle')) {
+      if (mode === 'create' && (selectedCattleId || targetKind === 'cattle')) {
         const [cattleList, calfList] = await Promise.all([getCattleList(), getCalfList()]);
         assertCurrent();
         verifiedCattle = verifyTreatmentCattleAtSave(
-          selectedCattleId || linkedCattleId || undefined, form.targetNumber, form.targetName,
+          selectedCattleId || undefined, form.targetNumber, form.targetName,
           cattleList, calfList,
         );
       }
