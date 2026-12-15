@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { medicationHistoryDetail, resolveTreatmentAnimal, TreatmentHistory } from './TreatmentHistory';
+import { medicationFarmStoryDetail, medicationHistoryDetail, resolveTreatmentAnimal, TreatmentHistory } from './TreatmentHistory';
 
 const cow = { id: 'cow-fixture', earTag: '0123', identificationNumber: '0000000123', name: '確認牛', birthday: '2022-04-01' };
 const calf = { id: 21, calfNumber: '0456', identificationNumber: '0000000456', name: '確認子牛', birthday: '2026-07-01' };
@@ -69,6 +69,23 @@ describe('治療・投薬の個体照合', () => {
   it('削除済み記録・削除確認待ち記録を履歴へ含めない', () => {
     expect(resolveTreatmentAnimal({ ...medication, deletedAt: '2026-11-03' }, ledger)).toBeNull();
     expect(resolveTreatmentAnimal({ ...medication, treatmentSyncDeletePending: true }, ledger)).toBeNull();
+  });
+});
+
+describe('農場ストーリーの未照合投薬表示', () => {
+  it('一意に照合できない投薬は説明を維持しながら個体未照合と表示する', () => {
+    const before = structuredClone(medication);
+    const detail = medicationFarmStoryDetail(medication, false);
+    expect(detail).toContain('薬品：確認用薬品');
+    expect(detail).toContain('投薬量：3 mL');
+    expect(detail).toContain('個体台帳と照合できません');
+    expect(medication).toEqual(before);
+  });
+
+  it('一意に照合できた投薬には警告を付けず、削除や重複対象は照合しない', () => {
+    expect(medicationFarmStoryDetail(medication, true)).toBe(medicationHistoryDetail(medication));
+    expect(resolveTreatmentAnimal({ ...medication, deletedAt: '2026-11-03' }, ledger)).toBeNull();
+    expect(resolveTreatmentAnimal(medication, { cattle: [{ ...cow, earTag: calf.calfNumber }], calves: [calf] })).toBeNull();
   });
 });
 

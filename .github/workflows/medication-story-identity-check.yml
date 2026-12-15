@@ -1,0 +1,32 @@
+name: Verify medication story identity safety
+on:
+  push:
+    branches:
+      - fix/farm-story-unmatched-medication-20261215
+  pull_request:
+    branches:
+      - release/updates-only-from-live-20261215
+permissions:
+  contents: read
+jobs:
+  verify-medication-story:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Install server dependencies for shared types
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run treatment and medication regression tests
+        working-directory: client
+        run: npm test -- src/components/TreatmentHistory.test.tsx
+      - name: Build production client
+        working-directory: client
+        run: npm run build

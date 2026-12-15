@@ -45,6 +45,12 @@ export function medicationHistoryDetail(row: Row): string {
   ].join('　');
 }
 
+/** The farm feed must not imply an unmatched medication is linked to a cattle card. */
+export function medicationFarmStoryDetail(row: Row, animalMatched: boolean): string {
+  const summary = medicationHistoryDetail(row);
+  return animalMatched ? summary : summary + '　※個体台帳と照合できません。元の投薬記録を確認してください。';
+}
+
 export function treatmentHistoryEditPath(row: Row, returnTo: string): string {
   return `/treatments/${encodeURIComponent(text(row.id))}/edit?${new URLSearchParams({ returnTo })}`;
 }
