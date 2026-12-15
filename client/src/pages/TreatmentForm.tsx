@@ -25,6 +25,7 @@ import { AiRecordDraftNotice } from '../components/AiRecordDraftNotice';
 import { TreatmentMedicineStockFields } from '../components/TreatmentMedicineStockFields';
 import { getSupplyInventorySyncStatus } from '../services/supplyInventorySync';
 import { assertSafeLinkedCalfMedication } from '../services/calfMedicationIdentity';
+import { verifyTreatmentCattleAtSave, type TreatmentCattleIdentity } from '../services/treatmentCattleIdentity';
 
 type Props = { mode: 'create' | 'edit' };
 
@@ -94,6 +95,7 @@ export function TreatmentForm({ mode }: Props) {
   const initialTargetNumber = mode === 'create' ? searchParams.get('targetNumber') ?? '' : '';
   const initialTargetName = mode === 'create' ? searchParams.get('targetName') ?? '' : '';
   const linkedCalfId = mode === 'create' ? searchParams.get('calfId') ?? '' : '';
+  const linkedCattleId = mode === 'create' ? searchParams.get('cattleId') ?? '' : '';
   const initialRecordType = mode === 'create' ? searchParams.get('recordType') ?? '' : '';
   const initialBreedingTreatmentType = mode === 'create' ? searchParams.get('breedingTreatmentType') ?? '' : '';
   const initialTreatmentDate = mode === 'create' ? searchParams.get('treatmentDate') ?? '' : '';
@@ -107,6 +109,7 @@ export function TreatmentForm({ mode }: Props) {
   const [aiInitialValues] = useState(() => getAiRecordFormValues<TreatmentInput>(aiDraft.draft));
   const [verifiedCalf, setVerifiedCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
   const [selectedCalf, setSelectedCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
+  const [selectedCattleId, setSelectedCattleId] = useState<string | null>(linkedCattleId || null);
   const [linkedCalfError, setLinkedCalfError] = useState('');
   const [legacyLinkRecord, setLegacyLinkRecord] = useState<Treatment | null>(null);
   const [legacyLinkCalf, setLegacyLinkCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
@@ -161,6 +164,7 @@ export function TreatmentForm({ mode }: Props) {
     };
     if (mode === 'create') {
       setSelectedCalf(null);
+      setSelectedCattleId(linkedCattleId || null);
       progressEditedRef.current = false;
       setForm({
         ...initialForm,
@@ -182,6 +186,7 @@ export function TreatmentForm({ mode }: Props) {
       setExpenseAuditMessage('');
       setExpenseRepairEligible(false);
       setSelectedCalf(null);
+      setSelectedCattleId(null);
       setLegacyLinkRecord(null);
       setLegacyLinkCalf(null);
       setLegacyLinkNotice('');
@@ -192,6 +197,9 @@ export function TreatmentForm({ mode }: Props) {
           breedingTreatmentType: data.breedingTreatmentType || '',
           targetNumber: data.targetNumber,
           targetName: data.targetName,
+          targetType: data.targetType,
+          targetBirthday: data.targetBirthday,
+          targetIdentificationNumber: data.targetIdentificationNumber,
           symptom: data.symptom,
           diagnosis: data.diagnosis,
           diseaseMasterId: data.diseaseMasterId,
@@ -334,7 +342,10 @@ export function TreatmentForm({ mode }: Props) {
   }, [mode, linkedCalfId, initialRecordType, initialTargetNumber]);
 
   const setValue = (key: keyof TreatmentInput, value: string) => {
-    if (key === 'targetNumber' || key === 'targetName' || key === 'recordType') setSelectedCalf(null);
+    if (key === 'targetNumber' || key === 'targetName' || key === 'recordType') {
+      setSelectedCalf(null);
+      setSelectedCattleId(null);
+    }
     if (key === 'progress') progressEditedRef.current = true;
     setForm((prev) => ({
       ...prev,
@@ -528,12 +539,13 @@ export function TreatmentForm({ mode }: Props) {
     }
   };
 
-  const saveTreatment = async (attempt: SaveAttempt): Promise<Treatment | undefined> => {
+  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity): Promise<Treatment | undefined> => {
     assertSaveAttempt(attempt);
     if (mode === 'create') {
       const calfIdentity = verifiedCalf || (isMedication ? selectedCalf : null);
       const input = {
       ...form,
+      ...(verifiedCattle || {}),
       ...(calfIdentity ? { targetCalfId: calfIdentity.id, targetCalfNumber: calfIdentity.number } : {}),
       // A new prevention record has no treatment course to track by default.
       // Keep explicit input, AI candidates and existing/continued records intact.
@@ -885,7 +897,16 @@ export function TreatmentForm({ mode }: Props) {
         assertSafeLinkedCalfMedication(verifiedCalf.id, calf, initialTargetNumber,
           form.targetNumber, form.targetName, calves);
       }
-      const savedTreatment = await saveTreatment(attempt);
+      let verifiedCattle: TreatmentCattleIdentity | undefined;
+      if (mode === 'create' && (linkedCattleId || selectedCattleId || targetKind === 'cattle')) {
+        const [cattleList, calfList] = await Promise.all([getCattleList(), getCalfList()]);
+        assertCurrent();
+        verifiedCattle = verifyTreatmentCattleAtSave(
+          selectedCattleId || linkedCattleId || undefined, form.targetNumber, form.targetName,
+          cattleList, calfList,
+        );
+      }
+      const savedTreatment = await saveTreatment(attempt, verifiedCattle);
       if (savedTreatment) savedTreatmentId = String(savedTreatment.id);
       assertCurrent();
       if (savedTreatment) {
@@ -1343,12 +1364,14 @@ export function TreatmentForm({ mode }: Props) {
                   <CattlePicker label="登録済み繁殖牛から選択" onSelect={(cattle) => {
                     setTargetKind('cattle');
                     setSelectedCalf(null);
+                    setSelectedCattleId(String(cattle.id));
                     setForm((prev) => ({ ...prev, targetNumber: cattle.earTag, targetName: cattle.name }));
                   }} />
                 </Grid>
                 <Grid item xs={12} sm={6}>
                   <CalfPicker label="登録済み子牛から選択" onSelect={(calf) => {
                     setTargetKind('calf');
+                    setSelectedCattleId(null);
                     setSelectedCalf({ id: String(calf.id), number: calf.calfNumber,
                       name: calf.name || '', birthday: calf.birthday || '' });
                     setForm((prev) => ({ ...prev, targetNumber: calf.calfNumber, targetName: calf.name || '' }));
