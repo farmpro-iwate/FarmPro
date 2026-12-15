@@ -77,6 +77,7 @@ describe('actual createCattle registration at Free 10-head boundary', () => {
       expect(eleven.find(row => row.id === original.id)).toEqual(original);
     }
     expect(await getAllRecords('breedings')).toEqual(historyBefore);
+  });
 
   it('keeps growing heifers outside the Free breeding quota', async () => {
     // Nine breeding females and one growing heifer must not exhaust the quota.
@@ -98,6 +99,5 @@ describe('actual createCattle registration at Free 10-head boundary', () => {
     const withAnotherGrowing = await getAllRecords<{ id: number; sex: string; stage?: string }>('cattle');
     expect(withAnotherGrowing).toHaveLength(12);
     expect(shouldShowFreeBreedingFemaleLimitNotice(fixture.plan, withAnotherGrowing)).toBe(true);
-  });
   });
 });
