@@ -387,7 +387,7 @@ export function TreatmentList() {
             <MenuItem value="削蹄">削蹄</MenuItem>
             <MenuItem value="その他の処置">その他の処置</MenuItem>
           </TextField>
-          <TextField label="経過" select value={progress} onChange={(e) => setProgress(e.target.value)} size="small" sx={{ minWidth: 140 }}><MenuItem value="すべて">すべて</MenuItem><MenuItem value="治療中">治療中</MenuItem><MenuItem value="経過観察">経過観察</MenuItem><MenuItem value="回復">回復</MenuItem><MenuItem value="要再診">要再診</MenuItem></TextField>
+          <TextField label="経過" select value={progress} onChange={(e) => setProgress(e.target.value)} size="small" sx={{ minWidth: 140 }}><MenuItem value="すべて">すべて</MenuItem><MenuItem value="治療中">治療中</MenuItem><MenuItem value="経過観察">経過観察</MenuItem><MenuItem value="様子見">様子見</MenuItem><MenuItem value="回復">回復</MenuItem><MenuItem value="要再診">要再診</MenuItem></TextField>
           <Button variant="outlined" onClick={clearSearch} size="small">クリア</Button>
         </Stack>
       </Stack></CardContent></Card>}
