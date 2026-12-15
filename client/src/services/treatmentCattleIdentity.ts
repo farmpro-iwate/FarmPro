@@ -18,6 +18,17 @@ type CalfIdentityRow = Readonly<{
 
 const trimmed = (value: unknown) => String(value ?? '').trim();
 
+export function shouldVerifyTreatmentCattleAtSave(
+  linkedCattleId: string,
+  selectedCattleId: string | null,
+  targetKind: 'cattle' | 'calf' | '',
+): boolean {
+  // An explicit calf picker selection supersedes a stale cattle-card link.
+  // Editing a cattle-card target by hand still requires a strict recheck.
+  return targetKind !== 'calf' &&
+    Boolean(linkedCattleId || selectedCattleId || targetKind === 'cattle');
+}
+
 export function verifyTreatmentCattleAtSave(
   selectedId: string | undefined,
   number: string,
