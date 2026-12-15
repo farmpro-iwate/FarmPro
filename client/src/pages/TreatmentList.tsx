@@ -321,8 +321,7 @@ export function TreatmentList() {
           <Typography color="text.secondary">表示：{filteredItems.length}件 / 全{items.length}件</Typography>
         </Stack>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} useFlexGap sx={{ flexWrap: 'wrap', '& > .MuiButton-root': { minHeight: 44 } }}>
-          <Button component={RouterLink} to="/treatments/new" variant="contained" startIcon={<AddIcon />} sx={{ width: { xs: '100%', sm: 'auto' } }}>治療を記録</Button>
-          <Button component={RouterLink} to="/treatments/new?recordType=投薬" variant="outlined" startIcon={<AddIcon />} sx={{ width: { xs: '100%', sm: 'auto' } }}>投薬を記録</Button>
+          <Button component={RouterLink} to="/treatments/new" variant="contained" startIcon={<AddIcon />} sx={{ width: { xs: '100%', sm: 'auto' } }}>治療・投薬を記録</Button>
           <Button variant="outlined" onClick={() => setSynchronizationOpen((value) => !value)}>{synchronizationOpen ? '同期化を閉じる' : '同期化'}</Button>
           <Button variant="outlined" onClick={() => setSearchOpen((value) => !value)}>{searchOpen ? '検索を閉じる' : hasFilters ? '検索・絞り込み中' : '検索・絞り込み'}</Button>
         </Stack>
