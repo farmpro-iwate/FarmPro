@@ -18,6 +18,12 @@ describe('Free cattle register limit Standard notice', () => {
     expect(show('free', [...Array(10).fill(female), male])).toBe(true);
   });
 
+  it('does not count growing females toward the breeding female threshold', () => {
+    const growingFemale = { sex: '雌', stage: '育成牛' };
+    expect(show('free', [...Array(9).fill(female), growingFemale])).toBe(false);
+    expect(show('free', [...Array(10).fill(female), growingFemale])).toBe(true);
+  });
+
   it('does not show for Standard or Pro, even at 10 females', () => {
     expect(show('standard', Array(10).fill(female))).toBe(false);
     expect(show('pro', Array(10).fill(female))).toBe(false);
