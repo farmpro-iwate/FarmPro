@@ -20,6 +20,9 @@ import {
 import type { FarmProPlanId } from '../plans/policy';
 import { getAuthToken, getStoredAuthUser } from '../services/authClient';
 
+/** Preview builds must never link to live Stripe or submit billing requests. */
+const qaPreview = import.meta.env.VITE_FARMPRO_QA_PREVIEW === 'true';
+
 type PaidPlanId = Exclude<FarmProPlanId, 'free'>;
 type BillingPeriod = 'monthly' | 'yearly';
 type PaymentMethod = 'card' | 'bank';
@@ -137,6 +140,7 @@ export function PaidPlanApplicationPage() {
       : '登録頭数10頭まで';
 
   async function submitBankTransfer() {
+    if (qaPreview) return;
     const token = getAuthToken();
     if (!token || !authUser || !canProceed) return;
 
@@ -286,7 +290,9 @@ export function PaidPlanApplicationPage() {
                     </Button>
                   </>
                 )}
-                {isCard ? (
+                {qaPreview ? (
+                  <Alert severity="info">検証専用環境のため、カード決済・銀行振込の申し込みはできません。実課金は発生しません。</Alert>
+                ) : isCard ? (
                   <Button component="a" href={canProceed ? cardPaymentUrl : undefined} target={canProceed ? '_blank' : undefined} rel={canProceed ? 'noopener noreferrer' : undefined} variant="contained" size="large" disabled={!canProceed} fullWidth>Stripeでカード払いへ進む</Button>
                 ) : (
                   <Button onClick={submitBankTransfer} variant="contained" size="large" disabled={!canProceed || bankSubmitting} fullWidth>
