@@ -7,6 +7,10 @@ export type Treatment = {
   breedingTreatmentType?: '発情誘起処置' | '排卵誘起処置' | '発情・排卵同期化' | '黄体関連処置' | 'その他の繁殖処置' | '';
   targetNumber: string;
   targetName: string;
+  /** Portable verified identity, not a device-local cattle row ID. */
+  targetType?: '成牛';
+  targetBirthday?: string;
+  targetIdentificationNumber?: string;
   /** Exact source calf record, added only for confirmed calf-card navigation. */
   targetCalfId?: string;
   targetCalfNumber?: string;
@@ -43,6 +47,10 @@ export type TreatmentInput = {
   breedingTreatmentType?: '発情誘起処置' | '排卵誘起処置' | '発情・排卵同期化' | '黄体関連処置' | 'その他の繁殖処置' | '';
   targetNumber: string;
   targetName: string;
+  /** Portable verified identity, not a device-local cattle row ID. */
+  targetType?: '成牛';
+  targetBirthday?: string;
+  targetIdentificationNumber?: string;
   /** Exact source calf record, added only for confirmed calf-card navigation. */
   targetCalfId?: string;
   targetCalfNumber?: string;
