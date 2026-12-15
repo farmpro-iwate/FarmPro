@@ -33,6 +33,18 @@ describe('QR pen animal resolution', () => {
     ], []).animals).toHaveLength(0);
   });
 
+  it('refuses a same-tag, same-name, same-birthday animal with conflicting or missing sex', () => {
+    const remote: QrServerAnimal[] = [{
+      id: 7, kind: 'cattle', earTag: '9001', identificationNumber: 'official-9001',
+      name: 'さくら', birthday: '2020-01-01', sex: '雌',
+    }];
+    const wrong = { ...cattle(22, '9001', 'さくら', 'official-9001'), sex: '雄' } as Cattle;
+    const missing = { ...cattle(22, '9001', 'さくら', 'official-9001'), sex: '' } as Cattle;
+    expect(resolveQrPenAnimalsForDevice(remote, [wrong], []).unavailableCount).toBe(1);
+    expect(resolveQrPenAnimalsForDevice(remote, [missing], []).animals).toHaveLength(0);
+    expect(resolveQrPenAnimalsForDevice(remote, [cattle(22, '9001', 'さくら', 'official-9001')], []).animals).toHaveLength(1);
+  });
+
   it('never falls back to an ear tag when the server has an official ID but the device does not', () => {
     const remote: QrServerAnimal[] = [{
       id: 7, kind: 'cattle', earTag: '9001', identificationNumber: 'official-9001',
