@@ -100,4 +100,24 @@ describe('actual createCattle registration at Free 10-head boundary', () => {
     expect(withAnotherGrowing).toHaveLength(12);
     expect(shouldShowFreeBreedingFemaleLimitNotice(fixture.plan, withAnotherGrowing)).toBe(true);
   });
+
+  it('accepts Standard breeding female number 50 but rejects number 51 without deleting records', async () => {
+    fixture.plan = 'standard';
+    // Seed synthetic records to minimize network-mocked registration calls.
+    for (let id = 1; id <= 49; id += 1) {
+      await saveRecordPreservingTimestamps('cattle', {
+        id,
+        ...input(id),
+      });
+    }
+    const before = await getAllRecords('cattle');
+    expect(before).toHaveLength(49);
+    const saved = await createCattle(input(50));
+    expect(saved.name).toBe('架空繁殖牛50');
+    const atLimit = await getAllRecords('cattle');
+    expect(atLimit).toHaveLength(50);
+    await expect(createCattle(input(51))).rejects.toThrow('50頭まで登録できます');
+    expect(await getAllRecords('cattle')).toEqual(atLimit);
+  });
+
 });
