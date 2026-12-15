@@ -35,6 +35,16 @@ jobs:
         env:
           VITE_FARMPRO_QA_PREVIEW: 'true'
         run: npm test -- src/utils/freeBreedingFemaleLimitNotice.test.ts src/plans/freeUpgradeDataPreservation.test.ts src/plans/freeCattleActualRegistration.test.ts src/components/FreeBreedingFemaleLimitNotice.test.tsx src/pages/CattleList.freeLimitNotice.test.tsx src/pages/PaidPlanApplicationPage.qaPreview.test.tsx
+      - name: Parse Windows QA launcher without executing it
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path '.github/qa/start-local-qa.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
       - name: Exercise isolated localhost FarmPro frontend and backend
         run: node .github/qa/local-smoke.mjs
       - name: Build client
