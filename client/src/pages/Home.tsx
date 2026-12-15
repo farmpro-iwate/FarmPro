@@ -824,17 +824,30 @@ function HomeContent({ preferenceScope, onContextChanged }: {
             <Typography color="text.secondary">
               使い方の質問、不具合の報告、ご意見・ご要望をお聞かせください。
             </Typography>
-            <Button
-              component="a"
-              href="https://docs.google.com/forms/d/e/1FAIpQLSfnVbG6EPMSQDvdKe7K1wac4K_58nOxm9KlvoAIsaj_jm-HEA/viewform?usp=header"
-              target="_blank"
-              rel="noopener noreferrer"
-              variant="contained"
-              size="large"
-              sx={{ minHeight: 52, fontWeight: 800, alignSelf: { xs: 'stretch', sm: 'flex-start' } }}
-            >
-              お問い合わせ・不具合を報告
-            </Button>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', md: 'center' }}>
+              <Button
+                component="a"
+                href="https://docs.google.com/forms/d/e/1FAIpQLSfnVbG6EPMSQDvdKe7K1wac4K_58nOxm9KlvoAIsaj_jm-HEA/viewform?usp=header"
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="contained"
+                size="large"
+                sx={{ minHeight: 52, fontWeight: 800 }}
+              >
+                お問い合わせ・不具合を報告
+              </Button>
+              <Button
+                component="a"
+                href="https://farmpro-app.jp/updates.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                variant="outlined"
+                size="large"
+                sx={{ minHeight: 52, fontWeight: 800 }}
+              >
+                新機能・改善のお知らせ
+              </Button>
+            </Stack>
             <Typography variant="caption" color="text.secondary">
               Googleフォームが開きます。FarmProの農場データが自動送信されることはありません。
               個人情報やパスワードは送らないでください。
