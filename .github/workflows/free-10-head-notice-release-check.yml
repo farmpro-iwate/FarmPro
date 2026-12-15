@@ -1,0 +1,35 @@
+name: Verify Free 10-head notice release candidate
+
+on:
+  push:
+    branches:
+      - feat/free-10-head-notice-release-20261215
+  pull_request:
+    branches:
+      - release/updates-only-from-live-20261215
+
+permissions:
+  contents: read
+
+jobs:
+  check-notice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify notice, count and actual list display
+        working-directory: client
+        run: npm test -- src/utils/freeBreedingFemaleLimitNotice.test.ts src/components/FreeBreedingFemaleLimitNotice.test.tsx src/pages/CattleList.freeLimitNotice.test.tsx
+      - name: Build production client
+        working-directory: client
+        run: npm run build
