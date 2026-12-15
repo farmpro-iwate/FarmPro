@@ -235,6 +235,10 @@ async function runAutomaticPushCheckSafely() {
 const listenHost = qaMode && !isProduction ? '127.0.0.1' : undefined;
 app.listen(port, listenHost, () => {
   console.log(`FarmPro server running at http://localhost:${port}`);
+  if (qaMode) {
+    console.log('Local QA: periodic payment, push, and withdrawal jobs disabled');
+    return;
+  }
   void resumeAccountWithdrawals();
   void runBankTransferExpiryCheck();
   void runAutomaticPushCheckSafely();
