@@ -28,6 +28,11 @@ if ($LASTEXITCODE -ne 0) { throw "Client dependency install failed." }
 & npm --prefix (Join-Path $repo "server") ci --ignore-scripts --no-audit --no-fund
 if ($LASTEXITCODE -ne 0) { throw "Server dependency install failed." }
 
+# Remove any production integration keys inherited from the developer shell.
+# All child processes inherit only freshly-created QA settings for FarmPro,
+# Stripe, Resend, LINE, and Vite. This script runs in a separate PowerShell process.
+Get-ChildItem Env: | Where-Object { $_.Name -match '^(FARMPRO_|STRIPE_|RESEND_|LINE_|VITE_)' } |
+    ForEach-Object { Remove-Item ("Env:" + $_.Name) }
 # Child processes inherit these variables. Do not copy .env from production.
 $env:NODE_ENV = "development"
 $env:FARMPRO_QA_PREVIEW = "true"
