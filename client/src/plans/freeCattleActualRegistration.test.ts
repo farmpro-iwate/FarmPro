@@ -77,5 +77,27 @@ describe('actual createCattle registration at Free 10-head boundary', () => {
       expect(eleven.find(row => row.id === original.id)).toEqual(original);
     }
     expect(await getAllRecords('breedings')).toEqual(historyBefore);
+
+  it('keeps growing heifers outside the Free breeding quota', async () => {
+    // Nine breeding females and one growing heifer must not exhaust the quota.
+    for (let id = 1; id <= 9; id += 1) await createCattle(input(id));
+    const growing = { ...input(90), stage: '育成牛' as const };
+    await createCattle(growing);
+    const mixed = await getAllRecords<{ id: number; sex: string; stage?: string }>('cattle');
+    expect(mixed).toHaveLength(10);
+    expect(shouldShowFreeBreedingFemaleLimitNotice(fixture.plan, mixed)).toBe(false);
+
+    await createCattle(input(10));
+    const atLimit = await getAllRecords<{ id: number; sex: string; stage?: string }>('cattle');
+    expect(atLimit).toHaveLength(11);
+    expect(shouldShowFreeBreedingFemaleLimitNotice(fixture.plan, atLimit)).toBe(true);
+    await expect(createCattle(input(11))).rejects.toThrow('10頭まで登録できます');
+
+    // Adding a growing heifer is independent of breeding-female quota.
+    await createCattle({ ...input(91), stage: '育成牛' });
+    const withAnotherGrowing = await getAllRecords<{ id: number; sex: string; stage?: string }>('cattle');
+    expect(withAnotherGrowing).toHaveLength(12);
+    expect(shouldShowFreeBreedingFemaleLimitNotice(fixture.plan, withAnotherGrowing)).toBe(true);
+  });
   });
 });
