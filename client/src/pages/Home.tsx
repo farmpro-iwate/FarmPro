@@ -843,7 +843,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
                 rel="noopener noreferrer"
                 variant="outlined"
                 size="large"
-                sx={{ minHeight: 52, fontWeight: 800 }}
+                sx={{ minHeight: 52, fontWeight: 800, display: { xs: 'none', md: 'inline-flex' } }}
               >
                 新機能・改善のお知らせ
               </Button>
@@ -852,6 +852,17 @@ function HomeContent({ preferenceScope, onContextChanged }: {
               Googleフォームが開きます。FarmProの農場データが自動送信されることはありません。
               個人情報やパスワードは送らないでください。
             </Typography>
+            <Button
+              component="a"
+              href="https://farmpro-app.jp/updates.html"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="outlined"
+              size="large"
+              sx={{ minHeight: 52, fontWeight: 800, display: { xs: 'inline-flex', md: 'none' } }}
+            >
+              新機能・改善のお知らせ
+            </Button>
           </Stack>
         </CardContent>
       </Card>
