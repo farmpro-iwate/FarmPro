@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CattleInput } from '../types/cattle';
 import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
+import { openFarmProDatabase } from '../storage/db';
 import { createCattle, pullNewerCattleRecordsFromCloud } from '../services/api';
 import { getCurrentFarmProPlanId, setCurrentFarmProPlanId } from './current-plan';
 import { shouldShowFreeBreedingFemaleLimitNotice } from '../utils/freeBreedingFemaleLimitNotice';
@@ -68,10 +69,18 @@ describe('actual createCattle registration at Free 10-head boundary', () => {
     // Exercise the real DEV plan selector, preserving the same account/farm ID.
     // It is NOT a paid upgrade and does not contact a subscription backend.
     const originalFarmId = fixture.farmId;
+    const databaseBefore = await openFarmProDatabase();
+    const databaseNameBefore = databaseBefore.name;
+    expect(databaseNameBefore).toContain('fixture-create-cattle-farm');
     setCurrentFarmProPlanId('standard');
     expect(getCurrentFarmProPlanId()).toBe('standard');
     expect(fixture.farmId).toBe(originalFarmId);
     expect(fixture.plan).toBe('free');
+    // A plan-only change must not move IndexedDB to another farm or wipe it.
+    const databaseAfter = await openFarmProDatabase();
+    expect(databaseAfter.name).toBe(databaseNameBefore);
+    expect(await getAllRecords('cattle')).toEqual(ten);
+    expect(await getAllRecords('breedings')).toEqual(historyBefore);
     expect(shouldShowFreeBreedingFemaleLimitNotice(getCurrentFarmProPlanId(), ten)).toBe(false);
 
     // A Standard list refresh attempts cloud reception. A failed sync must not
