@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { verifyTreatmentCattleAtSave } from './treatmentCattleIdentity';
+import { shouldVerifyTreatmentCattleAtSave, verifyTreatmentCattleAtSave } from './treatmentCattleIdentity';
 import { resolveTreatmentAnimal } from '../components/TreatmentHistory';
 
 const sakura = {
@@ -7,6 +7,33 @@ const sakura = {
   name: 'ひめこ', birthday: '2023-05-07',
 };
 const separate = { id: 78, earTag: '9999', name: '別の牛', birthday: '2024-01-01' };
+
+describe('cattle-card and promoted calf safety', () => {
+  it('does not revalidate stale cattle identity after explicitly choosing a calf', () => {
+    expect(shouldVerifyTreatmentCattleAtSave('77', null, 'calf')).toBe(false);
+    expect(shouldVerifyTreatmentCattleAtSave('77', '77', 'calf')).toBe(false);
+    expect(shouldVerifyTreatmentCattleAtSave('77', null, '')).toBe(true);
+    expect(shouldVerifyTreatmentCattleAtSave('', '77', 'cattle')).toBe(true);
+    expect(shouldVerifyTreatmentCattleAtSave('', null, '')).toBe(false);
+  });
+
+  it('allows the same promoted calf history when the source cattle ID and identity are verified', () => {
+    const promoted = {
+      calfNumber: '5754', managementStatus: '牛台帳へ移行済み',
+      promotedCattleId: 77, birthday: sakura.birthday,
+      identificationNumber: sakura.identificationNumber,
+    };
+    expect(verifyTreatmentCattleAtSave('77', '5754', 'ひめこ', [sakura], [promoted])).toMatchObject({
+      targetType: '成牛', targetBirthday: sakura.birthday,
+    });
+    expect(() => verifyTreatmentCattleAtSave('77', '5754', 'ひめこ', [sakura],
+      [{ ...promoted, promotedCattleId: 78 }])).toThrow();
+    expect(() => verifyTreatmentCattleAtSave('77', '5754', 'ひめこ', [sakura],
+      [{ ...promoted, birthday: '2024-01-01' }])).toThrow();
+    expect(() => verifyTreatmentCattleAtSave('77', '5754', 'ひめこ', [sakura],
+      [{ ...promoted, identificationNumber: 'wrong-id' }])).toThrow();
+  });
+});
 
 describe('treatment cattle identity before save', () => {
   it('preserves portable identity for cattle card and resolves future history to the same cow', () => {
