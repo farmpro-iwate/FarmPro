@@ -595,6 +595,19 @@ export function AppLayout({ children }: Props) {
             </Button>
           </Box>
 
+          <MenuItem
+            component="a"
+            href="https://farmpro-app.jp/updates.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={closeOtherMenu}
+            sx={{ columnSpan: 'all', minHeight: 48, mb: 1.5, border: 1, borderColor: 'primary.light',
+              borderRadius: 1, bgcolor: '#eaf4ff', color: 'primary.dark', fontWeight: 900,
+              whiteSpace: 'normal', lineHeight: 1.6 }}
+          >
+            新機能・改善のお知らせ（販売サイト）
+          </MenuItem>
+
           {otherGroups.map((group) => (
             <Box
               key={group.label}
