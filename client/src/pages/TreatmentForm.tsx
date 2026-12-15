@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { Treatment, TreatmentInput } from '../types/treatment';
+import { resolveTreatmentAnimal } from '../components/TreatmentHistory';
+import { getAllRecords } from '../storage/repository';
 import { getSupplyBatches, getSupplyMovements, type SupplyBatch } from '../services/supplyInventoryApi';
 import { createTreatment, getTreatment, getTreatmentList, linkLegacyTreatmentToCalf, updateTreatment } from '../services/treatmentApi';
 import { deleteExpenseBySource, getExpensesList, upsertExpenseBySource } from '../services/expensesApi';
@@ -115,6 +117,7 @@ export function TreatmentForm({ mode }: Props) {
   const [legacyLinkCalf, setLegacyLinkCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
   const [legacyLinkBusy, setLegacyLinkBusy] = useState(false);
   const [legacyLinkNotice, setLegacyLinkNotice] = useState('');
+  const [medicationIdentityCheck, setMedicationIdentityCheck] = useState<{ status: 'loading' | 'matched' | 'unmatched' | 'error'; detail?: string } | null>(null);
   const [linkedCalfLoading, setLinkedCalfLoading] = useState(Boolean(linkedCalfId));
   const [targetKind, setTargetKind] = useState<'cattle' | 'calf' | ''>(() =>
     aiDraft.draft?.fields.targetType === '子牛' ? 'calf' : aiDraft.draft?.fields.targetType === '成牛' ? 'cattle' : '');
@@ -224,6 +227,30 @@ export function TreatmentForm({ mode }: Props) {
     }
     return invalidateAttempt;
   }, [mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId]);
+
+  // Inspect the exact saved record against the same device ledger used by the
+  // cattle story. This is diagnostic only: never mutate or infer an owner.
+  useEffect(() => {
+    let active = true;
+    if (mode !== 'edit' || !legacyLinkRecord || legacyLinkRecord.recordType !== '投薬') {
+      setMedicationIdentityCheck(null);
+      return () => { active = false; };
+    }
+    setMedicationIdentityCheck({ status: 'loading' });
+    void Promise.all([
+      getAllRecords<Record<string, any> & { id: string | number }>('cattle'),
+      getAllRecords<Record<string, any> & { id: string | number }>('calves'),
+    ]).then(([cattle, calves]) => {
+      if (!active) return;
+      const match = resolveTreatmentAnimal(legacyLinkRecord, { cattle, calves });
+      setMedicationIdentityCheck(match
+        ? { status: 'matched', detail: `${match.kind === 'calf' ? '子牛' : '牛'}台帳：${String(match.animal.earTag || match.animal.calfNumber || '')} ${String(match.animal.name || '')}` }
+        : { status: 'unmatched' });
+    }).catch(() => {
+      if (active) setMedicationIdentityCheck({ status: 'error' });
+    });
+    return () => { active = false; };
+  }, [mode, legacyLinkRecord]);
 
   useEffect(() => {
     let active = true;
@@ -1481,6 +1508,14 @@ export function TreatmentForm({ mode }: Props) {
                 {legacyLinkCalf && formatTemporaryCalfNumber(legacyLinkCalf.number, legacyLinkCalf.birthday) !== legacyLinkRecord.targetNumber &&
                   <Alert severity="warning">元の仮番号と選択した子牛が一致しません。他の子牛を選択してください。</Alert>}
               </Stack>
+            )}
+            {mode === 'edit' && legacyLinkRecord?.recordType === '投薬' && medicationIdentityCheck && (
+              <Alert severity={medicationIdentityCheck.status === 'matched' ? 'success' : medicationIdentityCheck.status === 'loading' ? 'info' : 'warning'}>
+                {medicationIdentityCheck.status === 'loading' ? '投薬記録と個体台帳の照合を確認中です。'
+                  : medicationIdentityCheck.status === 'matched' ? `保存済みの投薬記録は${medicationIdentityCheck.detail}に一致しています。個体ストーリーに表示されない場合は画面を開き直してください。`
+                  : medicationIdentityCheck.status === 'error' ? '個体照合を確認できませんでした。元の記録は変更していません。'
+                  : `この投薬記録は個体台帳と一意に照合できません。記録上の耳標番号：${legacyLinkRecord.targetNumber || '未登録'}、名号：${legacyLinkRecord.targetName || '未登録'}。元の記録は保持されています。番号だけで個体へ自動紐付けしません。`}
+              </Alert>
             )}
             {legacyLinkNotice && <Alert severity="success">{legacyLinkNotice}</Alert>}
 
