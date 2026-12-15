@@ -577,7 +577,6 @@ export function TreatmentForm({ mode }: Props) {
       const calfIdentity = verifiedCalf || (isMedication ? selectedCalf : null);
       const input = {
       ...form,
-      ...(form.recordType === '経過観察' && !progressEditedRef.current && form.progress === '治療中' ? { progress: '様子見' } : {}),
       ...(verifiedCattle || {}),
       ...(calfIdentity ? { targetCalfId: calfIdentity.id, targetCalfNumber: calfIdentity.number } : {}),
       // A new prevention record has no treatment course to track by default.
@@ -1069,6 +1068,17 @@ export function TreatmentForm({ mode }: Props) {
         onChange={(event) => setValue('nextScheduledDate', event.target.value)} disabled={form.progress === '回復'}
         InputLabelProps={{ shrink: true }} fullWidth />
       <TextField label="メモ（任意）" value={form.note} onChange={(event) => setValue('note', event.target.value)} multiline minRows={2} fullWidth />
+      {(form.medicine.trim() || form.dosage.trim() || form.medicineSource || form.medicineInventoryBatchKey || Number(form.medicineCost || 0) > 0) && (
+        <Alert severity="warning">
+          切替前の投薬情報が残っています。経過・様子見だけを保存するには投薬内容を消してください。
+          <Button color="inherit" size="small" onClick={() => {
+            setSelectedMedicine(null);
+            setForm(prev => ({ ...prev, medicine: '', dosage: '', medicineSource: '',
+              medicineInventoryBatchKey: undefined, medicineInventoryQuantity: undefined,
+              medicineCost: '', withdrawalEndDate: '' }));
+          }}>投薬情報を消して経過だけ記録</Button>
+        </Alert>
+      )}
       <Typography color="text.secondary">薬を使用した場合は「投薬を記録」を選んでください。ここでは在庫や医薬品費を変更しません。</Typography>
     </Stack>
   );
