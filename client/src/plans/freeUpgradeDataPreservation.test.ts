@@ -27,9 +27,14 @@ beforeEach(async () => {
 
 describe('test-only Free to Standard local record preservation contract', () => {
   it('keeps all 10 original cows and breeding history when the fixture plan changes', async () => {
-    for (let id = 1; id <= 10; id += 1) {
+    for (let id = 1; id <= 9; id += 1) {
       await saveRecordPreservingTimestamps('cattle', cattle(id));
     }
+    const nine = await getAllRecords<ReturnType<typeof cattle>>('cattle');
+    expect(nine).toHaveLength(9);
+    expect(shouldShowFreeBreedingFemaleLimitNotice(fixture.user.plan, nine)).toBe(false);
+    expect(canRegisterBreedingFemale(fixture.user.plan, nine.length)).toBe(true);
+    await saveRecordPreservingTimestamps('cattle', cattle(10));
     const history = {
       id: 501, cattleId: 1, type: '人工授精', date: '2026-11-20',
       createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z',
@@ -55,8 +60,14 @@ describe('test-only Free to Standard local record preservation contract', () => 
     expect(after).toEqual(before);
     expect(after).toEqual([history]);
 
-    // Separate contract check that Standard permits an eleventh cow. This is
-    // not an end-to-end registration or cloud synchronization test.
+    // Simulate a successful local eleventh-row write in a disposable database.
+    // This is NOT an end-to-end createCattle registration or cloud sync test.
     expect(canRegisterBreedingFemale(fixture.user.plan, retained.length)).toBe(true);
+    await saveRecordPreservingTimestamps('cattle', cattle(11));
+    const expanded = await getAllRecords<ReturnType<typeof cattle>>('cattle');
+    expect(expanded).toHaveLength(11);
+    expect(expanded.filter(item => item.sex === '雌')).toHaveLength(11);
+    expect(expanded.slice(0, 10)).toEqual(original);
+    expect(await getAllRecords<typeof history>('breedings')).toEqual(before);
   });
 });
