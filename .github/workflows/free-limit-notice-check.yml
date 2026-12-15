@@ -32,7 +32,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify 9 vs 10 notice and test-only data preservation
         working-directory: client
-        run: npm test -- src/utils/freeBreedingFemaleLimitNotice.test.ts src/plans/freeUpgradeDataPreservation.test.ts src/plans/freeCattleActualRegistration.test.ts
+        run: npm test -- src/utils/freeBreedingFemaleLimitNotice.test.ts src/plans/freeUpgradeDataPreservation.test.ts src/plans/freeCattleActualRegistration.test.ts src/components/FreeBreedingFemaleLimitNotice.test.tsx
       - name: Build client
         working-directory: client
         run: npm run build
