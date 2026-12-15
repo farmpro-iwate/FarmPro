@@ -30,6 +30,12 @@ describe('Free cattle list inline Standard notice', () => {
     expect(document.querySelector('form')).toBeNull();
   });
 
+  it('does not render at 9 breeding females plus a growing female', () => {
+    const cattle = [...Array.from({ length: 9 }, () => ({ sex: '雌' })), { sex: '雌', stage: '育成牛' }];
+    const view = render(<MemoryRouter>{visible('free', cattle) ? <FreeBreedingFemaleLimitNotice /> : null}</MemoryRouter>);
+    expect(view.container).toBeEmptyDOMElement();
+  });
+
   it('renders nothing for Standard at 10 females', () => {
     const view = renderCattleNotice('standard', 10);
     expect(view.container).toBeEmptyDOMElement();
