@@ -567,7 +567,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
       const medication = row.recordType === '投薬';
       const observation = row.recordType === '経過観察';
       if (medication && (row.deletedAt || row.treatmentSyncDeletePending)) return;
-      const matched = medication ? resolveTreatmentAnimal(row, { cattle, calves }) : null;
+      const matched = medication || observation ? resolveTreatmentAnimal(row, { cattle, calves }) : null;
       items.push({
         id: `treatment-${row.id}`,
         date,
@@ -575,7 +575,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         category: medication ? '投薬' : observation ? '経過観察' : '治療',
         title: `${value(row.targetNumber)} ${value(row.targetName)}：${medication ? '投薬' : observation ? '経過・様子見' : '治療'}`,
         detail: medication ? medicationFarmStoryDetail(row, Boolean(matched)) : observation ? [row.symptom, row.progress, row.note].filter(Boolean).join('・') || '経過を確認' : [row.diagnosis || row.symptom, row.progress].filter(Boolean).join('・') || '治療実施',
-        ...(medication
+        ...(medication || observation
           ? matched ? { animalKind: matched.kind, animalId: matched.animal.id, birthday: matched.animal.birthday } : {}
           : animalLink(row.targetNumber)),
         animalName: row.targetName,
