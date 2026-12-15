@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const qaData = await mkdtemp(path.join(os.tmpdir(), 'farmpro-pr1128-'));
 const processes = [];
 const logs = [];
-const port = '43128';
+const port = '4000';
 const clientPort = '43129';
 const safeEnv = {
   PATH: process.env.PATH || '',
