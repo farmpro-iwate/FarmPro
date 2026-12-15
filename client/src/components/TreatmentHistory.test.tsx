@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { medicationFarmStoryDetail, medicationHistoryDetail, resolveTreatmentAnimal, TreatmentHistory } from './TreatmentHistory';
+import { medicationFarmStoryDetail, medicationHistoryDetail, resolveTreatmentAnimal, treatmentCourseDisplay, TreatmentHistory } from './TreatmentHistory';
 
 const cow = { id: 'cow-fixture', earTag: '0123', identificationNumber: '0000000123', name: '確認牛', birthday: '2022-04-01' };
 const calf = { id: 21, calfNumber: '0456', identificationNumber: '0000000456', name: '確認子牛', birthday: '2026-07-01' };
@@ -86,6 +86,20 @@ describe('農場ストーリーの未照合投薬表示', () => {
     expect(medicationFarmStoryDetail(medication, true)).toBe(medicationHistoryDetail(medication));
     expect(resolveTreatmentAnimal({ ...medication, deletedAt: '2026-11-03' }, ledger)).toBeNull();
     expect(resolveTreatmentAnimal(medication, { cattle: [{ ...cow, earTag: calf.calfNumber }], calves: [calf] })).toBeNull();
+  });
+});
+
+describe('明示的な治療経過の関連表示', () => {
+  const start = { ...medication, id: 201, recordType: '治療', syncRecordId: 'stable-course-201', progress: '治療中' };
+  const next = { ...medication, id: 202, recordType: '経過観察', treatmentCourseId: 'stable-course-201', progress: '様子見' };
+  it('明示的な継続IDが一致するときだけ関連表示する', () => {
+    expect(treatmentCourseDisplay(start, [start, next])).toBe('この治療の開始記録');
+    expect(treatmentCourseDisplay(next, [start, next])).toBe('同じ治療の継続記録');
+  });
+  it('名前や日付だけでは関連付けを推測しない', () => {
+    const independent = { ...next, treatmentCourseId: undefined };
+    expect(treatmentCourseDisplay(independent, [start, independent])).toBe('');
+    expect(treatmentCourseDisplay({ ...next, treatmentCourseId: 'missing' }, [start])).toBe('元の治療記録は未確認');
   });
 });
 

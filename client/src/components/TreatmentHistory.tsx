@@ -3,6 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { findLifecycleAlertAnimal, type LifecycleAnimalLedger } from '../utils/animalLifecycleAlerts';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
+import { treatmentCourseKey } from '../utils/treatmentRecovery';
 
 type Row = Readonly<Record<string, any>>;
 const text = (value: unknown) => String(value ?? '').trim();
@@ -55,6 +56,19 @@ export function treatmentHistoryEditPath(row: Row, returnTo: string): string {
   return `/treatments/${encodeURIComponent(text(row.id))}/edit?${new URLSearchParams({ returnTo })}`;
 }
 
+/** Only explicitly recorded course IDs are connected. Names/dates never imply a link. */
+export function treatmentCourseDisplay(row: Row, rows: readonly Row[]): string {
+  const courseId = text(row.treatmentCourseId);
+  if (!courseId) {
+    const hasChildren = rows.some(item => item !== row && text(item.treatmentCourseId) === treatmentCourseKey(row));
+    return hasChildren ? 'この治療の開始記録' : '';
+  }
+  const source = rows.find(item => item !== row &&
+    (text(item.syncRecordId) === courseId || `treatment:${text(item.id)}` === courseId) &&
+    !item.deletedAt && !item.treatmentSyncDeletePending);
+  return source ? '同じ治療の継続記録' : '元の治療記録は未確認';
+}
+
 /** Display only: saving and inventory changes remain in the existing treatment form. */
 export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true }: {
   rows: readonly Row[]; returnTo: string; initialLimit?: number; canEdit?: boolean;
@@ -81,6 +95,7 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true 
               {text(row.medicine) && <Typography variant="body2">薬品：{text(row.medicine)}</Typography>}
               {text(row.dosage) && <Typography variant="body2">投薬量：{text(row.dosage)}</Typography>}
               {!medication && text(row.progress) && <Typography variant="body2" color="text.secondary">{text(row.progress)}</Typography>}
+              {treatmentCourseDisplay(row, records) && <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(row, records)}</Typography>}
             </TableCell>
             <TableCell sx={{ whiteSpace: 'nowrap' }}>{text(row.withdrawalEndDate).slice(0, 10) || '未設定'}</TableCell>
             {canEdit && <TableCell className="no-print"><Button component={RouterLink} to={treatmentHistoryEditPath(row, returnTo)}
