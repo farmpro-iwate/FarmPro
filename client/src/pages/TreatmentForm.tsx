@@ -136,6 +136,7 @@ export function TreatmentForm({ mode }: Props) {
     ...(aiDraft.draft ? aiInitialValues : {}),
   }));
   const isMedication = form.recordType === '投薬';
+  const isObservation = form.recordType === '経過観察';
   const [selectedMedicine, setSelectedMedicine] = useState<MedicineOption | null>(null);
   const [continuationSource, setContinuationSource] = useState<Treatment | null>(null);
   const [loading, setLoading] = useState(mode === 'edit');
@@ -382,7 +383,7 @@ export function TreatmentForm({ mode }: Props) {
   };
 
   useEffect(() => {
-    if (mode !== 'create' || aiDraft.draft || initialRecordType === '投薬' || isMedication) {
+    if (mode !== 'create' || aiDraft.draft || initialRecordType === '投薬' || isMedication || isObservation) {
       // An explicit AI candidate (e.g. hoof trimming) is a new record, not an
       // inferred continuation of an unrelated treatment for the same number.
       // Medication also records an administration independently of that course.
@@ -530,6 +531,10 @@ export function TreatmentForm({ mode }: Props) {
       return false;
     }
 
+    if (form.recordType === '経過観察' && (form.medicine.trim() || form.dosage.trim() || form.medicineSource === 'farm_stock' || form.medicineInventoryBatchKey || Number(form.medicineCost || 0) > 0)) {
+      alert('投薬内容が入力されています。経過・様子見だけの記録にする場合は、薬剤や在庫、医薬品費を確認して空欄にしてください。');
+      return false;
+    }
     if (form.recordType === '投薬' && (!form.medicine.trim() || !form.dosage.trim())) {
       alert('薬剤名と投薬量を入力してください。');
       return false;
@@ -572,11 +577,12 @@ export function TreatmentForm({ mode }: Props) {
       const calfIdentity = verifiedCalf || (isMedication ? selectedCalf : null);
       const input = {
       ...form,
+      ...(form.recordType === '経過観察' && !progressEditedRef.current && form.progress === '治療中' ? { progress: '様子見' } : {}),
       ...(verifiedCattle || {}),
       ...(calfIdentity ? { targetCalfId: calfIdentity.id, targetCalfNumber: calfIdentity.number } : {}),
       // A new prevention record has no treatment course to track by default.
       // Keep explicit input, AI candidates and existing/continued records intact.
-      progress: form.recordType === '投薬' ? '' : form.recordType === '予防' && form.progress === initialForm.progress
+      progress: form.recordType === '経過観察' && !progressEditedRef.current && form.progress === '治療中' ? '様子見' : form.recordType === '投薬' ? '' : form.recordType === '予防' && form.progress === initialForm.progress
         && !continuationSource && !progressEditedRef.current && !aiInitialValues.progress
         ? '' : form.progress,
       nextScheduledDate: form.recordType === '投薬' || form.progress === '回復' ? '' : form.nextScheduledDate,
@@ -1006,7 +1012,9 @@ export function TreatmentForm({ mode }: Props) {
   const withdrawal = judgeWithdrawal(form.withdrawalEndDate);
   const automaticWithdrawalAvailable = Boolean(selectedMedicine && selectedMedicine.autoCalculateWithdrawal !== false && selectedMedicine.meatWithdrawalDays !== undefined);
   const synchronizationCompact = openedFromSynchronizationSchedule && isBreedingTreatment;
-  const pageTitle = isMedication
+  const pageTitle = isObservation
+    ? mode === 'create' ? '経過・様子見を記録' : '経過・様子見を編集'
+    : isMedication
     ? mode === 'create' ? '投薬を記録' : '投薬記録を編集'
     : isCastration ? mode === 'create' ? '去勢を記録' : '去勢記録を編集'
     : isHoof ? mode === 'create' ? '削蹄を記録' : '削蹄記録を編集'
@@ -1045,6 +1053,24 @@ export function TreatmentForm({ mode }: Props) {
         </Stack>
       )}
     </>
+  );
+
+  const observationFields = (
+    <Stack spacing={1.5}>
+      <TextField label="観察日" type="date" value={form.treatmentDate}
+        onChange={(event) => handleTreatmentDateChange(event.target.value)} InputLabelProps={{ shrink: true }} required fullWidth />
+      <TextField label="観察した状態（任意）" value={form.symptom}
+        onChange={(event) => setValue('symptom', event.target.value)} fullWidth />
+      <TextField label="経過" select value={form.progress || '様子見'}
+        onChange={(event) => setValue('progress', event.target.value)} fullWidth>
+        {['治療中', '経過観察', '様子見', '回復', '要再診'].map(status => <MenuItem key={status} value={status}>{status}</MenuItem>)}
+      </TextField>
+      <TextField label="次回確認予定日（任意）" type="date" value={form.nextScheduledDate || ''}
+        onChange={(event) => setValue('nextScheduledDate', event.target.value)} disabled={form.progress === '回復'}
+        InputLabelProps={{ shrink: true }} fullWidth />
+      <TextField label="メモ（任意）" value={form.note} onChange={(event) => setValue('note', event.target.value)} multiline minRows={2} fullWidth />
+      <Typography color="text.secondary">薬を使用した場合は「投薬を記録」を選んでください。ここでは在庫や医薬品費を変更しません。</Typography>
+    </Stack>
   );
 
   const medicationFields = (
@@ -1332,13 +1358,14 @@ export function TreatmentForm({ mode }: Props) {
     <Stack spacing={1.25} sx={isMedication ? { width: '100%', maxWidth: 1100, mx: 'auto', minWidth: 0 } : undefined}>
       <Typography variant="h5" fontWeight={800}>{pageTitle}</Typography>
       <AiRecordDraftNotice draft={aiDraft.draft} />
-      {mode === 'create' && (form.recordType === '治療' || form.recordType === '投薬') && !openedFromSynchronizationSchedule && !openedFromBreedingCheck && !continuationSource && (
-        <TextField label="記録する内容" select value={isMedication ? '投薬' : '治療'}
+      {mode === 'create' && (form.recordType === '治療' || form.recordType === '投薬' || form.recordType === '経過観察') && !openedFromSynchronizationSchedule && !openedFromBreedingCheck && !continuationSource && (
+        <TextField label="記録する内容" select value={isMedication ? '投薬' : isObservation ? '経過観察' : '治療'}
           onChange={(event) => setForm(prev => ({ ...prev, recordType: event.target.value }))}
           helperText="治療・処置の内容、または薬を投与した実績を選んでください。入力済みの内容は切替時も保持します。"
           fullWidth>
           <MenuItem value="治療">症状・治療・経過を記録</MenuItem>
           <MenuItem value="投薬">投薬を記録</MenuItem>
+          <MenuItem value="経過観察">経過・様子見だけを記録</MenuItem>
         </TextField>
       )}
       {saveError && <Alert severity="error">{saveError}{partiallySavedTreatmentId && <Button component={RouterLink} to={`/treatments/${encodeURIComponent(partiallySavedTreatmentId)}/edit`} size="small" variant="outlined" sx={{ ml: 1 }}>保存済み記録を確認</Button>}</Alert>}
@@ -1420,7 +1447,7 @@ export function TreatmentForm({ mode }: Props) {
               </Grid>
             )}
 
-            {isMedication ? null : synchronizationCompact ? (
+            {isMedication || isObservation ? null : synchronizationCompact ? (
               <>
                 <Alert severity="info">予定：{form.symptom || '同期化処置'}</Alert>
                 <TextField label="実施日" type="date" value={form.treatmentDate} onChange={(e) => handleTreatmentDateChange(e.target.value)} InputLabelProps={{ shrink: true }} required fullWidth />
@@ -1481,7 +1508,7 @@ export function TreatmentForm({ mode }: Props) {
               </>
             )}
 
-            {isMedication ? medicationFields : continuationSource ? continuationFields : synchronizationCompact || openedFromBreedingCheck ? (
+            {isObservation ? observationFields : isMedication ? medicationFields : continuationSource ? continuationFields : synchronizationCompact || openedFromBreedingCheck ? (
               <>
                 <Button variant="outlined" onClick={() => setDetailsOpen((open) => !open)} fullWidth>
                   {detailsOpen ? '詳細を閉じる' : '詳細を入力'}
