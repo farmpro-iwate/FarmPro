@@ -531,7 +531,7 @@ export function TreatmentForm({ mode }: Props) {
       return false;
     }
 
-    if (form.recordType === '経過観察' && (form.medicine.trim() || form.dosage.trim() || form.medicineSource === 'farm_stock' || form.medicineInventoryBatchKey || Number(form.medicineCost || 0) > 0)) {
+    if (form.recordType === '経過観察' && (form.medicine.trim() || form.dosage.trim() || form.medicineSource || form.medicineInventoryBatchKey || Number(form.medicineCost || 0) > 0 || Number(form.medicalFee || 0) > 0)) {
       alert('投薬内容が入力されています。経過・様子見だけの記録にする場合は、薬剤や在庫、医薬品費を確認して空欄にしてください。');
       return false;
     }
@@ -1068,14 +1068,14 @@ export function TreatmentForm({ mode }: Props) {
         onChange={(event) => setValue('nextScheduledDate', event.target.value)} disabled={form.progress === '回復'}
         InputLabelProps={{ shrink: true }} fullWidth />
       <TextField label="メモ（任意）" value={form.note} onChange={(event) => setValue('note', event.target.value)} multiline minRows={2} fullWidth />
-      {(form.medicine.trim() || form.dosage.trim() || form.medicineSource || form.medicineInventoryBatchKey || Number(form.medicineCost || 0) > 0) && (
+      {(form.medicine.trim() || form.dosage.trim() || form.medicineSource || form.medicineInventoryBatchKey || Number(form.medicineCost || 0) > 0 || Number(form.medicalFee || 0) > 0) && (
         <Alert severity="warning">
           切替前の投薬情報が残っています。経過・様子見だけを保存するには投薬内容を消してください。
           <Button color="inherit" size="small" onClick={() => {
             setSelectedMedicine(null);
             setForm(prev => ({ ...prev, medicine: '', dosage: '', medicineSource: '',
               medicineInventoryBatchKey: undefined, medicineInventoryQuantity: undefined,
-              medicineCost: '', withdrawalEndDate: '' }));
+              medicineCost: '', medicalFee: '', withdrawalEndDate: '' }));
           }}>投薬情報を消して経過だけ記録</Button>
         </Alert>
       )}
