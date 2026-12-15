@@ -36,3 +36,12 @@ jobs:
       - name: Build client
         working-directory: client
         run: npm run build
+      # Download-only QA bundle. Do not deploy to Pages or Render from this job.
+      # This is a frontend artifact, not an isolated API or payment sandbox.
+      - name: Archive exact candidate frontend for isolated QA
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr1128-free-standard-frontend-${{ github.sha }}
+          path: client/dist/
+          if-no-files-found: error
+          retention-days: 7
