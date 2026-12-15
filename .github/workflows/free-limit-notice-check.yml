@@ -35,6 +35,8 @@ jobs:
         run: npm test -- src/utils/freeBreedingFemaleLimitNotice.test.ts src/plans/freeUpgradeDataPreservation.test.ts src/plans/freeCattleActualRegistration.test.ts src/components/FreeBreedingFemaleLimitNotice.test.tsx src/pages/CattleList.freeLimitNotice.test.tsx
       - name: Build client
         working-directory: client
+        env:
+          VITE_FARMPRO_QA_PREVIEW: 'true'
         run: npm run build
       # Download-only QA bundle. Do not deploy to Pages or Render from this job.
       # This is a frontend artifact, not an isolated API or payment sandbox.
