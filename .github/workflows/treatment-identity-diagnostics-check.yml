@@ -1,0 +1,34 @@
+name: Verify medication identity mismatch diagnostics
+on:
+  pull_request:
+    branches:
+      - release/updates-only-from-live-20261215
+    paths:
+      - 'client/src/utils/treatmentIdentityDiagnostics.ts'
+      - 'client/src/utils/treatmentIdentityDiagnostics.test.ts'
+      - 'client/src/pages/TreatmentForm.tsx'
+      - '.github/workflows/treatment-identity-diagnostics-check.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Install shared server dependencies
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test mismatch explanations and safety
+        working-directory: client
+        run: npm test -- src/utils/treatmentIdentityDiagnostics.test.ts src/components/TreatmentHistory.test.tsx
+      - name: Build client
+        working-directory: client
+        run: npm run build
