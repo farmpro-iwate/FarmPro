@@ -375,7 +375,7 @@ export function TreatmentForm({ mode }: Props) {
       .then((rows) => {
         if (cancelled) return;
         const active = (rows as Treatment[])
-          .filter((row) => ['治療中', '要再診', '経過観察'].includes(String(row.progress || '')) && !isTreatmentRecovered(row, rows))
+          .filter((row) => ['治療中', '要再診', '経過観察', '様子見'].includes(String(row.progress || '')) && !isTreatmentRecovered(row, rows))
           .sort((a, b) => String(b.treatmentDate || '').localeCompare(String(a.treatmentDate || '')));
 
         const exactNumber = targetNumber
@@ -1105,6 +1105,7 @@ export function TreatmentForm({ mode }: Props) {
           <TextField label="経過" select value={form.progress} onChange={(e) => setValue('progress', e.target.value)} fullWidth>
             <MenuItem value="治療中">治療中</MenuItem>
             <MenuItem value="経過観察">経過観察</MenuItem>
+            <MenuItem value="様子見">様子見</MenuItem>
             <MenuItem value="回復">回復</MenuItem>
             <MenuItem value="要再診">要再診</MenuItem>
           </TextField>
@@ -1269,6 +1270,7 @@ export function TreatmentForm({ mode }: Props) {
           <TextField label="経過" select value={form.progress} onChange={(e) => setValue('progress', e.target.value)} fullWidth>
             <MenuItem value="治療中">治療中</MenuItem>
             <MenuItem value="経過観察">経過観察</MenuItem>
+            <MenuItem value="様子見">様子見</MenuItem>
             {isBreedingTreatment ? (
               [
                 <MenuItem key="繁殖継続" value="繁殖継続">繁殖継続</MenuItem>,
