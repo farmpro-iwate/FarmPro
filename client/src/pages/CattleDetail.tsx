@@ -282,7 +282,7 @@ export function CattleDetail() {
         cattle: [selected, ...cattleLedger.filter(row => String(row.id) !== String(selected.id))], calves: calfData,
       };
       setTreatments((treatmentData as AnyRow[]).filter(row => {
-        if (row.recordType !== '投薬') return sameCow(row, selected);
+        if (row.recordType !== '投薬' && row.recordType !== '経過観察') return sameCow(row, selected);
         const matched = resolveTreatmentAnimal(row, treatmentLedger);
         return matched?.kind === 'cattle' && String(matched.animal.id) === String(selected.id);
       }));
