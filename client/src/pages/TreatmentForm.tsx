@@ -1334,7 +1334,7 @@ export function TreatmentForm({ mode }: Props) {
       <AiRecordDraftNotice draft={aiDraft.draft} />
       {mode === 'create' && (form.recordType === '治療' || form.recordType === '投薬') && !openedFromSynchronizationSchedule && !openedFromBreedingCheck && !continuationSource && (
         <TextField label="記録する内容" select value={isMedication ? '投薬' : '治療'}
-          onChange={(event) => setValue('recordType', event.target.value)}
+          onChange={(event) => setForm(prev => ({ ...prev, recordType: event.target.value }))}
           helperText="治療・処置の内容、または薬を投与した実績を選んでください。入力済みの内容は切替時も保持します。"
           fullWidth>
           <MenuItem value="治療">症状・治療・経過を記録</MenuItem>
