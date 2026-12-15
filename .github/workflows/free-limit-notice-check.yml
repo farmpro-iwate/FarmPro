@@ -1,0 +1,35 @@
+name: Verify Free 10-head Standard notice
+
+on:
+  push:
+    branches:
+      - feat/free-cattle-limit-standard-inline-20261215
+  pull_request:
+    branches:
+      - release/updates-only-from-live-20261215
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-free-limit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact PR candidate
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Verify 9 vs 10 notice and test-only data preservation
+        working-directory: client
+        run: npm test -- src/utils/freeBreedingFemaleLimitNotice.test.ts src/plans/freeUpgradeDataPreservation.test.ts
+      - name: Build client
+        working-directory: client
+        run: npm run build
