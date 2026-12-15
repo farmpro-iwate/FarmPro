@@ -39,7 +39,7 @@ describe('QR pen animal resolution', () => {
       name: 'さくら', birthday: '2020-01-01', sex: '雌',
     }];
     const wrong = { ...cattle(22, '9001', 'さくら', 'official-9001'), sex: '雄' } as Cattle;
-    const missing = { ...cattle(22, '9001', 'さくら', 'official-9001'), sex: '' } as Cattle;
+    const missing = { ...cattle(22, '9001', 'さくら', 'official-9001'), sex: '' } as unknown as Cattle;
     expect(resolveQrPenAnimalsForDevice(remote, [wrong], []).unavailableCount).toBe(1);
     expect(resolveQrPenAnimalsForDevice(remote, [missing], []).animals).toHaveLength(0);
     expect(resolveQrPenAnimalsForDevice(remote, [cattle(22, '9001', 'さくら', 'official-9001')], []).animals).toHaveLength(1);
