@@ -25,7 +25,7 @@ import { AiRecordDraftNotice } from '../components/AiRecordDraftNotice';
 import { TreatmentMedicineStockFields } from '../components/TreatmentMedicineStockFields';
 import { getSupplyInventorySyncStatus } from '../services/supplyInventorySync';
 import { assertSafeLinkedCalfMedication } from '../services/calfMedicationIdentity';
-import { verifyTreatmentCattleAtSave, type TreatmentCattleIdentity } from '../services/treatmentCattleIdentity';
+import { shouldVerifyTreatmentCattleAtSave, verifyTreatmentCattleAtSave, type TreatmentCattleIdentity } from '../services/treatmentCattleIdentity';
 
 type Props = { mode: 'create' | 'edit' };
 
@@ -898,7 +898,7 @@ export function TreatmentForm({ mode }: Props) {
           form.targetNumber, form.targetName, calves);
       }
       let verifiedCattle: TreatmentCattleIdentity | undefined;
-      if (mode === 'create' && (linkedCattleId || selectedCattleId || targetKind === 'cattle')) {
+      if (mode === 'create' && shouldVerifyTreatmentCattleAtSave(linkedCattleId, selectedCattleId, targetKind)) {
         const [cattleList, calfList] = await Promise.all([getCattleList(), getCalfList()]);
         assertCurrent();
         verifiedCattle = verifyTreatmentCattleAtSave(
