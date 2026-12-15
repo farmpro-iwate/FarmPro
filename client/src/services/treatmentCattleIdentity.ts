@@ -17,7 +17,7 @@ type CalfIdentityRow = Readonly<{
 const trimmed = (value: unknown) => String(value ?? '').trim();
 
 export function verifyTreatmentCattleAtSave(
-  selectedId: string,
+  selectedId: string | undefined,
   number: string,
   name: string,
   cattle: readonly CattleIdentityRow[],
@@ -27,8 +27,9 @@ export function verifyTreatmentCattleAtSave(
   const title = trimmed(name);
   const id = trimmed(selectedId);
   const active = cattle.filter(row => !row.deletedAt);
-  const matches = active.filter(row => trimmed(row.id) === id && trimmed(row.earTag) === tag && trimmed(row.name) === title);
-  if (!id || !tag || !title || matches.length !== 1 || !trimmed(matches[0].birthday)) {
+  const matches = active.filter(row => (!id || trimmed(row.id) === id) &&
+    trimmed(row.earTag) === tag && trimmed(row.name) === title);
+  if (!tag || !title || matches.length !== 1 || !trimmed(matches[0].birthday)) {
     throw new Error('登録元の牛台帳と対象牛が一致しません。個体カルテから開き直してください。');
   }
   if (active.filter(row => trimmed(row.earTag) === tag).length !== 1 ||
