@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CattleInput } from '../types/cattle';
 import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
-import { createCattle } from '../services/api';
+import { createCattle, pullNewerCattleRecordsFromCloud } from '../services/api';
 import { getCurrentFarmProPlanId, setCurrentFarmProPlanId } from './current-plan';
 import { shouldShowFreeBreedingFemaleLimitNotice } from '../utils/freeBreedingFemaleLimitNotice';
 
@@ -73,6 +73,13 @@ describe('actual createCattle registration at Free 10-head boundary', () => {
     expect(fixture.farmId).toBe(originalFarmId);
     expect(fixture.plan).toBe('free');
     expect(shouldShowFreeBreedingFemaleLimitNotice(getCurrentFarmProPlanId(), ten)).toBe(false);
+
+    // A Standard list refresh attempts cloud reception. A failed sync must not
+    // change the ten local cows or the historical breeding record. The fixture
+    // rejects cloud access before any request can reach production.
+    await expect(pullNewerCattleRecordsFromCloud()).rejects.toThrow('test-only cloud disabled');
+    expect(await getAllRecords('cattle')).toEqual(ten);
+    expect(await getAllRecords('breedings')).toEqual(historyBefore);
     const saved = await createCattle(input(11));
     expect(saved.name).toBe('架空繁殖牛11');
     const eleven = await getAllRecords<{ id: number; sex: string }>('cattle');
