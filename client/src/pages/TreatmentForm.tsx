@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'rea
 import { Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { Treatment, TreatmentInput } from '../types/treatment';
 import { resolveTreatmentAnimal } from '../components/TreatmentHistory';
+import { explainTreatmentIdentity } from '../utils/treatmentIdentityDiagnostics';
 import { getAllRecords } from '../storage/repository';
 import { getSupplyBatches, getSupplyMovements, type SupplyBatch } from '../services/supplyInventoryApi';
 import { createTreatment, getTreatment, getTreatmentList, linkLegacyTreatmentToCalf, updateTreatment } from '../services/treatmentApi';
@@ -117,7 +118,7 @@ export function TreatmentForm({ mode }: Props) {
   const [legacyLinkCalf, setLegacyLinkCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
   const [legacyLinkBusy, setLegacyLinkBusy] = useState(false);
   const [legacyLinkNotice, setLegacyLinkNotice] = useState('');
-  const [medicationIdentityCheck, setMedicationIdentityCheck] = useState<{ status: 'loading' | 'matched' | 'unmatched' | 'error'; detail?: string } | null>(null);
+  const [medicationIdentityCheck, setMedicationIdentityCheck] = useState<{ status: 'loading' | 'matched' | 'unmatched' | 'error'; detail?: string; reason?: string } | null>(null);
   const [linkedCalfLoading, setLinkedCalfLoading] = useState(Boolean(linkedCalfId));
   const [targetKind, setTargetKind] = useState<'cattle' | 'calf' | ''>(() =>
     aiDraft.draft?.fields.targetType === '子牛' ? 'calf' : aiDraft.draft?.fields.targetType === '成牛' ? 'cattle' : '');
@@ -246,7 +247,7 @@ export function TreatmentForm({ mode }: Props) {
       const match = resolveTreatmentAnimal(legacyLinkRecord, { cattle, calves });
       setMedicationIdentityCheck(match
         ? { status: 'matched', detail: `${match.kind === 'calf' ? '子牛' : '牛'}台帳：${String(match.animal.earTag || match.animal.calfNumber || '')} ${String(match.animal.name || '')}` }
-        : { status: 'unmatched' });
+        : { status: 'unmatched', reason: explainTreatmentIdentity(legacyLinkRecord, { cattle, calves }) });
     }).catch(() => {
       if (active) setMedicationIdentityCheck({ status: 'error' });
     });
@@ -1560,7 +1561,7 @@ export function TreatmentForm({ mode }: Props) {
                 {medicationIdentityCheck.status === 'loading' ? '投薬記録と個体台帳の照合を確認中です。'
                   : medicationIdentityCheck.status === 'matched' ? `保存済みの投薬記録は${medicationIdentityCheck.detail}に一致しています。個体ストーリーに表示されない場合は画面を開き直してください。`
                   : medicationIdentityCheck.status === 'error' ? '個体照合を確認できませんでした。元の記録は変更していません。'
-                  : `この投薬記録は個体台帳と一意に照合できません。記録上の耳標番号：${legacyLinkRecord.targetNumber || '未登録'}、名号：${legacyLinkRecord.targetName || '未登録'}。元の記録は保持されています。番号だけで個体へ自動紐付けしません。`}
+                  : `この投薬記録は個体台帳と一意に照合できません。記録上の耳標番号：${legacyLinkRecord.targetNumber || '未登録'}、名号：${legacyLinkRecord.targetName || '未登録'}。元の記録は保持されています。番号だけで個体へ自動紐付けしません。理由：${medicationIdentityCheck.reason || '識別情報を確認してください。'}`}
               </Alert>
             )}
             {legacyLinkNotice && <Alert severity="success">{legacyLinkNotice}</Alert>}
