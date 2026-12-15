@@ -724,4 +724,33 @@ describe('TreatmentForm', () => {
     expect(screen.queryByText(/TEMP-calving_/)).not.toBeInTheDocument();
   });
 
+  it('経過・様子見だけの記録は投薬も費用も追加せず保存する', async () => {
+    const create = vi.spyOn(treatmentApi, 'createTreatment')
+      .mockImplementation(async input => ({ ...input, id: 271 } as any));
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([]);
+    const user = userEvent.setup();
+    const query = new URLSearchParams({
+      targetNumber: '9130', targetName: 'はな', treatmentDate: '2026-12-15', returnTo: '/finished',
+    });
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}>
+      <Routes>
+        <Route path="/treatments/new" element={<TreatmentForm mode="create" />} />
+        <Route path="/finished" element={<div>観察記録を保存した</div>} />
+      </Routes>
+    </MemoryRouter>);
+    await user.click(screen.getByRole('combobox', { name: '記録する内容' }));
+    await user.click(screen.getByRole('option', { name: '経過・様子見だけを記録' }));
+    expect(screen.getByRole('heading', { name: '経過・様子見を記録' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('薬剤')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('医薬品費（円）')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('観察した状態（任意）'), '食欲を確認');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('観察記録を保存した')).toBeInTheDocument();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      recordType: '経過観察', targetNumber: '9130', targetName: 'はな',
+      treatmentDate: '2026-12-15', symptom: '食欲を確認',
+      progress: '様子見', medicine: '', dosage: '', medicineCost: '', medicalFee: '',
+    }), expect.anything());
+  });
+
 });
