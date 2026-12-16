@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Breeding } from '../types/breeding';
 import type { Cattle } from '../types/cattle';
-import { findEligibleHeiferForPromotion } from './breedingStagePromotion';
+import { findEligibleHeiferForPromotion, promoteSavedHeifer } from './breedingStagePromotion';
 
 const cow = { id: 12, name: 'ひめこ', earTag: '5754', sex: '雌', stage: '育成牛' } as Cattle;
 const pregnancy = { cowEarTag: '5754', cowName: 'ひめこ', pregnancyResult: '受胎', pregnancyCheckDate: '2026-12-15' } as Breeding;
@@ -29,5 +29,53 @@ describe('受胎確認による同じ牛の育成牛→繁殖牛移行', () => {
   it('オスや削除済みの記録は移行しない', () => {
     expect(findEligibleHeiferForPromotion(pregnancy, [{ ...cow, sex: '雄' }])).toBeNull();
     expect(findEligibleHeiferForPromotion(pregnancy, [{ ...cow, deletedAt: '2026-12-15' } as Cattle])).toBeNull();
+  });
+});
+
+describe('保存済み受胎記録から同じ牛IDを更新', () => {
+  it('受胎後は既存の牛IDの区分だけを変更し、新規登録しない', async () => {
+    const updates: Array<{ id: string; input: Cattle }> = [];
+    const applied = await promoteSavedHeifer(pregnancy, {
+      listCattle: async () => [cow],
+      updateExistingCattle: async (id, input) => {
+        updates.push({ id, input });
+      },
+    });
+    expect(applied).toBe(true);
+    expect(updates).toHaveLength(1);
+    expect(updates[0].id).toBe('12');
+    expect(updates[0].input).toMatchObject({
+      id: 12, earTag: '5754', name: 'ひめこ', stage: '繁殖牛',
+    });
+    expect(cow.stage).toBe('育成牛');
+  });
+  it('種付のみ・空胎・同耳標重複では保存済み記録からの区分変更なし', async () => {
+    for (const [record, cattle] of [
+      [{ ...pregnancy, pregnancyResult: '未鑑定' }, [cow]],
+      [{ ...pregnancy, pregnancyResult: '空胎' }, [cow]],
+      [pregnancy, [cow, { ...cow, id: 13 }]],
+    ] as const) {
+      let updates = 0;
+      const applied = await promoteSavedHeifer(record, {
+        listCattle: async () => [...cattle],
+        updateExistingCattle: async () => { updates += 1; },
+      });
+      expect(applied).toBe(false);
+      expect(updates).toBe(0);
+    }
+  });
+  it('牛台帳更新が失敗した場合に成功と見せかけず例外を伝える', async () => {
+    await expect(promoteSavedHeifer(pregnancy, {
+      listCattle: async () => [cow],
+      updateExistingCattle: async () => { throw new Error('同期競合'); },
+    })).rejects.toThrow('同期競合');
+  });
+  it('同じ牛がすでに繁殖牛なら再度変更しない', async () => {
+    let updates = 0;
+    expect(await promoteSavedHeifer(pregnancy, {
+      listCattle: async () => [{ ...cow, stage: '繁殖牛' }],
+      updateExistingCattle: async () => { updates += 1; },
+    })).toBe(false);
+    expect(updates).toBe(0);
   });
 });
