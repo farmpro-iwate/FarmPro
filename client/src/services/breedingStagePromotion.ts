@@ -44,3 +44,16 @@ export async function promoteSavedHeifer(
   });
   return true;
 }
+
+/**
+ * Sequencing contract: the formal breeding record must finish saving before
+ * the separate cattle-stage update starts. An unsuccessful save never promotes.
+ */
+export async function saveBreedingThenPromote<T extends Breeding>(
+  save: () => Promise<T>,
+  promote: (saved: T) => Promise<void>,
+): Promise<T> {
+  const saved = await save();
+  await promote(saved);
+  return saved;
+}
