@@ -20,6 +20,11 @@ export function findResumableCalfPromotion(
     text(cow.sourceCalfId) === text(calf.id));
   if (matches.length !== 1) return null;
   const cow = matches[0];
+  // Any other living cattle with the same ear tag or identification means
+  // the partial promotion is not safe to complete automatically.
+  if (cattle.some(other => other.id !== cow.id && !('deletedAt' in other && other.deletedAt) &&
+    (text(other.earTag) === tag ||
+      (text(calf.identificationNumber) && text(other.identificationNumber) === text(calf.identificationNumber))))) return null;
   if (text(cow.earTag) !== tag || text(cow.name) !== name ||
       text(cow.birthday).slice(0, 10) !== birthday) return null;
   const calfIdentity = text(calf.identificationNumber);
