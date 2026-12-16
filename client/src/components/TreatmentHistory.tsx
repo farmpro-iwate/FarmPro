@@ -45,7 +45,7 @@ export function resolveTreatmentAnimal(row: Row, ledger: LifecycleAnimalLedger):
 export function explainUnmatchedMedication(row: Row, ledger: LifecycleAnimalLedger): string {
   const tag = text(row.targetNumber || row.cowEarTag);
   if (!tag) return '保存済みの対象番号がありません。元記録の対象欄を確認してください。';
-  if (/^仮-\\d{4}$/.test(tag)) return '表示用の仮番号だけでは個体を確定できません。子牛台帳の元番号と名号を確認してください。';
+  if (/^仮-\d{4}$/.test(tag)) return '表示用の仮番号だけでは個体を確定できません。子牛台帳の元番号と名号を確認してください。';
   const matches = [
     ...ledger.cattle.map(animal => ({ kind: 'cattle', animal })),
     ...ledger.calves.map(animal => ({ kind: 'calf', animal })),
