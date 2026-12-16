@@ -14,6 +14,9 @@ export function verifiedMedicationCourseLink(source: Row, proposed: Row, ledger:
   if (source.deletedAt || source.treatmentSyncDeletePending) {
     throw new Error('元の治療記録が削除されているため、関連付けを中止しました。');
   }
+  if (String(source.progress || '') === '回復' || String(source.progress || '') === '繁殖終了') {
+    throw new Error('終了済みの治療には追加投薬を関連付けできません。新しい治療として記録してください。');
+  }
   if (!['治療', '繁殖治療'].includes(String(source.recordType || '治療'))) {
     throw new Error('追加投薬の元記録には治療記録を選択してください。');
   }
