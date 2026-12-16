@@ -19,6 +19,17 @@ describe('explicit treatment course link for additional medication', () => {
   it('preserves an already verified treatment course key', () => {
     expect(verifiedMedicationCourseLink({ ...source, treatmentCourseId: 'course:1' }, medication, ledger)).toBe('course:1');
   });
+  it('rejects a course closed by a later recovery record', () => {
+    const recovery = {
+      ...source, id: 5, syncRecordId: 'farm-treatment:stable-5',
+      treatmentDate: '2026-12-15', progress: '回復',
+      treatmentCourseId: source.syncRecordId,
+    };
+    expect(() => verifiedMedicationCourseLink(source, medication, ledger, [source, recovery])).toThrow('回復済み');
+  });
+  it('allows an active course when history has no closing record', () => {
+    expect(verifiedMedicationCourseLink(source, medication, ledger, [source])).toBe(source.syncRecordId);
+  });
   it.each([
     [{ ...source, targetNumber: '5755' }, medication, ledger],
     [source, { ...medication, targetName: '別の牛' }, ledger],
