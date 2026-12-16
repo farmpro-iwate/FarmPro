@@ -118,7 +118,7 @@ export function TreatmentForm({ mode }: Props) {
   const [legacyLinkCalf, setLegacyLinkCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
   const [legacyLinkBusy, setLegacyLinkBusy] = useState(false);
   const [legacyLinkNotice, setLegacyLinkNotice] = useState('');
-  const [medicationIdentityCheck, setMedicationIdentityCheck] = useState<{ status: 'loading' | 'matched' | 'unmatched' | 'error'; detail?: string } | null>(null);
+  const [medicationIdentityCheck, setMedicationIdentityCheck] = useState<{ status: 'loading' | 'matched' | 'caution' | 'unmatched' | 'error'; detail?: string } | null>(null);
   const [linkedCalfLoading, setLinkedCalfLoading] = useState(Boolean(linkedCalfId));
   const [targetKind, setTargetKind] = useState<'cattle' | 'calf' | ''>(() =>
     aiDraft.draft?.fields.targetType === '子牛' ? 'calf' : aiDraft.draft?.fields.targetType === '成牛' ? 'cattle' : '');
@@ -245,8 +245,13 @@ export function TreatmentForm({ mode }: Props) {
     ]).then(([cattle, calves]) => {
       if (!active) return;
       const match = resolveTreatmentAnimal(legacyLinkRecord, { cattle, calves });
+      const savedName = String(legacyLinkRecord.targetName || '').trim();
+      const ledgerName = String(match?.animal.name || '').trim();
+      const nameConflict = Boolean(match && savedName && ledgerName && savedName !== ledgerName);
       setMedicationIdentityCheck(match
-        ? { status: 'matched', detail: `${match.kind === 'calf' ? '子牛' : '牛'}台帳：${String(match.animal.earTag || match.animal.calfNumber || '')} ${String(match.animal.name || '')}` }
+        ? nameConflict
+          ? { status: 'caution', detail: `番号は台帳に一致しますが、記録の名号「${savedName}」と台帳の名号「${ledgerName}」が異なります。対象牛を確認してください。元の記録は変更していません。` }
+          : { status: 'matched', detail: `${match.kind === 'calf' ? '子牛' : '牛'}台帳：${String(match.animal.earTag || match.animal.calfNumber || '')} ${ledgerName}` }
         : { status: 'unmatched', detail: explainUnmatchedMedication(legacyLinkRecord, { cattle, calves }) });
     }).catch(() => {
       if (active) setMedicationIdentityCheck({ status: 'error' });
@@ -1579,6 +1584,7 @@ export function TreatmentForm({ mode }: Props) {
               <Alert severity={medicationIdentityCheck.status === 'matched' ? 'success' : medicationIdentityCheck.status === 'loading' ? 'info' : 'warning'}>
                 {medicationIdentityCheck.status === 'loading' ? '投薬記録と個体台帳の照合を確認中です。'
                   : medicationIdentityCheck.status === 'matched' ? `保存済みの投薬記録は${medicationIdentityCheck.detail}に一致しています。個体ストーリーに表示されない場合は画面を開き直してください。`
+                  : medicationIdentityCheck.status === 'caution' ? medicationIdentityCheck.detail
                   : medicationIdentityCheck.status === 'error' ? '個体照合を確認できませんでした。元の記録は変更していません。'
                   : `この投薬記録は個体台帳と一意に照合できません。${medicationIdentityCheck.detail || ''} 記録上の耳標番号：${legacyLinkRecord.targetNumber || '未登録'}、名号：${legacyLinkRecord.targetName || '未登録'}。元の記録は保持されています。番号だけで個体へ自動紐付けしません。`}
               </Alert>
