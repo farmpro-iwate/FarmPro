@@ -9,6 +9,8 @@ on:
     paths:
       - 'client/src/pages/TreatmentForm.tsx'
       - 'client/src/pages/TreatmentList.tsx'
+      - 'client/src/components/TreatmentHistory.tsx'
+      - 'client/src/components/TreatmentHistory.test.tsx'
       - 'client/src/services/treatmentCourseMedicationLink.ts'
       - 'client/src/services/treatmentCourseMedicationLink.test.ts'
       - '.github/workflows/verify-treatment-course-medication.yml'
@@ -35,7 +37,7 @@ jobs:
         run: npm test -- src/services/treatmentCourseMedicationLink.test.ts
       - name: Verify treatment form and history regressions
         working-directory: client
-        run: npm test -- src/pages/TreatmentForm.test.tsx src/pages/TreatmentList.test.tsx
+        run: npm test -- src/pages/TreatmentForm.test.tsx src/pages/TreatmentList.test.tsx src/components/TreatmentHistory.test.tsx
       - name: Build client
         working-directory: client
         run: npm run build
