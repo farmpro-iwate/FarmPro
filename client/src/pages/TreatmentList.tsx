@@ -15,6 +15,7 @@ import { getFarmProPlan } from '../plans/policy';
 import { daysUntil, judgeWithdrawal } from '../utils/treatment';
 import { matchesAnyText, matchesSelect } from '../utils/search';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
+import { isTreatmentRecovered } from '../utils/treatmentRecovery';
 
 type DeletionContext = { farmId: string | null; userId: string | null; token: string | null; cloudEnabled: boolean; planId: string };
 type ExpenseCleanup = { sourceId: string; context: DeletionContext };
@@ -414,7 +415,7 @@ export function TreatmentList() {
                 <TableCell sx={{ maxWidth: 240, whiteSpace: 'normal', wordBreak: 'break-word' }}>{item.note || '-'}</TableCell>
                 <TableCell align="right" sx={{ position: 'sticky', right: 0, backgroundColor: 'background.paper', zIndex: 9 }}>
                   <Stack direction="row" spacing={0.75} justifyContent="flex-end">
-                    {['治療', '繁殖治療'].includes(item.recordType || '治療') && <Button component={RouterLink}
+                    {['治療', '繁殖治療'].includes(item.recordType || '治療') && !isTreatmentRecovered(item, items) && item.progress !== '繁殖終了' && !item.deletedAt && !item.treatmentSyncDeletePending && <Button component={RouterLink}
                       to={`/treatments/new?${new URLSearchParams({ recordType: '投薬', sourceTreatmentId: String(item.id),
                         targetNumber: item.targetNumber, targetName: item.targetName, returnTo: '/treatments' }).toString()}`}
                       variant="outlined" size="small" disabled={deletingId !== null}>追加投薬</Button>}
@@ -447,7 +448,7 @@ export function TreatmentList() {
               {item.withdrawalEndDate && <Typography><b>休薬終了：</b>{item.withdrawalEndDate}（あと{daysUntil(item.withdrawalEndDate)}日）</Typography>}
               <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>備考：</b>{item.note || '-'}</Typography>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                {['治療', '繁殖治療'].includes(item.recordType || '治療') && <Button component={RouterLink}
+                {['治療', '繁殖治療'].includes(item.recordType || '治療') && !isTreatmentRecovered(item, items) && item.progress !== '繁殖終了' && !item.deletedAt && !item.treatmentSyncDeletePending && <Button component={RouterLink}
                   to={`/treatments/new?${new URLSearchParams({ recordType: '投薬', sourceTreatmentId: String(item.id),
                     targetNumber: item.targetNumber, targetName: item.targetName, returnTo: '/treatments' }).toString()}`}
                   variant="outlined" disabled={deletingId !== null} fullWidth>追加投薬</Button>}
