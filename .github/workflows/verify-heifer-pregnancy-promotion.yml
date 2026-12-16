@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - fix/restore-pregnancy-heifer-promotion-20261216
+      - integration/heifer-promotion-treatment-history-20261216
   pull_request:
     branches:
       - release/updates-only-from-live-20261215
@@ -11,6 +12,9 @@ on:
       - 'client/src/services/breedingStagePromotion.ts'
       - 'client/src/services/breedingStagePromotion.test.ts'
       - 'client/src/services/breedingStagePromotion.indexeddb.test.ts'
+      - 'client/src/services/heiferPromotionTreatmentHistory.integration.test.ts'
+      - 'client/src/components/TreatmentHistory.tsx'
+      - 'client/src/components/TreatmentHistory.linkedCattle.test.ts'
       - '.github/workflows/verify-heifer-pregnancy-promotion.yml'
 permissions:
   contents: read
@@ -32,7 +36,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test pregnancy-confirmed promotion
         working-directory: client
-        run: npm test -- src/services/breedingStagePromotion.test.ts src/services/breedingStagePromotion.indexeddb.test.ts
+        run: npm test -- src/services/breedingStagePromotion.test.ts src/services/breedingStagePromotion.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/components/TreatmentHistory.linkedCattle.test.ts
       - name: Build client
         working-directory: client
         run: npm run build
