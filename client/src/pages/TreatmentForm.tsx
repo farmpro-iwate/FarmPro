@@ -943,8 +943,8 @@ export function TreatmentForm({ mode }: Props) {
       // Only an explicit link from a specific saved treatment can attach a
       // medication administration to a course. Re-read all records at save time.
       if (mode === 'create' && form.recordType === '投薬' && initialRecordType === '投薬' && sourceTreatmentId) {
-        const [source, cattle, calves] = await Promise.all([
-          getTreatment(sourceTreatmentId), getCattleList(), getCalfList(),
+        const [source, cattle, calves, treatmentHistory] = await Promise.all([
+          getTreatment(sourceTreatmentId), getCattleList(), getCalfList(), getTreatmentList(),
         ]);
         assertCurrent();
         verifiedCourseId = verifiedMedicationCourseLink(source, {
@@ -953,7 +953,7 @@ export function TreatmentForm({ mode }: Props) {
             ? { targetCalfId: (verifiedCalf || selectedCalf)?.id,
                 targetCalfNumber: (verifiedCalf || selectedCalf)?.number }
             : {}),
-        }, { cattle, calves });
+        }, { cattle, calves }, treatmentHistory);
       }
       const savedTreatment = await saveTreatment(attempt, verifiedCattle, verifiedCourseId);
       if (savedTreatment) savedTreatmentId = String(savedTreatment.id);
