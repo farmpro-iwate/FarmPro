@@ -1,0 +1,41 @@
+name: Verify pregnancy-confirmed heifer promotion
+on:
+  push:
+    branches:
+      - fix/restore-pregnancy-heifer-promotion-20261216
+  pull_request:
+    branches:
+      - release/updates-only-from-live-20261215
+    paths:
+      - 'client/src/services/breedingApi.ts'
+      - 'client/src/services/breedingStagePromotion.ts'
+      - 'client/src/services/breedingStagePromotion.test.ts'
+      - 'client/src/services/breedingStagePromotion.indexeddb.test.ts'
+      - '.github/workflows/verify-heifer-pregnancy-promotion.yml'
+permissions:
+  contents: read
+jobs:
+  verify-promotion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client packages
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Install server packages for shared type checks
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test pregnancy-confirmed promotion
+        working-directory: client
+        run: npm test -- src/services/breedingStagePromotion.test.ts src/services/breedingStagePromotion.indexeddb.test.ts
+      - name: Build client
+        working-directory: client
+        run: npm run build
+      - name: Build server
+        working-directory: server
+        run: npm run build
