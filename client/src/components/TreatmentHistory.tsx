@@ -68,6 +68,15 @@ export function explainUnmatchedMedication(row: Row, ledger: LifecycleAnimalLedg
   if (publicId && publicId !== text(animal.identificationNumber)) {
     return '元記録の公的個体識別番号が台帳と一致しません。';
   }
+  const recordedName = text(row.targetName || row.cowName);
+  const ledgerName = text(animal.name);
+  if (recordedName && ledgerName && recordedName !== ledgerName) {
+    return '元記録の名号と台帳の名号が異なります。耳標番号と名号を両方確認してください。';
+  }
+  const animalId = text(row.targetCattleId || row.cattleId || row.targetCalfId || row.calfId);
+  if (animalId && animalId !== text(animal.id)) {
+    return '元記録に保存された個体参照と台帳の個体が一致しません。元の記録を確認してください。';
+  }
   return '番号以外の保存済み識別情報が一致していない可能性があります。元記録の対象情報を確認してください。';
 }
 
