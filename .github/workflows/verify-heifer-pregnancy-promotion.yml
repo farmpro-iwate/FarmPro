@@ -10,6 +10,7 @@ on:
       - 'client/src/services/breedingApi.ts'
       - 'client/src/services/breedingStagePromotion.ts'
       - 'client/src/services/breedingStagePromotion.test.ts'
+      - 'client/src/services/breedingStagePromotion.indexeddb.test.ts'
       - '.github/workflows/verify-heifer-pregnancy-promotion.yml'
 permissions:
   contents: read
@@ -31,7 +32,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test pregnancy-confirmed promotion
         working-directory: client
-        run: npm test -- src/services/breedingStagePromotion.test.ts
+        run: npm test -- src/services/breedingStagePromotion.test.ts src/services/breedingStagePromotion.indexeddb.test.ts
       - name: Build client
         working-directory: client
         run: npm run build
