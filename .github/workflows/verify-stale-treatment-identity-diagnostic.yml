@@ -25,6 +25,9 @@ jobs:
       - name: Install client packages
         working-directory: client
         run: npm ci --no-audit --no-fund
+      - name: Install server packages for shared type checks
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run identity and treatment history tests
         working-directory: client
         run: npm test -- src/utils/treatmentIdentityDiagnostics.test.ts src/components/TreatmentHistory.test.tsx src/pages/TreatmentForm.test.tsx
