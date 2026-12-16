@@ -122,4 +122,63 @@ describe('子牛台帳からの正式移行の中断・再開（実際の保存A
     expect(await getAllRecords<Cattle>('cattle')).toHaveLength(1);
   });
 
+  it('Standardの通信回復時に元のクラウド記録を確認して同じIDへ更新・同期完了する', async () => {
+    window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+      id: 'test-user', farmId: 'test-farm-recovered', farmName: '試験農場',
+      name: 'テスト', role: 'owner', active: true, plan: 'standard',
+    }));
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    setCurrentFarmProPlanId('standard');
+    window.history.pushState({}, '', '/calves');
+    const syncedBefore = {
+      ...calf, syncRecordId: 'manual-calf:recovery-33',
+      cloudUpdatedAt: '2026-12-15T00:00:00.000Z',
+      cloudSyncPending: false,
+    };
+    await saveRecord('calves', syncedBefore);
+    await saveRecord('cattle', existing);
+    const remoteOriginal = {
+      ...calfRecordForCloud(syncedBefore),
+      cloudUpdatedAt: syncedBefore.cloudUpdatedAt,
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('一時的な通信断'); }));
+    const result = await promoteCalf('33');
+    expect(result).toMatchObject({ id: 12, calfSyncWarning: expect.any(String) });
+
+    const requests: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+    const online = vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method || 'GET';
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      requests.push({ url, method, headers });
+      if (url === '/api/calves/record-sync' && method === 'GET') {
+        return { ok: true, json: async () => [remoteOriginal] };
+      }
+      if (url === '/api/calves/record-sync/manual-calf%3Arecovery-33' && method === 'PUT') {
+        const posted = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return { ok: true, json: async () => ({
+          ...posted, cloudUpdatedAt: '2026-12-16T06:00:00.000Z',
+        }) };
+      }
+      throw new Error('予期しない同期リクエスト: ' + url);
+    });
+    vi.stubGlobal('fetch', online);
+    expect(await retryPendingCalfSync()).toBe(1);
+    const puts = requests.filter(item => item.method === 'PUT');
+    expect(puts).toHaveLength(1);
+    expect(puts[0].headers['If-Match']).toBe(JSON.stringify(syncedBefore.cloudUpdatedAt));
+    const after = await getRecordById<Calf & {
+      cloudSyncPending?: boolean; cloudUpdatedAt?: string; syncRecordId?: string;
+    }>('calves', 33);
+    expect(after).toMatchObject({
+      id: 33, promotedCattleId: 12, managementStatus: '牛台帳へ移行済み',
+      syncRecordId: 'manual-calf:recovery-33',
+      cloudSyncPending: false, cloudUpdatedAt: '2026-12-16T06:00:00.000Z',
+    });
+    expect(await getAllRecords<Cattle>('cattle')).toHaveLength(1);
+    // Nothing else is pending; no second PUT or duplicate calf.
+    expect(await retryPendingCalfSync()).toBe(0);
+    expect(requests.filter(item => item.method === 'PUT')).toHaveLength(1);
+    expect(await getAllRecords('calves')).toHaveLength(1);
+  });
+
 });
