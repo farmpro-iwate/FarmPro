@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { Treatment, TreatmentInput } from '../types/treatment';
-import { resolveTreatmentAnimal } from '../components/TreatmentHistory';
+import { explainUnmatchedMedication, resolveTreatmentAnimal } from '../components/TreatmentHistory';
 import { getAllRecords } from '../storage/repository';
 import { getSupplyBatches, getSupplyMovements, type SupplyBatch } from '../services/supplyInventoryApi';
 import { createTreatment, getTreatment, getTreatmentList, linkLegacyTreatmentToCalf, updateTreatment } from '../services/treatmentApi';
@@ -247,7 +247,7 @@ export function TreatmentForm({ mode }: Props) {
       const match = resolveTreatmentAnimal(legacyLinkRecord, { cattle, calves });
       setMedicationIdentityCheck(match
         ? { status: 'matched', detail: `${match.kind === 'calf' ? '子牛' : '牛'}台帳：${String(match.animal.earTag || match.animal.calfNumber || '')} ${String(match.animal.name || '')}` }
-        : { status: 'unmatched' });
+        : { status: 'unmatched', detail: explainUnmatchedMedication(legacyLinkRecord, { cattle, calves }) });
     }).catch(() => {
       if (active) setMedicationIdentityCheck({ status: 'error' });
     });
@@ -1580,7 +1580,7 @@ export function TreatmentForm({ mode }: Props) {
                 {medicationIdentityCheck.status === 'loading' ? '投薬記録と個体台帳の照合を確認中です。'
                   : medicationIdentityCheck.status === 'matched' ? `保存済みの投薬記録は${medicationIdentityCheck.detail}に一致しています。個体ストーリーに表示されない場合は画面を開き直してください。`
                   : medicationIdentityCheck.status === 'error' ? '個体照合を確認できませんでした。元の記録は変更していません。'
-                  : `この投薬記録は個体台帳と一意に照合できません。記録上の耳標番号：${legacyLinkRecord.targetNumber || '未登録'}、名号：${legacyLinkRecord.targetName || '未登録'}。元の記録は保持されています。番号だけで個体へ自動紐付けしません。`}
+                  : `この投薬記録は個体台帳と一意に照合できません。${medicationIdentityCheck.detail || ''} 記録上の耳標番号：${legacyLinkRecord.targetNumber || '未登録'}、名号：${legacyLinkRecord.targetName || '未登録'}。元の記録は保持されています。番号だけで個体へ自動紐付けしません。`}
               </Alert>
             )}
             {legacyLinkNotice && <Alert severity="success">{legacyLinkNotice}</Alert>}
