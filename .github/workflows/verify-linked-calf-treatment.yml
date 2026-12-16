@@ -25,6 +25,9 @@ jobs:
       - name: Install client dependencies
         working-directory: client
         run: npm ci --no-audit --no-fund
+      - name: Install server dependencies for shared TypeScript compilation
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run linked-lineage history tests
         working-directory: client
         run: npm test -- src/components/TreatmentHistory.linkedCattle.test.ts
