@@ -1130,10 +1130,12 @@ export async function promoteCalf(id: string): Promise<Cattle> {
       acquisitionCost, note: calf.note,
     });
     assertAnimalSyncContext(context);
-    await saveAndSyncCalf({
+    const savedCalf = await saveAndSyncCalf({
       ...calf, managementStatus: '牛台帳へ移行済み', promotedCattleId: cattle.id, promotedAt: retainedAt,
     }, calf, context);
-    return cattle;
+    // The calf and cattle may now be saved on this device even when the paid
+    // cloud ACK is unconfirmed. Surface that status; never claim full sync.
+    return savedCalf.syncWarning ? { ...cattle, calfSyncWarning: savedCalf.syncWarning } : cattle;
   });
 }
 
