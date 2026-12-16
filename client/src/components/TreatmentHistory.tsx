@@ -11,7 +11,7 @@ const text = (value: unknown) => String(value ?? '').trim();
 /**
  * Historical read-only bridge: when a calf was promoted to an existing cattle
  * card, their separate ledger rows may share the same number. Only the
- * explicit sourceCalfId plus matching name, birth date and ear tag allow
+ * explicit sourceCalfId (or the same unique official identification number) plus matching name, birth date and ear tag allow
  * that known pair to represent one physical animal for medication display.
  * Never rewrite the saved medication's identity or infer linkage by name alone.
  */
@@ -41,11 +41,27 @@ function linkedPromotedCattle(row: Row, ledger: LifecycleAnimalLedger): Row | nu
   if (cattleCandidates.length !== 1 || calfCandidates.length !== 1) return null;
   const cow = cattleCandidates[0];
   const calf = calfCandidates[0];
-  if (!text(cow.sourceCalfId) || text(cow.sourceCalfId) !== text(calf.id)) return null;
   if (text(cow.name) !== name || text(calf.name) !== name) return null;
-  if (!text(cow.birthday) || text(cow.birthday).slice(0, 10) !== text(calf.birthday).slice(0, 10)) return null;
-  if (text(cow.identificationNumber) && text(calf.identificationNumber) &&
-      text(cow.identificationNumber) !== text(calf.identificationNumber)) return null;
+  if (!text(cow.birthday) || !text(calf.birthday) ||
+      text(cow.birthday).slice(0, 10) !== text(calf.birthday).slice(0, 10)) return null;
+  const cowNationalId = text(cow.identificationNumber);
+  const calfNationalId = text(calf.identificationNumber);
+  if (cowNationalId && calfNationalId && cowNationalId !== calfNationalId) return null;
+  if (text(cow.sourceCalfId)) {
+    // A recorded local parent-child link is authoritative. Never bypass a
+    // contradictory link with an otherwise matching public identification.
+    if (text(cow.sourceCalfId) !== text(calf.id)) return null;
+  } else {
+    // Historical records could have been independently entered in both ledgers.
+    // Their same national cattle ID is a stronger cross-device identity than a
+    // local numeric calf ID, but all immutable facts must agree. Read-only only.
+    if (!/^\\d{10}$/.test(cowNationalId) || cowNationalId !== calfNationalId ||
+        cow.acquisitionMethod !== 'retained') return null;
+    if (ledger.cattle.some(other => other !== cow && !other.deletedAt &&
+        text(other.identificationNumber) === cowNationalId)) return null;
+    if (ledger.calves.some(other => other !== calf && !other.deletedAt &&
+        text(other.identificationNumber) === cowNationalId)) return null;
+  }
   return cow;
 }
 
