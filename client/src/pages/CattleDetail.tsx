@@ -225,6 +225,7 @@ export function CattleDetail() {
   const [schedules, setSchedules] = useState<AnyRow[]>([]);
   const [treatments, setTreatments] = useState<AnyRow[]>([]);
   const [treatmentIdentityHints, setTreatmentIdentityHints] = useState<string[]>([]);
+  const [treatmentLoadWarning, setTreatmentLoadWarning] = useState(false);
   const [calvings, setCalvings] = useState<AnyRow[]>([]);
   const [calves, setCalves] = useState<AnyRow[]>([]);
   const [sales, setSales] = useState<AnyRow[]>([]);
@@ -243,6 +244,7 @@ export function CattleDetail() {
       setReadError('');
       setPlanSnapshot(null);
       setTreatmentIdentityHints([]);
+      setTreatmentLoadWarning(false);
       const cattleData = await getCattle(id);
       if (!active) return;
       setCattle(cattleData as AnyRow);
@@ -265,9 +267,10 @@ export function CattleDetail() {
         getCattlePlanSnapshot(),
         getVaccineList().catch(() => []),
         getScheduleList().catch(() => []),
-        getTreatmentList().catch(() => []),
+        getTreatmentList().then(rows => ({ rows, failed: false }), () => ({ rows: [], failed: true })),
       ]);
       if (!active) return;
+      setTreatmentLoadWarning(treatmentData.failed);
       const [calfData, cattleLedger] = await Promise.all([
         getAllRecords<AnyRow & { id: string | number }>('calves'),
         getAllRecords<AnyRow & { id: string | number }>('cattle'),
@@ -284,8 +287,8 @@ export function CattleDetail() {
       const treatmentLedger = {
         cattle: [selected, ...cattleLedger.filter(row => String(row.id) !== String(selected.id))], calves: calfData,
       };
-      setTreatmentIdentityHints(Array.from(new Set(unmatchedMedicationHintsForCattle(selected, treatmentData as AnyRow[], treatmentLedger))));
-      setTreatments((treatmentData as AnyRow[]).filter(row => {
+      setTreatmentIdentityHints(Array.from(new Set(unmatchedMedicationHintsForCattle(selected, treatmentData.rows as AnyRow[], treatmentLedger))));
+      setTreatments((treatmentData.rows as AnyRow[]).filter(row => {
         if (row.recordType !== '投薬' && row.recordType !== '経過観察') return sameCow(row, selected);
         const matched = resolveTreatmentAnimal(row, treatmentLedger);
         return matched?.kind === 'cattle' && String(matched.animal.id) === String(selected.id);
@@ -925,6 +928,7 @@ export function CattleDetail() {
         {calves.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>子牛</Typography><Stack spacing={0.75}>{[...calves].sort((a, b) => dateOnly(b.birthDate || b.birthday).localeCompare(dateOnly(a.birthDate || a.birthday))).map((calf) => <Card key={calf.id} variant="outlined"><CardActionArea component={RouterLink} to={`/calves/${calf.id}`}><CardContent sx={{ py: 1, '&:last-child': { pb: 1 } }}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}><Typography fontWeight={900}>{dateOnly(calf.birthDate || calf.birthday) || '-'}</Typography><Typography fontWeight={800}>{calfDisplayName(calf)}</Typography><Typography color="text.secondary">耳標 {calfEarTag(calf)}</Typography><Typography color="text.secondary">{formatSex(calf.sex)}</Typography><Typography color="primary" fontWeight={800} sx={{ ml: { sm: 'auto' } }}>子牛を見る →</Typography></Stack></CardContent></CardActionArea></Card>)}</Stack></Fragment>}
         {vaccines.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>ワクチン記録</Typography><SmallTable rows={vaccines} columns={[{ key: 'vaccineName', label: 'ワクチン名' }, { key: 'vaccinationDate', label: '接種日' }, { key: 'nextDueDate', label: '次回予定日' }, { key: 'status', label: '状態' }]} /></Fragment>}
         {schedules.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>予定</Typography><SmallTable rows={schedules} columns={[{ key: 'scheduleType', label: '区分' }, { key: 'title', label: 'タイトル' }, { key: 'dueDate', label: '予定日' }, { key: 'status', label: '状態' }]} /></Fragment>}
+        {treatmentLoadWarning && <Alert severity="warning" className="no-print">治療・投薬の一覧を読み込めませんでした。履歴がないわけではありません。画面を開き直して確認してください。</Alert>}
         {treatments.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>治療・投薬の履歴</Typography><TreatmentHistory rows={treatments} returnTo={`/cattle/${cattle.id}`} /></Fragment>}
         {treatmentIdentityHints.length > 0 && <Alert severity="warning" className="no-print"><Typography fontWeight={800}>個体との照合を確認できない投薬・経過観察記録があります</Typography>{treatmentIdentityHints.map((hint, index) => <Typography key={index} variant="body2">{hint}</Typography>)}<Typography variant="body2">元の記録と子牛台帳の移行元を確認してください。安全のため記録は自動的に結合していません。</Typography></Alert>}
       </Stack></CardContent></Card>
