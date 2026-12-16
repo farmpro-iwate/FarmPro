@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { medicationFarmStoryDetail, medicationHistoryDetail, resolveTreatmentAnimal, treatmentCourseDisplay, TreatmentHistory } from './TreatmentHistory';
+import { explainUnmatchedMedication, medicationFarmStoryDetail, medicationHistoryDetail, resolveTreatmentAnimal, treatmentCourseDisplay, TreatmentHistory } from './TreatmentHistory';
 
 const cow = { id: 'cow-fixture', earTag: '0123', identificationNumber: '0000000123', name: '確認牛', birthday: '2022-04-01' };
 const calf = { id: 21, calfNumber: '0456', identificationNumber: '0000000456', name: '確認子牛', birthday: '2026-07-01' };
@@ -69,6 +69,27 @@ describe('治療・投薬の個体照合', () => {
   it('削除済み記録・削除確認待ち記録を履歴へ含めない', () => {
     expect(resolveTreatmentAnimal({ ...medication, deletedAt: '2026-11-03' }, ledger)).toBeNull();
     expect(resolveTreatmentAnimal({ ...medication, treatmentSyncDeletePending: true }, ledger)).toBeNull();
+  });
+});
+
+describe('過去投薬の未照合理由（表示だけ）', () => {
+  it('記録番号がない場合は保存内容を変えずに確認箇所を伝える', () => {
+    const record = { ...medication, targetNumber: '' };
+    const before = structuredClone(record);
+    expect(explainUnmatchedMedication(record, ledger)).toContain('対象番号');
+    expect(record).toEqual(before);
+  });
+  it('台帳に番号がない場合と同じ番号が複数ある場合を区別する', () => {
+    expect(explainUnmatchedMedication({ ...medication, targetNumber: '9999' }, ledger)).toContain('見つかりません');
+    expect(explainUnmatchedMedication(medication, { cattle: [{ ...cow, earTag: '0456' }], calves: [calf] })).toContain('複数');
+  });
+  it('対象区分、生年月日、公的識別番号の食い違いを案内する', () => {
+    expect(explainUnmatchedMedication({ ...medication, targetType: '成牛' }, ledger)).toContain('対象区分');
+    expect(explainUnmatchedMedication({ ...medication, targetBirthday: '2020-01-01' }, ledger)).toContain('生年月日');
+    expect(explainUnmatchedMedication({ ...medication, targetIdentificationNumber: '0000099999' }, ledger)).toContain('公的個体識別番号');
+  });
+  it('表示用の仮番号のみでは自動修復を案内しない', () => {
+    expect(explainUnmatchedMedication({ ...medication, targetNumber: '仮-0701' }, ledger)).toContain('仮番号');
   });
 });
 
