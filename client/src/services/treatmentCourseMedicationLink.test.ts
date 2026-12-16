@@ -43,6 +43,7 @@ describe('explicit treatment course link for additional medication', () => {
     [{ ...source, targetName: '別の牛' }, medication, ledger],
     [source, { ...medication, targetNumber: '' }, ledger],
     [source, medication, { cattle: [], calves: [] }],
+    [source, medication, { cattle: [{ ...animal, name: '台帳では別名' }], calves: [] }],
     [source, { ...medication, treatmentDate: '2026-12-13' }, ledger],
     [source, { ...medication, recordType: '治療' }, ledger],
   ])('blocks ambiguous, changed, deleted, or invalid linkage', (src, next, current) => {
