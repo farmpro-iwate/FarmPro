@@ -1,0 +1,68 @@
+/* @vitest-environment jsdom */
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Calf } from '../types/calf';
+import type { Cattle } from '../types/cattle';
+import { clearStore, getAllRecords, getRecordById, saveRecord } from '../storage/repository';
+import { promoteCalf } from './calfApi';
+
+vi.mock('./cattleAcquisitionCost', async importOriginal => {
+  const original = await importOriginal<typeof import('./cattleAcquisitionCost')>();
+  return { ...original, getRetainedCalfProductionCost: vi.fn(async () => 12000) };
+});
+
+const calf = {
+  id: 33, calfNumber: '5754', identificationNumber: '1391057543',
+  name: 'ひめこ', birthday: '2026-01-04', sex: '雌',
+  sireName: '福之姫', motherName: 'ゆりひさ',
+  managementStatus: '育成中', note: '子牛時代の原本',
+} as Calf;
+const existing = {
+  id: 12, sourceCalfId: 33, earTag: '5754',
+  identificationNumber: '1391057543', name: 'ひめこ',
+  birthday: '2026-01-04', sex: '雌', stage: '育成牛',
+  acquisitionCost: 12000, note: '元の牛台帳',
+} as Cattle;
+
+describe('子牛台帳からの正式移行の中断・再開（実際の保存API）', () => {
+  beforeEach(async () => {
+    window.localStorage.clear();
+    for (const name of ['calves', 'cattle', 'treatments'] as const) await clearStore(name);
+  });
+
+  it('牛台帳作成済み・子牛更新前で止まった場合は元の牛IDで移行完了', async () => {
+    await saveRecord('calves', calf);
+    await saveRecord('cattle', existing);
+    const saved = await promoteCalf('33');
+    expect(saved.id).toBe(12);
+    const cattle = await getAllRecords<Cattle>('cattle');
+    expect(cattle).toHaveLength(1);
+    expect(cattle[0].acquisitionCost).toBe(12000);
+    expect(cattle[0].note).toBe('元の牛台帳');
+    expect(await getRecordById<Calf>('calves', 33)).toMatchObject({
+      id: 33, managementStatus: '牛台帳へ移行済み', promotedCattleId: 12,
+      note: '子牛時代の原本',
+    });
+  });
+
+  it('再開条件に矛盾がある場合、牛・子牛の原本を変更しない', async () => {
+    await saveRecord('calves', calf);
+    await saveRecord('cattle', { ...existing, birthday: '2025-01-01' });
+    const before = await getRecordById('calves', 33);
+    await expect(promoteCalf('33')).rejects.toThrow('識別情報を安全に確認できません');
+    expect(await getRecordById('calves', 33)).toEqual(before);
+    expect(await getAllRecords('cattle')).toHaveLength(1);
+  });
+
+  it('同じ子牛を同時に2回移行操作しても牛台帳は1頭だけ', async () => {
+    await saveRecord('calves', calf);
+    const results = await Promise.allSettled([promoteCalf('33'), promoteCalf('33')]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const cattle = await getAllRecords<Cattle>('cattle');
+    expect(cattle).toHaveLength(1);
+    expect(cattle[0].sourceCalfId).toBe(33);
+    expect(await getRecordById<Calf>('calves', 33)).toMatchObject({
+      managementStatus: '牛台帳へ移行済み', promotedCattleId: cattle[0].id,
+    });
+  });
+});
