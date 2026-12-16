@@ -97,9 +97,113 @@ const doseUnits = ['mL', 'cc', '分包', '包', '錠', 'mg', 'g', '本', 'カプ
 function DosageInput({ value, onChange, required = false }: {
   value: string; onChange: (value: string) => void; required?: boolean;
 }) {
-  const match = String(value ?? '').trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*(.*)$/);
-  const amount = match ? match[1] : String(value ?? '');
-  const unit = match ? match[2] : '';
+  const saved = String(value ?? '');
+  // Do not treat partially typed suffixes (e.g. "15m") as units.
+  // This keeps existing free-text dosage entry compatible while offering a selector.
+  const recognizedUnits = doseUnits.join('|');
+  const match = saved.trim().match(new RegExp(`^([0-9]+(?:\\.[0-9]+)?)\\s*(${recognizedUnits})import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
+import { Alert, Box, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { Treatment, TreatmentInput } from '../types/treatment';
+import { resolveTreatmentAnimal } from '../components/TreatmentHistory';
+import { explainTreatmentIdentity } from '../utils/treatmentIdentityDiagnostics';
+import { getAllRecords } from '../storage/repository';
+import { getSupplyBatches, getSupplyMovements, type SupplyBatch } from '../services/supplyInventoryApi';
+import { createTreatment, getTreatment, getTreatmentList, linkLegacyTreatmentToCalf, updateTreatment } from '../services/treatmentApi';
+import { deleteExpenseBySource, getExpensesList, upsertExpenseBySource } from '../services/expensesApi';
+import { getCattleList } from '../services/api';
+import { getCalf, getCalfList } from '../services/calfApi';
+import { getSchedule, updateSchedule } from '../services/scheduleApi';
+import { daysUntil, judgeWithdrawal } from '../utils/treatment';
+import { isTreatmentRecovered, treatmentCourseKey } from '../utils/treatmentRecovery';
+import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
+import { CattlePicker } from '../components/CattlePicker';
+import { CalfPicker } from '../components/CalfPicker';
+import { MedicineSearchField, MedicineOption } from '../components/MedicineSearchField';
+import { StaffSearchField } from '../components/StaffSearchField';
+import { DiseaseSearchField } from '../components/DiseaseSearchField';
+import { TreatmentProcedureSearchField } from '../components/TreatmentProcedureSearchField';
+import { getAuthToken, getStoredAuthUser } from '../services/authClient';
+import { getCurrentFarmProPlanId } from '../plans/current-plan';
+import { useAiRecordFormDraft } from '../ai/useAiRecordFormDraft';
+import { getAiRecordFormValues } from '../ai/recordFormDraft';
+import { AiRecordDraftNotice } from '../components/AiRecordDraftNotice';
+import { TreatmentMedicineStockFields } from '../components/TreatmentMedicineStockFields';
+import { getSupplyInventorySyncStatus } from '../services/supplyInventorySync';
+import { assertSafeLinkedCalfMedication } from '../services/calfMedicationIdentity';
+import { shouldVerifyTreatmentCattleAtSave, verifyTreatmentCattleAtSave, type TreatmentCattleIdentity } from '../services/treatmentCattleIdentity';
+
+type Props = { mode: 'create' | 'edit' };
+
+function treatmentFormContext() {
+  const user = getStoredAuthUser();
+  return { farmId: user?.farmId ?? null, userId: user?.id ?? null,
+    token: getAuthToken(), planId: getCurrentFarmProPlanId() };
+}
+type SaveAttempt = { context: ReturnType<typeof treatmentFormContext>; localId: number | null };
+
+const recordTypeOptions = [
+  { value: '治療', label: '一般治療' },
+  { value: '繁殖治療', label: '繁殖治療' },
+  { value: '予防', label: '予防' },
+  { value: '去勢', label: '去勢' },
+  { value: '削蹄', label: '削蹄' },
+  { value: 'その他の処置', label: 'その他の処置' }
+] as const;
+
+const breedingTreatmentTypeOptions = [
+  '発情誘起処置',
+  '排卵誘起処置',
+  '発情・排卵同期化',
+  '黄体関連処置',
+  'その他の繁殖処置'
+] as const;
+
+const hoofAbnormalityOptions = ['未記録', '異常なし', '異常あり'] as const;
+
+const initialForm: TreatmentInput = {
+  recordType: '治療',
+  breedingTreatmentType: '',
+  targetNumber: '',
+  targetName: '',
+  symptom: '',
+  diagnosis: '',
+  diseaseMasterId: undefined,
+  treatmentProcedure: '',
+  treatmentProcedureMasterId: undefined,
+  treatmentDate: '',
+  medicine: '',
+  dosage: '',
+  medicineCost: '',
+  medicalFee: '',
+  withdrawalEndDate: '',
+  veterinarian: '',
+  progress: '治療中',
+  note: ''
+};
+
+function addCalendarDays(dateText: string, days: number) {
+  if (!dateText || !Number.isFinite(days)) return '';
+  const [year, month, day] = dateText.split('-').map(Number);
+  if (!year || !month || !day) return '';
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + days);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+const doseUnits = ['mL', 'cc', '分包', '包', '錠', 'mg', 'g', '本', 'カプセル'] as const;
+
+/** Existing dosage remains a single string in saved records for backward compatibility. */
+function DosageInput({ value, onChange, required = false }: {
+  value: string; onChange: (value: string) => void; required?: boolean;
+}) {
+));
+  const legacyUnitMatch = match ? null : saved.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s+([^\s]+)$/);
+  const amount = match?.[1] ?? legacyUnitMatch?.[1] ?? saved;
+  const unit = match?.[2] ?? legacyUnitMatch?.[2] ?? '';
   const units: string[] = [...doseUnits];
   if (unit && !units.includes(unit)) units.push(unit);
   const compose = (nextAmount: string, nextUnit: string) =>
