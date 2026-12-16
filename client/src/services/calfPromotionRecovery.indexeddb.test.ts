@@ -5,6 +5,7 @@ import type { Calf } from '../types/calf';
 import type { Cattle } from '../types/cattle';
 import { clearStore, getAllRecords, getRecordById, saveRecord } from '../storage/repository';
 import { promoteCalf } from './calfApi';
+import { setCurrentFarmProPlanId } from '../plans/current-plan';
 
 vi.mock('./cattleAcquisitionCost', async importOriginal => {
   const original = await importOriginal<typeof import('./cattleAcquisitionCost')>();
@@ -26,6 +27,7 @@ const existing = {
 
 describe('子牛台帳からの正式移行の中断・再開（実際の保存API）', () => {
   beforeEach(async () => {
+    vi.unstubAllGlobals();
     window.localStorage.clear();
     for (const name of ['calves', 'cattle', 'treatments'] as const) await clearStore(name);
   });
@@ -65,4 +67,23 @@ describe('子牛台帳からの正式移行の中断・再開（実際の保存A
       managementStatus: '牛台帳へ移行済み', promotedCattleId: cattle[0].id,
     });
   });
+  it('Standardでクラウド通信が失敗しても端末内の移行は保持し、同期未完了を通知する', async () => {
+    window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+      id: 'test-user', farmId: 'test-farm-pending-calf', farmName: '試験農場',
+      name: 'テスト', role: 'owner', active: true, plan: 'standard',
+    }));
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    setCurrentFarmProPlanId('standard');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('通信断'); }));
+    await saveRecord('calves', { ...calf, syncRecordId: 'manual-calf:test-33' });
+    await saveRecord('cattle', existing);
+    const result = await promoteCalf('33');
+    expect(result).toMatchObject({ id: 12, calfSyncWarning: expect.any(String) });
+    expect((result as typeof result & { calfSyncWarning: string }).calfSyncWarning.length).toBeGreaterThan(0);
+    expect(await getAllRecords<Cattle>('cattle')).toHaveLength(1);
+    expect(await getRecordById<Calf & { cloudSyncPending?: boolean }>('calves', 33)).toMatchObject({
+      promotedCattleId: 12, managementStatus: '牛台帳へ移行済み', cloudSyncPending: true,
+    });
+  });
+
 });
