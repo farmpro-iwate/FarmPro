@@ -18,6 +18,9 @@ on:
       - 'client/src/services/calfPromotionRecovery.indexeddb.test.ts'
       - 'client/src/services/calfApi.ts'
       - 'client/src/pages/CalfList.tsx'
+      - 'client/src/pages/CattleDetail.tsx'
+      - 'client/src/utils/treatmentIdentityDiagnostics.ts'
+      - 'client/src/utils/treatmentIdentityDiagnostics.test.ts'
       - 'client/src/components/TreatmentHistory.tsx'
       - 'client/src/components/TreatmentHistory.linkedCattle.test.ts'
       - 'client/src/components/TreatmentHistory.linkedCattle.render.test.tsx'
@@ -42,7 +45,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test pregnancy-confirmed promotion
         working-directory: client
-        run: npm test -- src/services/breedingStagePromotion.test.ts src/services/breedingStagePromotion.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/components/TreatmentHistory.linkedCattle.test.ts src/components/TreatmentHistory.linkedCattle.render.test.tsx src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts
+        run: npm test -- src/services/breedingStagePromotion.test.ts src/services/breedingStagePromotion.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/components/TreatmentHistory.linkedCattle.test.ts src/components/TreatmentHistory.linkedCattle.render.test.tsx src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/utils/treatmentIdentityDiagnostics.test.ts
       - name: Build client
         working-directory: client
         run: npm run build
