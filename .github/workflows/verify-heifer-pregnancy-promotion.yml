@@ -17,6 +17,7 @@ on:
       - 'client/src/services/calfPromotionRecovery.test.ts'
       - 'client/src/services/calfPromotionRecovery.indexeddb.test.ts'
       - 'client/src/services/calfApi.ts'
+      - 'client/src/pages/CalfList.tsx'
       - 'client/src/components/TreatmentHistory.tsx'
       - 'client/src/components/TreatmentHistory.linkedCattle.test.ts'
       - 'client/src/components/TreatmentHistory.linkedCattle.render.test.tsx'
