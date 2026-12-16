@@ -28,6 +28,7 @@ import { TreatmentMedicineStockFields } from '../components/TreatmentMedicineSto
 import { getSupplyInventorySyncStatus } from '../services/supplyInventorySync';
 import { assertSafeLinkedCalfMedication } from '../services/calfMedicationIdentity';
 import { shouldVerifyTreatmentCattleAtSave, verifyTreatmentCattleAtSave, type TreatmentCattleIdentity } from '../services/treatmentCattleIdentity';
+import { verifiedMedicationCourseLink } from '../services/treatmentCourseMedicationLink';
 
 type Props = { mode: 'create' | 'edit' };
 
@@ -571,7 +572,7 @@ export function TreatmentForm({ mode }: Props) {
     }
   };
 
-  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity): Promise<Treatment | undefined> => {
+  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity, verifiedCourseId?: string): Promise<Treatment | undefined> => {
     assertSaveAttempt(attempt);
     if (mode === 'create') {
       const calfIdentity = verifiedCalf || (isMedication || isObservation ? selectedCalf : null);
@@ -585,7 +586,7 @@ export function TreatmentForm({ mode }: Props) {
         && !continuationSource && !progressEditedRef.current && !aiInitialValues.progress
         ? '' : form.progress,
       nextScheduledDate: form.recordType === '投薬' || form.progress === '回復' ? '' : form.nextScheduledDate,
-      treatmentCourseId: form.recordType !== '投薬' && continuationSource ? treatmentCourseKey(continuationSource) : undefined,
+      treatmentCourseId: verifiedCourseId || (form.recordType !== '投薬' && continuationSource ? treatmentCourseKey(continuationSource) : undefined),
       };
       // A failed cloud/expense step must reuse the source already stored on this
       // device. Keeping only the ID avoids replaying stale form content.
@@ -938,7 +939,23 @@ export function TreatmentForm({ mode }: Props) {
           cattleList, calfList,
         );
       }
-      const savedTreatment = await saveTreatment(attempt, verifiedCattle);
+      let verifiedCourseId: string | undefined;
+      // Only an explicit link from a specific saved treatment can attach a
+      // medication administration to a course. Re-read all records at save time.
+      if (mode === 'create' && form.recordType === '投薬' && initialRecordType === '投薬' && sourceTreatmentId) {
+        const [source, cattle, calves] = await Promise.all([
+          getTreatment(sourceTreatmentId), getCattleList(), getCalfList(),
+        ]);
+        assertCurrent();
+        verifiedCourseId = verifiedMedicationCourseLink(source, {
+          ...form, ...(verifiedCattle || {}),
+          ...(verifiedCalf || selectedCalf
+            ? { targetCalfId: (verifiedCalf || selectedCalf)?.id,
+                targetCalfNumber: (verifiedCalf || selectedCalf)?.number }
+            : {}),
+        }, { cattle, calves });
+      }
+      const savedTreatment = await saveTreatment(attempt, verifiedCattle, verifiedCourseId);
       if (savedTreatment) savedTreatmentId = String(savedTreatment.id);
       assertCurrent();
       if (savedTreatment) {
@@ -1381,6 +1398,9 @@ export function TreatmentForm({ mode }: Props) {
       {saveError && <Alert severity="error">{saveError}{partiallySavedTreatmentId && <Button component={RouterLink} to={`/treatments/${encodeURIComponent(partiallySavedTreatmentId)}/edit`} size="small" variant="outlined" sx={{ ml: 1 }}>保存済み記録を確認</Button>}</Alert>}
       {linkedCalfError && <Alert severity="error">{linkedCalfError}</Alert>}
       {linkedCalfLoading && <Alert severity="info">子牛台帳の対象を確認しています。</Alert>}
+      {mode === 'create' && isMedication && initialRecordType === '投薬' && sourceTreatmentId && (
+        <Alert severity="info">選択した治療に追加投薬として記録します。保存前に元の治療と同じ個体か確認し、一致しなければ保存を中止します。</Alert>
+      )}
       {isMedication && <Typography color="text.secondary">
         使った薬と量を記録します。農場在庫は保存時に使用数量分を減らします。
       </Typography>}
