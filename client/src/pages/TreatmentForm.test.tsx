@@ -354,7 +354,7 @@ describe('TreatmentForm', () => {
     expect(screen.getByText(/選択した治療に追加投薬として記録します/)).toBeInTheDocument();
     await user.type(await screen.findByLabelText('投薬日', { exact: false }), '2026-12-15');
     await user.type(screen.getByLabelText('薬剤'), 'テスト薬');
-    await user.type(screen.getByLabelText('投薬量'), '7mL');
+    await user.type(screen.getByLabelText('投薬量', { exact: false }), '7mL');
     await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
     await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
     await user.type(screen.getByLabelText('医薬品費（円）'), '1200');
@@ -397,7 +397,7 @@ describe('TreatmentForm', () => {
     </MemoryRouter>);
     await user.type(await screen.findByLabelText('投薬日', { exact: false }), '2026-12-15');
     await user.type(screen.getByLabelText('薬剤'), 'テスト薬');
-    await user.type(screen.getByLabelText('投薬量'), '7mL');
+    await user.type(screen.getByLabelText('投薬量', { exact: false }), '7mL');
     await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
     await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
     await user.click(screen.getByRole('button', { name: '保存' }));
