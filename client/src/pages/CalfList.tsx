@@ -430,7 +430,15 @@ export function CalfList() {
     if (!confirm(`${calfDisplayName(row)}を牛台帳へ移行しますか？\n牛台帳では「育成牛」として登録されます。`)) return;
     try {
       const cattle = await promoteCalf(String(row.id));
-      setMessage(`${calfDisplayName(row)}を牛台帳へ移行しました。`);
+      const calfWarning = 'calfSyncWarning' in cattle && typeof cattle.calfSyncWarning === 'string'
+        ? cattle.calfSyncWarning : '';
+      const cattleWarning = 'syncWarning' in cattle && typeof cattle.syncWarning === 'string'
+        ? cattle.syncWarning : '';
+      if (calfWarning || cattleWarning) {
+        alert(`${calfDisplayName(row)}の牛台帳への移行は端末に保存されました。ただしクラウド同期は未完了です。別の端末から再登録せず、同期状態を確認してください。\n\n${[calfWarning, cattleWarning].filter(Boolean).join('\n')}`);
+      } else {
+        setMessage(`${calfDisplayName(row)}を牛台帳へ移行しました。`);
+      }
       await load();
       window.location.href = `/cattle/${cattle.id}`;
     } catch (error: any) {
