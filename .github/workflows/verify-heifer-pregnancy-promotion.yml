@@ -13,9 +13,12 @@ on:
       - 'client/src/services/breedingStagePromotion.test.ts'
       - 'client/src/services/breedingStagePromotion.indexeddb.test.ts'
       - 'client/src/services/heiferPromotionTreatmentHistory.integration.test.ts'
+      - 'client/src/services/calfPromotionRecovery.ts'
+      - 'client/src/services/calfPromotionRecovery.test.ts'
+      - 'client/src/services/calfApi.ts'
       - 'client/src/components/TreatmentHistory.tsx'
       - 'client/src/components/TreatmentHistory.linkedCattle.test.ts'
-      - 'client/src/components/TreatmentHistory.linkedCattle.render.test.tsx'
+      - 'client/src/components/TreatmentHistory.linkedCattle.render.test.tsx src/services/calfPromotionRecovery.test.ts'
       - '.github/workflows/verify-heifer-pregnancy-promotion.yml'
 permissions:
   contents: read
