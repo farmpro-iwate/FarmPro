@@ -88,6 +88,12 @@ describe('過去投薬の未照合理由（表示だけ）', () => {
     expect(explainUnmatchedMedication({ ...medication, targetBirthday: '2020-01-01' }, ledger)).toContain('生年月日');
     expect(explainUnmatchedMedication({ ...medication, targetIdentificationNumber: '0000099999' }, ledger)).toContain('公的個体識別番号');
   });
+  it('保存済みの名号と台帳の名号が異なる場合は確認箇所を案内する', () => {
+    expect(explainUnmatchedMedication({ ...medication, targetName: '台帳と違う名号' }, ledger)).toContain('名号');
+  });
+  it('保存済み個体参照が別の個体を指す場合は手動確認を促す', () => {
+    expect(explainUnmatchedMedication({ ...medication, targetCalfId: 'other-calf' }, ledger)).toContain('個体参照');
+  });
   it('表示用の仮番号のみでは自動修復を案内しない', () => {
     expect(explainUnmatchedMedication({ ...medication, targetNumber: '仮-0701' }, ledger)).toContain('仮番号');
   });
