@@ -4,7 +4,7 @@ import {
 } from '../storage/repository';
 import { createMaster, getMasterList } from './masterApi';
 import { getCattleList, updateCattle } from './api';
-import { findEligibleHeiferForPromotion } from './breedingStagePromotion';
+import { promoteSavedHeifer } from './breedingStagePromotion';
 import { getAuthToken, getStoredAuthUser } from './authClient';
 import { deleteExpenseBySource, upsertExpenseBySource, type ExpenseRecord } from './expensesApi';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
@@ -767,14 +767,12 @@ function assertBreedingNotBeingDeleted(record: StoredBreeding): void {
 async function promoteHeiferAfterConfirmedPregnancy(record: Breeding): Promise<void> {
   if (String(record.pregnancyResult || '').trim() !== '受胎' ||
       !String(record.pregnancyCheckDate || '').trim()) return;
-  const cow = findEligibleHeiferForPromotion(record, await getCattleList());
-  if (!cow) return;
   try {
-    // updateCattle preserves the existing cattle ID and runs the standard
-    // uniqueness, ownership and sync checks for a formal cattle update.
-    await updateCattle(String(cow.id), {
-      ...cow, identificationNumber: cow.identificationNumber ?? '',
-      stage: '繁殖牛',
+    // updateCattle preserves the original cattle ID, while applying the
+    // existing ownership, uniqueness and cloud synchronization guards.
+    await promoteSavedHeifer(record, {
+      listCattle: getCattleList,
+      updateExistingCattle: (id, input) => updateCattle(id, input),
     });
   } catch (error) {
     console.error('受胎記録は保存済みですが、繁殖牛への区分変更が完了しませんでした。', error);
