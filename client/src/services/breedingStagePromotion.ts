@@ -1,5 +1,5 @@
 import type { Breeding } from '../types/breeding';
-import type { Cattle } from '../types/cattle';
+import type { Cattle, CattleInput } from '../types/cattle';
 
 const text = (value: unknown) => String(value ?? '').trim();
 
@@ -31,7 +31,7 @@ export async function promoteSavedHeifer(
   saved: Pick<Breeding, 'cowEarTag' | 'cowName' | 'pregnancyResult' | 'pregnancyCheckDate'>,
   access: {
     listCattle: () => Promise<Cattle[]>;
-    updateExistingCattle: (id: string, input: Cattle) => Promise<unknown>;
+    updateExistingCattle: (id: string, input: CattleInput) => Promise<unknown>;
   },
 ): Promise<boolean> {
   if (text(saved.pregnancyResult) !== '受胎' || !text(saved.pregnancyCheckDate)) return false;
