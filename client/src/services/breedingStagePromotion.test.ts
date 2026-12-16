@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Breeding } from '../types/breeding';
-import type { Cattle } from '../types/cattle';
+import type { Cattle, CattleInput } from '../types/cattle';
 import { findEligibleHeiferForPromotion, promoteSavedHeifer } from './breedingStagePromotion';
 
 const cow = { id: 12, name: 'ひめこ', earTag: '5754', sex: '雌', stage: '育成牛' } as Cattle;
@@ -34,7 +34,7 @@ describe('受胎確認による同じ牛の育成牛→繁殖牛移行', () => {
 
 describe('保存済み受胎記録から同じ牛IDを更新', () => {
   it('受胎後は既存の牛IDの区分だけを変更し、新規登録しない', async () => {
-    const updates: Array<{ id: string; input: Cattle }> = [];
+    const updates: Array<{ id: string; input: CattleInput }> = [];
     const applied = await promoteSavedHeifer(pregnancy, {
       listCattle: async () => [cow],
       updateExistingCattle: async (id, input) => {
