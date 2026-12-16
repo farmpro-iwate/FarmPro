@@ -6,7 +6,7 @@ import type { Breeding } from '../types/breeding';
 import { clearStore, getAllRecords, getRecordById, saveRecord } from '../storage/repository';
 import { getCattleList, updateCattle } from './api';
 import { promoteSavedHeifer } from './breedingStagePromotion';
-import { resolveTreatmentAnimal } from '../components/TreatmentHistory';
+import { resolveTreatmentAnimal, medicationFarmStoryDetail } from '../components/TreatmentHistory';
 
 const oldHeifer = {
   id: 12, name: 'ひめこ', earTag: '5754', identificationNumber: '1391057543',
@@ -139,6 +139,48 @@ describe('受胎移行と投薬履歴を横断した端末保存の統合テス�
     expect(resolveTreatmentAnimal(medication, {
       cattle: [historicCow, { ...historicCow, id: 15 }], calves: [{ ...bornCalf, id: 1 }],
     })).toBeNull();
+  });
+
+  it('旧記録の12月15日投薬で農場ストーリーの未照合表示と個体カルテの履歴が一致する', async () => {
+    const oldCattle = {
+      ...oldHeifer, id: 14, sourceCalfId: undefined, acquisitionMethod: 'retained',
+      acquisitionCost: 5700,
+    } as Cattle;
+    const oldCalf = { ...bornCalf, id: 1, managementStatus: '育成中' };
+    await saveRecord('cattle', oldCattle);
+    await saveRecord('calves', oldCalf);
+    await saveRecord('treatments', medication);
+    const ledger = {
+      cattle: await getAllRecords<Cattle>('cattle'),
+      calves: await getAllRecords('calves'),
+    };
+    const storedRows = await getAllRecords<typeof medication>('treatments');
+    const matched = resolveTreatmentAnimal(storedRows[0], ledger);
+    expect(matched).toEqual({ kind: 'cattle', animal: ledger.cattle[0] });
+    const farmStoryText = medicationFarmStoryDetail(storedRows[0], Boolean(matched));
+    expect(farmStoryText).toContain('薬品：ペニシリン');
+    expect(farmStoryText).toContain('投薬量：7');
+    expect(farmStoryText).not.toContain('照合できません');
+    const cattleHistory = storedRows.filter(row => {
+      const found = resolveTreatmentAnimal(row, ledger);
+      return found?.kind === 'cattle' && found.animal.id === oldCattle.id;
+    });
+    expect(cattleHistory).toHaveLength(1);
+    expect(cattleHistory[0].id).toBe(medication.id);
+    expect(await getAllRecords('treatments')).toEqual(storedRows);
+  });
+
+  it('旧台帳の番号が重複して照合不明な場合、農場ストーリーの警告を消さない', () => {
+    const oldCattle = {
+      ...oldHeifer, id: 14, sourceCalfId: undefined, acquisitionMethod: 'retained',
+    } as Cattle;
+    const ledger = {
+      cattle: [oldCattle, { ...oldCattle, id: 15 }],
+      calves: [{ ...bornCalf, id: 1 }],
+    };
+    const matched = resolveTreatmentAnimal(medication, ledger);
+    expect(matched).toBeNull();
+    expect(medicationFarmStoryDetail(medication, Boolean(matched))).toContain('照合できません');
   });
 
 });
