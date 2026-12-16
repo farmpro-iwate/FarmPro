@@ -81,4 +81,64 @@ describe('受胎移行と投薬履歴を横断した端末保存の統合テス�
     expect(resolveTreatmentAnimal(medication, ledger)).toBeNull();
     expect(await getRecordById('treatments', medication.id)).toMatchObject(medication);
   });
+  it('12月5日バックアップ型（牛ID14・子牛ID1・移行元IDなし）でも投薬履歴を読み取りだけでつなぐ', async () => {
+    // The identifiers and historical columns reflect a previously shared
+    // backup; this is synthetic medication, NOT the user's 12/15 source row.
+    const legacyCow = {
+      ...oldHeifer, id: 14, sourceCalfId: undefined,
+      acquisitionMethod: 'retained', acquisitionCost: 5700,
+      syncId: 'idn:1391057543',
+    } as Cattle;
+    const legacyCalf = {
+      ...bornCalf, id: 1, managementStatus: '育成中',
+      syncRecordId: 'local-calf:1',
+    };
+    await saveRecord('cattle', legacyCow);
+    await saveRecord('calves', legacyCalf);
+    await saveRecord('treatments', medication);
+    const cattleBefore = await getAllRecords('cattle');
+    const calvesBefore = await getAllRecords('calves');
+    const treatmentsBefore = await getAllRecords('treatments');
+    const ledger = { cattle: cattleBefore, calves: calvesBefore };
+    expect(resolveTreatmentAnimal(medication, ledger)).toEqual({
+      kind: 'cattle', animal: cattleBefore[0],
+    });
+    expect(await getAllRecords('cattle')).toEqual(cattleBefore);
+    expect(await getAllRecords('calves')).toEqual(calvesBefore);
+    expect(await getAllRecords('treatments')).toEqual(treatmentsBefore);
+  });
+
+  it('別端末で内部IDが変わっても公的番号と不変属性が一意一致すれば参照できる', async () => {
+    const copiedCow = {
+      ...oldHeifer, id: 108, sourceCalfId: undefined,
+      acquisitionMethod: 'retained',
+    } as Cattle;
+    const copiedCalf = { ...bornCalf, id: 221 };
+    await saveRecord('cattle', copiedCow);
+    await saveRecord('calves', copiedCalf);
+    const ledger = {
+      cattle: await getAllRecords<Cattle>('cattle'),
+      calves: await getAllRecords('calves'),
+    };
+    expect(resolveTreatmentAnimal(medication, ledger)).toEqual({
+      kind: 'cattle', animal: ledger.cattle[0],
+    });
+    expect(await getAllRecords('cattle')).toHaveLength(1);
+    expect(await getAllRecords('calves')).toHaveLength(1);
+  });
+
+  it('公的番号の不一致や同番号の別牛がある場合は旧台帳を勝手に結び付けない', async () => {
+    const historicCow = {
+      ...oldHeifer, id: 14, sourceCalfId: undefined,
+      acquisitionMethod: 'retained',
+    } as Cattle;
+    const conflictingCalf = { ...bornCalf, id: 1, identificationNumber: '9999999999' };
+    expect(resolveTreatmentAnimal(medication, {
+      cattle: [historicCow], calves: [conflictingCalf],
+    })).toBeNull();
+    expect(resolveTreatmentAnimal(medication, {
+      cattle: [historicCow, { ...historicCow, id: 15 }], calves: [{ ...bornCalf, id: 1 }],
+    })).toBeNull();
+  });
+
 });
