@@ -49,7 +49,7 @@ describe('同一個体の子牛・繁殖牛履歴は保存せず表示だけ連�
     }
   });
   it('子牛を明示対象とする保存済み投薬は繁殖牛へ勝手に付け替えない', () => {
-    expect(resolveTreatmentAnimal({ ...medication, targetType: '子牛' }, ledger)).toBeNull();
+    expect(resolveTreatmentAnimal({ ...medication, targetType: '子牛' }, ledger)).toEqual({ kind: 'calf', animal: calf });
   });
   it('両台帳の一方が取得不能、削除待ちの投薬なら未照合のままにする', () => {
     expect(resolveTreatmentAnimal(medication, { ...ledger, unavailable: ['calf'] as const })).toBeNull();
