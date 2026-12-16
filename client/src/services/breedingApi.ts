@@ -4,7 +4,7 @@ import {
 } from '../storage/repository';
 import { createMaster, getMasterList } from './masterApi';
 import { getCattleList, updateCattle } from './api';
-import { promoteSavedHeifer } from './breedingStagePromotion';
+import { promoteSavedHeifer, saveBreedingThenPromote } from './breedingStagePromotion';
 import { getAuthToken, getStoredAuthUser } from './authClient';
 import { deleteExpenseBySource, upsertExpenseBySource, type ExpenseRecord } from './expensesApi';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
@@ -781,7 +781,7 @@ async function promoteHeiferAfterConfirmedPregnancy(record: Breeding): Promise<v
 }
 
 export async function createBreeding(input: BreedingInput): Promise<Breeding> {
-  const saved = await withBreedingSync(async context => {
+  return saveBreedingThenPromote(() => withBreedingSync(async context => {
     ensureEtExpenseBreakdownIsSafe(input);
     await ensureNoDuplicateBreeding(input);
     assertBreedingSyncContext(context);
@@ -811,13 +811,11 @@ export async function createBreeding(input: BreedingInput): Promise<Breeding> {
     const synced = await pushSavedBreedingRecord(record, context);
     await syncBreedingExpenses(synced, context);
     return synced;
-  });
-  await promoteHeiferAfterConfirmedPregnancy(saved);
-  return saved;
+  }), promoteHeiferAfterConfirmedPregnancy);
 }
 
 export async function updateBreeding(id: string | number, input: BreedingInput): Promise<Breeding> {
-  const saved = await withBreedingSync(async context => {
+  return saveBreedingThenPromote(() => withBreedingSync(async context => {
     const existing = await getRecordById<StoredRecord>('breedings', id);
     assertBreedingSyncContext(context);
     if (!existing || !isStandardBreeding(existing)) throw new Error('更新する繁殖記録が見つかりません。');
@@ -860,9 +858,7 @@ export async function updateBreeding(id: string | number, input: BreedingInput):
     const synced = await pushSavedBreedingRecord(saved, context);
     await syncBreedingExpenses(synced, context, false, !existing.pregnancyCheckDate && !!synced.pregnancyCheckDate);
     return synced;
-  });
-  await promoteHeiferAfterConfirmedPregnancy(saved);
-  return saved;
+  }), promoteHeiferAfterConfirmedPregnancy);
 }
 
 async function sendBreedingRecordToCloud(
