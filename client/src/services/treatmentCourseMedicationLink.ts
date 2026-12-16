@@ -44,5 +44,11 @@ export function verifiedMedicationCourseLink(source: Row, proposed: Row, ledger:
       String(sourceMatch.animal.id) !== String(targetMatch.animal.id)) {
     throw new Error('元の治療と投薬先の個体を一意に照合できません。投薬を保存せず、対象牛を確認してください。');
   }
+  // A number match alone is not enough when the ledger explicitly carries a
+  // different animal name. Fail closed instead of silently linking a wrong cow.
+  const ledgerName = String(sourceMatch.animal.name || '').trim();
+  if (ledgerName && ledgerName !== String(source.targetName || '').trim()) {
+    throw new Error('台帳の名号と元の治療記録の名号が一致しません。対象牛を確認してください。');
+  }
   return treatmentCourseKey(source);
 }
