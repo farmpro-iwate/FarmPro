@@ -15,6 +15,8 @@ export function resolvePromotedCalfTreatmentCattle(row: Row, ledger: Ledger): Ro
   const number = text(row.targetNumber || row.cowEarTag || row.earTag || row.animalEarTag);
   const savedName = text(row.targetName || row.cowName || row.animalName);
   // A shared number or name alone is insufficient.
+  const kind = text(row.targetType || row.animalKind);
+  if (kind && !['成牛', '繁殖牛', '育成牛', 'cattle'].includes(kind)) return null;
   if (!number || !savedName || /^TEMP-/i.test(number) || /^仮-\d{4}$/.test(number)) return null;
   if (['targetNumber', 'cowEarTag', 'earTag', 'animalEarTag'].some(k => text(row[k]) && text(row[k]) !== number)) return null;
   // A stale/conflicting saved identity must not be silently overridden.
