@@ -414,6 +414,10 @@ export function TreatmentList() {
                 <TableCell sx={{ maxWidth: 240, whiteSpace: 'normal', wordBreak: 'break-word' }}>{item.note || '-'}</TableCell>
                 <TableCell align="right" sx={{ position: 'sticky', right: 0, backgroundColor: 'background.paper', zIndex: 9 }}>
                   <Stack direction="row" spacing={0.75} justifyContent="flex-end">
+                    {['治療', '繁殖治療'].includes(item.recordType || '治療') && <Button component={RouterLink}
+                      to={`/treatments/new?${new URLSearchParams({ recordType: '投薬', sourceTreatmentId: String(item.id),
+                        targetNumber: item.targetNumber, targetName: item.targetName, returnTo: '/treatments' }).toString()}`}
+                      variant="outlined" size="small" disabled={deletingId !== null}>追加投薬</Button>}
                     <Button component={RouterLink} to={`/treatments/${item.id}/edit`} variant="outlined" size="small" disabled={deletingId !== null}>編集</Button>
                     <Button color="error" variant="outlined" size="small" disabled={deletingId !== null} onClick={() => void handleDelete(item)}>{deletingId === item.id ? '削除中…' : '削除'}</Button>
                   </Stack>
@@ -442,7 +446,12 @@ export function TreatmentList() {
               <Stack direction="row" spacing={1} alignItems="center"><Typography><b>休薬：</b></Typography><Chip size="small" label={withdrawal} color={withdrawalColor(withdrawal) as any} /></Stack>
               {item.withdrawalEndDate && <Typography><b>休薬終了：</b>{item.withdrawalEndDate}（あと{daysUntil(item.withdrawalEndDate)}日）</Typography>}
               <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>備考：</b>{item.note || '-'}</Typography>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Button component={RouterLink} to={`/treatments/${item.id}/edit`} variant="outlined" startIcon={<EditIcon />} disabled={deletingId !== null} fullWidth>編集</Button><Button color="error" variant="outlined" startIcon={<DeleteIcon />} disabled={deletingId !== null} onClick={() => void handleDelete(item)} fullWidth>{deletingId === item.id ? '削除中…' : '削除'}</Button></Stack>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                {['治療', '繁殖治療'].includes(item.recordType || '治療') && <Button component={RouterLink}
+                  to={`/treatments/new?${new URLSearchParams({ recordType: '投薬', sourceTreatmentId: String(item.id),
+                    targetNumber: item.targetNumber, targetName: item.targetName, returnTo: '/treatments' }).toString()}`}
+                  variant="outlined" disabled={deletingId !== null} fullWidth>追加投薬</Button>}
+                <Button component={RouterLink} to={`/treatments/${item.id}/edit`} variant="outlined" startIcon={<EditIcon />} disabled={deletingId !== null} fullWidth>編集</Button><Button color="error" variant="outlined" startIcon={<DeleteIcon />} disabled={deletingId !== null} onClick={() => void handleDelete(item)} fullWidth>{deletingId === item.id ? '削除中…' : '削除'}</Button></Stack>
             </Stack></CardContent></Card>;
           })}
         </Stack>
