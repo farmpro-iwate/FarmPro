@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { findLifecycleAlertAnimal, type LifecycleAnimalLedger } from '../utils/animalLifecycleAlerts';
+import { resolvePromotedCalfTreatmentCattle } from '../utils/treatmentPromotedCalfLineage';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 import { treatmentCourseKey } from '../utils/treatmentRecovery';
 
@@ -23,6 +24,10 @@ export function resolveTreatmentAnimal(row: Row, ledger: LifecycleAnimalLedger):
   let animal = findLifecycleAlertAnimal(row, ledger);
   // Older saves replaced TEMP-* with a display number. A shared birthday alone
   // cannot identify a calf; require its recorded name and a unique ledger match.
+  if (!animal) {
+    const promotedCattle = resolvePromotedCalfTreatmentCattle(row, ledger);
+    if (promotedCattle) return { kind: 'cattle', animal: promotedCattle };
+  }
   if (!animal && /^仮-\d{4}$/.test(text(row.targetNumber)) && text(row.targetName)) {
     const matches = ledger.calves.filter(calf => !calf.deletedAt && text(calf.name) === text(row.targetName) &&
       [calf.calfNumber, calf.temporaryCalfNumber].some(number => text(number).startsWith('TEMP-') &&
