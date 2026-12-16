@@ -9,6 +9,7 @@ on:
     paths:
       - 'client/src/pages/TreatmentForm.tsx'
       - 'client/src/pages/TreatmentList.tsx'
+      - 'client/src/pages/TreatmentList.test.tsx'
       - 'client/src/services/treatmentCourseMedicationLink.ts'
       - 'client/src/services/treatmentCourseMedicationLink.test.ts'
       - '.github/workflows/verify-treatment-course-release-candidate.yml'
