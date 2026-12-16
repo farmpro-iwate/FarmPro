@@ -6,6 +6,7 @@ import type { Cattle } from '../types/cattle';
 import { clearStore, getAllRecords, getRecordById, saveRecord } from '../storage/repository';
 import { promoteCalf, retryPendingCalfSync } from './calfApi';
 import { setCurrentFarmProPlanId } from '../plans/current-plan';
+import { calfRecordForCloud } from './calfRecordSync';
 
 vi.mock('./cattleAcquisitionCost', async importOriginal => {
   const original = await importOriginal<typeof import('./cattleAcquisitionCost')>();
