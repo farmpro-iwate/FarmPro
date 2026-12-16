@@ -8,6 +8,47 @@ import { treatmentCourseKey } from '../utils/treatmentRecovery';
 type Row = Readonly<Record<string, any>>;
 const text = (value: unknown) => String(value ?? '').trim();
 
+/**
+ * Historical read-only bridge: when a calf was promoted to an existing cattle
+ * card, their separate ledger rows may share the same number. Only the
+ * explicit sourceCalfId plus matching name, birth date and ear tag allow
+ * that known pair to represent one physical animal for medication display.
+ * Never rewrite the saved medication's identity or infer linkage by name alone.
+ */
+function linkedPromotedCattle(row: Row, ledger: LifecycleAnimalLedger): Row | null {
+  if (ledger.unavailable?.length) return null;
+  // Records with saved identity bindings must be checked against those exact
+  // bindings, never overridden by the number-only historical bridge.
+  const fixedIdentity = [
+    'cattleId', 'targetCattleId', 'calfId', 'targetCalfId', 'animalId',
+    'animalSyncId', 'targetSyncId', 'targetSyncRecordId',
+    'targetIdentificationNumber', 'animalIdentificationNumber', 'identificationNumber',
+    'targetBirthday', 'animalBirthday', 'birthday',
+  ];
+  if (fixedIdentity.some(key => text(row[key]))) return null;
+  const targetType = text(row.targetType || row.animalKind);
+  if (targetType && !['成牛', '繁殖牛', '育成牛', 'cattle'].includes(targetType)) return null;
+  const number = text(row.targetNumber || row.cowEarTag);
+  const name = text(row.targetName || row.cowName);
+  if (!number || !name || /^TEMP-|^仮-/.test(number)) return null;
+  if ([row.targetNumber, row.cowEarTag, row.earTag, row.animalEarTag]
+    .some(value => text(value) && text(value) !== number)) return null;
+  const cattleCandidates = ledger.cattle.filter(c => !c.deletedAt && text(c.earTag) === number);
+  const calfCandidates = ledger.calves.filter(c => !c.deletedAt &&
+    [c.calfNumber, c.earTag].some(value => text(value) === number));
+  // This bridge is only for one existing cow linked to exactly one
+  // retained calf record. Other matches are genuinely ambiguous.
+  if (cattleCandidates.length !== 1 || calfCandidates.length !== 1) return null;
+  const cow = cattleCandidates[0];
+  const calf = calfCandidates[0];
+  if (!text(cow.sourceCalfId) || text(cow.sourceCalfId) !== text(calf.id)) return null;
+  if (text(cow.name) !== name || text(calf.name) !== name) return null;
+  if (!text(cow.birthday) || text(cow.birthday).slice(0, 10) !== text(calf.birthday).slice(0, 10)) return null;
+  if (text(cow.identificationNumber) && text(calf.identificationNumber) &&
+      text(cow.identificationNumber) !== text(calf.identificationNumber)) return null;
+  return cow;
+}
+
 /** A treatment target is an ear/temporary/public number, not a device-local ID. */
 export function resolveTreatmentAnimal(row: Row, ledger: LifecycleAnimalLedger): { kind: 'cattle' | 'calf'; animal: Row } | null {
   if (row.deletedAt || row.treatmentSyncDeletePending) return null;
@@ -34,7 +75,10 @@ export function resolveTreatmentAnimal(row: Row, ledger: LifecycleAnimalLedger):
       if (resolved === calf) animal = resolved;
     }
   }
-  if (!animal) return null;
+  if (!animal) {
+    const promoted = linkedPromotedCattle(row, ledger);
+    return promoted ? { kind: 'cattle', animal: promoted } : null;
+  }
   return { kind: ledger.calves.includes(animal) ? 'calf' : 'cattle', animal };
 }
 
