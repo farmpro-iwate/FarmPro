@@ -55,7 +55,7 @@ function linkedPromotedCattle(row: Row, ledger: LifecycleAnimalLedger): Row | nu
     // Historical records could have been independently entered in both ledgers.
     // Their same national cattle ID is a stronger cross-device identity than a
     // local numeric calf ID, but all immutable facts must agree. Read-only only.
-    if (!/^\\d{10}$/.test(cowNationalId) || cowNationalId !== calfNationalId ||
+    if (!/^\d{10}$/.test(cowNationalId) || cowNationalId !== calfNationalId ||
         cow.acquisitionMethod !== 'retained') return null;
     if (ledger.cattle.some(other => other !== cow && !other.deletedAt &&
         text(other.identificationNumber) === cowNationalId)) return null;
