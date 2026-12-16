@@ -2,7 +2,8 @@ import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
 import { Cattle, CattleSex } from '../types/cattle';
-import { createCattle } from './api';
+import { createCattle, getCattleList } from './api';
+import { findResumableCalfPromotion } from './calfPromotionRecovery';
 import { calfRecordForCloud, syncCalfCreatedFromCalving, type CalfRecordForSync } from './calfRecordSync';
 import { getRetainedCalfProductionCost } from './cattleAcquisitionCost';
 import {
@@ -1111,7 +1112,17 @@ export async function promoteCalf(id: string): Promise<Cattle> {
       throw new Error('子牛の記録が変更されたため、牛台帳への移行を中止しました。最新の記録を確認してください。');
     }
     const retainedAt = new Date().toISOString();
-    const cattle = await createCattle({
+    // The cattle row may already exist after a previously interrupted promotion.
+    // Only an explicit sourceCalfId and matching immutable identity can resume;
+    // never create a second cow or silently merge an ambiguous old record.
+    const existingCattle = await getCattleList();
+    assertAnimalSyncContext(context);
+    const resumable = findResumableCalfPromotion(calf, existingCattle);
+    if (!resumable && existingCattle.some(cow => !('deletedAt' in cow && cow.deletedAt) &&
+      String(cow.sourceCalfId ?? '') === String(calf.id))) {
+      throw new Error('移行元の子牛に紐づく牛台帳が見つかりましたが、識別情報を安全に確認できません。牛を二重登録せず元の台帳を確認してください。');
+    }
+    const cattle = resumable ?? await createCattle({
       earTag: calf.calfNumber, identificationNumber: calf.identificationNumber ?? '', name: calf.name,
       birthday: calf.birthday, sex: normalizeCattleSex(calf.sex), sire: calf.sireName || '',
       dam: calf.geneticMotherCowName || calf.motherName, parity: 0, blvStatus: '未検査', stage: '育成牛',
