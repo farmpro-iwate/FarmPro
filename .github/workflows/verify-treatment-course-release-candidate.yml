@@ -12,6 +12,7 @@ on:
       - 'client/src/pages/TreatmentList.test.tsx'
       - 'client/src/services/treatmentCourseMedicationLink.ts'
       - 'client/src/services/treatmentCourseMedicationLink.test.ts'
+      - 'client/src/services/treatmentInventoryLink.test.ts'
       - '.github/workflows/verify-treatment-course-release-candidate.yml'
 permissions:
   contents: read
@@ -33,7 +34,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test treatment, identity diagnostics and story display
         working-directory: client
-        run: npm test -- src/services/treatmentCourseMedicationLink.test.ts src/utils/treatmentIdentityDiagnostics.test.ts src/components/TreatmentHistory.test.tsx src/pages/TreatmentForm.test.tsx src/pages/TreatmentList.test.tsx
+        run: npm test -- src/services/treatmentCourseMedicationLink.test.ts src/utils/treatmentIdentityDiagnostics.test.ts src/components/TreatmentHistory.test.tsx src/pages/TreatmentForm.test.tsx src/pages/TreatmentList.test.tsx src/services/treatmentInventoryLink.test.ts
       - name: Build client
         working-directory: client
         run: npm run build
