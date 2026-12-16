@@ -7,6 +7,7 @@ import { createSupplyMovement, getSupplyBatches, getSupplyMovements, type Supply
 import { deleteTreatmentWithMedicineSource, saveTreatmentWithMedicineSource } from './treatmentInventoryLink';
 import { createTreatment, deleteTreatment } from './treatmentApi';
 import type { TreatmentInput } from '../types/treatment';
+import { openFarmProDatabase } from '../storage/db';
 
 const medicine: SupplyInput = {
   kind: '医薬品', action: '購入', date: '2026-10-27',
@@ -98,6 +99,37 @@ describe('treatment medicine source & stock', () => {
     expect(movements.filter(row => row.action === '使用' && row.cowEarTag === '1234')).toHaveLength(1);
     // Stock purchase expense stays recorded once; using purchased stock does not rebook it.
     expect(await getAllRecords('expenses')).toHaveLength(1);
+    // Open a separate IndexedDB connection to verify the committed transaction
+    // remains readable independently of the repository's cached connection.
+    const active = await openFarmProDatabase();
+    const independent = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(active.name);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const reopened = await new Promise<{ treatments: any[]; stock: any[]; expenses: any[] }>((resolve, reject) => {
+        const tx = independent.transaction(['treatments', 'supplyInventory', 'expenses'], 'readonly');
+        const treatmentsRequest = tx.objectStore('treatments').getAll();
+        const stockRequest = tx.objectStore('supplyInventory').getAll();
+        const expensesRequest = tx.objectStore('expenses').getAll();
+        tx.oncomplete = () => resolve({
+          treatments: treatmentsRequest.result,
+          stock: stockRequest.result,
+          expenses: expensesRequest.result,
+        });
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+      expect(reopened.treatments).toHaveLength(2);
+      expect(reopened.treatments.find(row => row.id === extra.id)?.treatmentCourseId)
+        .toBe(original.syncRecordId || `treatment:${original.id}`);
+      expect(reopened.stock.filter(row => row.action === '使用')).toHaveLength(1);
+      expect(getSupplyBatches(reopened.stock, '医薬品')[0].balance).toBe(8);
+      expect(reopened.expenses).toHaveLength(1);
+    } finally {
+      independent.close();
+    }
   });
 
   it('farm stock consumption reduces stock, editing adjusts instead of duplicating', async () => {
