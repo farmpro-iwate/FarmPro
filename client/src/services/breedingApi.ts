@@ -3,6 +3,8 @@ import {
   getRecordById,
 } from '../storage/repository';
 import { createMaster, getMasterList } from './masterApi';
+import { getCattleList, updateCattle } from './api';
+import { promoteSavedHeifer, saveBreedingThenPromote } from './breedingStagePromotion';
 import { getAuthToken, getStoredAuthUser } from './authClient';
 import { deleteExpenseBySource, upsertExpenseBySource, type ExpenseRecord } from './expensesApi';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
@@ -758,8 +760,28 @@ function assertBreedingNotBeingDeleted(record: StoredBreeding): void {
   }
 }
 
+/**
+ * Promotion is a separate, explicitly guarded cattle update after a successful
+ * formal breeding save. Never create a second animal and never alter calf rows.
+ */
+async function promoteHeiferAfterConfirmedPregnancy(record: Breeding): Promise<void> {
+  if (String(record.pregnancyResult || '').trim() !== '受胎' ||
+      !String(record.pregnancyCheckDate || '').trim()) return;
+  try {
+    // updateCattle preserves the original cattle ID, while applying the
+    // existing ownership, uniqueness and cloud synchronization guards.
+    await promoteSavedHeifer(record, {
+      listCattle: getCattleList,
+      updateExistingCattle: (id, input) => updateCattle(id, input),
+    });
+  } catch (error) {
+    console.error('受胎記録は保存済みですが、繁殖牛への区分変更が完了しませんでした。', error);
+    throw new Error('受胎記録は保存済みですが、同じ牛の繁殖牛への区分変更が完了しませんでした。牛台帳の区分を確認し、新しい牛を登録しないでください。');
+  }
+}
+
 export async function createBreeding(input: BreedingInput): Promise<Breeding> {
-  return withBreedingSync(async context => {
+  return saveBreedingThenPromote(() => withBreedingSync(async context => {
     ensureEtExpenseBreakdownIsSafe(input);
     await ensureNoDuplicateBreeding(input);
     assertBreedingSyncContext(context);
@@ -789,11 +811,11 @@ export async function createBreeding(input: BreedingInput): Promise<Breeding> {
     const synced = await pushSavedBreedingRecord(record, context);
     await syncBreedingExpenses(synced, context);
     return synced;
-  });
+  }), promoteHeiferAfterConfirmedPregnancy);
 }
 
 export async function updateBreeding(id: string | number, input: BreedingInput): Promise<Breeding> {
-  return withBreedingSync(async context => {
+  return saveBreedingThenPromote(() => withBreedingSync(async context => {
     const existing = await getRecordById<StoredRecord>('breedings', id);
     assertBreedingSyncContext(context);
     if (!existing || !isStandardBreeding(existing)) throw new Error('更新する繁殖記録が見つかりません。');
@@ -836,7 +858,7 @@ export async function updateBreeding(id: string | number, input: BreedingInput):
     const synced = await pushSavedBreedingRecord(saved, context);
     await syncBreedingExpenses(synced, context, false, !existing.pregnancyCheckDate && !!synced.pregnancyCheckDate);
     return synced;
-  });
+  }), promoteHeiferAfterConfirmedPregnancy);
 }
 
 async function sendBreedingRecordToCloud(
