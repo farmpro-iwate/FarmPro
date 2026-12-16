@@ -27,6 +27,8 @@ describe('explicit treatment course link for additional medication', () => {
     [{ ...source, deletedAt: '2026-12-15' }, medication, ledger],
     [{ ...source, treatmentSyncDeletePending: true }, medication, ledger],
     [{ ...source, recordType: '予防' }, medication, ledger],
+    [{ ...source, progress: '回復' }, medication, ledger],
+    [{ ...source, progress: '繁殖終了' }, medication, ledger],
     [{ ...source, targetName: '別の牛' }, medication, ledger],
     [source, { ...medication, targetNumber: '' }, ledger],
     [source, medication, { cattle: [], calves: [] }],
