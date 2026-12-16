@@ -23,7 +23,19 @@ export function explainTreatmentIdentity(row: Row, ledger: LifecycleAnimalLedger
   const candidates = [...cattle, ...calves].filter(animal =>
     savedNumbers.every(n => numberKeys.some(key => value(animal[key]) === n)));
   if (!candidates.length) return '保存された耳標番号と一致する個体が台帳に見つかりません。番号の表記と登録先を確認してください。';
-  if (candidates.length > 1) return '同じ番号に一致する個体が複数あります。安全のため自動的に紐付けません。';
+  if (candidates.length > 1) {
+    const cows = cattle.filter(a => value(a.earTag) === savedNumbers[0]);
+    const sourceCalves = calves.filter(a =>
+      [a.calfNumber, a.earTag].some(n => value(n) === savedNumbers[0]));
+    if (cows.length === 1 && sourceCalves.length === 1 &&
+        value(cows[0].name) === value(row.targetName || row.cowName) &&
+        value(sourceCalves[0].name) === value(row.targetName || row.cowName) &&
+        value(cows[0].birthday).slice(0, 10) === value(sourceCalves[0].birthday).slice(0, 10) &&
+        (!value(cows[0].sourceCalfId) || value(cows[0].sourceCalfId) !== value(sourceCalves[0].id))) {
+      return '子牛台帳と牛台帳に同じ番号の個体がありますが、移行元の子牛IDが確認できません。子牛の元記録と移行元を確認してください。';
+    }
+    return '同じ番号に一致する個体が複数あります。安全のため自動的に紐付けません。';
+  }
 
   const animal = candidates[0];
   const isCalf = calves.includes(animal);
@@ -41,4 +53,24 @@ export function explainTreatmentIdentity(row: Row, ledger: LifecycleAnimalLedger
     return '保存された生年月日と台帳の生年月日が一致しません。';
   }
   return '耳標番号は見つかりましたが、保存された別の識別情報が一致しません。元の記録と台帳を確認してください。';
+}
+
+/**
+ * Read-only hints on an individual cattle card. Do not display medicine contents
+ * from an unverified animal, and do not assume a reused ear tag is the same cow.
+ */
+export function unmatchedMedicationHintsForCattle(
+  cattle: Row, treatments: readonly Row[], ledger: LifecycleAnimalLedger,
+): string[] {
+  const earTag = value(cattle.earTag);
+  const name = value(cattle.name);
+  if (!earTag || !name) return [];
+  return treatments.filter(row => {
+    if (!['投薬', '経過観察'].includes(value(row.recordType))) return false;
+    if (row.deletedAt || row.treatmentSyncDeletePending) return false;
+    if (value(row.targetNumber || row.cowEarTag) !== earTag ||
+        value(row.targetName || row.cowName) !== name) return false;
+    const matched = resolveTreatmentAnimal(row, ledger);
+    return !matched || matched.animal !== cattle && value(matched.animal.id) !== value(cattle.id);
+  }).map(row => explainTreatmentIdentity(row, ledger));
 }
