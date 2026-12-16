@@ -22,3 +22,25 @@ export function findEligibleHeiferForPromotion(
   if (cow.stage !== '育成牛' || cow.sex !== '雌' || text(cow.name) !== name) return null;
   return cow;
 }
+
+/**
+ * Called only after a breeding record was successfully saved.
+ * The same cattle ID is updated; no new cow/calf record is created.
+ */
+export async function promoteSavedHeifer(
+  saved: Pick<Breeding, 'cowEarTag' | 'cowName' | 'pregnancyResult' | 'pregnancyCheckDate'>,
+  access: {
+    listCattle: () => Promise<Cattle[]>;
+    updateExistingCattle: (id: string, input: Cattle) => Promise<unknown>;
+  },
+): Promise<boolean> {
+  if (text(saved.pregnancyResult) !== '受胎' || !text(saved.pregnancyCheckDate)) return false;
+  const cow = findEligibleHeiferForPromotion(saved, await access.listCattle());
+  if (!cow) return false;
+  await access.updateExistingCattle(String(cow.id), {
+    ...cow,
+    identificationNumber: cow.identificationNumber ?? '',
+    stage: '繁殖牛',
+  });
+  return true;
+}
