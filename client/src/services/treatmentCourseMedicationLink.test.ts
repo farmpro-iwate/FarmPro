@@ -25,6 +25,11 @@ describe('explicit treatment course link for additional medication', () => {
     [source, medication, { cattle: [...ledger.cattle, { id: 11, earTag: '5754', name: '別牛' }], calves: [] }],
     [{ ...source, syncRecordId: undefined }, medication, ledger],
     [{ ...source, deletedAt: '2026-12-15' }, medication, ledger],
+    [{ ...source, treatmentSyncDeletePending: true }, medication, ledger],
+    [{ ...source, recordType: '予防' }, medication, ledger],
+    [{ ...source, targetName: '別の牛' }, medication, ledger],
+    [source, { ...medication, targetNumber: '' }, ledger],
+    [source, medication, { cattle: [], calves: [] }],
     [source, { ...medication, treatmentDate: '2026-12-13' }, ledger],
     [source, { ...medication, recordType: '治療' }, ledger],
   ])('blocks ambiguous, changed, deleted, or invalid linkage', (src, next, current) => {
