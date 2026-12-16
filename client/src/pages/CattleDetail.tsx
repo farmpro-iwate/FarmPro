@@ -15,6 +15,7 @@ import { getVaccineList } from '../services/vaccineApi';
 import { getScheduleList } from '../services/scheduleApi';
 import { getTreatmentList } from '../services/treatmentApi';
 import { isTreatmentRecovered } from '../utils/treatmentRecovery';
+import { unmatchedMedicationHintsForCattle } from '../utils/treatmentIdentityDiagnostics';
 import { getAllRecords } from '../storage/repository';
 import { getAnimalFeedCostTotal } from '../services/feedInventoryApi';
 import { getAnimalExpenseTotals, type AnimalExpenseTotals } from '../services/expensesApi';
@@ -223,6 +224,7 @@ export function CattleDetail() {
   const [vaccines, setVaccines] = useState<AnyRow[]>([]);
   const [schedules, setSchedules] = useState<AnyRow[]>([]);
   const [treatments, setTreatments] = useState<AnyRow[]>([]);
+  const [treatmentIdentityHints, setTreatmentIdentityHints] = useState<string[]>([]);
   const [calvings, setCalvings] = useState<AnyRow[]>([]);
   const [calves, setCalves] = useState<AnyRow[]>([]);
   const [sales, setSales] = useState<AnyRow[]>([]);
@@ -240,6 +242,7 @@ export function CattleDetail() {
       setLoading(true);
       setReadError('');
       setPlanSnapshot(null);
+      setTreatmentIdentityHints([]);
       const cattleData = await getCattle(id);
       if (!active) return;
       setCattle(cattleData as AnyRow);
@@ -281,6 +284,7 @@ export function CattleDetail() {
       const treatmentLedger = {
         cattle: [selected, ...cattleLedger.filter(row => String(row.id) !== String(selected.id))], calves: calfData,
       };
+      setTreatmentIdentityHints(Array.from(new Set(unmatchedMedicationHintsForCattle(selected, treatmentData as AnyRow[], treatmentLedger))));
       setTreatments((treatmentData as AnyRow[]).filter(row => {
         if (row.recordType !== '投薬' && row.recordType !== '経過観察') return sameCow(row, selected);
         const matched = resolveTreatmentAnimal(row, treatmentLedger);
@@ -922,6 +926,7 @@ export function CattleDetail() {
         {vaccines.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>ワクチン記録</Typography><SmallTable rows={vaccines} columns={[{ key: 'vaccineName', label: 'ワクチン名' }, { key: 'vaccinationDate', label: '接種日' }, { key: 'nextDueDate', label: '次回予定日' }, { key: 'status', label: '状態' }]} /></Fragment>}
         {schedules.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>予定</Typography><SmallTable rows={schedules} columns={[{ key: 'scheduleType', label: '区分' }, { key: 'title', label: 'タイトル' }, { key: 'dueDate', label: '予定日' }, { key: 'status', label: '状態' }]} /></Fragment>}
         {treatments.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>治療・投薬の履歴</Typography><TreatmentHistory rows={treatments} returnTo={`/cattle/${cattle.id}`} /></Fragment>}
+        {treatmentIdentityHints.length > 0 && <Alert severity="warning" className="no-print"><Typography fontWeight={800}>個体との照合を確認できない投薬・経過観察記録があります</Typography>{treatmentIdentityHints.map((hint, index) => <Typography key={index} variant="body2">{hint}</Typography>)}<Typography variant="body2">元の記録と子牛台帳の移行元を確認してください。安全のため記録は自動的に結合していません。</Typography></Alert>}
       </Stack></CardContent></Card>
       <AnimalActivityRecords kind="cattle" animal={{ ...cattle, id: cattle.id }} canAdd={canRegisterActivity} />
     </Stack>
