@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Calf } from '../types/calf';
 import type { Cattle } from '../types/cattle';
 import { clearStore, getAllRecords, getRecordById, saveRecord } from '../storage/repository';
-import { promoteCalf } from './calfApi';
+import { promoteCalf, retryPendingCalfSync } from './calfApi';
 import { setCurrentFarmProPlanId } from '../plans/current-plan';
 
 vi.mock('./cattleAcquisitionCost', async importOriginal => {
@@ -84,6 +84,42 @@ describe('子牛台帳からの正式移行の中断・再開（実際の保存A
     expect(await getRecordById<Calf & { cloudSyncPending?: boolean }>('calves', 33)).toMatchObject({
       promotedCattleId: 12, managementStatus: '牛台帳へ移行済み', cloudSyncPending: true,
     });
+  });
+
+  it('Standardの通信復旧後もクラウド元記録が不明なら勝手に新規送信しない', async () => {
+    window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+      id: 'test-user', farmId: 'test-farm-retry-guard', farmName: '試験農場',
+      name: 'テスト', role: 'owner', active: true, plan: 'standard',
+    }));
+    window.localStorage.setItem('farmpro.authToken', 'test-token');
+    setCurrentFarmProPlanId('standard');
+    window.history.pushState({}, '', '/calves');
+
+    const offline = vi.fn(async () => { throw new Error('通信断'); });
+    vi.stubGlobal('fetch', offline);
+    await saveRecord('calves', { ...calf, syncRecordId: 'manual-calf:retry-33' });
+    await saveRecord('cattle', existing);
+    const saved = await promoteCalf('33');
+    expect(saved).toMatchObject({ id: 12, calfSyncWarning: expect.any(String) });
+    const localBefore = await getRecordById('calves', 33);
+
+    // The server became reachable, but cannot confirm the original calf.
+    // A legacy/unknown base is not evidence that a new calf is safe to create.
+    const recovered = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/calves/record-sync' && (!init?.method || init.method === 'GET')) {
+        return { ok: true, json: async () => [] };
+      }
+      throw new Error('想定外の新規送信');
+    });
+    vi.stubGlobal('fetch', recovered);
+    expect(await retryPendingCalfSync()).toBe(0);
+    expect(recovered.mock.calls.every(([url]) => url === '/api/calves/record-sync')).toBe(true);
+    const after = await getRecordById<Calf & { cloudSyncPending?: boolean }>('calves', 33);
+    expect(after?.cloudSyncPending).toBe(true);
+    expect(after?.promotedCattleId).toBe(12);
+    expect(after?.managementStatus).toBe('牛台帳へ移行済み');
+    expect(localBefore && after?.id).toBe(localBefore?.id);
+    expect(await getAllRecords<Cattle>('cattle')).toHaveLength(1);
   });
 
 });
