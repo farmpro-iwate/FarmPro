@@ -352,7 +352,7 @@ describe('TreatmentForm', () => {
     </MemoryRouter>);
 
     expect(screen.getByText(/選択した治療に追加投薬として記録します/)).toBeInTheDocument();
-    await user.type(await screen.findByLabelText('投薬日'), '2026-12-15');
+    await user.type(await screen.findByLabelText('投薬日', { exact: false }), '2026-12-15');
     await user.type(screen.getByLabelText('薬剤'), 'テスト薬');
     await user.type(screen.getByLabelText('投薬量'), '7mL');
     await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
@@ -395,7 +395,7 @@ describe('TreatmentForm', () => {
     render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}>
       <TreatmentForm mode="create" />
     </MemoryRouter>);
-    await user.type(await screen.findByLabelText('投薬日'), '2026-12-15');
+    await user.type(await screen.findByLabelText('投薬日', { exact: false }), '2026-12-15');
     await user.type(screen.getByLabelText('薬剤'), 'テスト薬');
     await user.type(screen.getByLabelText('投薬量'), '7mL');
     await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
