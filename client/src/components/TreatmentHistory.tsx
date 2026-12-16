@@ -38,6 +38,39 @@ export function resolveTreatmentAnimal(row: Row, ledger: LifecycleAnimalLedger):
   return { kind: ledger.calves.includes(animal) ? 'calf' : 'cattle', animal };
 }
 
+/**
+ * Read-only hint for an unmatched saved medication. The current ledger is the
+ * source of truth; never auto-select or rewrite a record from this hint.
+ */
+export function explainUnmatchedMedication(row: Row, ledger: LifecycleAnimalLedger): string {
+  const tag = text(row.targetNumber || row.cowEarTag);
+  if (!tag) return '保存済みの対象番号がありません。元記録の対象欄を確認してください。';
+  if (/^仮-\\d{4}$/.test(tag)) return '表示用の仮番号だけでは個体を確定できません。子牛台帳の元番号と名号を確認してください。';
+  const matches = [
+    ...ledger.cattle.map(animal => ({ kind: 'cattle', animal })),
+    ...ledger.calves.map(animal => ({ kind: 'calf', animal })),
+  ].filter(({ animal }) => !animal.deletedAt &&
+    [animal.earTag, animal.calfNumber, animal.temporaryCalfNumber, animal.identificationNumber]
+      .some(value => text(value) === tag));
+  if (!matches.length) return 'この番号と一致する牛・子牛が台帳に見つかりません。耳標番号・公的識別番号を確認してください。';
+  if (matches.length > 1) return '同じ番号に該当する個体が複数あります。牛・子牛台帳の番号を確認してください。';
+  const { kind, animal } = matches[0];
+  const targetType = text(row.targetType || row.animalKind);
+  if ((['成牛', '繁殖牛', '育成牛', 'cattle'].includes(targetType) && kind !== 'cattle') ||
+      (['子牛', 'calf'].includes(targetType) && kind !== 'calf')) {
+    return '元記録の対象区分（牛・子牛）が台帳と一致しません。';
+  }
+  const birthday = text(row.targetBirthday || row.animalBirthday || row.birthday).slice(0, 10);
+  if (birthday && birthday !== text(animal.birthday).slice(0, 10)) {
+    return '元記録の生年月日が台帳と一致しません。';
+  }
+  const publicId = text(row.targetIdentificationNumber || row.identificationNumber || row.animalIdentificationNumber);
+  if (publicId && publicId !== text(animal.identificationNumber)) {
+    return '元記録の公的個体識別番号が台帳と一致しません。';
+  }
+  return '番号以外の保存済み識別情報が一致していない可能性があります。元記録の対象情報を確認してください。';
+}
+
 export function medicationHistoryDetail(row: Row): string {
   return [
     `薬品：${text(row.medicine) || '未登録'}`,
