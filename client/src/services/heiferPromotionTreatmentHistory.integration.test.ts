@@ -183,4 +183,25 @@ describe('受胎移行と投薬履歴を横断した端末保存の統合テス�
     expect(medicationFarmStoryDetail(medication, Boolean(matched))).toContain('照合できません');
   });
 
+  it('旧形式の投薬レコードでも履歴を読取専用で結び、二重表示しない', async () => {
+    const cow = { ...oldHeifer, id: 41, sourceCalfId: undefined, acquisitionMethod: 'retained' } as Cattle;
+    const calf = { ...bornCalf, id: 7 };
+    const legacyMedication = {
+      id: 123456, recordType: '投薬', targetNumber: '5754', targetName: 'ひめこ',
+      treatmentDate: '2026-12-15', medicine: 'テスト薬', dosage: '7',
+      syncRecordId: 'treatment:123456', cloudSyncPending: false,
+    };
+    await saveRecord('cattle', cow);
+    await saveRecord('calves', calf);
+    await saveRecord('treatments', legacyMedication);
+    const before = await getAllRecords('treatments');
+    const ledger = { cattle: await getAllRecords<Cattle>('cattle'), calves: await getAllRecords('calves') };
+    const matched = resolveTreatmentAnimal(before[0], ledger);
+    expect(matched).toEqual({ kind: 'cattle', animal: ledger.cattle[0] });
+    expect(before.filter(row => resolveTreatmentAnimal(row, ledger)?.animal.id === cow.id)).toHaveLength(1);
+    expect(medicationFarmStoryDetail(before[0], Boolean(matched))).not.toContain('照合できません');
+    expect(await getAllRecords('treatments')).toEqual(before);
+    expect((await getAllRecords('cattle'))[0]).toMatchObject({ stage: '育成牛' });
+  });
+
 });
