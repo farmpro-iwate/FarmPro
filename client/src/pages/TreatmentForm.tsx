@@ -29,6 +29,7 @@ import { TreatmentMedicineStockFields } from '../components/TreatmentMedicineSto
 import { getSupplyInventorySyncStatus } from '../services/supplyInventorySync';
 import { assertSafeLinkedCalfMedication } from '../services/calfMedicationIdentity';
 import { shouldVerifyTreatmentCattleAtSave, verifyTreatmentCattleAtSave, type TreatmentCattleIdentity } from '../services/treatmentCattleIdentity';
+import { verifiedMedicationCourseLink } from '../services/treatmentCourseMedicationLink';
 
 type Props = { mode: 'create' | 'edit' };
 
@@ -150,7 +151,7 @@ export function TreatmentForm({ mode }: Props) {
   const [legacyLinkCalf, setLegacyLinkCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
   const [legacyLinkBusy, setLegacyLinkBusy] = useState(false);
   const [legacyLinkNotice, setLegacyLinkNotice] = useState('');
-  const [medicationIdentityCheck, setMedicationIdentityCheck] = useState<{ status: 'loading' | 'matched' | 'unmatched' | 'error'; detail?: string; reason?: string } | null>(null);
+  const [medicationIdentityCheck, setMedicationIdentityCheck] = useState<{ status: 'loading' | 'matched' | 'caution' | 'unmatched' | 'error'; detail?: string; reason?: string } | null>(null);
   const [linkedCalfLoading, setLinkedCalfLoading] = useState(Boolean(linkedCalfId));
   const [targetKind, setTargetKind] = useState<'cattle' | 'calf' | ''>(() =>
     aiDraft.draft?.fields.targetType === '子牛' ? 'calf' : aiDraft.draft?.fields.targetType === '成牛' ? 'cattle' : '');
@@ -277,8 +278,13 @@ export function TreatmentForm({ mode }: Props) {
     ]).then(([cattle, calves]) => {
       if (!active) return;
       const match = resolveTreatmentAnimal(legacyLinkRecord, { cattle, calves });
+      const savedName = String(legacyLinkRecord.targetName || '').trim();
+      const ledgerName = String(match?.animal.name || '').trim();
+      const nameConflict = Boolean(match && savedName && ledgerName && savedName !== ledgerName);
       setMedicationIdentityCheck(match
-        ? { status: 'matched', detail: `${match.kind === 'calf' ? '子牛' : '牛'}台帳：${String(match.animal.earTag || match.animal.calfNumber || '')} ${String(match.animal.name || '')}` }
+        ? nameConflict
+          ? { status: 'caution', detail: `番号は台帳に一致しますが、記録の名号「${savedName}」と台帳の名号「${ledgerName}」が異なります。対象牛を確認してください。元の記録は変更していません。` }
+          : { status: 'matched', detail: `${match.kind === 'calf' ? '子牛' : '牛'}台帳：${String(match.animal.earTag || match.animal.calfNumber || '')} ${ledgerName}` }
         : { status: 'unmatched', reason: explainTreatmentIdentity(legacyLinkRecord, { cattle, calves }) });
     }).catch(() => {
       if (active) setMedicationIdentityCheck({ status: 'error' });
@@ -604,7 +610,7 @@ export function TreatmentForm({ mode }: Props) {
     }
   };
 
-  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity): Promise<Treatment | undefined> => {
+  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity, verifiedCourseId?: string): Promise<Treatment | undefined> => {
     assertSaveAttempt(attempt);
     if (mode === 'create') {
       const calfIdentity = verifiedCalf || (isMedication || isObservation ? selectedCalf : null);
@@ -618,7 +624,7 @@ export function TreatmentForm({ mode }: Props) {
         && !continuationSource && !progressEditedRef.current && !aiInitialValues.progress
         ? '' : form.progress,
       nextScheduledDate: form.recordType === '投薬' || form.progress === '回復' ? '' : form.nextScheduledDate,
-      treatmentCourseId: form.recordType !== '投薬' && continuationSource ? treatmentCourseKey(continuationSource) : undefined,
+      treatmentCourseId: verifiedCourseId || (form.recordType !== '投薬' && continuationSource ? treatmentCourseKey(continuationSource) : undefined),
       };
       // A failed cloud/expense step must reuse the source already stored on this
       // device. Keeping only the ID avoids replaying stale form content.
@@ -971,7 +977,23 @@ export function TreatmentForm({ mode }: Props) {
           cattleList, calfList,
         );
       }
-      const savedTreatment = await saveTreatment(attempt, verifiedCattle);
+      let verifiedCourseId: string | undefined;
+      // Only an explicit link from a specific saved treatment can attach a
+      // medication administration to a course. Re-read all records at save time.
+      if (mode === 'create' && form.recordType === '投薬' && initialRecordType === '投薬' && sourceTreatmentId) {
+        const [source, cattle, calves, treatmentHistory] = await Promise.all([
+          getTreatment(sourceTreatmentId), getCattleList(), getCalfList(), getTreatmentList(),
+        ]);
+        assertCurrent();
+        verifiedCourseId = verifiedMedicationCourseLink(source, {
+          ...form, ...(verifiedCattle || {}),
+          ...(verifiedCalf || selectedCalf
+            ? { targetCalfId: (verifiedCalf || selectedCalf)?.id,
+                targetCalfNumber: (verifiedCalf || selectedCalf)?.number }
+            : {}),
+        }, { cattle, calves }, treatmentHistory);
+      }
+      const savedTreatment = await saveTreatment(attempt, verifiedCattle, verifiedCourseId);
       if (savedTreatment) savedTreatmentId = String(savedTreatment.id);
       assertCurrent();
       if (savedTreatment) {
@@ -1413,6 +1435,9 @@ export function TreatmentForm({ mode }: Props) {
       {saveError && <Alert severity="error">{saveError}{partiallySavedTreatmentId && <Button component={RouterLink} to={`/treatments/${encodeURIComponent(partiallySavedTreatmentId)}/edit`} size="small" variant="outlined" sx={{ ml: 1 }}>保存済み記録を確認</Button>}</Alert>}
       {linkedCalfError && <Alert severity="error">{linkedCalfError}</Alert>}
       {linkedCalfLoading && <Alert severity="info">子牛台帳の対象を確認しています。</Alert>}
+      {mode === 'create' && isMedication && initialRecordType === '投薬' && sourceTreatmentId && (
+        <Alert severity="info">選択した治療に追加投薬として記録します。保存前に元の治療と同じ個体か確認し、一致しなければ保存を中止します。</Alert>
+      )}
       {isMedication && <Typography color="text.secondary">
         使った薬と量を記録します。農場在庫は保存時に使用数量分を減らします。
       </Typography>}
@@ -1591,6 +1616,7 @@ export function TreatmentForm({ mode }: Props) {
               <Alert severity={medicationIdentityCheck.status === 'matched' ? 'success' : medicationIdentityCheck.status === 'loading' ? 'info' : 'warning'}>
                 {medicationIdentityCheck.status === 'loading' ? '投薬記録と個体台帳の照合を確認中です。'
                   : medicationIdentityCheck.status === 'matched' ? `保存済みの投薬記録は${medicationIdentityCheck.detail}に一致しています。個体ストーリーに表示されない場合は画面を開き直してください。`
+                  : medicationIdentityCheck.status === 'caution' ? medicationIdentityCheck.detail
                   : medicationIdentityCheck.status === 'error' ? '個体照合を確認できませんでした。元の記録は変更していません。'
                   : `この投薬記録は個体台帳と一意に照合できません。記録上の耳標番号：${legacyLinkRecord.targetNumber || '未登録'}、名号：${legacyLinkRecord.targetName || '未登録'}。元の記録は保持されています。番号だけで個体へ自動紐付けしません。理由：${medicationIdentityCheck.reason || '識別情報を確認してください。'}`}
               </Alert>

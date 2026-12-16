@@ -1,0 +1,46 @@
+name: Verify treatment course release candidate
+on:
+  push:
+    branches:
+      - release/treatment-course-candidate-20261216
+  pull_request:
+    branches:
+      - release/updates-only-from-live-20261215
+    paths:
+      - 'client/src/pages/TreatmentForm.tsx'
+      - 'client/src/pages/TreatmentList.tsx'
+      - 'client/src/pages/TreatmentList.test.tsx'
+      - 'client/src/services/treatmentCourseMedicationLink.ts'
+      - 'client/src/services/treatmentCourseMedicationLink.test.ts'
+      - 'client/src/services/treatmentInventoryLink.test.ts'
+      - '.github/workflows/verify-treatment-course-release-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  verify-treatment-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test treatment, identity diagnostics and story display
+        working-directory: client
+        run: npm test -- src/services/treatmentCourseMedicationLink.test.ts src/utils/treatmentIdentityDiagnostics.test.ts src/components/TreatmentHistory.test.tsx src/pages/TreatmentForm.test.tsx src/pages/TreatmentList.test.tsx src/services/treatmentInventoryLink.test.ts
+      - name: Build client
+        working-directory: client
+        run: npm run build
+      - name: Build server as Render does
+        working-directory: server
+        run: npm run build
+      - name: Test treatment sync and record conflict handling
+        working-directory: server
+        run: npx tsx --test src/treatmentSyncStore.conflict.test.ts src/routes/treatmentSync.http.test.ts
