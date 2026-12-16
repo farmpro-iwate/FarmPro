@@ -56,3 +56,52 @@ describe('同一個体の子牛・繁殖牛履歴は保存せず表示だけ連�
     expect(resolveTreatmentAnimal({ ...medication, treatmentSyncDeletePending: true }, ledger)).toBeNull();
   });
 });
+
+describe('12月5日の保存情報と同じ、移行元IDがない旧台帳の読み取り専用照合', () => {
+  const legacyCow = {
+    ...cow, id: 14, sourceCalfId: undefined, acquisitionMethod: 'retained',
+    identificationNumber: '1391057543',
+  };
+  const legacyCalf = {
+    ...calf, id: 1, identificationNumber: '1391057543',
+  };
+  it('公的個体識別番号・耳標・名号・誕生日が一意に一致する旧記録は表示だけつなぐ', () => {
+    const original = structuredClone(medication);
+    expect(resolveTreatmentAnimal(medication, {
+      cattle: [legacyCow], calves: [legacyCalf],
+    })).toEqual({ kind: 'cattle', animal: legacyCow });
+    expect(medication).toEqual(original);
+  });
+  it('公的識別番号が不足・相違、取得区分が自家留保以外ならつながない', () => {
+    for (const altered of [
+      { ...legacyCow, identificationNumber: '' },
+      { ...legacyCow, identificationNumber: '0000000000' },
+      { ...legacyCow, acquisitionMethod: 'purchased-calf' },
+    ]) {
+      expect(resolveTreatmentAnimal(medication, {
+        cattle: [altered], calves: [legacyCalf],
+      })).toBeNull();
+    }
+  });
+  it('移行元IDが明示的に別の子牛を指す場合は公的番号が一致してもつながない', () => {
+    expect(resolveTreatmentAnimal(medication, {
+      cattle: [{ ...legacyCow, sourceCalfId: 99 }], calves: [legacyCalf],
+    })).toBeNull();
+  });
+  it('同じ公的識別番号を持つ別レコードや別の名号・生年月日ならつながない', () => {
+    expect(resolveTreatmentAnimal(medication, {
+      cattle: [legacyCow, { ...legacyCow, id: 15 }], calves: [legacyCalf],
+    })).toBeNull();
+    expect(resolveTreatmentAnimal(medication, {
+      cattle: [legacyCow], calves: [{ ...legacyCalf, birthday: '2025-01-04' }],
+    })).toBeNull();
+    expect(resolveTreatmentAnimal(medication, {
+      cattle: [legacyCow], calves: [{ ...legacyCalf, name: '別の牛' }],
+    })).toBeNull();
+  });
+  it('公的番号が一致しても別の保存済み投薬対象IDを上書きしない', () => {
+    expect(resolveTreatmentAnimal({ ...medication, targetCattleId: 999 }, {
+      cattle: [legacyCow], calves: [legacyCalf],
+    })).toBeNull();
+  });
+});
