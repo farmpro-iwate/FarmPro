@@ -14,7 +14,8 @@ on:
       - 'client/src/services/breedingStagePromotion.indexeddb.test.ts'
       - 'client/src/services/heiferPromotionTreatmentHistory.integration.test.ts'
       - 'client/src/components/TreatmentHistory.tsx'
-      - 'client/src/components/TreatmentHistory.linkedCattle.test.ts'
+      - 'client/src/components/TreatmentHistory.linkedCattle.test.ts src/components/TreatmentHistory.linkedCattle.render.test.tsx'
+      - 'client/src/components/TreatmentHistory.linkedCattle.render.test.tsx'
       - '.github/workflows/verify-heifer-pregnancy-promotion.yml'
 permissions:
   contents: read
