@@ -91,6 +91,38 @@ function addCalendarDays(dateText: string, days: number) {
   return `${y}-${m}-${d}`;
 }
 
+const doseUnits = ['mL', 'cc', '分包', '包', '錠', 'mg', 'g', '本', 'カプセル'] as const;
+
+/** Store dosage as its original text for backwards compatibility. */
+function DosageInput({ value, onChange, required = false }: {
+  value: string; onChange: (value: string) => void; required?: boolean;
+}) {
+  const saved = String(value ?? '');
+  // Parse only complete unit names, not partial keyboard input such as "15m".
+  const known = doseUnits.join('|');
+  const match = saved.trim().match(new RegExp('^([0-9]+(?:\\.[0-9]+)?)\\s*(' + known + ')$'));
+  const legacy = match ? null : saved.trim().match(/^([0-9]+(?:\.[0-9]+)?)\s+([^\s]+)$/);
+  const amount = match?.[1] ?? legacy?.[1] ?? saved;
+  const unit = match?.[2] ?? legacy?.[2] ?? '';
+  const units: string[] = [...doseUnits];
+  if (unit && !units.includes(unit)) units.push(unit);
+  const compose = (nextAmount: string, nextUnit: string) =>
+    onChange(nextAmount + (nextUnit ? ' ' + nextUnit : ''));
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(125px, 1fr)', gap: 1 }}>
+      <TextField label="投薬量" value={amount}
+        onChange={event => compose(event.target.value, unit)}
+        inputProps={{ inputMode: 'decimal' }} required={required} fullWidth />
+      <TextField label="単位" select value={unit}
+        onChange={event => compose(amount, event.target.value)}
+        helperText="単位を選択" fullWidth>
+        <MenuItem value="">未選択</MenuItem>
+        {units.map(item => <MenuItem key={item} value={item}>{item}</MenuItem>)}
+      </TextField>
+    </Box>
+  );
+}
+
 export function TreatmentForm({ mode }: Props) {
   const navigate = useNavigate();
   const { id } = useParams();
@@ -1089,8 +1121,7 @@ export function TreatmentForm({ mode }: Props) {
       {medicineStockFields}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 2fr) minmax(0, 1fr)' }, gap: 1.5, alignItems: 'start' }}>
         <MedicineSearchField value={form.medicine} onChange={handleMedicineChange} required />
-        <TextField label="投薬量" value={form.dosage} onChange={event => setValue('dosage', event.target.value)}
-          helperText="牛に投与した量を、単位も含めて入力してください。" required fullWidth />
+        <DosageInput value={form.dosage} onChange={value => setValue('dosage', value)} required />
       </Box>
       <Typography fontWeight={800}>費用</Typography>
       <Grid container spacing={1.25}>
@@ -1178,7 +1209,7 @@ export function TreatmentForm({ mode }: Props) {
 
       <Grid container spacing={1.25}>
         <Grid item xs={12} sm={6}><MedicineSearchField value={form.medicine} onChange={handleMedicineChange} /></Grid>
-        <Grid item xs={12} sm={6}><TextField label="投薬量" value={form.dosage} onChange={(e) => setValue('dosage', e.target.value)} fullWidth /></Grid>
+        <Grid item xs={12} sm={6}><DosageInput value={form.dosage} onChange={value => setValue('dosage', value)} /></Grid>
       </Grid>
       {medicineStockFields}
 
@@ -1281,7 +1312,7 @@ export function TreatmentForm({ mode }: Props) {
 
       <Grid container spacing={1.25}>
         <Grid item xs={12} sm={6}><MedicineSearchField value={form.medicine} onChange={handleMedicineChange} /></Grid>
-        <Grid item xs={12} sm={6}><TextField label="投薬量" value={form.dosage} onChange={(e) => setValue('dosage', e.target.value)} fullWidth /></Grid>
+        <Grid item xs={12} sm={6}><DosageInput value={form.dosage} onChange={value => setValue('dosage', value)} /></Grid>
       </Grid>
       {medicineStockFields}
 
