@@ -68,6 +68,28 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(screen.queryByText(temporaryNumber)).not.toBeInTheDocument();
   });
 
+  it('追加投薬は元の治療IDと対象牛を明示した導線から開く', async () => {
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    const links = await screen.findAllByRole('link', { name: '追加投薬' });
+    expect(links).toHaveLength(2);
+    links.forEach(link => {
+      const href = link.getAttribute('href') || '';
+      const query = new URL(href, 'https://farmpro.example').searchParams;
+      expect(href.startsWith('/treatments/new?')).toBe(true);
+      expect(query.get('recordType')).toBe('投薬');
+      expect(query.get('sourceTreatmentId')).toBe('123');
+      expect(query.get('targetNumber')).toBe('7358');
+      expect(query.get('targetName')).toBe('はなみつ');
+    });
+  });
+
+  it('投薬や終了済み記録に追加投薬リンクを誤表示しない', async () => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([{ ...treatment, recordType: '投薬' }]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    await screen.findByText('表示：1件 / 全1件');
+    expect(screen.queryByRole('link', { name: '追加投薬' })).not.toBeInTheDocument();
+  });
+
   it('再表示時に治療記録のない関連経費を通知するが自動削除しない', async () => {
     vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([]);
     vi.mocked(repository.getAllRecords).mockResolvedValue([expense]);
