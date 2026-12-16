@@ -325,6 +325,87 @@ describe('TreatmentForm', () => {
     expect(await screen.findByText('個体カルテへ戻った')).toBeInTheDocument();
   });
 
+  it('追加投薬では元治療と個体を再照合し、投薬・費用・休薬日を一度だけ保存する', async () => {
+    const source = {
+      id: 123, syncRecordId: 'farm-treatment:123', recordType: '治療',
+      targetNumber: '9130', targetName: 'はな', treatmentDate: '2026-12-14',
+      progress: '治療中', symptom: '食欲低下',
+    };
+    vi.spyOn(treatmentApi, 'getTreatment').mockResolvedValue(source as any);
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([source] as any);
+    vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([
+      { id: 10, earTag: '9130', name: 'はな', birthday: '2022-01-01' },
+    ] as any);
+    const create = vi.spyOn(treatmentApi, 'createTreatment')
+      .mockImplementation(async input => ({ ...input, id: 555 }));
+    const upsert = vi.spyOn(expensesApi, 'upsertExpenseBySource');
+    const user = userEvent.setup();
+    const query = new URLSearchParams({
+      recordType: '投薬', sourceTreatmentId: '123', targetNumber: '9130',
+      targetName: 'はな', returnTo: '/finished',
+    });
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}>
+      <Routes>
+        <Route path="/treatments/new" element={<TreatmentForm mode="create" />} />
+        <Route path="/finished" element={<div>追加投薬が保存された</div>} />
+      </Routes>
+    </MemoryRouter>);
+
+    expect(screen.getByText(/選択した治療に追加投薬として記録します/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('投薬日'), '2026-12-15');
+    await user.type(screen.getByLabelText('薬剤'), 'テスト薬');
+    await user.type(screen.getByLabelText('投薬量'), '7mL');
+    await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
+    await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
+    await user.type(screen.getByLabelText('医薬品費（円）'), '1200');
+    await user.type(screen.getByLabelText('診療費（円）'), '3000');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByText('追加投薬が保存された')).toBeInTheDocument();
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      recordType: '投薬', targetNumber: '9130', targetName: 'はな',
+      treatmentDate: '2026-12-15', medicine: 'テスト薬', dosage: '7mL',
+      treatmentCourseId: 'farm-treatment:123', withdrawalEndDate: '2026-12-22',
+    }), expect.objectContaining({ onLocalSaved: expect.any(Function) }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      sourceId: '555', category: '医薬品費', amount: '1200',
+    }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      sourceId: '555', category: '診療費', amount: '3000',
+    }));
+  });
+
+  it('追加投薬の元治療と台帳の個体が違えば保存も経費も発生させない', async () => {
+    const source = {
+      id: 123, syncRecordId: 'farm-treatment:123', recordType: '治療',
+      targetNumber: '9130', targetName: 'はな', treatmentDate: '2026-12-14',
+      progress: '治療中',
+    };
+    vi.spyOn(treatmentApi, 'getTreatment').mockResolvedValue(source as any);
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([source] as any);
+    vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([
+      { id: 10, earTag: '9130', name: '別の牛', birthday: '2022-01-01' },
+    ] as any);
+    const create = vi.spyOn(treatmentApi, 'createTreatment');
+    const user = userEvent.setup();
+    const query = new URLSearchParams({
+      recordType: '投薬', sourceTreatmentId: '123', targetNumber: '9130',
+      targetName: 'はな',
+    });
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}>
+      <TreatmentForm mode="create" />
+    </MemoryRouter>);
+    await user.type(screen.getByLabelText('投薬日'), '2026-12-15');
+    await user.type(screen.getByLabelText('薬剤'), 'テスト薬');
+    await user.type(screen.getByLabelText('投薬量'), '7mL');
+    await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
+    await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText(/台帳の名号と元の治療記録の名号が一致しません/)).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+    expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
+  });
+
   it('編集で両方の費用を0円にした場合は同じ治療IDの経費だけ削除し再登録しない', async () => {
     const create = vi.spyOn(treatmentApi, 'createTreatment');
     const update = vi.spyOn(treatmentApi, 'updateTreatment')
