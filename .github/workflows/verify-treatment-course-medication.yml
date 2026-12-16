@@ -1,5 +1,8 @@
 name: Verify treatment course medication link
 on:
+  push:
+    branches:
+      - fix/treatment-course-medication-clean-20261216
   pull_request:
     branches:
       - feat/treatment-course-readonly-display-20261215
