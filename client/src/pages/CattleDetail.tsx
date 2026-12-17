@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { AnimalActivityRecords } from '../components/AnimalActivityRecords';
-import { medicationHistoryDetail, resolveTreatmentAnimal, TreatmentHistory, treatmentHistoryEditPath } from '../components/TreatmentHistory';
+import { medicationHistoryDetail, resolveTreatmentAnimal, TreatmentHistoryPanel, treatmentHistoryEditPath } from '../components/TreatmentHistory';
 import { AnimalLifecycleCard } from '../components/AnimalLifecycleCard';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
@@ -224,6 +224,7 @@ export function CattleDetail() {
   const [vaccines, setVaccines] = useState<AnyRow[]>([]);
   const [schedules, setSchedules] = useState<AnyRow[]>([]);
   const [treatments, setTreatments] = useState<AnyRow[]>([]);
+  const [verifiedTreatmentIds, setVerifiedTreatmentIds] = useState<Set<string>>(new Set());
   const [treatmentIdentityHints, setTreatmentIdentityHints] = useState<string[]>([]);
   const [treatmentLoadWarning, setTreatmentLoadWarning] = useState(false);
   const [calvings, setCalvings] = useState<AnyRow[]>([]);
@@ -288,10 +289,15 @@ export function CattleDetail() {
         cattle: [selected, ...cattleLedger.filter(row => String(row.id) !== String(selected.id))], calves: calfData,
       };
       setTreatmentIdentityHints(Array.from(new Set(unmatchedMedicationHintsForCattle(selected, treatmentData.rows as AnyRow[], treatmentLedger))));
-      setTreatments((treatmentData.rows as AnyRow[]).filter(row => {
-        if (row.recordType !== '投薬' && row.recordType !== '経過観察') return sameCow(row, selected);
+      const matchesSelected = (row: AnyRow) => {
         const matched = resolveTreatmentAnimal(row, treatmentLedger);
         return matched?.kind === 'cattle' && String(matched.animal.id) === String(selected.id);
+      };
+      const rows = treatmentData.rows as AnyRow[];
+      setVerifiedTreatmentIds(new Set(rows.filter(matchesSelected).map(row => String(row.id))));
+      setTreatments(rows.filter(row => {
+        if (row.recordType !== '投薬' && row.recordType !== '経過観察') return sameCow(row, selected);
+        return matchesSelected(row);
       }));
       setCalvings(calvingData.filter((row) => sameCow(row, selected)));
       setCalves((calfData as AnyRow[]).filter((row) => isChildOf(row, selected)));
@@ -669,7 +675,6 @@ export function CattleDetail() {
   if (!cattle) return <Alert severity="error">牛の情報が見つかりません。</Alert>;
 
   const query = new URLSearchParams({ targetNumber: cattle.earTag || '', targetName: cattle.name || '', cattleId: cattle.id || '', returnTo: `/cattle/${cattle.id}` }).toString();
-  const medicationQuery = `${query}&${new URLSearchParams({ recordType: '投薬' })}`;
   const breedingCheckQuery = new URLSearchParams({ targetNumber: cattle.earTag || '', targetName: cattle.name || '', cattleId: cattle.id || '', recordType: '繁殖治療', entry: 'breeding-check', returnTo: `/cattle/${cattle.id}` }).toString();
   const compactCellSx = { py: 0.45, px: 1.25 };
   const productionCostTotal = feedCostTotal + expenseTotals.nonFeedTotal + farmExpenseAllocation;
@@ -753,6 +758,13 @@ export function CattleDetail() {
             <Card variant="outlined" sx={{ flex: 1 }}><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={0.5}><Typography fontWeight={900}>子牛情報</Typography>{latestCalf ? <><Typography fontWeight={800}>直近の子牛：{calfDisplayName(latestCalf)}</Typography><Typography color="text.secondary">耳標番号：{calfEarTag(latestCalf)}</Typography><Typography color="text.secondary">生年月日：{value(dateOnly(latestCalf.birthDate || latestCalf.birthday))}</Typography><Typography color="text.secondary">性別：{formatSex(latestCalf.sex)}</Typography><Button component={RouterLink} to={`/calves/${latestCalf.id}`} variant="outlined" size="small" className="no-print" sx={{ alignSelf: 'flex-start' }}>子牛を見る</Button></> : <Typography color="text.secondary">この個体に連動する子牛はまだありません。</Typography>}</Stack></CardContent></Card>
           </Stack>
         ) : null}
+        <Card variant="outlined"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}>
+          <TreatmentHistoryPanel rows={treatments} returnTo={`/cattle/${cattle.id}`}
+            createPath={canRegisterActivity ? `/treatments/new?${query}` : undefined}
+            loadError={treatmentLoadWarning ? '治療・投薬の一覧を読み込めませんでした。履歴がないわけではありません。画面を開き直して確認してください。' : undefined}
+            canEdit={!isSold} canDeleteRecord={row => verifiedTreatmentIds.has(String(row.id))} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} />
+          {treatmentIdentityHints.length > 0 && <Alert severity="warning" className="no-print"><Typography fontWeight={800}>個体との照合を確認できない投薬・経過観察記録があります</Typography>{treatmentIdentityHints.map((hint, index) => <Typography key={index} variant="body2">{hint}</Typography>)}<Typography variant="body2">元の記録と子牛台帳の移行元を確認してください。安全のため記録は自動的に結合していません。</Typography></Alert>}
+        </CardContent></Card>
         {isSold && soldCostBreakdown && soldSalePrice !== null && soldProfit !== null && (
           <SoldCostPieChart breakdown={soldCostBreakdown} profit={soldProfit} salePrice={soldSalePrice} />
         )}
@@ -859,7 +871,7 @@ export function CattleDetail() {
               </CardContent>
             </Card>
           </Stack>
-          {showActivityChoices && <Card variant="outlined" className="no-print"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}><Typography fontWeight={900}>登録する活動を選んでください</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} useFlexGap flexWrap="wrap">{!breedingInactive && <><Button component={RouterLink} to={`/breedings/new?${query}`} variant="outlined">発情・種付・移植</Button><Button component={RouterLink} to={`/treatments/new?${breedingCheckQuery}`} variant="outlined">繁殖検診</Button><Button component={RouterLink} to={`/calvings/new?${query}`} variant="outlined">分娩</Button></>}<Button component={RouterLink} to={`/treatments/new?${query}`} variant="outlined">治療</Button><Button component={RouterLink} to={`/treatments/new?${medicationQuery}`} variant="outlined">投薬</Button><Button component={RouterLink} to={`/vaccines/new?${query}`} variant="outlined">ワクチン</Button><Button component={RouterLink} to={`/sales/new?${query}`} variant="outlined">出荷・販売</Button><Button component={RouterLink} to={`/animal-lifecycle/new?${lifecycleQuery}`} variant="outlined">死亡・廃用</Button></Stack></Stack></CardContent></Card>}
+          {showActivityChoices && <Card variant="outlined" className="no-print"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}><Typography fontWeight={900}>登録する活動を選んでください</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} useFlexGap flexWrap="wrap">{!breedingInactive && <><Button component={RouterLink} to={`/breedings/new?${query}`} variant="outlined">発情・種付・移植</Button><Button component={RouterLink} to={`/treatments/new?${breedingCheckQuery}`} variant="outlined">繁殖検診</Button><Button component={RouterLink} to={`/calvings/new?${query}`} variant="outlined">分娩</Button></>}<Button component={RouterLink} to={`/treatments/new?${query}`} variant="outlined">治療・投薬</Button><Button component={RouterLink} to={`/vaccines/new?${query}`} variant="outlined">ワクチン</Button><Button component={RouterLink} to={`/sales/new?${query}`} variant="outlined">出荷・販売</Button><Button component={RouterLink} to={`/animal-lifecycle/new?${lifecycleQuery}`} variant="outlined">死亡・廃用</Button></Stack></Stack></CardContent></Card>}
         </>}
         <Divider sx={{ my: 0.25 }} />
         <Typography variant="h5" fontWeight={900}>個体ストーリー</Typography>
@@ -928,9 +940,6 @@ export function CattleDetail() {
         {calves.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>子牛</Typography><Stack spacing={0.75}>{[...calves].sort((a, b) => dateOnly(b.birthDate || b.birthday).localeCompare(dateOnly(a.birthDate || a.birthday))).map((calf) => <Card key={calf.id} variant="outlined"><CardActionArea component={RouterLink} to={`/calves/${calf.id}`}><CardContent sx={{ py: 1, '&:last-child': { pb: 1 } }}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}><Typography fontWeight={900}>{dateOnly(calf.birthDate || calf.birthday) || '-'}</Typography><Typography fontWeight={800}>{calfDisplayName(calf)}</Typography><Typography color="text.secondary">耳標 {calfEarTag(calf)}</Typography><Typography color="text.secondary">{formatSex(calf.sex)}</Typography><Typography color="primary" fontWeight={800} sx={{ ml: { sm: 'auto' } }}>子牛を見る →</Typography></Stack></CardContent></CardActionArea></Card>)}</Stack></Fragment>}
         {vaccines.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>ワクチン記録</Typography><SmallTable rows={vaccines} columns={[{ key: 'vaccineName', label: 'ワクチン名' }, { key: 'vaccinationDate', label: '接種日' }, { key: 'nextDueDate', label: '次回予定日' }, { key: 'status', label: '状態' }]} /></Fragment>}
         {schedules.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>予定</Typography><SmallTable rows={schedules} columns={[{ key: 'scheduleType', label: '区分' }, { key: 'title', label: 'タイトル' }, { key: 'dueDate', label: '予定日' }, { key: 'status', label: '状態' }]} /></Fragment>}
-        {treatmentLoadWarning && <Alert severity="warning" className="no-print">治療・投薬の一覧を読み込めませんでした。履歴がないわけではありません。画面を開き直して確認してください。</Alert>}
-        {treatments.length > 0 && <Fragment><Divider /><Typography variant="h6" fontWeight={800}>治療・投薬の履歴</Typography><TreatmentHistory rows={treatments} returnTo={`/cattle/${cattle.id}`} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} /></Fragment>}
-        {treatmentIdentityHints.length > 0 && <Alert severity="warning" className="no-print"><Typography fontWeight={800}>個体との照合を確認できない投薬・経過観察記録があります</Typography>{treatmentIdentityHints.map((hint, index) => <Typography key={index} variant="body2">{hint}</Typography>)}<Typography variant="body2">元の記録と子牛台帳の移行元を確認してください。安全のため記録は自動的に結合していません。</Typography></Alert>}
       </Stack></CardContent></Card>
       <AnimalActivityRecords kind="cattle" animal={{ ...cattle, id: cattle.id }} canAdd={canRegisterActivity} />
     </Stack>
