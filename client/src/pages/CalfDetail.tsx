@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimalActivityRecords } from '../components/AnimalActivityRecords';
-import { resolveTreatmentAnimal, TreatmentHistory } from '../components/TreatmentHistory';
+import { resolveTreatmentAnimal, TreatmentHistoryPanel } from '../components/TreatmentHistory';
 import { AnimalLifecycleCard } from '../components/AnimalLifecycleCard';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
@@ -416,7 +416,6 @@ export function CalfDetail() {
   const canRegisterActivity = !isSold && !isDeceased;
   const lifecycleQuery = new URLSearchParams({ animalKind: 'calf', animalId: calfId, returnTo: `/calves/${calfId}` });
   const treatmentQuery = new URLSearchParams({ calfId, targetNumber: calf?.calfNumber || '', targetName: calf?.name || '', returnTo: `/calves/${calfId}` });
-  const medicationQuery = new URLSearchParams({ ...Object.fromEntries(treatmentQuery), recordType: '投薬' });
   const isWeaned = calf?.weaningStatus === '離乳済み' || Boolean(calf?.weaningDate);
   const usesMilk = calf?.feedingMethod === '人工哺育' || calf?.feedingMethod === '混合哺育';
   const currentMilkAmount = Number(calf?.milkAmount || 0);
@@ -515,6 +514,11 @@ export function CalfDetail() {
           {!isSold && <Grid item xs={12} md={4}><Card><CardContent sx={{ py: 1.1, px: { xs: 1.25, sm: 1.5 }, '&:last-child': { pb: 1.1 } }}><Stack spacing={0.6}><Typography variant="h6" fontWeight={800}>生産費</Typography><Grid container spacing={0.6}><Grid item xs={6}><Typography variant="body2" color="text.secondary">飼料費</Typography><Typography fontWeight={800}>{Math.round(feedCostTotal).toLocaleString('ja-JP')}円</Typography></Grid><Grid item xs={6}><Typography variant="body2" color="text.secondary">診療・医薬品費</Typography><Typography fontWeight={800}>{Math.round(expenseTotals.medical).toLocaleString('ja-JP')}円</Typography></Grid>{expenseTotals.other > 0 && <Grid item xs={6}><Typography variant="body2" color="text.secondary">その他</Typography><Typography fontWeight={800}>{Math.round(expenseTotals.other).toLocaleString('ja-JP')}円</Typography></Grid>}<Grid item xs={6}><Typography variant="body2" color="text.secondary">農場共通経費</Typography><Typography fontWeight={800}>{Math.round(farmExpenseAllocation).toLocaleString('ja-JP')}円</Typography></Grid>{acquisitionAllocation.amount > 0 && <Grid item xs={6}><Typography variant="body2" color="text.secondary">繁殖牛取得原価配賦</Typography><Typography fontWeight={800}>{Math.round(acquisitionAllocation.amount).toLocaleString('ja-JP')}円</Typography><Typography variant="caption" color="text.secondary">{acquisitionAllocation.motherName || '母牛'}の取得原価を{acquisitionAllocation.allocationParity}産で配賦</Typography></Grid>}<Grid item xs={6}><Typography variant="body2" color="text.secondary">生産費合計</Typography><Typography variant="h6" fontWeight={900}>{Math.round(productionCostTotal).toLocaleString('ja-JP')}円</Typography></Grid></Grid></Stack></CardContent></Card></Grid>}
         </Grid>
 
+        {calf && <Card><CardContent>
+          <TreatmentHistoryPanel rows={treatments} returnTo={`/calves/${calfId}`}
+            createPath={canRegisterActivity ? `/treatments/new?${treatmentQuery}` : undefined}
+            loadError={treatmentError} canEdit={!isSold} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} />
+        </CardContent></Card>}
         <Card><CardContent><Stack spacing={1.25}>
           <Typography variant="h6" fontWeight={800}>個体ストーリー</Typography>
           <Typography color="text.secondary" variant="body2">出生から販売までの記録を日付順で表示します。編集・削除は元の記録で確認して行います。履歴の表示だけでは元データを変更しません。</Typography>
@@ -646,17 +650,6 @@ export function CalfDetail() {
         {canRegisterActivity && <Card><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}><Typography variant="h6" fontWeight={800}>給与目安</Typography>{ageDays === null ? <Alert severity="info">生年月日がないため、日齢から給与目安を表示できません。</Alert> : !guide ? <Alert severity="info">給与目安が登録されていません。</Alert> : <Grid container spacing={1}><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">近い日齢</Typography><Typography fontWeight={800}>{value(guide.ageDays)}日</Typography></Grid><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">ステージ</Typography><Typography fontWeight={800}>{value(guide.stageName)}</Typography></Grid><Grid item xs={4} md={2}><Typography variant="body2" color="text.secondary">スターター</Typography><Typography fontWeight={800}>{value(guide.starterKg)}kg</Typography></Grid><Grid item xs={4} md={2}><Typography variant="body2" color="text.secondary">育成配合</Typography><Typography fontWeight={800}>{value(guide.growingFeedKg)}kg</Typography></Grid><Grid item xs={4} md={2}><Typography variant="body2" color="text.secondary">粗飼料</Typography><Typography fontWeight={800}>{value(guide.roughageKg)}kg</Typography></Grid></Grid>}</Stack></CardContent></Card>}
 
         <Card><CardContent><Stack spacing={2}><Stack direction="row" spacing={1} alignItems="center"><Typography variant="h6" fontWeight={800} sx={{ flexGrow: 1 }}>給与アラート対応履歴</Typography>{canRegisterActivity && <Button component={RouterLink} to={newActionLink(calf, ageDays)} variant="contained">対応記録を追加</Button>}</Stack><Alert severity="info">この子牛に対して登録された給与アラート対応記録を表示します。</Alert>{calfActions.length === 0 ? <Alert severity="success">この子牛の給与アラート対応記録はまだありません。</Alert> : <Table size="small"><TableHead><TableRow><TableCell>対応日</TableCell><TableCell>アラート</TableCell><TableCell>対応内容</TableCell><TableCell>状態</TableCell><TableCell>次回確認日</TableCell><TableCell>メモ</TableCell><TableCell>操作</TableCell></TableRow></TableHead><TableBody>{calfActions.map((item) => <TableRow key={item.id}><TableCell>{value(item.actionDate)}</TableCell><TableCell><Chip size="small" color={alertColor(String(item.alertType || '')) as any} label={value(item.alertType)} /></TableCell><TableCell>{value(item.actionType)}</TableCell><TableCell><Chip size="small" color={statusColor(String(item.status || '')) as any} label={value(item.status)} /></TableCell><TableCell>{value(item.nextCheckDate)}</TableCell><TableCell>{value(item.memo)}</TableCell><TableCell>{isSold ? '-' : <Button component={RouterLink} to={`/feeding-alert-actions/${item.id}/edit`} size="small" variant="outlined">編集</Button>}</TableCell></TableRow>)}</TableBody></Table>}<Typography color="text.secondary">子牛IDまたは名号が一致する対応記録を表示しています。</Typography></Stack></CardContent></Card>
-        {calf && <Card><CardContent><Stack spacing={1.25}>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
-            <Typography variant="h6" fontWeight={800} sx={{ flexGrow: 1 }}>治療・投薬の履歴</Typography>
-            {canRegisterActivity && <Stack direction="row" spacing={1} className="no-print">
-              <Button component={RouterLink} to={`/treatments/new?${treatmentQuery}`} variant="outlined">治療を記録</Button>
-              <Button component={RouterLink} to={`/treatments/new?${medicationQuery}`} variant="outlined">投薬を記録</Button>
-            </Stack>}
-          </Stack>
-          {treatmentError ? <Alert severity="warning">{treatmentError}</Alert>
-            : <TreatmentHistory rows={treatments} returnTo={`/calves/${calfId}`} initialLimit={5} canEdit={!isSold} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} />}
-        </Stack></CardContent></Card>}
         {calf && <AnimalActivityRecords kind="calf" animal={calf} canAdd={canRegisterActivity} />}
       </>}
     </Stack>
