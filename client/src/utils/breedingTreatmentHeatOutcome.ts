@@ -36,7 +36,10 @@ export function heatAfterBreedingTreatment(
     if (treatment.targetName && row.cowName &&
         String(treatment.targetName).trim() !== String(row.cowName).trim()) return [];
     const heat = day(row.heatDate);
-    if (!heat || heat < sourceDate || row.breedingStatus === '中止') return [];
+    // Heat long after an induction may belong to a different cycle. Keep the
+    // follow-up within 60 days; never treat temporal proximity as proof of cause.
+    const daysLater = heat ? (Date.parse(heat + 'T00:00:00Z') - Date.parse(sourceDate + 'T00:00:00Z')) / 86400000 : -1;
+    if (!heat || daysLater < 0 || daysLater > 60 || row.breedingStatus === '中止') return [];
     return [{ date: heat, induced: row.estrusType === '繁殖治療による発情' }];
   });
   if (!matches.length) return null;
