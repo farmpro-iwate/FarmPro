@@ -46,3 +46,36 @@ export function heatAfterBreedingTreatment(
   // Earliest ensuing heat, not a later event from another reproductive cycle.
   return matches.sort((a, b) => a.date.localeCompare(b.date))[0];
 }
+
+/**
+ * Later breeding progress is independent of the induction's effectiveness.
+ * A later breeding/pregnancy may be a different cycle, so never automatically
+ * close or edit the treatment when this information is displayed.
+ */
+export function breedingProgressAfterInduction(
+  treatment: Treatment,
+  breedings: readonly Pick<Breeding,
+    'cowEarTag' | 'cowName' | 'heatDate' | 'inseminationDate' | 'transferDate' | 'pregnancyResult' | 'breedingStatus'>[],
+): { kind: 'pregnant' | 'serviced'; date: string; heatMissing: boolean } | null {
+  if (treatment.recordType !== '繁殖治療' || treatment.breedingTreatmentType !== '発情誘起処置' ||
+      treatment.deletedAt || treatment.treatmentSyncDeletePending || treatment.progress === '繁殖終了') return null;
+  const earTag = String(treatment.targetNumber ?? '').trim();
+  const treatmentDate = day(treatment.treatmentDate);
+  if (!earTag || !treatmentDate || earTag.startsWith('TEMP-') || earTag.startsWith('仮-')) return null;
+
+  const matches = breedings.flatMap(row => {
+    if (String(row.cowEarTag ?? '').trim() !== earTag ||
+        (treatment.targetName && row.cowName && String(treatment.targetName).trim() !== String(row.cowName).trim()) ||
+        row.breedingStatus === '中止') return [];
+    const service = day(row.inseminationDate) || day(row.transferDate);
+    if (!service || service < treatmentDate) return [];
+    const confirmed = String(row.pregnancyResult || '').trim() === '受胎';
+    return [{
+      kind: confirmed ? 'pregnant' as const : 'serviced' as const,
+      date: service,
+      heatMissing: !day(row.heatDate),
+    }];
+  });
+  // Show latest available breeding progress, not evidence of induction success.
+  return matches.sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+}
