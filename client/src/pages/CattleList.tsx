@@ -380,7 +380,7 @@ export function CattleList({ stageFilter = 'all' }: { stageFilter?: 'all' | '育
                       {isAnimalBreedingInactive(row) ? <Typography color="text.secondary">{isAnimalDeceased(row) ? '在籍終了' : '繁殖対象外'}</Typography> : <CattleBreedingPlanItems animal={row} summary={summary} today={today} compact />}
                     </TableCell>
                     <TableCell align="center">
-                      <Button component={RouterLink} to={`/cattle/${row.id}`} variant="outlined" size="small">開く</Button>
+                      <Button component={RouterLink} to={`/cattle/${row.id}`} variant="outlined" size="small" sx={{ whiteSpace: 'nowrap' }}>個体カルテ</Button>
                     </TableCell>
                     <TableCell align="center">
                       <IconButton aria-label={`${row.name || row.earTag}の操作`} onClick={(event) => openMenu(event, row)}>
