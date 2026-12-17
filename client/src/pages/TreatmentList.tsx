@@ -144,12 +144,20 @@ export function TreatmentList() {
           const version = mutationVersion.current;
           if (!currentContext()) return;
           try {
-            const [records, breedingRecords] = await Promise.all([getTreatmentList(), getBreedingList().catch(() => null)]);
+            const records = await getTreatmentList();
             if (!active || !currentContext()) return;
             if (!deletingRef.current && mutationVersion.current === version) {
               setItems(records);
-              setBreedingEvidence(breedingRecords || []);
               setLoadError('');
+              // Enrich after the list is usable. Failed or delayed breeding reads
+              // must never block treatment/medicine history or expose stale data.
+              void getBreedingList().then(breedingRecords => {
+                if (active && !deletingRef.current && mutationVersion.current === version &&
+                    currentContext()) setBreedingEvidence(breedingRecords);
+              }).catch(() => {
+                if (active && !deletingRef.current && mutationVersion.current === version &&
+                    currentContext()) setBreedingEvidence([]);
+              });
             }
             // Read-only recovery check. Never infer permission to delete an
             // expense from an absent treatment: another device may still hold it.
