@@ -24,6 +24,8 @@ export type RecoveryReview = {
 
 export const CARE_REVIEW_AFTER_DAYS = 7;
 export const CARE_AUTO_AFTER_ADDITIONAL_DAYS = 3;
+/** Keep unconfirmed automatic statuses visible briefly; not indefinitely. */
+export const CARE_AUTO_HOME_DISPLAY_DAYS = 7;
 
 function day(value: unknown): string {
   const date = String(value || '').slice(0, 10);
@@ -80,6 +82,10 @@ export function treatmentRecoveryReviews(rows: readonly CareRow[], today: string
     const reviewDate = plusDays(latestDate, CARE_REVIEW_AFTER_DAYS);
     if (current < reviewDate) return [];
     const automaticDate = plusDays(reviewDate, CARE_AUTO_AFTER_ADDITIONAL_DAYS);
+    // After a short notice window, historical auto-recovered treatments leave
+    // the home dashboard. Their underlying record, medicines and withdrawal
+    // history remain untouched and are still available in treatment history.
+    if (current >= plusDays(automaticDate, CARE_AUTO_HOME_DISPLAY_DAYS)) return [];
     return [{ source, latestDate, reviewDate, automaticDate,
       state: current >= automaticDate ? '自動回復扱い（未確認）' : '確認待ち' }];
   });
