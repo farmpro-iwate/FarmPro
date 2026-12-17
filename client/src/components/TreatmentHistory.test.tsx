@@ -156,7 +156,7 @@ describe('個体カルテの統一入口', () => {
     render(<MemoryRouter><TreatmentHistoryPanel rows={[]} returnTo={returnTo} createPath={createPath} /></MemoryRouter>);
     expect(screen.getByRole('link', { name: '治療・投薬を記録' })).toHaveAttribute('href', createPath);
     expect(screen.getByText('この個体の治療・投薬記録はまだありません。')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: '投薬を記録', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '投薬を記録' })).not.toBeInTheDocument();
   });
   it('個体を照合できない旧履歴の直接削除を出さない', () => {
     render(<MemoryRouter><TreatmentHistoryPanel rows={[medication]} returnTo="/cattle/123" canDeleteRecord={() => false} /></MemoryRouter>);
