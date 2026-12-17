@@ -3,6 +3,7 @@ import { isTreatmentRecovered } from './treatmentRecovery';
 type CareRow = {
   id?: string | number;
   syncRecordId?: string;
+  treatmentCourseId?: string;
   recordType?: string;
   targetNumber?: string;
   targetName?: string;
