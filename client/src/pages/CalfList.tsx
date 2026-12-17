@@ -480,7 +480,7 @@ export function CalfList() {
         <MenuItem value="deceased">死亡履歴</MenuItem>
       </TextField>
 
-      {showSoldHistory && <Alert severity="info">販売済みの子牛を表示しています。「開く」から個体ストーリーを閲覧できます。販売記録や子牛データは変更しません。</Alert>}
+      {showSoldHistory && <Alert severity="info">販売済みの子牛を表示しています。「子牛カルテ」から個体ストーリーを閲覧できます。販売記録や子牛データは変更しません。</Alert>}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
         <Chip label={`離乳前 ${summary.nursing}頭`} color="warning" variant="outlined" />
         <Chip label={`離乳済み ${summary.weaned}頭`} color="success" variant="outlined" />
@@ -686,7 +686,7 @@ export function CalfList() {
                       </Stack>
                     </TableCell>
                     <TableCell align="center">
-                      <Button component={RouterLink} to={`/calves/${row.id}`} variant="outlined" size="small">開く</Button>
+                      <Button component={RouterLink} to={`/calves/${row.id}`} variant="outlined" size="small" sx={{ whiteSpace: 'nowrap' }}>子牛カルテ</Button>
                     </TableCell>
                     <TableCell align="center">
                       {showSoldHistory || status === '販売済み' ? (
