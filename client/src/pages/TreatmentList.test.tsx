@@ -80,6 +80,18 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(screen.getAllByText('この治療の開始記録')).toHaveLength(2);
   });
 
+  it('経過・回復は明示した元治療IDを渡し、回復済み治療には表示しない', async () => {
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    const links = await screen.findAllByRole('link', { name: '経過・回復' });
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      const params = new URL(link.getAttribute('href') || '', 'https://farmpro.example').searchParams;
+      expect(params.get('recordType')).toBe('経過観察');
+      expect(params.get('sourceTreatmentId')).toBe('123');
+      expect(params.get('targetNumber')).toBe('7358');
+    }
+  });
+
   it('追加投薬は元の治療IDと対象牛を明示した導線から開く', async () => {
     render(<MemoryRouter><TreatmentList /></MemoryRouter>);
     const links = await screen.findAllByRole('link', { name: '追加投薬' });
@@ -106,6 +118,7 @@ describe('TreatmentList deletion preserves records on failure', () => {
     render(<MemoryRouter><TreatmentList /></MemoryRouter>);
     await screen.findByText('表示：1件 / 全1件');
     expect(screen.queryByRole('link', { name: '追加投薬' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '経過・回復' })).not.toBeInTheDocument();
   });
 
   it('後の回復記録で終了した治療には追加投薬ボタンを出さない', async () => {
@@ -117,6 +130,7 @@ describe('TreatmentList deletion preserves records on failure', () => {
     render(<MemoryRouter><TreatmentList /></MemoryRouter>);
     await screen.findByText('表示：2件 / 全2件');
     expect(screen.queryByRole('link', { name: '追加投薬' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '経過・回復' })).not.toBeInTheDocument();
   });
 
   it('再表示時に治療記録のない関連経費を通知するが自動削除しない', async () => {
