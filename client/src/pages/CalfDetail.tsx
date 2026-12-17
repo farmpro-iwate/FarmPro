@@ -655,7 +655,7 @@ export function CalfDetail() {
             </Stack>}
           </Stack>
           {treatmentError ? <Alert severity="warning">{treatmentError}</Alert>
-            : <TreatmentHistory rows={treatments} returnTo={`/calves/${calfId}`} initialLimit={5} canEdit={!isSold} />}
+            : <TreatmentHistory rows={treatments} returnTo={`/calves/${calfId}`} initialLimit={5} canEdit={!isSold} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} />}
         </Stack></CardContent></Card>}
         {calf && <AnimalActivityRecords kind="calf" animal={calf} canAdd={canRegisterActivity} />}
       </>}
