@@ -103,6 +103,19 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(screen.queryByRole('link', { name: '経過・回復' })).not.toBeInTheDocument();
   });
 
+  it('発情誘起処置の結果が未確認なら繁殖記録へ案内し、終了を自動確定しない', async () => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([{
+      ...treatment, id: 9084, targetNumber: '9084', targetName: 'さちこ',
+      treatmentDate: '2026-06-29', recordType: '繁殖治療',
+      breedingTreatmentType: '発情誘起処置', progress: '様子見',
+    }]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    const links = await screen.findAllByRole('link', { name: '発情記録を確認' });
+    expect(links).toHaveLength(2);
+    links.forEach(link => expect(link).toHaveAttribute('href', '/breedings'));
+    expect(screen.getAllByText('様子見')).not.toHaveLength(0);
+  });
+
   it('追加投薬は元の治療IDと対象牛を明示した導線から開く', async () => {
     render(<MemoryRouter><TreatmentList /></MemoryRouter>);
     const links = await screen.findAllByRole('link', { name: '追加投薬' });
