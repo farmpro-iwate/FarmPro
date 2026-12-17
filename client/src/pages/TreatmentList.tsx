@@ -16,6 +16,7 @@ import { daysUntil, judgeWithdrawal } from '../utils/treatment';
 import { matchesAnyText, matchesSelect } from '../utils/search';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 import { isTreatmentRecovered } from '../utils/treatmentRecovery';
+import { treatmentCourseDisplay } from '../components/TreatmentHistory';
 
 type DeletionContext = { farmId: string | null; userId: string | null; token: string | null; cloudEnabled: boolean; planId: string };
 type ExpenseCleanup = { sourceId: string; context: DeletionContext };
@@ -404,7 +405,14 @@ export function TreatmentList() {
               return <TableRow key={item.id}>
                 <TableCell>{item.targetName}<br /><Typography variant="caption" color="text.secondary">{formatTemporaryCalfNumber(item.targetNumber)}</Typography></TableCell>
                 <TableCell>{type === '投薬' && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>投薬日</Typography>}{item.treatmentDate}</TableCell>
-                <TableCell><Chip size="small" label={type} color={recordTypeColor(type) as any} /></TableCell>
+                <TableCell>
+                  <Stack spacing={0.5} alignItems="flex-start">
+                    <Chip size="small" label={type} color={recordTypeColor(type) as any} />
+                    {treatmentCourseDisplay(item, items) && (
+                      <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(item, items)}</Typography>
+                    )}
+                  </Stack>
+                </TableCell>
                 <TableCell><Typography>{item.diagnosis || '-'}</Typography>{item.treatmentProcedure && <Typography variant="caption" color="text.secondary">処置：{item.treatmentProcedure}</Typography>}</TableCell>
                 <TableCell>{item.medicine || '-'}{type === '投薬' && item.dosage && <Typography variant="body2">投薬量：{item.dosage}</Typography>}</TableCell>
                 <TableCell><Stack spacing={0.5} alignItems="flex-start">
@@ -437,6 +445,7 @@ export function TreatmentList() {
                 {(syncState.pending || syncState.warning) && <Chip size="small" variant="outlined" color="warning" label={syncState.warning ? '同期の確認が必要' : '未送信'} />}
               </Stack></Stack>
               <Stack direction="row" spacing={1} alignItems="center"><Typography><b>区分：</b></Typography><Chip size="small" label={item.recordType || '治療'} color={recordTypeColor(item.recordType || '治療') as any} /></Stack>
+              {treatmentCourseDisplay(item, items) && <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(item, items)}</Typography>}
               {(item.recordType !== '投薬' || item.symptom) && <Typography><b>症状：</b>{item.symptom || '-'}</Typography>}
               {item.diagnosis && <Typography><b>診断：</b>{item.diagnosis}</Typography>}
               {item.treatmentProcedure && <Typography><b>処置内容：</b>{item.treatmentProcedure}</Typography>}
