@@ -41,8 +41,13 @@ test('maps terminal verified Stripe status to an inactive reducer update', () =>
 });
 
 test('never guesses an expiration when Stripe terminal snapshot lacks one', () => {
-  assert.equal(buildVerifiedQrLedgerUpdate(candidate, {
+  const update = buildVerifiedQrLedgerUpdate(candidate, {
     ...verified, status: 'inactive', currentPeriodEnd: null,
+  }, now);
+  assert.equal(update?.status, 'canceled');
+  assert.equal(update?.periodEnd, null);
+  assert.equal(buildVerifiedQrLedgerUpdate(candidate, {
+    ...verified, status: 'active', currentPeriodEnd: null,
   }, now), null);
 });
 
