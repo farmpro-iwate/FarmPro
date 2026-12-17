@@ -95,9 +95,18 @@ describe('TreatmentForm', () => {
     expect(screen.queryByRole('link', { name: '同期化進捗' })).not.toBeInTheDocument();
   });
 
-  it('通常の治療記録では従来のタイトルと同期化導線を保つ', () => {
+  it('一般治療と経過・様子見では無関係な同期化導線を出さない', async () => {
+    const user = userEvent.setup();
     render(<MemoryRouter initialEntries={['/treatments/new']}><TreatmentForm mode="create" /></MemoryRouter>);
     expect(screen.getByRole('heading', { name: '治療記録を新規登録' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '同期化を開始' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: '記録する内容' }));
+    await user.click(screen.getByRole('option', { name: '経過・様子見だけを記録' }));
+    expect(screen.getByRole('heading', { name: '経過・様子見を記録' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '同期化を開始' })).not.toBeInTheDocument();
+  });
+  it('繁殖治療の専用導線は維持する', () => {
+    render(<MemoryRouter initialEntries={['/treatments/new?recordType=%E7%B9%81%E6%AE%96%E6%B2%BB%E7%99%82']}><TreatmentForm mode="create" /></MemoryRouter>);
     expect(screen.getByRole('link', { name: '同期化を開始' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '同期化進捗' })).toBeInTheDocument();
   });
