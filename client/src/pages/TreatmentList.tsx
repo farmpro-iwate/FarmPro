@@ -449,6 +449,12 @@ export function TreatmentList() {
                     {(item.recordType || '治療') === '治療' && !isTreatmentRecovered(item, items) && item.progress !== '繁殖終了' && !('deletedAt' in item && item.deletedAt) && !('treatmentSyncDeletePending' in item && item.treatmentSyncDeletePending) && <Button component={RouterLink}
                       to={`/treatments/new?${new URLSearchParams({ recordType: '経過観察', sourceTreatmentId: String(item.id), targetNumber: item.targetNumber, targetName: item.targetName, returnTo: '/treatments' }).toString()}`}
                       variant="outlined" size="small" disabled={deletingId !== null}>経過・回復</Button>}
+                    {item.recordType === '繁殖治療' && item.breedingTreatmentType === '発情誘起処置' && item.progress !== '繁殖終了' && (
+                      <Button component={RouterLink} to={heatAfterBreedingTreatment(item, breedingEvidence) ? `/treatments/${item.id}/edit` : '/breedings'}
+                        variant="outlined" size="small" disabled={deletingId !== null}>
+                        {heatAfterBreedingTreatment(item, breedingEvidence) ? '処置結果を確認' : '発情記録を確認'}
+                      </Button>
+                    )}
                     <Button component={RouterLink} to={`/treatments/${item.id}/edit`} variant="outlined" size="small" disabled={deletingId !== null}>編集</Button>
                     <Button color="error" variant="outlined" size="small" disabled={deletingId !== null} onClick={() => void handleDelete(item)}>{deletingId === item.id ? '削除中…' : '削除'}</Button>
                   </Stack>
@@ -483,7 +489,11 @@ export function TreatmentList() {
                 to={`/treatments/new?${new URLSearchParams({ recordType: '投薬', sourceTreatmentId: String(item.id), targetNumber: item.targetNumber, targetName: item.targetName, returnTo: '/treatments' }).toString()}`}
                 variant="outlined" fullWidth disabled={deletingId !== null}>追加投薬</Button>}{(item.recordType || '治療') === '治療' && !isTreatmentRecovered(item, items) && item.progress !== '繁殖終了' && !('deletedAt' in item && item.deletedAt) && !('treatmentSyncDeletePending' in item && item.treatmentSyncDeletePending) && <Button component={RouterLink}
                 to={`/treatments/new?${new URLSearchParams({ recordType: '経過観察', sourceTreatmentId: String(item.id), targetNumber: item.targetNumber, targetName: item.targetName, returnTo: '/treatments' }).toString()}`}
-                variant="outlined" fullWidth disabled={deletingId !== null}>経過・回復</Button>}<Button component={RouterLink} to={`/treatments/${item.id}/edit`} variant="outlined" startIcon={<EditIcon />} disabled={deletingId !== null} fullWidth>編集</Button><Button color="error" variant="outlined" startIcon={<DeleteIcon />} disabled={deletingId !== null} onClick={() => void handleDelete(item)} fullWidth>{deletingId === item.id ? '削除中…' : '削除'}</Button></Stack>
+                variant="outlined" fullWidth disabled={deletingId !== null}>経過・回復</Button>}{item.recordType === '繁殖治療' && item.breedingTreatmentType === '発情誘起処置' && item.progress !== '繁殖終了' && <Button component={RouterLink}
+                to={heatAfterBreedingTreatment(item, breedingEvidence) ? `/treatments/${item.id}/edit` : '/breedings'}
+                variant="outlined" fullWidth disabled={deletingId !== null}>
+                {heatAfterBreedingTreatment(item, breedingEvidence) ? '処置結果を確認' : '発情記録を確認'}
+              </Button>}<Button component={RouterLink} to={`/treatments/${item.id}/edit`} variant="outlined" startIcon={<EditIcon />} disabled={deletingId !== null} fullWidth>編集</Button><Button color="error" variant="outlined" startIcon={<DeleteIcon />} disabled={deletingId !== null} onClick={() => void handleDelete(item)} fullWidth>{deletingId === item.id ? '削除中…' : '削除'}</Button></Stack>
             </Stack></CardContent></Card>;
           })}
         </Stack>

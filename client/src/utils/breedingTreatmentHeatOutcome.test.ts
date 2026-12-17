@@ -30,6 +30,17 @@ describe('recorded heat following a breeding induction procedure (view only)', (
       { ...source, deletedAt: '2026-12-17' },
     ]) expect(heatAfterBreedingTreatment(row, [heat])).toBeNull();
   });
+  it('does not attach a later breeding cycle to a months-old induction', () => {
+    expect(heatAfterBreedingTreatment(source, [
+      { ...heat, heatDate: '2026-10-12' },
+    ])).toBeNull();
+    expect(heatAfterBreedingTreatment(source, [
+      { ...heat, heatDate: '2026-08-28' },
+    ])).toEqual({ date: '2026-08-28', induced: true });
+    expect(heatAfterBreedingTreatment(source, [
+      { ...heat, heatDate: '2026-08-29' },
+    ])).toBeNull();
+  });
   it('takes the first subsequent valid heat and preserves all original records', () => {
     const later = { ...heat, heatDate: '2026-08-10', estrusType: '自然発情' as const };
     const rows = [later, heat];
