@@ -692,7 +692,12 @@ function HomeContent({ preferenceScope, onContextChanged }: {
   }, [cattle, cattlePlanSnapshot]);
 
   const todayPlans = homeBreedingPlans.plans;
-  const todayPlanIssues = homeBreedingPlans.issues;
+  // A contradictory pregnancy/calving history is reviewable in the breeding
+  // alerts; keep it off the everyday home task dashboard. Do not suppress
+  // failed reads or other safety-critical issues here.
+  const todayPlanIssues = homeBreedingPlans.issues.filter(issue =>
+    !issue.includes('受胎中の分娩予定日より前に実分娩記録があります。')
+  );
 
   const suppressedTodayScheduleKeys = useMemo(() => {
     const keys = new Set<string>();
