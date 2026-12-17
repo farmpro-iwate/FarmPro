@@ -6,9 +6,8 @@ import type { QrSubscriptionUpdate } from './qrSubscriptionLifecycle';
  * Convert verified Stripe snapshots to updates accepted by the existing
  * strictly validated ledger reducer. This adapter does not mutate a ledger.
  *
- * IMPORTANT: terminal snapshots without currentPeriodEnd are intentionally
- * refused. The current reducer requires a positive periodEnd and must be
- * redesigned for null end dates before such events can be applied safely.
+ * Terminal/inactive snapshots may lack currentPeriodEnd. A null end date
+ * must never be treated as active or replaced with an invented expiry.
  */
 export function buildVerifiedQrLedgerUpdate(
   candidate: QrLifecycleEventCandidate,
@@ -23,10 +22,12 @@ export function buildVerifiedQrLedgerUpdate(
       candidate.userId !== verified.userId ||
       candidate.period !== verified.period ||
       candidate.livemode !== verified.livemode ||
-      verified.currentPeriodEnd === null ||
-      !Number.isSafeInteger(verified.currentPeriodEnd) ||
-      verified.currentPeriodEnd <= 0 ||
-      verified.currentPeriodEnd > nowSeconds + 370 * 24 * 3600) return null;
+      (verified.currentPeriodEnd !== null &&
+        (!Number.isSafeInteger(verified.currentPeriodEnd) ||
+         verified.currentPeriodEnd <= 0 ||
+         verified.currentPeriodEnd > nowSeconds + 370 * 24 * 3600))) return null;
+  // Only terminal/inactive snapshots may omit Stripe's period end.
+  if (verified.currentPeriodEnd === null && verified.status !== 'inactive') return null;
   if (candidate.eventType === 'customer.subscription.deleted' &&
       verified.status !== 'inactive') return null;
   if (verified.status !== 'active' && verified.status !== 'inactive') return null;
