@@ -23,6 +23,24 @@ describe('home treatment recovery reminder (derived, never saved)', () => {
     ]);
     expect(records).toEqual(previous);
   });
+  it('shows automatic recovery briefly, then removes old treatments from home without mutating records', () => {
+    const records = [original, medication];
+    const preserved = JSON.stringify(records);
+    expect(treatmentRecoveryReviews(records, '2026-12-26')).toMatchObject([
+      { state: '自動回復扱い（未確認）' },
+    ]);
+    expect(treatmentRecoveryReviews(records, '2027-01-01')).toHaveLength(1);
+    expect(treatmentRecoveryReviews(records, '2027-01-02')).toHaveLength(0);
+    expect(treatmentRecoveryReviews(records, '2027-06-01')).toHaveLength(0);
+    expect(JSON.stringify(records)).toBe(preserved);
+  });
+
+  it('does not revive a historical automatic recovery notice even for a months-old cow', () => {
+    const older = [{ ...original, id: 9084, targetNumber: '9084', targetName: 'さちこ',
+      treatmentDate: '2026-06-29' }];
+    expect(treatmentRecoveryReviews(older, '2026-12-17')).toHaveLength(0);
+  });
+
   it('postpones review if additional medication was recorded', () => {
     expect(treatmentRecoveryReviews([... [original, medication], {
       ...medication, id: 9, treatmentDate: '2026-12-21',
