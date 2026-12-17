@@ -42,10 +42,13 @@ export function SafeTreatmentDeleteButton({ row, onDeleted }: {
       }
       const result = await deleteTreatmentSafely(id, context);
       if (result.deleted) {
-        onDeleted(String(id));
         if (result.cleanupPending) {
+          // Keep this card entry mounted so the operator can retry expense
+          // cleanup without repeating the treatment delete.
           setPending({ sourceId: String(id), context });
           setError(EXPENSE_CLEANUP_ERROR);
+        } else {
+          onDeleted(String(id));
         }
       }
     } catch (cause) {
@@ -68,6 +71,7 @@ export function SafeTreatmentDeleteButton({ row, onDeleted }: {
       await deleteRelatedExpenses(pending.sourceId, current);
       setPending(null);
       setError('');
+      onDeleted(pending.sourceId);
     } catch {
       setError(EXPENSE_CLEANUP_ERROR + ' 削除を開始した農場・利用者と関連経費を確認してください。');
     } finally {
