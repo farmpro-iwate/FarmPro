@@ -17,6 +17,9 @@ import { matchesAnyText, matchesSelect } from '../utils/search';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 import { isTreatmentRecovered } from '../utils/treatmentRecovery';
 import { treatmentCourseDisplay } from '../components/TreatmentHistory';
+import { getBreedingList } from '../services/breedingApi';
+import { heatAfterBreedingTreatment } from '../utils/breedingTreatmentHeatOutcome';
+import type { Breeding } from '../types/breeding';
 
 type DeletionContext = { farmId: string | null; userId: string | null; token: string | null; cloudEnabled: boolean; planId: string };
 type ExpenseCleanup = { sourceId: string; context: DeletionContext };
@@ -87,6 +90,7 @@ export function TreatmentList() {
   const [searchParams] = useSearchParams();
   const focusedRecordId = searchParams.get('recordId');
   const [items, setItems] = useState<Treatment[]>([]);
+  const [breedingEvidence, setBreedingEvidence] = useState<Breeding[]>([]);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
   const [progress, setProgress] = useState('すべて');
@@ -116,6 +120,7 @@ export function TreatmentList() {
     deletingRef.current = false;
     setDeletingId(null);
     setItems([]);
+    setBreedingEvidence([]);
     setLoading(true);
     setLoadError('');
     setUnmatchedExpenses([]);
@@ -144,6 +149,15 @@ export function TreatmentList() {
             if (!deletingRef.current && mutationVersion.current === version) {
               setItems(records);
               setLoadError('');
+              // Enrich after the list is usable. Failed or delayed breeding reads
+              // must never block treatment/medicine history or expose stale data.
+              void getBreedingList().then(breedingRecords => {
+                if (active && !deletingRef.current && mutationVersion.current === version &&
+                    currentContext()) setBreedingEvidence(breedingRecords);
+              }).catch(() => {
+                if (active && !deletingRef.current && mutationVersion.current === version &&
+                    currentContext()) setBreedingEvidence([]);
+              });
             }
             // Read-only recovery check. Never infer permission to delete an
             // expense from an absent treatment: another device may still hold it.
@@ -408,6 +422,12 @@ export function TreatmentList() {
                 <TableCell>
                   <Stack spacing={0.5} alignItems="flex-start">
                     <Chip size="small" label={type} color={recordTypeColor(type) as any} />
+                    {heatAfterBreedingTreatment(item, breedingEvidence) && (
+                      <Typography variant="caption" color="success.main">
+                        {`処置後の発情確認済み：${heatAfterBreedingTreatment(item, breedingEvidence)!.date}`}
+                        {heatAfterBreedingTreatment(item, breedingEvidence)!.induced ? '（繁殖治療による発情として登録）' : '（発情原因は未確定）'}
+                      </Typography>
+                    )}
                     {treatmentCourseDisplay(item, items) && (
                       <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(item, items)}</Typography>
                     )}
@@ -448,6 +468,7 @@ export function TreatmentList() {
                 {(syncState.pending || syncState.warning) && <Chip size="small" variant="outlined" color="warning" label={syncState.warning ? '同期の確認が必要' : '未送信'} />}
               </Stack></Stack>
               <Stack direction="row" spacing={1} alignItems="center"><Typography><b>区分：</b></Typography><Chip size="small" label={item.recordType || '治療'} color={recordTypeColor(item.recordType || '治療') as any} /></Stack>
+              {heatAfterBreedingTreatment(item, breedingEvidence) && <Typography variant="caption" color="success.main">{`処置後の発情確認済み：${heatAfterBreedingTreatment(item, breedingEvidence)!.date}`}{heatAfterBreedingTreatment(item, breedingEvidence)!.induced ? '（繁殖治療による発情として登録）' : '（発情原因は未確定）'}</Typography>}
               {treatmentCourseDisplay(item, items) && <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(item, items)}</Typography>}
               {(item.recordType !== '投薬' || item.symptom) && <Typography><b>症状：</b>{item.symptom || '-'}</Typography>}
               {item.diagnosis && <Typography><b>診断：</b>{item.diagnosis}</Typography>}
