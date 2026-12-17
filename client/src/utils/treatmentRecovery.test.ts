@@ -39,6 +39,23 @@ describe('treatment recovery', () => {
     expect(isTreatmentRecovered(source, rows)).toBe(true);
   });
 
+  it('closes only the selected course for an explicitly linked observation marked 回復', () => {
+    const course = { ...active, id: 10, syncRecordId: 'care-course-A', recordType: '治療' };
+    const other = { ...active, id: 11, syncRecordId: 'care-course-B', recordType: '治療' };
+    const followUp = { ...recovery, id: 12, recordType: '経過観察',
+      treatmentCourseId: 'care-course-A', treatmentDate: '2026-10-05' };
+    const rows = [course, other, followUp];
+    expect(isTreatmentRecovered(course, rows)).toBe(true);
+    expect(isTreatmentRecovered(other, rows)).toBe(false);
+    expect(course.progress).toBe('治療中');
+  });
+
+  it('does not infer a treatment closure from an unlinked observation of the same cow', () => {
+    const course = { ...active, id: 10, syncRecordId: 'care-course-A', recordType: '治療' };
+    const followUp = { ...recovery, id: 12, recordType: '経過観察', treatmentDate: '2026-10-05' };
+    expect(isTreatmentRecovered(course, [course, followUp])).toBe(false);
+  });
+
   it('keeps separate explicit courses independent', () => {
     expect(isTreatmentRecovered({ ...active, treatmentCourseId: 'course-A' }, [
       { ...active, treatmentCourseId: 'course-A' },

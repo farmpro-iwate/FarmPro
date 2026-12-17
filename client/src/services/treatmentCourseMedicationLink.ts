@@ -10,6 +10,21 @@ type Ledger = { cattle: Row[]; calves: Row[] };
  * resolve to the exact same animal in the current farm ledger.
  * Never infer links from dates, names or numbers alone.
  */
+/** Follow-up observation uses the same verified animal/course checks as medication.
+ * No medicine or expense records are created by this validator.
+ */
+export function verifiedObservationCourseLink(source: Row, proposed: Row, ledger: Ledger, treatmentHistory: Row[] = []): string {
+  if (String(proposed.recordType) !== '経過観察') {
+    throw new Error('経過確認として保存する場合は「経過・様子見」を選択してください。');
+  }
+  if (String(proposed.medicine || '').trim() || String(proposed.dosage || '').trim() ||
+      String(proposed.medicineSource || '').trim() || String(proposed.medicineInventoryBatchKey || '').trim() ||
+      Number(proposed.medicineCost || 0) > 0 || Number(proposed.medicalFee || 0) > 0) {
+    throw new Error('経過・様子見には投薬・医薬品費を含められません。');
+  }
+  return verifiedMedicationCourseLink(source, { ...proposed, recordType: '投薬' }, ledger, treatmentHistory);
+}
+
 export function verifiedMedicationCourseLink(source: Row, proposed: Row, ledger: Ledger, treatmentHistory: Row[] = []): string {
   if (source.deletedAt || source.treatmentSyncDeletePending) {
     throw new Error('元の治療記録が削除されているため、関連付けを中止しました。');

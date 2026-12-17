@@ -49,6 +49,11 @@ export function isTreatmentRecovered(row: TreatmentRow, rows: TreatmentRow[]): b
   if (row.progress === '回復') return true;
   return rows.some((recovery) => {
     if (recovery.progress !== '回復' || !follows(recovery, row)) return false;
+    // Explicitly linked observation/recovery closes the chosen course across
+    // record types; never infer a cross-type link from name/date alone.
+    if (recovery.recordType === '経過観察' && recovery.treatmentCourseId) {
+      return recovery.treatmentCourseId === treatmentCourseKey(row);
+    }
     if ((recovery.recordType || '治療') !== (row.recordType || '治療')) return false;
     if (row.treatmentCourseId && recovery.treatmentCourseId) {
       return row.treatmentCourseId === recovery.treatmentCourseId;
