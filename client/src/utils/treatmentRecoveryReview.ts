@@ -54,6 +54,12 @@ export function treatmentRecoveryReviews(rows: readonly CareRow[], today: string
     if (!source.id || !source.targetNumber || !source.targetName || /^(TEMP-|仮-)/.test(source.targetNumber)) return [];
     const start = day(source.treatmentDate);
     if (!start || start > current || isTreatmentRecovered(source, active)) return [];
+    // The separately developed observation workflow can close a treatment with
+    // a different recordType. Honor an explicit stable course reference here too.
+    const stableCourse = String(source.treatmentCourseId || source.syncRecordId || `treatment:${source.id}`);
+    if (active.some(row => row.recordType === '経過観察' && row.progress === '回復' &&
+      row.treatmentCourseId === stableCourse && day(row.treatmentDate) >= start &&
+      day(row.treatmentDate) <= current)) return [];
 
     // Different cows are never combined. A separate dated record of the same cow
     // postpones automatic status to avoid declaring recovery despite later care.
