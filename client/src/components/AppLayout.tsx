@@ -269,7 +269,6 @@ export function AppLayout({ children }: Props) {
     {
       label: '健康・飼養',
       items: [
-        { label: '治療・投薬履歴', path: '/treatments' },
         { label: 'ワクチン', path: '/vaccines' },
         { label: 'BLV管理', path: '/blv' },
         { label: '飼養管理', path: '/feedings' },
