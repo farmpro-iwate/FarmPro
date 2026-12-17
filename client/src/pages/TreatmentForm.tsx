@@ -29,7 +29,7 @@ import { TreatmentMedicineStockFields } from '../components/TreatmentMedicineSto
 import { getSupplyInventorySyncStatus } from '../services/supplyInventorySync';
 import { assertSafeLinkedCalfMedication } from '../services/calfMedicationIdentity';
 import { shouldVerifyTreatmentCattleAtSave, verifyTreatmentCattleAtSave, type TreatmentCattleIdentity } from '../services/treatmentCattleIdentity';
-import { verifiedMedicationCourseLink } from '../services/treatmentCourseMedicationLink';
+import { verifiedMedicationCourseLink, verifiedObservationCourseLink } from '../services/treatmentCourseMedicationLink';
 
 type Props = { mode: 'create' | 'edit' };
 
@@ -976,12 +976,12 @@ export function TreatmentForm({ mode }: Props) {
       }
       let verifiedCourseId: string | undefined;
       // Link only an explicitly chosen source after rechecking the current ledgers.
-      if (mode === 'create' && form.recordType === '投薬' && initialRecordType === '投薬' && sourceTreatmentId) {
+      if (mode === 'create' && ['投薬', '経過観察'].includes(form.recordType || '') && initialRecordType === form.recordType && sourceTreatmentId) {
         const [source, cattle, calves, treatmentHistory] = await Promise.all([
           getTreatment(sourceTreatmentId), getCattleList(), getCalfList(), getTreatmentList(),
         ]);
         assertCurrent();
-        verifiedCourseId = verifiedMedicationCourseLink(source, {
+        verifiedCourseId = (form.recordType === '経過観察' ? verifiedObservationCourseLink : verifiedMedicationCourseLink)(source, {
           ...form, ...(verifiedCattle || {}),
           ...(verifiedCalf || selectedCalf
             ? { targetCalfId: (verifiedCalf || selectedCalf)?.id,
@@ -1433,6 +1433,9 @@ export function TreatmentForm({ mode }: Props) {
       {linkedCalfLoading && <Alert severity="info">子牛台帳の対象を確認しています。</Alert>}
       {mode === 'create' && isMedication && initialRecordType === '投薬' && sourceTreatmentId && (
         <Alert severity="info">選択した治療に追加投薬として記録します。保存前に元の治療と同じ個体か確認し、一致しなければ保存を中止します。</Alert>
+      )}
+      {mode === 'create' && isObservation && initialRecordType === '経過観察' && sourceTreatmentId && (
+        <Alert severity="info">選択した治療の経過・様子見を記録します。回復を選ぶとこの治療は終了扱いになります。対象牛と元治療を保存前に再確認します。</Alert>
       )}
       {isMedication && <Typography color="text.secondary">
         使った薬と量を記録します。農場在庫は保存時に使用数量分を減らします。
