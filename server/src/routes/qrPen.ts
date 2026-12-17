@@ -12,7 +12,7 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 function ledgerAnimal(kind: LedgerAnimal['kind'], row: Cattle | Calf): LedgerAnimal {
   return {
     kind, id: row.id,
-    identity: { earTag: text('earTag' in row ? row.earTag : row.calfNumber),
+    identity: { earTag: text(kind === 'cattle' ? (row as Cattle).earTag : (row as Calf).calfNumber),
       identificationNumber: text(row.identificationNumber), name: text(row.name),
       birthday: text(row.birthday), sex: text(row.sex) },
     // A culling decision alone is not an animal's departure; death, sale or
