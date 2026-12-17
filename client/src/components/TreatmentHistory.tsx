@@ -126,7 +126,11 @@ export function treatmentCourseDisplay(row: Row, rows: readonly Row[]): string {
   const source = rows.find(item => item !== row &&
     (text(item.syncRecordId) === courseId || `treatment:${text(item.id)}` === courseId) &&
     !item.deletedAt && !item.treatmentSyncDeletePending);
-  return source ? '同じ治療の継続記録' : '元の治療記録は未確認';
+  if (!source) return '元の治療記録は未確認';
+  if (row.recordType === '投薬') return '同じ治療への追加投薬';
+  if (row.recordType === '経過観察') return '同じ治療の経過確認';
+  if (row.progress === '回復') return '同じ治療の回復記録';
+  return '同じ治療の継続記録';
 }
 
 /** Display only: saving and inventory changes remain in the existing treatment form. */
