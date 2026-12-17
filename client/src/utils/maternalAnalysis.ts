@@ -9,7 +9,7 @@ export type AnalysisOffspring = {
   shippingDate: string; shippingAge: number | null; saleDate: string;
   price: number | null; weight: number | null; saleConflict: boolean;
   /** Actual birth weight and completed sale attributes, never estimated from age. */
-  birthWeight?: number | null; marketName?: string; saleSex?: string;
+  birthWeight?: number | null; marketName?: string; saleSex?: string; saleRecordId?: string;
 };
 export type CalvingInterval = { date: string; previous: string; days: number | null; source: string };
 export type MotherAnalysis = {
@@ -300,6 +300,7 @@ export function buildMaternalAnalysis(
     child.saleDate = sale.status === '販売済み' ? saleDate : '';
     child.marketName = text(sale.marketName);
     child.saleSex = sale.status === '販売済み' ? text(sale.sex) : '';
+    child.saleRecordId = sale.status === '販売済み' ? text(sale.id) : '';
     if (knownSex(child.saleSex) !== '不明' && knownSex(child.sex) !== '不明' && offspringComparisonSex(child) === '不明') {
       issues.add('子牛台帳と販売記録の性別が一致しない産子は、性別別集計で不明として扱います。');
     }
