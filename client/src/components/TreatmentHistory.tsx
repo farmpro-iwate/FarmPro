@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { findLifecycleAlertAnimal, type LifecycleAnimalLedger } from '../utils/animalLifecycleAlerts';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 import { treatmentCourseKey } from '../utils/treatmentRecovery';
@@ -143,8 +143,9 @@ export function treatmentCourseDisplay(row: Row, rows: readonly Row[]): string {
 }
 
 /** Display only: saving and inventory changes remain in the existing treatment form. */
-export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true, onRecordDeleted }: {
+export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true, canDeleteRecord, onRecordDeleted }: {
   rows: readonly Row[]; returnTo: string; initialLimit?: number; canEdit?: boolean;
+  canDeleteRecord?: (row: Row) => boolean;
   onRecordDeleted?: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -176,10 +177,10 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true,
             {canEdit && <TableCell className="no-print"><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
               <Button component={RouterLink} to={treatmentHistoryEditPath(row, returnTo)}
                 variant="outlined" size="small" sx={{ whiteSpace: 'nowrap', minHeight: 44 }}>確認・編集</Button>
-              <SafeTreatmentDeleteButton row={row} onDeleted={id => {
+              {(!canDeleteRecord || canDeleteRecord(row)) ? <SafeTreatmentDeleteButton row={row} onDeleted={id => {
                 setDeletedIds(current => [...current, id]);
                 onRecordDeleted?.(id);
-              }} />
+              }} /> : <Typography variant="caption" color="text.secondary">個体未照合のため削除不可</Typography>}
             </Stack></TableCell>}
           </TableRow>;
         })}</TableBody>
@@ -188,5 +189,21 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true,
     {initialLimit && records.length > initialLimit && <Button onClick={() => setExpanded(value => !value)} size="small" sx={{ alignSelf: 'flex-start', minHeight: 44 }}>
       {expanded ? '最近の記録だけ表示' : `すべて表示（${records.length}件）`}
     </Button>}
+  </Stack>;
+}
+
+/** Same entry and history presentation for cattle and calf charts. */
+export function TreatmentHistoryPanel({ rows, returnTo, createPath, loadError, canEdit = true, canDeleteRecord, onRecordDeleted }: {
+  rows: readonly Row[]; returnTo: string; createPath?: string; loadError?: string;
+  canEdit?: boolean; canDeleteRecord?: (row: Row) => boolean; onRecordDeleted?: (id: string) => void;
+}) {
+  return <Stack spacing={1} component="section" aria-label="治療・投薬">
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} alignItems={{ sm: 'center' }}>
+      <Typography variant="h6" fontWeight={800} sx={{ flexGrow: 1 }}>治療・投薬の履歴</Typography>
+      {createPath && <Button component={RouterLink} to={createPath} variant="contained"
+        className="no-print" sx={{ minHeight: 44 }}>治療・投薬を記録</Button>}
+    </Stack>
+    {loadError ? <Alert severity="warning">{loadError}</Alert>
+      : <TreatmentHistory rows={rows} returnTo={returnTo} initialLimit={5} canEdit={canEdit} canDeleteRecord={canDeleteRecord} onRecordDeleted={onRecordDeleted} />}
   </Stack>;
 }
