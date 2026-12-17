@@ -41,6 +41,17 @@ describe('home treatment recovery reminder (derived, never saved)', () => {
     expect(treatmentRecoveryReviews(older, '2026-12-17')).toHaveLength(0);
   });
 
+  it('never applies medical automatic recovery to a reproductive treatment', () => {
+    const reproductive = { ...original, id: 9084, recordType: '繁殖治療',
+      targetNumber: '9084', targetName: 'さちこ', treatmentDate: '2026-12-14',
+      progress: '様子見' };
+    const rows = [reproductive, { ...medication, targetNumber: '9084', targetName: 'さちこ' }];
+    const snapshot = JSON.stringify(rows);
+    expect(treatmentRecoveryReviews(rows, '2026-12-23')).toHaveLength(0);
+    expect(treatmentRecoveryReviews(rows, '2026-12-26')).toHaveLength(0);
+    expect(JSON.stringify(rows)).toBe(snapshot);
+  });
+
   it('postpones review if additional medication was recorded', () => {
     expect(treatmentRecoveryReviews([... [original, medication], {
       ...medication, id: 9, treatmentDate: '2026-12-21',

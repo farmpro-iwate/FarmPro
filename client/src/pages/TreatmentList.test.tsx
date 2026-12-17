@@ -92,6 +92,15 @@ describe('TreatmentList deletion preserves records on failure', () => {
     }
   });
 
+  it('繁殖治療は追加投薬を残し、通常治療用の経過・回復導線を出さない', async () => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([
+      { ...treatment, recordType: '繁殖治療', progress: '様子見' },
+    ]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    expect(await screen.findAllByRole('link', { name: '追加投薬' })).toHaveLength(2);
+    expect(screen.queryByRole('link', { name: '経過・回復' })).not.toBeInTheDocument();
+  });
+
   it('追加投薬は元の治療IDと対象牛を明示した導線から開く', async () => {
     render(<MemoryRouter><TreatmentList /></MemoryRouter>);
     const links = await screen.findAllByRole('link', { name: '追加投薬' });

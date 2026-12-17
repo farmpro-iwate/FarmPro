@@ -52,7 +52,9 @@ export function treatmentRecoveryReviews(rows: readonly CareRow[], today: string
   if (!current) return [];
   const active = rows.filter(activeCare);
   return active.flatMap((source): RecoveryReview[] => {
-    if (!['治療', '繁殖治療'].includes(source.recordType || '治療')) return [];
+    // Breeding procedures have a separate completion lifecycle. No passage
+    // of days can establish that a reproductive treatment has ended.
+    if ((source.recordType || '治療') !== '治療') return [];
     if (!['治療中', '経過観察', '様子見', '要再診'].includes(source.progress || '')) return [];
     if (!source.id || !source.targetNumber || !source.targetName || /^(TEMP-|仮-)/.test(source.targetNumber)) return [];
     const start = day(source.treatmentDate);
