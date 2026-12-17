@@ -116,6 +116,14 @@ export function treatmentHistoryEditPath(row: Row, returnTo: string): string {
   return `/treatments/${encodeURIComponent(text(row.id))}/edit?${new URLSearchParams({ returnTo })}`;
 }
 
+/** Existing deletion preflight protects settled expenses and farm ownership.
+ * Until it is safely moved into the animal card, focus that protected flow
+ * on the exact record rather than deleting from a read-only history table.
+ */
+export function treatmentHistoryDeleteReviewPath(row: Row): string {
+  return `/treatments?${new URLSearchParams({ recordId: text(row.id) })}`;
+}
+
 /** Only explicitly recorded course IDs are connected. Names/dates never imply a link. */
 export function treatmentCourseDisplay(row: Row, rows: readonly Row[]): string {
   const courseId = text(row.treatmentCourseId);
@@ -162,8 +170,12 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true 
               {treatmentCourseDisplay(row, records) && <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(row, records)}</Typography>}
             </TableCell>
             <TableCell sx={{ whiteSpace: 'nowrap' }}>{text(row.withdrawalEndDate).slice(0, 10) || '未設定'}</TableCell>
-            {canEdit && <TableCell className="no-print"><Button component={RouterLink} to={treatmentHistoryEditPath(row, returnTo)}
-              variant="outlined" size="small" sx={{ whiteSpace: 'nowrap', minHeight: 44 }}>確認・編集</Button></TableCell>}
+            {canEdit && <TableCell className="no-print"><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+              <Button component={RouterLink} to={treatmentHistoryEditPath(row, returnTo)}
+                variant="outlined" size="small" sx={{ whiteSpace: 'nowrap', minHeight: 44 }}>確認・編集</Button>
+              <Button component={RouterLink} to={treatmentHistoryDeleteReviewPath(row)}
+                variant="outlined" color="error" size="small" sx={{ whiteSpace: 'nowrap', minHeight: 44 }}>削除の確認</Button>
+            </Stack></TableCell>}
           </TableRow>;
         })}</TableBody>
       </Table>

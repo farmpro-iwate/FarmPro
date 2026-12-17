@@ -663,6 +663,7 @@ describe('AppLayout other management grouping', () => {
     expect(screen.getByText('予定・カレンダー')).toBeInTheDocument();
     expect(screen.getByText('牛・繁殖')).toBeInTheDocument();
     expect(screen.getByText('健康・飼養')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '治療・投薬履歴' })).not.toBeInTheDocument();
     expect(screen.getByText('販売・経営')).toBeInTheDocument();
     expect(screen.getByText('データ・設定')).toBeInTheDocument();
 
