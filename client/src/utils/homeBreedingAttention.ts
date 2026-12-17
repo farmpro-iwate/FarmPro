@@ -7,7 +7,7 @@ export function homeCattleBreedingPlans(animals: readonly PlanAnimal[], snapshot
   return animals.flatMap((animal) => {
     const summary = resolveCattleBreedingPlans(animal, snapshot, today);
     if (summary.isSold) return [];
-    return [{ animal, plans: homeBreedingPlansInWindow(summary.plans, today), issues: summary.issues }];
+    return [{ animal, plans: homeBreedingPlansInWindow(summary.plans, today, summary.currentRecord?.heatDate), issues: summary.issues }];
   });
 }
 
