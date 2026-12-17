@@ -102,6 +102,25 @@ describe('home shared breeding plans', () => {
     expect(JSON.stringify(snapshot)).toBe(original);
   });
 
+  it('hides conflicting pregnancy/calving warnings on home while keeping them in breeding alerts', async () => {
+    const pregnant = { id: 'pregnant-reiko', cowEarTag: '7480', cowName: 'れいこ',
+      inseminationDate: '2026-08-19', pregnancyResult: '受胎', expectedCalvingDate: '2027-05-31' };
+    const snapshot = { breedings: [pregnant],
+      calvings: [{ id: 'calving-reiko', cowEarTag: '7480', cowName: 'れいこ', actualCalvingDate: '2026-11-11' }],
+      sales: [], cycleDays: 21, postCalvingHeatDays: 40, unavailable: [] };
+    vi.setSystemTime(new Date(2026, 11, 17, 12));
+    vi.mocked(cattleApi.getCattleList).mockResolvedValue([{ ...cow, id: 'reiko', earTag: '7480', name: 'れいこ' }] as any);
+    vi.spyOn(cattlePlanSnapshotService, 'getCattlePlanSnapshot').mockResolvedValue(snapshot);
+    renderHome();
+    await waitFor(() => expect(screen.queryByText('ホームを読み込み中です...')).not.toBeInTheDocument());
+    expect(screen.queryByText(/受胎中の分娩予定日より前に実分娩記録があります/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /2026-12-21.*発情予定日/ })).not.toBeInTheDocument();
+
+    cleanup();
+    render(<MemoryRouter initialEntries={['/alerts?scope=breeding']}><AlertPage /></MemoryRouter>);
+    expect(await screen.findByText(/受胎中の分娩予定日より前に実分娩記録があります/)).toBeInTheDocument();
+  });
+
   it('does not show an empty breeding reassurance when its snapshot cannot be read', async () => {
     vi.spyOn(cattlePlanSnapshotService, 'getCattlePlanSnapshot').mockResolvedValue({
       breedings: [], calvings: [], sales: [], cycleDays: 21, unavailable: ['繁殖記録'],
