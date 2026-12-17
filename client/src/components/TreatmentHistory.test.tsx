@@ -94,7 +94,11 @@ describe('明示的な治療経過の関連表示', () => {
   const next = { ...medication, id: 202, recordType: '経過観察', treatmentCourseId: 'stable-course-201', progress: '様子見' };
   it('明示的な継続IDが一致するときだけ関連表示する', () => {
     expect(treatmentCourseDisplay(start, [start, next])).toBe('この治療の開始記録');
-    expect(treatmentCourseDisplay(next, [start, next])).toBe('同じ治療の継続記録');
+    expect(treatmentCourseDisplay(next, [start, next])).toBe('同じ治療の経過確認');
+    const dosing = { ...next, id: 203, recordType: '投薬' };
+    expect(treatmentCourseDisplay(dosing, [start, dosing])).toBe('同じ治療への追加投薬');
+    const healed = { ...next, id: 204, recordType: '治療', progress: '回復' };
+    expect(treatmentCourseDisplay(healed, [start, healed])).toBe('同じ治療の回復記録');
   });
   it('名前や日付だけでは関連付けを推測しない', () => {
     const independent = { ...next, treatmentCourseId: undefined };
