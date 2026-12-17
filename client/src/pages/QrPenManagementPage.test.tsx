@@ -54,8 +54,8 @@ describe('QR pen management screen', () => {
     expect(mocks.move).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: '取り消し' }));
     expect(mocks.move).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '配置・移動内容を確認' }));
-    dialog = screen.getByRole('dialog');
+    fireEvent.click(await screen.findByRole('button', { name: '配置・移動内容を確認' }));
+    dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: '確認して保存' }));
     expect(await screen.findByText('牛房の配置を保存しました。')).toBeInTheDocument();
     expect(mocks.move).toHaveBeenCalledExactlyOnceWith(fixture, fixture.animals[0], pen2);
