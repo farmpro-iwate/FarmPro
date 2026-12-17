@@ -77,7 +77,7 @@ describe('one-current-cycle breeding plan projection', () => {
     expect(projectBreedingPlans({ id: 'draft' }, options)).toEqual({ plans: [], issues: [] });
   });
 
-  it('shows a method-confirmation task after heat, not a pregnancy or calving appointment', () => {
+  it('keeps a method-confirmation task for a heat record with inconsistent service schedule fields', () => {
     const result = projectBreedingPlans({ ...ai, inseminationDate: '', breedingMethod: '未選択', breedingStatus: '発情確認' }, options);
     expect(kinds(result)).toEqual(['breeding-choice']);
     expect(dates(result)).toEqual([null]);
@@ -432,5 +432,48 @@ describe('workflow replay and immutable inputs', () => {
     projectBreedingPlans(record, suppliedOptions);
     postpartum(records);
     expect(JSON.stringify({ record, suppliedOptions, records })).toBe(before);
+  });
+});
+
+describe('confirmed heat-only plan', () => {
+  const confirmed: BreedingPlanRecord = {
+    id: 'heat-only', heatDate: '2026-12-14', breedingMethod: '未選択',
+    breedingStatus: '発情確認', pregnancyResult: '未鑑定',
+  };
+  const day = { today: '2026-12-17', cycleDays: 21 };
+  it('preserves a saved next heat date without inventing an AI, pregnancy or calving task', () => {
+    const row = Object.freeze({ ...confirmed, nextHeatExpectedDate: '2027-01-04' });
+    const result = projectBreedingPlans(row, { ...day, cycleDays: 25 });
+    expect(result.plans).toEqual([{
+      kind: 'next-heat', title: '次回発情確認', date: '2027-01-04',
+      dateSource: 'stored', sourceRecordId: 'heat-only',
+    }]);
+    expect(result.issues).toEqual([]);
+  });
+  it('derives one next-heat date from the farm setting for a legacy confirmed heat with no saved date', () => {
+    const row = Object.freeze({ ...confirmed, heatDate: '2026-10-28', nextHeatExpectedDate: '' });
+    const result = projectBreedingPlans(row, { ...day, cycleDays: 23 });
+    expect(kinds(result)).toEqual(['next-heat']);
+    expect(dates(result)).toEqual(['2026-11-20']);
+    expect(result.plans[0].dateSource).toBe('calculated');
+    expect(row.nextHeatExpectedDate).toBe('');
+    expect(result.issues).toEqual([]);
+  });
+  it('does not convert an unclassified heat, pending service, or contradictory planned date into a confirmed heat-only task', () => {
+    for (const row of [
+      { ...confirmed, breedingStatus: '' },
+      { ...confirmed, breedingStatus: '種付予定' },
+      { ...confirmed, breedingMethod: '種付' },
+      { ...confirmed, transferPlannedDate: '2026-12-21' },
+      { ...confirmed, pregnancyCheckExpectedDate: '2027-01-25' },
+    ]) {
+      expect(kinds(projectBreedingPlans(row, day))).toEqual(['breeding-choice']);
+    }
+    expect(kinds(projectBreedingPlans({ ...confirmed, breedingMethod: '受精卵移植', breedingStatus: '移植予定', transferPlannedDate: '2026-12-21' }, day))).toEqual(['transfer']);
+  });
+  it('does not silently replace an invalid saved date', () => {
+    const result = projectBreedingPlans({ ...confirmed, nextHeatExpectedDate: '2026-02-30' }, day);
+    expect(dates(result)).toEqual([null]);
+    expect(result.issues).toContainEqual({ code: 'invalid-date', field: 'nextHeatExpectedDate' });
   });
 });

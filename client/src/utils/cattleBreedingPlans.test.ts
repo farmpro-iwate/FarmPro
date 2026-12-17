@@ -302,7 +302,7 @@ describe('current cycle and immutable projection', () => {
     const cancelled = { ...ai, id: 'cancelled', heatDate: '2026-09-25', inseminationDate: '', breedingMethod: '受精卵移植', breedingStatus: '中止', transferPlannedDate: '2026-10-02' };
     expect(kinds([ai, cancelled])).toEqual([]);
   });
-  it('switches the shared cattle plan from postpartum heat guidance to breeding choice after a new heat is recorded', () => {
+  it('switches the shared cattle plan from postpartum heat guidance to next heat after a confirmed heat-only save', () => {
     const heatOnly = {
       id: 'heat-new',
       cowEarTag: cow.earTag,
@@ -316,15 +316,18 @@ describe('current cycle and immutable projection', () => {
     expect(result.issues).toEqual([]);
     expect(result.currentRecord?.id).toBe('heat-new');
     expect(result.plans).toEqual([{
-      kind: 'breeding-choice',
-      title: '種付方法の確認',
-      date: null,
-      dateSource: 'none',
+      kind: 'next-heat',
+      title: '次回発情確認',
+      date: '2026-10-22',
+      dateSource: 'calculated',
       sourceRecordId: 'heat-new',
     }]);
     const destination = cattlePlanDestination(result.plans[0], cow, '/cattle/cow-1');
-    expect(destination.to).toBe('/breedings/heat-new/edit?returnTo=%2Fcattle%2Fcow-1');
-    expect(destination.label).toBe('繁殖記録を確認');
+    const target = new URL(destination.to, 'https://example.test');
+    expect(target.pathname).toBe('/breedings/new');
+    expect(target.searchParams.get('returnTo')).toBe('/cattle/cow-1');
+    expect(target.searchParams.get('targetNumber')).toBe(cow.earTag);
+    expect(destination.label).toBe('発情を登録');
   });
 
   it('allows a separate heat-only entry for the exact same documented service heat', () => {
