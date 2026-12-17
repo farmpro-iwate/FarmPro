@@ -68,6 +68,18 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(screen.queryByText(temporaryNumber)).not.toBeInTheDocument();
   });
 
+  it('明示された追加投薬だけを元治療と結び、単独の投薬は推測して結び付けない', async () => {
+    const source = { ...treatment, syncRecordId: 'course-fixture-123' };
+    const linked = { ...treatment, id: 124, recordType: '投薬', treatmentDate: '2026-12-16',
+      medicine: '確認用薬品', dosage: '7 mL', treatmentCourseId: 'course-fixture-123' };
+    const independent = { ...treatment, id: 125, recordType: '投薬', treatmentDate: '2026-12-15',
+      medicine: '確認用薬品', dosage: '7 mL', treatmentCourseId: undefined };
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([source, linked, independent]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    expect(await screen.findAllByText('同じ治療への追加投薬')).toHaveLength(2);
+    expect(screen.getAllByText('この治療の開始記録')).toHaveLength(2);
+  });
+
   it('追加投薬は元の治療IDと対象牛を明示した導線から開く', async () => {
     render(<MemoryRouter><TreatmentList /></MemoryRouter>);
     const links = await screen.findAllByRole('link', { name: '追加投薬' });
