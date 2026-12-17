@@ -37,3 +37,30 @@ describe('shared home and breeding attention selection', () => {
     ] }, today)).toEqual([]);
   });
 });
+
+describe('confirmed heat-only tasks in home display', () => {
+  it('shows the stored upcoming date only within seven days and does not retain a months-old heat as ongoing', () => {
+    const adult = { id: 'adult', earTag: '0476', name: '確認用繁殖牛', stage: '繁殖牛' };
+    const growing = { id: 'growing', earTag: '5754', name: '確認用育成牛', stage: '育成牛' };
+    const snapshot: CattlePlanSnapshot = {
+      breedings: [
+        { id: 'recent', cowEarTag: adult.earTag, heatDate: '2026-12-14', breedingMethod: '未選択',
+          breedingStatus: '発情確認', pregnancyResult: '未鑑定', nextHeatExpectedDate: '2027-01-04' },
+        { id: 'old', cowEarTag: growing.earTag, heatDate: '2026-10-28', breedingMethod: '未選択',
+          breedingStatus: '発情確認', pregnancyResult: '未鑑定', nextHeatExpectedDate: '' },
+      ],
+      calvings: [], sales: [], cycleDays: 21, unavailable: [],
+    };
+    const original = JSON.stringify(snapshot);
+    const now = homeCattleBreedingPlans([adult, growing], snapshot, '2026-12-17');
+    expect(now.flatMap(group => group.plans)).toEqual([]);
+    expect(homeBreedingAttentionCount(now)).toBe(0);
+    const upcoming = homeCattleBreedingPlans([adult, growing], snapshot, '2026-12-28');
+    expect(upcoming.find(group => group.animal.id === adult.id)?.plans).toMatchObject([
+      { kind: 'next-heat', date: '2027-01-04', dateSource: 'stored' },
+    ]);
+    expect(upcoming.find(group => group.animal.id === growing.id)?.plans).toEqual([]);
+    expect(homeBreedingAttentionCount(upcoming)).toBe(1);
+    expect(JSON.stringify(snapshot)).toBe(original);
+  });
+});
