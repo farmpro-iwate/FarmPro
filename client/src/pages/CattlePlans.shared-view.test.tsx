@@ -187,7 +187,9 @@ describe('shared breeding plans in real list and detail components', () => {
 
   it.each([
     { name: 'postpartum', rows: [], expected: [['post-calving-heat', '2026-10-03']] },
-    { name: 'heat only', rows: [{ id: 'heat', cowEarTag: '0254', heatDate: '2026-09-17' }], expected: [['breeding-choice', '']] },
+    { name: 'unclassified heat', rows: [{ id: 'heat', cowEarTag: '0254', heatDate: '2026-09-17' }], expected: [['breeding-choice', '']] },
+    { name: 'confirmed heat only with saved date', rows: [{ id: 'heat', cowEarTag: '0254', heatDate: '2026-09-17', breedingMethod: '未選択', breedingStatus: '発情確認', nextHeatExpectedDate: '2026-10-09' }], expected: [['next-heat', '2026-10-09']] },
+    { name: 'legacy confirmed heat only without saved date', rows: [{ id: 'heat', cowEarTag: '0254', heatDate: '2026-09-17', breedingMethod: '未選択', breedingStatus: '発情確認' }], expected: [['next-heat', '2026-10-08']] },
     { name: 'AI performed', rows: [ai], expected: [['next-heat', '2026-10-11'], ['pregnancy-check', '2026-11-01']] },
     { name: 'ET planned', rows: [{ ...et, transferDate: '', breedingStatus: '移植予定' }], expected: [['transfer', '2026-09-24']] },
     { name: 'ET performed', rows: [et], expected: [['next-heat', '2026-10-08'], ['pregnancy-check', '2026-10-29']] },
