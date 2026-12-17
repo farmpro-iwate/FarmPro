@@ -10,7 +10,7 @@ export type QrContractState = {
   farmId: string;
   userId: string;
   subscriptionId: string;
-  expiresAt: string;
+  expiresAt: string | null;
   status: 'active' | 'inactive';
   endsAtPeriodEnd: boolean;
   lastEventCreated: number;
@@ -26,7 +26,7 @@ export type QrSubscriptionUpdate = {
   userId: string;
   status: string;
   cancelAtPeriodEnd: boolean;
-  periodEnd: number;
+  periodEnd: number | null;
   livemode: boolean;
 };
 
@@ -39,7 +39,7 @@ const safeTimestamp = (n: number) => Number.isSafeInteger(n) && n > 0;
 export function transitionQrSubscription(
   previous: QrContractState | null,
   update: QrSubscriptionUpdate,
-  verified: VerifiedQrSubscription,
+  verified: Omit<VerifiedQrSubscription, 'currentPeriodEnd'> & { currentPeriodEnd: number | null },
   nowSeconds: number,
 ): QrContractState | null {
   if (!safeTimestamp(nowSeconds) || !safeTimestamp(update.eventCreated) ||
@@ -50,9 +50,9 @@ export function transitionQrSubscription(
       update.farmId !== verified.farmId || update.userId !== verified.userId ||
       typeof update.cancelAtPeriodEnd !== 'boolean' ||
       typeof update.livemode !== 'boolean' ||
-      !safeTimestamp(update.periodEnd) ||
+      (update.periodEnd !== null && !safeTimestamp(update.periodEnd)) ||
       update.periodEnd !== verified.currentPeriodEnd ||
-      update.periodEnd > nowSeconds + MAX_PERIOD) return null;
+      (update.periodEnd !== null && update.periodEnd > nowSeconds + MAX_PERIOD)) return null;
 
   if (previous) {
     if (previous.farmId !== verified.farmId ||
@@ -68,14 +68,18 @@ export function transitionQrSubscription(
   const statuses = ['active', 'trialing', 'past_due', 'unpaid', 'canceled', 'incomplete', 'incomplete_expired'];
   if (!statuses.includes(update.status)) return null;
 
-  // A cancellation request does not terminate a paid period. In contrast,
-  // unpaid/past-due and terminal events deny QR access immediately.
-  const active = update.status === 'active' && update.periodEnd > nowSeconds;
+  // An active subscription ALWAYS needs a real, unexpired paid-period end.
+  // A terminal state can have no Stripe period end; never invent an expiry.
+  const active = update.status === 'active' &&
+    update.periodEnd !== null && update.periodEnd > nowSeconds;
+  if (update.periodEnd === null && update.status !== 'canceled' &&
+      update.status !== 'unpaid' && update.status !== 'past_due' &&
+      update.status !== 'incomplete_expired') return null;
   return {
     farmId: verified.farmId,
     userId: verified.userId,
     subscriptionId: verified.subscriptionId,
-    expiresAt: new Date(update.periodEnd * 1000).toISOString(),
+    expiresAt: update.periodEnd === null ? null : new Date(update.periodEnd * 1000).toISOString(),
     status: active ? 'active' : 'inactive',
     endsAtPeriodEnd: update.cancelAtPeriodEnd && active,
     lastEventCreated: update.eventCreated,
@@ -85,6 +89,7 @@ export function transitionQrSubscription(
 
 export function qrIsUsable(state: QrContractState | null, now = Date.now()): boolean {
   return Boolean(state && state.status === 'active' &&
+    typeof state.expiresAt === 'string' &&
     Number.isFinite(Date.parse(state.expiresAt)) &&
     Date.parse(state.expiresAt) > now);
 }
