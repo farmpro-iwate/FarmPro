@@ -217,6 +217,22 @@ export function resolveCattleBreedingPlans(animal: PlanAnimal, snapshot: CattleP
   result.latestCalvingDate = calvingDates.sort().pop() || '';
   if (result.issues.length) return result;
 
+  // A confirmed pregnancy whose expected calving is still ahead conflicts with
+  // a later "actual calving" of the same animal. Do not hide that pregnancy
+  // and resurrect a postpartum heat reminder from potentially incorrect data.
+  // Old completed pregnancies with an expected date before the actual calving
+  // remain historical and do not block postpartum plans.
+  if (result.latestCalvingDate && rows.some(row => {
+    if (!pregnant(row) || ['分娩済み', '中止'].includes(state(row))) return false;
+    const serviceDate = breedingPlanDate(row.transferDate || row.actualTransferDate || row.inseminationDate || row.serviceDate);
+    const dueDate = breedingPlanDate(row.expectedCalvingDate);
+    return Boolean(serviceDate && serviceDate < result.latestCalvingDate &&
+      dueDate && dueDate > result.latestCalvingDate);
+  })) {
+    warn('受胎中の分娩予定日より前に実分娩記録があります。発情予定を表示せず、同じ牛の繁殖記録と分娩記録を確認してください。');
+    return result;
+  }
+
   const candidates: { row: PlanRow; date: string }[] = [];
   for (const row of rows) {
     const actuals = activityFields.map((key) => breedingPlanDate(row[key])).filter((value): value is string => Boolean(value));
