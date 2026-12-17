@@ -24,6 +24,9 @@ import { Breeding } from '../types/breeding';
 import { assertBreedingSyncContext, deleteBreeding, getBreedingList, getBreedingSyncContext,
   getBreedingSyncStatus, BREEDING_SYNC_STATUS_EVENT } from '../services/breedingApi';
 import { daysUntil } from '../utils/breeding';
+import { isConfirmedHeatOnlyRecord, projectBreedingPlans } from '../utils/breedingPlans';
+import { localCattlePlanToday } from '../utils/cattleBreedingPlans';
+import { getFarmSettingsForPageOpen } from '../services/settingsApi';
 import { matchesAnyText, matchesSelect } from '../utils/search';
 import { sortChronologically } from '../utils/search';
 
@@ -59,9 +62,27 @@ function currentStage(item: Breeding) {
   if (item.pregnancyResult === '空胎' || item.pregnancyResult === '流産・胎子喪失') return '経過観察';
   if (item.pregnancyResult === '受胎') return item.expectedCalvingDate ? '分娩待ち' : '受胎確認';
   if (item.breedingStatus === '種付実施' || item.breedingStatus === '移植実施') return '妊娠鑑定待ち';
-  if (item.breedingStatus === '発情確認') return '種付実施';
+  if (item.breedingStatus === '発情確認') return performedDate(item) ? '種付実施' : '発情確認';
   if (item.breedingStatus === '完了') return '完了';
   return item.breedingStatus || '発情予定';
+}
+
+function heatOnlyDisplay(item: Breeding, cycleDays: number | null) {
+  const configuredCycle = cycleDays !== null && Number.isInteger(cycleDays) && cycleDays > 0 ? cycleDays : undefined;
+  // A persisted date can be read without a cycle setting, but never invent
+  // a date for unscheduled historical records when settings failed to load.
+  if (configuredCycle === undefined && !item.nextHeatExpectedDate?.trim()) {
+    return { date: '', dateSource: 'none', warning: '発情周期の設定を確認できないため、次回発情予定日を計算できません。' };
+  }
+  const projection = projectBreedingPlans(item, {
+    today: localCattlePlanToday(), cycleDays: configuredCycle ?? 21,
+  });
+  const next = projection.plans.find(plan => plan.kind === 'next-heat');
+  return {
+    date: next?.date || '',
+    dateSource: next?.dateSource || 'none',
+    warning: projection.issues.length || !next?.date ? '発情日または次回発情予定日を確認してください。' : '',
+  };
 }
 
 function nextAction(item: Breeding) {
@@ -119,11 +140,13 @@ function stageColor(stage: string) {
   return 'default';
 }
 
-function BreedingMobileCard({ item, onDelete, deleting }: { item: Breeding; onDelete: (item: Breeding) => void; deleting: boolean }) {
+function BreedingMobileCard({ item, onDelete, deleting, cycleDays }: { item: Breeding; onDelete: (item: Breeding) => void; deleting: boolean; cycleDays: number | null }) {
   const stage = currentStage(item);
-  const action = nextAction(item);
+  const heatOnly = isConfirmedHeatOnlyRecord(item);
+  const heatPlan = heatOnly ? heatOnlyDisplay(item, cycleDays) : null;
+  const action = heatPlan ? { label: '次回発情', date: heatPlan.date } : nextAction(item);
   const pregnancyAction = pregnancyCheckAction(item);
-  const cautions = cautionMessages(item);
+  const cautions = heatPlan ? (heatPlan.warning ? [heatPlan.warning] : []) : cautionMessages(item);
   const syncState = getBreedingSyncStatus(item);
   return (
     <Card variant="outlined"><CardContent><Stack spacing={1.5}>
@@ -136,15 +159,22 @@ function BreedingMobileCard({ item, onDelete, deleting }: { item: Breeding; onDe
       </Stack>
       <Divider />
       <Stack spacing={0.75}>
-        <Typography><strong>繁殖方法：</strong>{item.breedingMethod || '未選択'}</Typography>
+        {heatOnly ? <Typography><strong>登録内容：</strong>発情のみ</Typography>
+          : <Typography><strong>繁殖方法：</strong>{item.breedingMethod || '未選択'}</Typography>}
         <Typography><strong>実際の発情日：</strong>{displayDate(item.heatDate)}</Typography>
         {item.breedingStatus === '中止' && item.transferCancelReason && <Typography color="error"><strong>中止理由：</strong>{item.transferCancelReason}</Typography>}
-        <Typography><strong>種付・授精・移植日：</strong>{displayDate(performedDate(item))}</Typography>
-        <Typography><strong>父牛：</strong>{breedingSire(item)}</Typography><Typography><strong>担当者：</strong>{breedingActor(item)}</Typography>
-        {item.breedingMethod === '受精卵移植' && <Typography><strong>購入先・所有者：</strong>{breedingPartner(item)}</Typography>}
-        <Typography><strong>{actionDateLabel(action.label)}：</strong>{displayDate(action.date)}</Typography>
-        {action.label !== '分娩確認' && <Typography><strong>分娩予定：</strong>{displayDate(item.expectedCalvingDate)}{item.expectedCalvingDate ? `（あと${daysUntil(item.expectedCalvingDate)}日）` : ''}</Typography>}
-        <Typography><strong>受胎確認：</strong>{item.pregnancyResult || '未鑑定'}</Typography>
+        {!heatOnly && <>
+          <Typography><strong>種付・授精・移植日：</strong>{displayDate(performedDate(item))}</Typography>
+          <Typography><strong>父牛：</strong>{breedingSire(item)}</Typography><Typography><strong>担当者：</strong>{breedingActor(item)}</Typography>
+          {item.breedingMethod === '受精卵移植' && <Typography><strong>購入先・所有者：</strong>{breedingPartner(item)}</Typography>}
+        </>}
+        <Typography><strong>{actionDateLabel(action.label)}：</strong>{displayDate(action.date)}
+          {heatPlan?.dateSource === 'calculated' && '（計算予定日）'}
+          {heatPlan?.dateSource === 'stored' && '（保存済み）'}</Typography>
+        {!heatOnly && <>
+          {action.label !== '分娩確認' && <Typography><strong>分娩予定：</strong>{displayDate(item.expectedCalvingDate)}{item.expectedCalvingDate ? `（あと${daysUntil(item.expectedCalvingDate)}日）` : ''}</Typography>}
+          <Typography><strong>受胎確認：</strong>{item.pregnancyResult || '未鑑定'}</Typography>
+        </>}
       </Stack>
       {item.note && <Alert severity="info" sx={{ py: 0.5 }}><strong>メモ：</strong>{item.note}</Alert>}
       {cautions.length > 0 && <Alert severity="warning" sx={{ py: 0.5 }}>{cautions[0]}</Alert>}
@@ -162,6 +192,7 @@ export function BreedingList() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [items, setItems] = useState<Breeding[]>([]);
+  const [cycleDays, setCycleDays] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
   const [method, setMethod] = useState('すべて');
@@ -187,6 +218,7 @@ export function BreedingList() {
     deletingRef.current = false;
     setDeleting(false);
     setItems([]);
+    setCycleDays(null);
     setLoading(true);
     setDeleteError('');
     setLoadError('');
@@ -205,8 +237,19 @@ export function BreedingList() {
           try {
             const records = await getBreedingList();
             if (!active || !currentContext()) return;
+            let nextCycleDays: number | null = null;
+            if (records.some(isConfirmedHeatOnlyRecord)) {
+              try {
+                const settings = await getFarmSettingsForPageOpen();
+                nextCycleDays = settings?.estrousCycleDays ?? 21;
+              } catch {
+                // Retain the records. A missing setting is not a known cycle.
+              }
+            }
+            if (!active || !currentContext()) return;
             if (!deletingRef.current && mutationVersion.current === version) {
               setItems(records);
+              setCycleDays(nextCycleDays);
               setLoadError('');
             }
           } catch {
@@ -311,7 +354,7 @@ export function BreedingList() {
               <MenuItem value="すべて">すべて</MenuItem><MenuItem value="未選択">未選択</MenuItem><MenuItem value="種付">種付</MenuItem><MenuItem value="受精卵移植">受精卵移植</MenuItem>
             </TextField>
             <TextField label="現在の段階" select value={stage} onChange={(e) => setStage(e.target.value)} size="small" sx={{ minWidth: 170 }}>
-              {['すべて','発情予定','種付実施','妊娠鑑定待ち','受胎確認','分娩待ち','分娩済み','経過観察','完了'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+              {['すべて','発情予定','発情確認','種付実施','妊娠鑑定待ち','受胎確認','分娩待ち','分娩済み','経過観察','完了'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
             </TextField>
             <TextField label="受胎確認" select value={result} onChange={(e) => setResult(e.target.value)} size="small" sx={{ minWidth: 170 }}>
               {['すべて','未鑑定','再鑑定予定','受胎','空胎','流産・胎子喪失'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
@@ -323,12 +366,12 @@ export function BreedingList() {
 
       <Card><CardContent>
         {loading ? <Typography>読み込み中...</Typography> : filteredItems.length === 0 ? <Typography color="text.secondary">条件に合う繁殖記録はありません。</Typography> : isMobile ? (
-          <Stack spacing={1.5}>{filteredItems.map((item) => <BreedingMobileCard key={item.id} item={item} onDelete={handleDelete} deleting={deleting} />)}</Stack>
+          <Stack spacing={1.5}>{filteredItems.map((item) => <BreedingMobileCard key={item.id} item={item} onDelete={handleDelete} deleting={deleting} cycleDays={cycleDays} />)}</Stack>
         ) : (
           <Grid container spacing={1.5}>
             {filteredItems.map((item) => (
               <Grid item xs={12} lg={6} key={item.id}>
-                <BreedingMobileCard item={item} onDelete={handleDelete} deleting={deleting} />
+                <BreedingMobileCard item={item} onDelete={handleDelete} deleting={deleting} cycleDays={cycleDays} />
               </Grid>
             ))}
           </Grid>
