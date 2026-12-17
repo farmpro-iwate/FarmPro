@@ -9,6 +9,7 @@ on:
       - 'client/src/utils/homeTaskWindow*'
       - 'client/src/pages/CattlePlans.shared-view.test.tsx'
       - 'client/src/pages/HeatRegistrationForm*'
+      - 'client/src/pages/BreedingList*'
       - '.github/workflows/verify-confirmed-heat-only-plans.yml'
   workflow_dispatch:
 permissions:
@@ -26,4 +27,4 @@ jobs:
       - name: Install shared server dependencies
         run: npm ci --prefix server
       - name: Verify plans, home-window, registration and shared views
-        run: npm --prefix client test -- src/utils/breedingPlans.test.ts src/utils/cattleBreedingPlans.test.ts src/utils/homeTaskWindow.test.ts src/utils/homeBreedingAttention.test.ts src/pages/CattlePlans.shared-view.test.tsx src/pages/HeatRegistrationForm.test.tsx
+        run: npm --prefix client test -- src/utils/breedingPlans.test.ts src/utils/cattleBreedingPlans.test.ts src/utils/homeTaskWindow.test.ts src/utils/homeBreedingAttention.test.ts src/pages/CattlePlans.shared-view.test.tsx src/pages/HeatRegistrationForm.test.tsx src/pages/BreedingList.sync.test.tsx
