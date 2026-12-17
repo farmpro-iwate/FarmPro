@@ -333,6 +333,30 @@ describe('home timing integration with real task components', () => {
     expect(JSON.stringify(schedules)).toBe(original);
   });
 
+  it.each([
+    [23, '今日の対応', '確認待ち'],
+    [26, '継続中・確認事項', '自動回復扱い（未確認）'],
+  ])('keeps treatment recovery reminder in the proper home section on Oct %s', async (day, section, label) => {
+    vi.setSystemTime(new Date(2026, 9, day, 12));
+    const records = [
+      { id: 41, syncRecordId: 'care-41', recordType: '治療', targetNumber: '5754',
+        targetName: 'ひめこ', treatmentDate: '2026-10-14', progress: '治療中' },
+      { id: 42, recordType: '投薬', targetNumber: '5754',
+        targetName: 'ひめこ', treatmentDate: '2026-10-16', medicine: 'テスト薬', dosage: '7 mL' },
+    ];
+    const original = JSON.stringify(records);
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue(records as any);
+    renderHome();
+    await loaded();
+    const selected = within(screen.getByRole('region', { name: section }));
+    const card = selected.getByRole('link', { name: /ひめこ/ });
+    expect(within(card).getByText(label)).toBeInTheDocument();
+    expect(card).toHaveAttribute('href', '/treatments/41/edit');
+    const other = within(screen.getByRole('region', { name: section === '今日の対応' ? '継続中・確認事項' : '今日の対応' }));
+    expect(other.queryByRole('link', { name: /ひめこ/ })).not.toBeInTheDocument();
+    expect(JSON.stringify(records)).toBe(original);
+  });
+
   it('does not display empty reassurance during loading or after a source fails', async () => {
     let fail!: (reason: Error) => void;
     // A single deferred read also covers the reload when Home supplies its keys.

@@ -790,8 +790,8 @@ function HomeContent({ preferenceScope, onContextChanged }: {
 
   const recoveryTaskItems: HomeTaskItem[] = treatmentRecoveryReviews(treatments, todayText()).map(item => ({
     id: `recovery-review-${item.source.id}`,
-    status: '要対応',
-    plannedDate: item.reviewDate,
+    status: item.state === '確認待ち' ? '要対応' : '継続中',
+    plannedDate: item.state === '確認待ち' ? item.reviewDate : undefined,
     content: (
       <HomeTaskCard
         to={`/treatments/${encodeURIComponent(String(item.source.id))}/edit`}
