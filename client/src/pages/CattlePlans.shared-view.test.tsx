@@ -122,7 +122,8 @@ describe('shared breeding plans in real list and detail components', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: '活動を登録' }));
     expect(screen.queryByRole('link', { name: '発情・種付・移植' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '繁殖検診' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '治療' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '治療・投薬', exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '投薬', exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '出荷・販売' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '死亡・廃用' })).toHaveAttribute('href', expect.stringContaining('/animal-lifecycle/new?'));
   });
@@ -136,6 +137,7 @@ describe('shared breeding plans in real list and detail components', () => {
     expect(screen.getByText('死亡日：2026-10-01')).toBeInTheDocument();
     expect(screen.getByText('種付履歴')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '活動を登録' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '治療・投薬を記録' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '記録を追加' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '死亡履歴へ戻る' })).toHaveAttribute('href', '/cattle?state=deceased');
     expect(screen.getByRole('link', { name: '内容を確認・修正' })).toHaveAttribute('href', expect.stringContaining('/animal-lifecycle/new?'));
