@@ -43,7 +43,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Run QR local identity tests
         working-directory: client
-        run: npx vitest run src/utils/qrPenIdentity.test.ts
+        run: npx vitest run src/utils/qrPenIdentity.test.ts src/services/qrPenManagementApi.test.ts src/pages/QrPenManagementPage.test.tsx
       - name: Build client
         working-directory: client
         run: npm run build
