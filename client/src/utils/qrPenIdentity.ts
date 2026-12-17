@@ -34,8 +34,11 @@ export function resolveQrPenAnimalsForDevice(
     const goodTag = tag && !tag.startsWith('TEMP-');
     const matches = candidates.filter(local => {
       const localName = String(local.name || '').trim();
+      const remoteSex = String(remote.sex || '').trim();
+      const localSex = String(local.sex || '').trim();
       if (!localName || localName !== String(remote.name || '').trim()
-        || local.birthday !== remote.birthday) return false;
+        || local.birthday !== remote.birthday
+        || !remoteSex || !localSex || localSex !== remoteSex) return false;
       const localOfficial = String(local.identificationNumber || '').trim();
       // A missing local official ID cannot confirm a remote official ID.
       // Never fall back to a matching ear tag in that case.
