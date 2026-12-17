@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { verifiedMedicationCourseLink } from './treatmentCourseMedicationLink';
+import { verifiedMedicationCourseLink, verifiedObservationCourseLink } from './treatmentCourseMedicationLink';
 
 const animal = { id: 10, earTag: '5754', name: 'ひめこ', birthday: '2020-03-12' };
 const source = {
@@ -48,5 +48,27 @@ describe('explicit treatment course link for additional medication', () => {
     [source, { ...medication, recordType: '治療' }, ledger],
   ])('blocks ambiguous, changed, deleted, or invalid linkage', (src, next, current) => {
     expect(() => verifiedMedicationCourseLink(src, next, current)).toThrow();
+  });
+});
+
+describe('explicit observation and recovery linked to existing treatment', () => {
+  const observation = { recordType: '経過観察', targetNumber: '5754', targetName: 'ひめこ',
+    treatmentDate: '2026-12-16', medicine: '', dosage: '', progress: '様子見' };
+  it('links a safe observation to the chosen treatment without medication', () => {
+    expect(verifiedObservationCourseLink(source, observation, ledger, [source])).toBe(source.syncRecordId);
+    expect(verifiedObservationCourseLink(source, { ...observation, progress: '回復' }, ledger, [source]))
+      .toBe(source.syncRecordId);
+  });
+  it('does not save an observation for a different cow or earlier date', () => {
+    expect(() => verifiedObservationCourseLink(source, { ...observation, targetName: '別牛' }, ledger, [source])).toThrow();
+    expect(() => verifiedObservationCourseLink(source, { ...observation, treatmentDate: '2026-12-13' }, ledger, [source])).toThrow();
+  });
+  it('does not link observation containing medicine or costs', () => {
+    expect(() => verifiedObservationCourseLink(source, { ...observation, medicine: '試験薬' }, ledger, [source])).toThrow();
+    expect(() => verifiedObservationCourseLink(source, { ...observation, medicineCost: '1200' }, ledger, [source])).toThrow();
+  });
+  it('rejects ended treatment and does not guess an unlinked course', () => {
+    expect(() => verifiedObservationCourseLink({ ...source, progress: '回復' }, observation, ledger, [source])).toThrow();
+    expect(() => verifiedObservationCourseLink({ ...source, syncRecordId: '' }, observation, ledger, [source])).toThrow();
   });
 });
