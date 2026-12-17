@@ -245,6 +245,45 @@ describe('current cycle and immutable projection', () => {
     expect(result.issues.join('')).toContain('分娩記録');
     expect(result.issues.join('')).toContain('cowEarTag=9999');
   });
+  it('does not show postpartum heat for a cow with a confirmed future pregnancy conflicting with a later calving', () => {
+    const animal = { ...cow, earTag: '7480', name: 'れいこ' };
+    const breeding = {
+      id: 'pregnant-7480', cowEarTag: '7480', cowName: 'れいこ',
+      breedingMethod: '種付', inseminationDate: '2026-08-19',
+      pregnancyResult: '受胎', expectedCalvingDate: '2027-05-31',
+    };
+    const conflictingCalving = {
+      id: 'calving-7480', cowEarTag: '7480', cowName: 'れいこ',
+      actualCalvingDate: '2026-11-11',
+    };
+    const records = snapshot([breeding], { calvings: [conflictingCalving], postCalvingHeatDays: 40 });
+    const unchanged = JSON.stringify(records);
+    const result = resolveCattleBreedingPlans(animal, records, '2026-12-17');
+    expect(result.plans).toEqual([]);
+    expect(result.issues.join('')).toContain('受胎中の分娩予定日より前');
+    expect(JSON.stringify(records)).toBe(unchanged);
+  });
+
+  it('does not suppress postpartum heat for an older pregnancy already followed by actual calving', () => {
+    const result = resolve([{
+      ...ai, id: 'older-pregnancy', heatDate: '2025-11-14',
+      inseminationDate: '2025-11-15', pregnancyResult: '受胎',
+      expectedCalvingDate: '2026-08-20',
+    }]);
+    expect(result.issues).toEqual([]);
+    expect(result.plans.map(item => item.kind)).toEqual(['post-calving-heat']);
+  });
+
+  it('does not suppress another cow postpartum guidance based on a different cow pregnancy', () => {
+    const result = resolve([{
+      ...ai, id: 'other-pregnancy', cowEarTag: otherCow.earTag,
+      heatDate: '2026-01-01', inseminationDate: '2026-01-02',
+      pregnancyResult: '受胎', expectedCalvingDate: '2027-05-31',
+    }]);
+    expect(result.issues).toEqual([]);
+    expect(result.plans.map(item => item.kind)).toEqual(['post-calving-heat']);
+  });
+
   it('does not revive a previous pregnancy or let its later edit block postpartum guidance', () => {
     const result = resolve([{ ...ai, heatDate: '2025-11-14', inseminationDate: '2025-11-15', pregnancyResult: '受胎', pregnancyCheckDate: '2026-10-01', updatedAt: '2026-10-02T00:00:00Z' }]);
     expect(result.plans.map((item) => item.kind)).toEqual(['post-calving-heat']);
