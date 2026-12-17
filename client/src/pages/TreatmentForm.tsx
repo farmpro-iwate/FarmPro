@@ -1025,17 +1025,7 @@ export function TreatmentForm({ mode }: Props) {
         return;
       }
 
-      const shouldGoToSales = form.recordType === '繁殖治療' && form.progress === '繁殖終了';
-      if (shouldGoToSales) {
-        const query = new URLSearchParams({
-          targetNumber: form.targetNumber,
-          targetName: form.targetName,
-          returnTo: returnTo || '/treatments'
-        }).toString();
-        navigate(`/sales/new?${query}`);
-        return;
-      }
-
+      // Completing a breeding treatment is not a sale. Return to care history.
       navigate(returnTo || '/treatments');
     } catch (cause) {
       setPartiallySavedTreatmentId(savedTreatmentId);
