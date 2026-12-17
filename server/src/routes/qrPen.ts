@@ -1,10 +1,61 @@
 import { Router } from 'express';
-import { findCattle } from '../dataStore';
-import { findCalf } from '../calfStore';
+import { findCattle, listCattle, type Cattle } from '../dataStore';
+import { findCalf, listCalves, type Calf } from '../calfStore';
 import { hasActiveQrAddon } from '../qrAddonEntitlement';
 import { resolveCurrentFarmQrToken, rotateCurrentFarmQrToken, revokeCurrentFarmQrTokens } from '../qrTokenStore';
 import { createQrPen, moveQrPenAnimal, readQrPenRoster } from '../qrPenStore';
-import type { PenAnimalRef } from '../qrPenRoster';
+import { validPenAnimalIdentity, samePenAnimalIdentity, placementIdentityMatches,
+  type PenAnimalRef, type PenAnimalIdentity, type PenRoster } from '../qrPenRoster';
+
+type LedgerAnimal = { kind: 'cattle' | 'calf'; id: number; identity: PenAnimalIdentity; active: boolean };
+const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+function ledgerAnimal(kind: LedgerAnimal['kind'], row: Cattle | Calf): LedgerAnimal {
+  return {
+    kind, id: row.id,
+    identity: { earTag: text('earTag' in row ? row.earTag : row.calfNumber),
+      identificationNumber: text(row.identificationNumber), name: text(row.name),
+      birthday: text(row.birthday), sex: text(row.sex) },
+    // A culling decision alone is not an animal's departure; death, sale or
+    // calf-to-cattle transition must not create a new placement.
+    active: !row.lifecycle?.death && (kind === 'cattle' ||
+      (['販売予定', '育成中', '繁殖候補として留保'].includes((row as Calf).managementStatus) && !(row as Calf).promotedCattleId)),
+  };
+}
+const animalKey = (kind: LedgerAnimal['kind'], id: number | string) => kind + ':' + id;
+const physicalId = (value: string) => value && !/^TEMP-/i.test(value) ? value : '';
+function isUnambiguous(row: LedgerAnimal, rows: readonly LedgerAnimal[]): boolean {
+  if (!Number.isSafeInteger(row.id) || row.id <= 0 || !validPenAnimalIdentity(row.identity)) return false;
+  const { identificationNumber, earTag } = row.identity;
+  return !rows.some(other => other !== row && (
+    (other.kind === row.kind && other.id === row.id) ||
+    (row.active && other.active && Boolean(physicalId(identificationNumber)) && identificationNumber === other.identity.identificationNumber) ||
+    (other.kind === row.kind && Boolean(physicalId(earTag)) && earTag === other.identity.earTag)
+  ));
+}
+async function readLedgerAnimals(): Promise<LedgerAnimal[]> {
+  const [cattle, calves] = await Promise.all([listCattle(), listCalves()]);
+  return [...cattle.map(row => ledgerAnimal('cattle', row)), ...calves.map(row => ledgerAnimal('calf', row))];
+}
+function managementView(roster: PenRoster, rows: readonly LedgerAnimal[]) {
+  const placements = new Map(roster.placements.map(p => [animalKey(p.kind, p.recordId), p]));
+  const safe = rows.filter(row => isUnambiguous(row, rows));
+  const verified = safe.filter(row => {
+    const placement = placements.get(animalKey(row.kind, row.id));
+    return !placement || placementIdentityMatches(placement.identity, row.identity);
+  });
+  const verifiedKeys = new Set(verified.map(row => animalKey(row.kind, row.id)));
+  const pens = roster.pens.map(({ id, name }) => {
+    const members = roster.placements.filter(p => p.penId === id);
+    return { id, name, placementCount: members.length,
+      unverifiedCount: members.filter(p => !verifiedKeys.has(animalKey(p.kind, p.recordId))).length };
+  });
+  return { revision: roster.revision, pens, animals: verified
+    .filter(row => row.active || placements.has(animalKey(row.kind, row.id)))
+    .map(row => ({ id: row.id, kind: row.kind, ...row.identity, active: row.active,
+      fromPenId: placements.get(animalKey(row.kind, row.id))?.penId ?? null })),
+    excludedCount: rows.filter(row => row.active && !verifiedKeys.has(animalKey(row.kind, row.id))).length };
+}
+
 
 export const qrPenRouter = Router();
 qrPenRouter.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -121,27 +172,25 @@ qrPenRouter.get('/pens', async (_req, res) => {
  * Return pen members with server-confirmed display identities. A client must
  * never infer identity from a potentially colliding local database ID alone.
  */
+qrPenRouter.get('/pens/management', async (_req, res) => {
+  try {
+    const roster = await readQrPenRoster();
+    res.json(managementView(roster, await readLedgerAnimals()));
+  } catch { res.status(503).json({ message: '牛房と個体の一覧を確認できませんでした。' }); }
+});
+
 qrPenRouter.get('/pens/:penId/animals', async (req, res) => {
   try {
     const roster = await readQrPenRoster();
     const pen = roster.pens.find(row => row.id === req.params.penId);
     if (!pen) { res.status(404).json({ message: '牛房が見つかりません。' }); return; }
-    const memberships = roster.placements.filter(row => row.penId === pen.id);
-    const animals = [];
-    for (const membership of memberships) {
-      const id = Number(membership.recordId);
-      const row = membership.kind === 'cattle' ? await findCattle(id) : await findCalf(id);
-      if (!row) continue; // Stale pen membership never creates an animal record.
-      animals.push({
-        kind: membership.kind, id: row.id,
-        earTag: membership.kind === 'cattle'
-          ? ('earTag' in row ? row.earTag : '')
-          : ('calfNumber' in row ? row.calfNumber : ''),
-        name: row.name, birthday: row.birthday, sex: row.sex,
-        identificationNumber: row.identificationNumber,
-      });
-    }
-    res.json({ pen: { id: pen.id, name: pen.name }, animals, revision: roster.revision });
+    const view = managementView(roster, await readLedgerAnimals());
+    const members = view.animals.filter(row => row.fromPenId === pen.id && row.active);
+    const animals = members.map(({ id, kind, earTag, identificationNumber, name, birthday, sex }) =>
+      ({ id, kind, earTag, identificationNumber, name, birthday, sex }));
+    // Legacy, missing, changed and terminal placements are not opened as live animals.
+    const unavailableCount = roster.placements.filter(row => row.penId === pen.id).length - animals.length;
+    res.json({ pen: { id: pen.id, name: pen.name }, animals, revision: roster.revision, unavailableCount });
   } catch {
     res.status(503).json({ message: '牛房の個体一覧を確認できませんでした。' });
   }
@@ -172,9 +221,10 @@ qrPenRouter.post('/pens/move-animal', async (req, res) => {
   const body = req.body;
   const animal = body?.animal as PenAnimalRef | undefined;
   const expectedRevision = body?.expectedRevision;
+  const expectedIdentity: unknown = body?.expectedIdentity;
   if (!animal || (animal.kind !== 'cattle' && animal.kind !== 'calf') ||
       typeof animal.recordId !== 'string' || !/^[0-9]{1,15}$/.test(animal.recordId) ||
-      !Number.isSafeInteger(expectedRevision) ||
+      !Number.isSafeInteger(expectedRevision) || !validPenAnimalIdentity(expectedIdentity) ||
       !(body?.expectedFromPenId === null || typeof body?.expectedFromPenId === 'string') ||
       !(body?.toPenId === null || typeof body?.toPenId === 'string')) {
     res.status(400).json({ message: '移動対象と更新条件を確認してください。' }); return;
@@ -183,11 +233,23 @@ qrPenRouter.post('/pens/move-animal', async (req, res) => {
     // Never attach an unverified ID: the requested animal must exist on the
     // authenticated farm's server-side ledger, not in client-supplied metadata.
     const recordId = Number(animal.recordId);
-    const existing = animal.kind === 'cattle' ? await findCattle(recordId) : await findCalf(recordId);
+    if (!Number.isSafeInteger(recordId) || recordId <= 0 || String(recordId) !== animal.recordId) {
+      res.status(400).json({ message: '移動対象が不正です。' }); return;
+    }
+    const rows = await readLedgerAnimals();
+    const existing = rows.find(row => row.kind === animal.kind && row.id === recordId);
     if (!existing) { res.status(404).json({ message: '台帳に該当する牛が見つかりません。先に同期状態をご確認ください。' }); return; }
+    const roster = await readQrPenRoster();
+    const placement = roster.placements.find(row => row.kind === animal.kind && row.recordId === animal.recordId);
+    if (!isUnambiguous(existing, rows) || !samePenAnimalIdentity(expectedIdentity, existing.identity) ||
+        (placement && !placementIdentityMatches(placement.identity, existing.identity)) ||
+        (!existing.active && body.toPenId !== null)) {
+      res.status(409).json({ message: '個体情報または管理状態が変わっています。移動せず、最新の台帳・牛房を確認してください。' }); return;
+    }
+    // Persist the verified physical identity with the placement, not just a reusable numeric ID.
     const next = await moveQrPenAnimal({
-      animal, expectedRevision, expectedFromPenId: body.expectedFromPenId,
-      toPenId: body.toPenId, actorUserId: actor.id,
+      animal: { kind: animal.kind, recordId: animal.recordId }, expectedRevision, expectedFromPenId: body.expectedFromPenId,
+      toPenId: body.toPenId, actorUserId: actor.id, identity: existing.identity,
     });
     res.json(next);
   } catch (error) {
