@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TreatmentList } from './TreatmentList';
 import type { Treatment } from '../types/treatment';
 import * as treatmentApi from '../services/treatmentApi';
+import * as breedingApi from '../services/breedingApi';
 import * as expensesApi from '../services/expensesApi';
 import * as authClient from '../services/authClient';
 import * as currentPlan from '../plans/current-plan';
@@ -47,6 +48,7 @@ describe('TreatmentList deletion preserves records on failure', () => {
     cleanup();
     vi.restoreAllMocks();
     vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([treatment]);
+    vi.spyOn(breedingApi, 'getBreedingList').mockResolvedValue([]);
     vi.spyOn(treatmentApi, 'deleteTreatment').mockResolvedValue(undefined);
     vi.spyOn(expensesApi, 'deleteExpenseBySource').mockResolvedValue(undefined);
     vi.stubGlobal('fetch', vi.fn(async () => expenseResponse([])));
