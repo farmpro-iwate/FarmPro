@@ -84,3 +84,30 @@ test('QR ledger refuses overwriting an existing bank contract or another subscri
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('QR ledger stores verified canceled contract with unknown end date without granting QR access', async () => {
+  const saved = process.env.FARMPRO_DATA_DIR;
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qr-null-expiry-'));
+  try {
+    process.env.FARMPRO_DATA_DIR = root;
+    const farmDir = path.join(root, 'farms', verified.farmId);
+    const stopped = {
+      ...initial, eventId: 'evt_QrTerminalNoDate123',
+      status: 'canceled', periodEnd: null,
+    };
+    const terminalVerified = { ...verified, currentPeriodEnd: null };
+    assert.equal(await runWithFarm(verified.farmId, () =>
+      recordVerifiedQrSubscription(stopped, terminalVerified, now)), 'applied');
+    const data = JSON.parse(await fs.readFile(path.join(farmDir, 'qr-addon-contract.json'), 'utf8'));
+    assert.equal(data.status, 'inactive');
+    assert.equal(data.expiresAt, null);
+    assert.equal(data.qrLifecycle.expiresAt, null);
+    assert.equal(await runWithFarm(verified.farmId, () =>
+      recordVerifiedQrSubscription(stopped, terminalVerified, now)), 'duplicate');
+  } finally {
+    if (saved === undefined) delete process.env.FARMPRO_DATA_DIR;
+    else process.env.FARMPRO_DATA_DIR = saved;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
