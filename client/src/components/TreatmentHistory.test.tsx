@@ -124,8 +124,8 @@ describe('治療・投薬の読み取り表示', () => {
     expect(within(medicationRow).queryByText('投薬には不要な症状')).not.toBeInTheDocument();
     expect(within(medicationRow).getByRole('link', { name: '確認・編集' }))
       .toHaveAttribute('href', '/treatments/101/edit?returnTo=%2Fcalves%2F21');
-    expect(within(medicationRow).getByRole('link', { name: '削除の確認' }))
-      .toHaveAttribute('href', '/treatments?recordId=101');
+    expect(within(medicationRow).getByRole('button', { name: '削除の確認' })).toBeInTheDocument();
+    expect(within(medicationRow).queryByRole('link', { name: '削除の確認' })).not.toBeInTheDocument();
     expect(within(table).getByText('確認用症状')).toBeInTheDocument();
     expect(within(table).getByText('経過観察')).toBeInTheDocument();
     expect(rows).toEqual(before);
@@ -141,7 +141,7 @@ describe('治療・投薬の読み取り表示', () => {
     expect(screen.getAllByRole('row')).toHaveLength(8);
     expect(screen.getByText('2026-10-01')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '確認・編集' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: '削除の確認' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '削除の確認' })).not.toBeInTheDocument();
   });
 
   it('ストーリーとタイムラインの投薬説明に量と休薬日を含める', () => {
