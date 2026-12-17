@@ -403,7 +403,9 @@ export function TreatmentForm({ mode }: Props) {
   }, [mode, linkedCalfId, initialRecordType, initialTargetNumber]);
 
   const setValue = (key: keyof TreatmentInput, value: string) => {
-    if (key === 'targetNumber' || key === 'targetName' || key === 'recordType') {
+    // Changing the type of care does not change the physical animal.
+    // Only changing the selected animal invalidates its verified reference.
+    if (key === 'targetNumber' || key === 'targetName') {
       setSelectedCalf(null);
       setSelectedCattleId(null);
     }
