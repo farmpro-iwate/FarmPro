@@ -66,6 +66,19 @@ const closed = (row: BreedingPlanRecord) => ['分娩済み', '中止'].includes(
 const activityFields = ['heatDate', 'inseminationDate', 'serviceDate', 'transferDate', 'actualTransferDate'] as const;
 export const POST_CALVING_HEAT_DAYS = 35;
 
+/** Identify the saved observation, not an inferred or unfinished service.
+ * Date validity is checked by the common projection; no record is changed. */
+export function isConfirmedHeatOnlyRecord(record: BreedingPlanRecord): boolean {
+  return hasValue(record.heatDate)
+    && (record.breedingStatus || record.status) === '発情確認'
+    && (!hasValue(record.breedingMethod) || record.breedingMethod === '未選択')
+    && (!record.pregnancyResult || record.pregnancyResult === '未鑑定')
+    && ![record.inseminationDate, record.serviceDate, record.transferDate,
+      record.actualTransferDate, record.pregnancyCheckDate, record.pregnancyDiagnosisDate,
+      record.transferPlannedDate, record.pregnancyCheckExpectedDate,
+      record.expectedCalvingDate, record.recheckExpectedDate].some(hasValue);
+}
+
 /** Read-only projection of ONE current breeding cycle. Never saves, completes,
  * deletes, fetches, or modifies any record. Issues must be displayed by future
  * UI adapters, not converted into an unqualified "予定なし" message. */
@@ -162,11 +175,7 @@ export function projectBreedingPlans(record: BreedingPlanRecord, options: Breedi
   } else if (heat) {
     // A confirmed heat-only save is a completed observation, not unfinished AI/ET
     // selection. Keep genuinely incomplete or contradictory records under review.
-    const confirmedHeatOnly = (record.breedingStatus || record.status) === '発情確認'
-      && (!hasValue(record.breedingMethod) || record.breedingMethod === '未選択')
-      && ![record.transferPlannedDate, record.pregnancyCheckExpectedDate,
-        record.expectedCalvingDate, record.recheckExpectedDate].some(hasValue);
-    if (confirmedHeatOnly) {
+    if (isConfirmedHeatOnlyRecord(record)) {
       const stored = hasValue(record.nextHeatExpectedDate);
       const date = stored ? read('nextHeatExpectedDate')
         : breedingPlanDate(calculateNextHeatExpectedDate(heat, cycleDays));
