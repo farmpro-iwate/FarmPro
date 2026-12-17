@@ -32,6 +32,20 @@ describe('home display windows', () => {
     }
     expect(JSON.stringify(projection)).toBe(before);
   });
+  it('limits undated breeding-method confirmation to seven days after actual heat', () => {
+    const projected = projectBreedingPlans({
+      id: 'heat-cycle', heatDate: '2026-11-01', breedingStatus: '発情確認',
+    }, { today: '2026-12-17' });
+    const original = JSON.stringify(projected);
+    expect(projected.plans.map(item => item.kind)).toContain('breeding-choice');
+    expect(homeBreedingPlansInWindow(projected.plans, '2026-10-31', '2026-11-01')).toHaveLength(0);
+    expect(homeBreedingPlansInWindow(projected.plans, '2026-11-01', '2026-11-01')).toHaveLength(1);
+    expect(homeBreedingPlansInWindow(projected.plans, '2026-11-08', '2026-11-01')).toHaveLength(1);
+    expect(homeBreedingPlansInWindow(projected.plans, '2026-11-09', '2026-11-01')).toHaveLength(0);
+    expect(homeBreedingPlansInWindow(projected.plans, '2026-12-17', '2026-11-01')).toHaveLength(0);
+    expect(homeBreedingPlansInWindow(projected.plans, '2026-11-01')).toHaveLength(0);
+    expect(JSON.stringify(projected)).toBe(original);
+  });
   it('retains overdue history in the projection and keeps undated guidance', () => {
     const projection = projectBreedingPlans({
       id: 'cycle', inseminationDate: '2026-08-01', pregnancyResult: '未鑑定',
@@ -39,6 +53,6 @@ describe('home display windows', () => {
     expect(projection.plans).toHaveLength(2);
     expect(homeBreedingPlansInWindow(projection.plans, '2026-10-10')).toEqual([]);
     const choice = projectBreedingPlans({ id: 'heat', heatDate: '2026-10-10' }, { today: '2026-10-10' });
-    expect(homeBreedingPlansInWindow(choice.plans, '2026-10-10')).toEqual(choice.plans);
+    expect(homeBreedingPlansInWindow(choice.plans, '2026-10-10', '2026-10-10')).toEqual(choice.plans);
   });
 });
