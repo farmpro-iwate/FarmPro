@@ -3,7 +3,36 @@ import crypto from 'node:crypto';
 export type PenAnimalKind = 'cattle' | 'calf';
 export type PenAnimalRef = { kind: PenAnimalKind; recordId: string };
 export type Pen = { id: string; name: string; createdAt: string };
-export type PenPlacement = PenAnimalRef & { penId: string; assignedAt: string };
+export type PenAnimalIdentity = { earTag: string; identificationNumber: string; name: string; birthday: string; sex: string };
+export type PenPlacement = PenAnimalRef & { penId: string; assignedAt: string; identity?: PenAnimalIdentity };
+
+// Legacy placements without identity are kept but cannot be automatically resolved.
+export function validPenAnimalIdentity(value: unknown): value is PenAnimalIdentity {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const r = value as PenAnimalIdentity;
+  if (![r.earTag, r.identificationNumber, r.name, r.birthday, r.sex].every(x =>
+    typeof x === 'string' && x === x.trim() && x.length <= 200)) return false;
+  const validId = (v: string) => Boolean(v && !/^TEMP-/i.test(v));
+  return Boolean((validId(r.earTag) || validId(r.identificationNumber)) && r.name &&
+    /^\d{4}-\d{2}-\d{2}$/.test(r.birthday) && Number.isFinite(Date.parse(r.birthday)) &&
+    new Date(r.birthday).toISOString().slice(0, 10) === r.birthday &&
+    ['雌', '雄', '去勢'].includes(r.sex));
+}
+
+export function samePenAnimalIdentity(a: PenAnimalIdentity, b: PenAnimalIdentity): boolean {
+  return a.earTag === b.earTag && a.identificationNumber === b.identificationNumber &&
+    a.name === b.name && a.birthday === b.birthday && a.sex === b.sex;
+}
+
+export function placementIdentityMatches(old: PenAnimalIdentity | undefined, current: PenAnimalIdentity): boolean {
+  if (!validPenAnimalIdentity(old) || !validPenAnimalIdentity(current) ||
+      old.birthday !== current.birthday || old.sex !== current.sex) return false;
+  // A name or short ear-tag edit is safe only when a recorded official ID still agrees.
+  if (old.identificationNumber && !/^TEMP-/i.test(old.identificationNumber))
+    return current.identificationNumber === old.identificationNumber;
+  return Boolean(old.earTag && !/^TEMP-/i.test(old.earTag) &&
+    old.earTag === current.earTag && old.name === current.name);
+}
 export type PenMovement = PenAnimalRef & {
   fromPenId: string | null;
   toPenId: string | null;
@@ -52,7 +81,8 @@ export function assertPenRoster(roster: PenRoster): void {
   const assigned = new Set<string>();
   for (const row of roster.placements) {
     if (!row || !validAnimal(row) || !ids.has(row.penId) ||
-        typeof row.assignedAt !== 'string' || !Number.isFinite(Date.parse(row.assignedAt))) throw new Error('PEN_ROSTER_INVALID');
+        typeof row.assignedAt !== 'string' || !Number.isFinite(Date.parse(row.assignedAt)) ||
+        (row.identity !== undefined && !validPenAnimalIdentity(row.identity))) throw new Error('PEN_ROSTER_INVALID');
     const key = `${row.kind}:${row.recordId}`;
     if (assigned.has(key)) throw new Error('PEN_ROSTER_DUPLICATE_ANIMAL');
     assigned.add(key);
@@ -104,11 +134,13 @@ export function movePenAnimal(
     toPenId: string | null;
     expectedRevision: number;
     actorUserId: string;
+    identity?: PenAnimalIdentity;
   },
   options: { now?: string } = {},
 ): PenRoster {
   requireRevision(roster, input.expectedRevision);
   if (!validAnimal(input.animal)) throw new Error('PEN_ANIMAL_INVALID');
+  if (input.identity !== undefined && !validPenAnimalIdentity(input.identity)) throw new Error('PEN_ANIMAL_INVALID');
   if (typeof input.actorUserId !== 'string' || !input.actorUserId.trim()) throw new Error('PEN_ACTOR_REQUIRED');
   if (input.toPenId !== null && !roster.pens.some(pen => pen.id === input.toPenId)) throw new Error('PEN_UNKNOWN');
   const existing = roster.placements.find(row => sameAnimal(row, input.animal));
@@ -123,6 +155,7 @@ export function movePenAnimal(
       ...roster.placements.filter(row => !sameAnimal(row, input.animal)),
       ...(input.toPenId === null ? [] : [{
         ...input.animal, penId: input.toPenId, assignedAt: movedAt,
+      ...(input.identity ? { identity: input.identity } : {}),
       }]),
     ],
     movements: [...roster.movements, {
