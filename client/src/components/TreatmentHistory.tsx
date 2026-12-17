@@ -4,6 +4,7 @@ import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, Table
 import { findLifecycleAlertAnimal, type LifecycleAnimalLedger } from '../utils/animalLifecycleAlerts';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 import { treatmentCourseKey } from '../utils/treatmentRecovery';
+import { SafeTreatmentDeleteButton } from './SafeTreatmentDeleteButton';
 
 type Row = Readonly<Record<string, any>>;
 const text = (value: unknown) => String(value ?? '').trim();
@@ -146,7 +147,8 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true 
   rows: readonly Row[]; returnTo: string; initialLimit?: number; canEdit?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const records = rows.filter(row => !row.deletedAt && !row.treatmentSyncDeletePending)
+  const [deletedIds, setDeletedIds] = useState<string[]>([]);
+  const records = rows.filter(row => !row.deletedAt && !row.treatmentSyncDeletePending && !deletedIds.includes(text(row.id)))
     .sort((a, b) => text(b.treatmentDate).localeCompare(text(a.treatmentDate)));
   const visible = !expanded && initialLimit ? records.slice(0, initialLimit) : records;
   if (!records.length) return <Typography color="text.secondary">この個体の治療・投薬記録はまだありません。</Typography>;
@@ -173,8 +175,7 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true 
             {canEdit && <TableCell className="no-print"><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
               <Button component={RouterLink} to={treatmentHistoryEditPath(row, returnTo)}
                 variant="outlined" size="small" sx={{ whiteSpace: 'nowrap', minHeight: 44 }}>確認・編集</Button>
-              <Button component={RouterLink} to={treatmentHistoryDeleteReviewPath(row)}
-                variant="outlined" color="error" size="small" sx={{ whiteSpace: 'nowrap', minHeight: 44 }}>削除の確認</Button>
+              <SafeTreatmentDeleteButton row={row} onDeleted={id => setDeletedIds(current => [...current, id])} />
             </Stack></TableCell>}
           </TableRow>;
         })}</TableBody>
