@@ -68,6 +68,45 @@ describe('TreatmentList deletion preserves records on failure', () => {
     expect(screen.queryByText(temporaryNumber)).not.toBeInTheDocument();
   });
 
+  it('追加投薬は元の治療IDと対象牛を明示した導線から開く', async () => {
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    const links = await screen.findAllByRole('link', { name: '追加投薬' });
+    expect(links).toHaveLength(2);
+    links.forEach(link => {
+      const href = link.getAttribute('href') || '';
+      const query = new URL(href, 'https://farmpro.example').searchParams;
+      expect(href.startsWith('/treatments/new?')).toBe(true);
+      expect(query.get('recordType')).toBe('投薬');
+      expect(query.get('sourceTreatmentId')).toBe('123');
+      expect(query.get('targetNumber')).toBe('7358');
+      expect(query.get('targetName')).toBe('はなみつ');
+    });
+  });
+
+  it.each([
+    { recordType: '投薬', progress: '' },
+    { recordType: '治療', progress: '回復' },
+    { recordType: '繁殖治療', progress: '繁殖終了' },
+    { recordType: '治療', progress: '経過観察', deletedAt: '2026-12-16' },
+    { recordType: '治療', progress: '経過観察', treatmentSyncDeletePending: true },
+  ])('終了済み・投薬・削除記録には追加投薬リンクを表示しない (%s)', async fields => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([{ ...treatment, ...fields } as Treatment]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    await screen.findByText('表示：1件 / 全1件');
+    expect(screen.queryByRole('link', { name: '追加投薬' })).not.toBeInTheDocument();
+  });
+
+  it('後の回復記録で終了した治療には追加投薬ボタンを出さない', async () => {
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([
+      { ...treatment, syncRecordId: 'treatment:123' },
+      { ...treatment, id: 124, treatmentDate: '2026-10-01', progress: '回復',
+        treatmentCourseId: 'treatment:123' },
+    ]);
+    render(<MemoryRouter><TreatmentList /></MemoryRouter>);
+    await screen.findByText('表示：2件 / 全2件');
+    expect(screen.queryByRole('link', { name: '追加投薬' })).not.toBeInTheDocument();
+  });
+
   it('再表示時に治療記録のない関連経費を通知するが自動削除しない', async () => {
     vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([]);
     vi.mocked(repository.getAllRecords).mockResolvedValue([expense]);

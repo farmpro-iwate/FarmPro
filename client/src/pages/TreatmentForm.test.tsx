@@ -9,6 +9,7 @@ import * as cattleApi from '../services/api';
 import * as calfApi from '../services/calfApi';
 import * as scheduleApi from '../services/scheduleApi';
 import * as authClient from '../services/authClient';
+import * as supplyApi from '../services/supplyInventoryApi';
 
 vi.mock('../components/CattlePicker', () => ({
   CattlePicker: ({ onSelect }: any) => (
@@ -332,6 +333,156 @@ describe('TreatmentForm', () => {
       amount: '3000',
     }));
     expect(await screen.findByText('個体カルテへ戻った')).toBeInTheDocument();
+  });
+
+  it('追加投薬では元治療と個体を再照合し、投薬・費用・休薬日を一度だけ保存する', async () => {
+    const source = {
+      id: 123, syncRecordId: 'farm-treatment:123', recordType: '治療',
+      targetNumber: '9130', targetName: 'はな', treatmentDate: '2026-12-14',
+      progress: '治療中', symptom: '食欲低下',
+    };
+    vi.spyOn(treatmentApi, 'getTreatment').mockResolvedValue(source as any);
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([source] as any);
+    vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([
+      { id: 10, earTag: '9130', name: 'はな', birthday: '2022-01-01' },
+    ] as any);
+    const create = vi.spyOn(treatmentApi, 'createTreatment')
+      .mockImplementation(async input => ({ ...input, id: 555 }));
+    const upsert = vi.spyOn(expensesApi, 'upsertExpenseBySource');
+    const user = userEvent.setup();
+    const query = new URLSearchParams({
+      recordType: '投薬', sourceTreatmentId: '123', targetNumber: '9130',
+      targetName: 'はな', returnTo: '/finished',
+    });
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}>
+      <Routes>
+        <Route path="/treatments/new" element={<TreatmentForm mode="create" />} />
+        <Route path="/finished" element={<div>追加投薬が保存された</div>} />
+      </Routes>
+    </MemoryRouter>);
+
+    expect(screen.getByText(/選択した治療に追加投薬として記録します/)).toBeInTheDocument();
+    await user.type(await screen.findByLabelText('投薬日', { exact: false }), '2026-12-15');
+    await user.type(screen.getByLabelText('薬剤'), 'テスト薬');
+    await user.type(screen.getByLabelText('投薬量', { exact: false }), '7');
+    await user.click(screen.getByRole('combobox', { name: '単位' }));
+    await user.click(screen.getByRole('option', { name: 'mL' }));
+    await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
+    await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
+    await user.type(screen.getByLabelText('医薬品費（円）'), '1200');
+    await user.type(screen.getByLabelText('診療費（円）'), '3000');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByText('追加投薬が保存された')).toBeInTheDocument();
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      recordType: '投薬', targetNumber: '9130', targetName: 'はな',
+      treatmentDate: '2026-12-15', medicine: 'テスト薬', dosage: '7 mL',
+      treatmentCourseId: 'farm-treatment:123', withdrawalEndDate: '2026-12-22',
+    }), expect.objectContaining({ onLocalSaved: expect.any(Function) }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      sourceId: '555', category: '医薬品費', amount: '1200',
+    }));
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      sourceId: '555', category: '診療費', amount: '3000',
+    }));
+  });
+
+  it('追加投薬の元治療と台帳の個体が違えば保存も経費も発生させない', async () => {
+    const source = {
+      id: 123, syncRecordId: 'farm-treatment:123', recordType: '治療',
+      targetNumber: '9130', targetName: 'はな', treatmentDate: '2026-12-14',
+      progress: '治療中',
+    };
+    vi.spyOn(treatmentApi, 'getTreatment').mockResolvedValue(source as any);
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([source] as any);
+    vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([
+      { id: 10, earTag: '9130', name: '別の牛', birthday: '2022-01-01' },
+    ] as any);
+    const create = vi.spyOn(treatmentApi, 'createTreatment');
+    const user = userEvent.setup();
+    const query = new URLSearchParams({
+      recordType: '投薬', sourceTreatmentId: '123', targetNumber: '9130',
+      targetName: 'はな',
+    });
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}>
+      <TreatmentForm mode="create" />
+    </MemoryRouter>);
+    await user.type(await screen.findByLabelText('投薬日', { exact: false }), '2026-12-15');
+    await user.type(screen.getByLabelText('薬剤'), 'テスト薬');
+    await user.type(screen.getByLabelText('投薬量', { exact: false }), '7');
+    await user.click(screen.getByRole('combobox', { name: '単位' }));
+    await user.click(screen.getByRole('option', { name: 'mL' }));
+    await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
+    await user.click(screen.getByRole('option', { name: '獣医師が処方・持参' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText(/台帳の名号と元の治療記録の名号が一致しません/)).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+    expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
+  });
+
+  it('追加投薬を農場在庫から記録するとき購入費の二重計上を防ぎ、ロットと数量を保存する', async () => {
+    const source = {
+      id: 123, syncRecordId: 'farm-treatment:123', recordType: '治療',
+      targetNumber: '9130', targetName: 'はな', treatmentDate: '2026-12-14',
+      progress: '治療中', symptom: '食欲低下',
+    };
+    vi.spyOn(treatmentApi, 'getTreatment').mockResolvedValue(source as any);
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([source] as any);
+    vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([
+      { id: 10, earTag: '9130', name: 'はな', birthday: '2022-01-01' },
+    ] as any);
+    vi.spyOn(supplyApi, 'getSupplyMovements').mockResolvedValue([{
+      id: 'purchase-1', kind: '医薬品', action: '購入', date: '2026-12-10',
+      itemName: 'テスト薬', lotNumber: 'LOT-A', quantity: 20, unit: 'mL',
+      expiryDate: '2027-12-31', supplier: '', storageLocation: '薬品庫',
+      donorCow: '', sire: '', grade: '', cowEarTag: '',
+      unitPrice: 100, amount: 2000, paymentMethod: '',
+      note: '', expenseRecorded: true, createdAt: '', updatedAt: '',
+    }] as any);
+    const create = vi.spyOn(treatmentApi, 'createTreatment')
+      .mockImplementation(async input => ({ ...input, id: 556 }));
+    const user = userEvent.setup();
+    const query = new URLSearchParams({
+      recordType: '投薬', sourceTreatmentId: '123', targetNumber: '9130',
+      targetName: 'はな', returnTo: '/finished',
+    });
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}><Routes>
+      <Route path="/treatments/new" element={<TreatmentForm mode="create" />} />
+      <Route path="/finished" element={<div>在庫から追加投薬を保存した</div>} />
+    </Routes></MemoryRouter>);
+
+    await user.type(await screen.findByLabelText('投薬日', { exact: false }), '2026-12-15');
+    await user.type(screen.getByLabelText('投薬量', { exact: false }), '7');
+    await user.click(screen.getByRole('combobox', { name: '単位' }));
+    await user.click(screen.getByRole('option', { name: 'mL' }));
+    await user.click(screen.getByRole('combobox', { name: '薬剤の使用元' }));
+    await user.click(screen.getByRole('option', { name: '農場在庫から使用' }));
+    await user.click(await screen.findByRole('combobox', { name: '使用する在庫・ロット' }));
+    await user.click(screen.getByRole('option', { name: /テスト薬/ }));
+    await user.type(screen.getByLabelText('在庫からの使用数量'), '7');
+    await user.type(screen.getByLabelText('医薬品費（円）'), '1200');
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining('二重計上'));
+    expect(create).not.toHaveBeenCalled();
+    expect(expensesApi.upsertExpenseBySource).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText('医薬品費（円）'));
+    await user.type(screen.getByLabelText('診療費（円）'), '900');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('在庫から追加投薬を保存した')).toBeInTheDocument();
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      treatmentCourseId: 'farm-treatment:123',
+      medicineSource: 'farm_stock', medicine: 'テスト薬',
+      medicineInventoryQuantity: 7, medicineCost: '',
+      medicalFee: '900', dosage: '7 mL',
+    }), expect.objectContaining({ onLocalSaved: expect.any(Function) }));
+    const saved = vi.mocked(create).mock.calls[0][0];
+    expect(saved.medicineInventoryBatchKey).toContain('LOT-A'.toLowerCase());
+    expect(expensesApi.upsertExpenseBySource).toHaveBeenCalledWith(expect.objectContaining({
+      sourceId: '556', category: '診療費', amount: '900',
+    }));
+    expect(vi.mocked(expensesApi.upsertExpenseBySource).mock.calls.some(([input]) => input.category === '医薬品費')).toBe(false);
   });
 
   it('編集で両方の費用を0円にした場合は同じ治療IDの経費だけ削除し再登録しない', async () => {
