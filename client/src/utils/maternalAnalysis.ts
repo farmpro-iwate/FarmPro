@@ -8,6 +8,8 @@ export type AnalysisOffspring = {
   birthMother: string; geneticMother: string; et: boolean; sources: string[];
   shippingDate: string; shippingAge: number | null; saleDate: string;
   price: number | null; weight: number | null; saleConflict: boolean;
+  /** Actual birth weight and completed sale attributes, never estimated from age. */
+  birthWeight?: number | null; marketName?: string; saleSex?: string;
 };
 export type CalvingInterval = { date: string; previous: string; days: number | null; source: string };
 export type MotherAnalysis = {
@@ -53,6 +55,46 @@ export function analysisMean(values: number[]): number | null {
   return values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : null;
 }
 function validRows(rows: AnalysisRecord[]) { return rows.filter(r => !r.deletedAt); }
+
+export type OffspringSexGroup = '雄' | '去勢' | '雌' | '不明';
+function knownSex(value: unknown): OffspringSexGroup {
+  const raw = text(value);
+  if (['雄', 'オス', 'おす', '牡'].includes(raw)) return '雄';
+  if (['雌', 'メス', 'めす', '牝'].includes(raw)) return '雌';
+  if (raw === '去勢') return '去勢';
+  return '不明';
+}
+/** A completed sale's sex is preferred; male -> steer is a valid change. */
+export function offspringComparisonSex(child: AnalysisOffspring): OffspringSexGroup {
+  const birth = knownSex(child.sex), sale = knownSex(child.saleSex);
+  if (birth !== '不明' && sale !== '不明' && (birth === '雌') !== (sale === '雌')) return '不明';
+  return sale !== '不明' ? sale : birth;
+}
+const positiveWeight = (v: unknown) => { const n = numeric(v); return n !== null && n > 0 ? n : null; };
+/** Sale weight is measured at sale, so DG uses the actual sale date, not a planned date. */
+export function offspringSaleDg(child: AnalysisOffspring): number | null {
+  const age = analysisDays(child.birthday, child.saleDate);
+  const birth = positiveWeight(child.birthWeight), weight = positiveWeight(child.weight);
+  return !child.saleConflict && age !== null && age > 0 && birth !== null && weight !== null && weight >= birth
+    ? (weight - birth) / age : null;
+}
+export function summarizeOffspringSales(children: readonly AnalysisOffspring[]) {
+  const clear = children.filter(c => !c.saleConflict);
+  const sold = clear.filter(c => Boolean(analysisDate(c.saleDate)) || c.price !== null);
+  const prices = sold.flatMap(c => c.price !== null ? [c.price] : []);
+  const weights = clear.flatMap(c => c.weight !== null && c.weight > 0 ? [c.weight] : []);
+  const ages = clear.flatMap(c => c.shippingAge !== null ? [c.shippingAge] : []);
+  const dgs = clear.flatMap(c => { const dg = offspringSaleDg(c); return dg === null ? [] : [dg]; });
+  return {
+    saleCount: sold.length, priceCount: prices.length,
+    totalPrice: prices.length ? prices.reduce((sum, v) => sum + v, 0) : null,
+    averagePrice: analysisMean(prices),
+    weightCount: weights.length, averageWeight: analysisMean(weights),
+    shippingCount: ages.length, averageShippingAge: analysisMean(ages),
+    dgCount: dgs.length, averageDg: analysisMean(dgs),
+    sexCounts: (['雄', '去勢', '雌', '不明'] as const).map(sex => ({ sex, count: sold.filter(c => offspringComparisonSex(c) === sex).length })),
+  };
+}
 
 /** Read-only calculations. Namespace-aware references never equate local IDs with ear tags. */
 export function buildMaternalAnalysis(
@@ -119,12 +161,23 @@ export function buildMaternalAnalysis(
     const birthday = pastDate(first(calf.birthday, calf.birthDate));
     const child = addChild({ ...emptyChild(`calf:${calf.id}`), number: first(calf.calfNumber, calf.earTag, calf.identificationNumber),
       name: text(calf.name), birthday, sex: text(calf.sex), sire: text(calf.sireName), birthMother: birth, geneticMother: genetic,
-      et, sources: ['子牛台帳'] });
+      et, sources: ['子牛台帳'], birthWeight: positiveWeight(calf.startWeight) });
     rawCalf.set(child.key, calf);
     if (calf.calvingId) childByCalving.set(text(calf.calvingId), [...(childByCalving.get(text(calf.calvingId)) || []), child]);
     if (!birth || !genetic) issues.add('母牛を一意に照合できない子牛があります。照合できた母牛の集計だけに含めています。');
     if (!birthday) issues.add('生年月日が未入力・不正・未来の子牛は、日齢と分娩間隔の計算から除外しています。');
     event(birth, birthday, '子牛台帳', '', unlinkedBirthKey(calf, true));
+  }
+  const birthWeightConflicts = new Set<string>();
+  function mergeBirthWeight(child: AnalysisOffspring, value: unknown) {
+    if (birthWeightConflicts.has(child.key)) return;
+    const weight = positiveWeight(value);
+    if (weight === null) return;
+    if (child.birthWeight !== null && child.birthWeight !== undefined && child.birthWeight !== weight) {
+      child.birthWeight = null;
+      birthWeightConflicts.add(child.key);
+      issues.add('出生体重の記録が一致しない産子は、販売日基準DGを集計していません。');
+    } else child.birthWeight = weight;
   }
   for (const calving of calvings) {
     const mother = motherFromCalving(calving);
@@ -140,18 +193,20 @@ export function buildMaternalAnalysis(
         }
         child.birthMother = mother; if (!child.et) child.geneticMother ||= mother;
         child.birthday ||= date; child.sources.push('分娩記録');
+        // A calving weight is not assignable to an individual twin.
+        if (linked.length === 1 && mother) mergeBirthWeight(child, calving.birthWeightKg);
       });
       continue;
     }
     const same = mother ? children.filter(c => c.birthMother === mother && c.birthday === date) : [];
-    if (same.length === 1) { same[0].sources.push('分娩記録'); continue; }
+    if (same.length === 1) { same[0].sources.push('分娩記録'); mergeBirthWeight(same[0], calving.birthWeightKg); continue; }
     if (same.length > 1) { issues.add('同一母牛・同日の産子が複数あるため、分娩記録は頭数へ重ねて加算していません。'); continue; }
     const breeding = breedings.find(b => text(b.id) === text(calving.breedingId));
     const et = breeding?.breedingMethod === '受精卵移植';
     addChild({ ...emptyChild(`calving:${calving.id}`), number: text(calving.calfName), birthday: date,
       sex: text(calving.calfSex), sire: first(et ? breeding?.embryoSireName : breeding?.bullName), birthMother: mother,
       geneticMother: et ? resolveCow(breeding?.donorCowEarTag, breeding?.donorCowName) : mother,
-      et, sources: ['分娩記録'] });
+      et, sources: ['分娩記録'], birthWeight: positiveWeight(calving.birthWeightKg) });
   }
   for (const cow of cows) {
     const history = Array.isArray(cow.importedOffspringHistory) ? cow.importedOffspringHistory as Record<string, unknown>[] : [];
@@ -243,6 +298,11 @@ export function buildMaternalAnalysis(
     child.sources = unique([...child.sources, '出荷販売']);
     child.shippingDate = shippingDate; child.shippingAge = analysisDays(child.birthday, shippingDate);
     child.saleDate = sale.status === '販売済み' ? saleDate : '';
+    child.marketName = text(sale.marketName);
+    child.saleSex = sale.status === '販売済み' ? text(sale.sex) : '';
+    if (knownSex(child.saleSex) !== '不明' && knownSex(child.sex) !== '不明' && offspringComparisonSex(child) === '不明') {
+      issues.add('子牛台帳と販売記録の性別が一致しない産子は、性別別集計で不明として扱います。');
+    }
     child.price = sale.status === '販売済み' ? numeric(sale.salePrice) : null;
     child.saleConflict = false;
     const weight = numeric(sale.saleWeight); child.weight = weight !== null && weight > 0 ? weight : null;
@@ -300,7 +360,7 @@ export function buildMaternalAnalysis(
     row.intervals = row.calvings.flatMap(c => c.days !== null && c.days > 0 ? [c.days] : []);
     row.averageInterval = analysisMean(row.intervals);
     row.offspring = children.filter(c => c[options.basis === 'genetic' ? 'geneticMother' : 'birthMother'] === row.key &&
-      (!options.sex || c.sex === options.sex)).sort((a, b) => b.birthday.localeCompare(a.birthday));
+      (!options.sex || offspringComparisonSex(c) === options.sex)).sort((a, b) => b.birthday.localeCompare(a.birthday));
     const prices = row.offspring.flatMap(c => c.price !== null && !c.saleConflict ? [c.price] : []);
     const ages = row.offspring.flatMap(c => c.shippingAge !== null && !c.saleConflict ? [c.shippingAge] : []);
     row.priceCount = prices.length; row.averagePrice = analysisMean(prices);

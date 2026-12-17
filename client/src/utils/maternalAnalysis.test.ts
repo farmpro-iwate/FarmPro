@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analysisDate, analysisDays, buildMaternalAnalysis, type MaternalSnapshot } from './maternalAnalysis';
+import { analysisDate, analysisDays, buildMaternalAnalysis, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales, type MaternalSnapshot } from './maternalAnalysis';
 
 const cow = (id = 1, earTag = '0123', name = '検証母A') => ({ id, earTag, name, sex: '雌' });
 const calf = (id = 10, extra = {}) => ({ id, calfNumber: `TEST-${id}`, motherCowId: '0123', motherName: '検証母A', birthday: '2026-01-01', sex: '去勢', ...extra });
@@ -161,5 +161,66 @@ describe('maternal analysis from existing records', () => {
     const result = run(fixture({ calves: [calf(), calf(11, { birthday: '2027-01-01' })], sales: [sale('s', { shippingDate: '2025-01-01', salePrice: '-500' })] }));
     expect(result.mothers[0].calvings).toHaveLength(1); expect(result.mothers[0].averagePrice).toBeNull();
     expect(result.mothers[0].averageShippingAge).toBeNull(); expect(result.issues.join()).toContain('生年月日より前');
+  });
+
+  it('counts dated sales, imported historical prices and valid zero prices without treating missing prices as zero', () => {
+    const data = fixture({
+      cattle: [{ ...cow(), importedOffspringHistory: [{ birthday: '2024-01-01', salePrice: '500000', sex: '雌' }] }],
+      calves: [calf(10), calf(11, { birthday: '2025-01-01' }), calf(12, { birthday: '2025-02-01' }), calf(13, { birthday: '2025-03-01' })],
+      sales: [sale('1', { salePrice: '700000', saleWeight: 300 }),
+        sale('2', { targetNumber: 'TEST-11', birthday: '2025-01-01', salePrice: '' }),
+        sale('3', { targetNumber: 'TEST-12', birthday: '2025-02-01', salePrice: '0', saleWeight: 0 }),
+        sale('4', { targetNumber: 'TEST-13', birthday: '2025-03-01', status: '出荷済み', salePrice: '123456' })],
+    });
+    const before = JSON.stringify(data);
+    const summary = summarizeOffspringSales(run(data).mothers[0].offspring);
+    expect(summary).toMatchObject({ saleCount: 4, priceCount: 3, totalPrice: 1200000, averagePrice: 400000, weightCount: 1, averageWeight: 300 });
+    expect(JSON.stringify(data)).toBe(before);
+    expect(summarizeOffspringSales([])).toMatchObject({ saleCount: 0, priceCount: 0, totalPrice: null, averagePrice: null, averageWeight: null, averageDg: null });
+  });
+
+  it('uses recorded sale-day sex, actual sale date and birth and sale weights, with no guessed DG', () => {
+    const data = fixture({ calves: [calf(10, { sex: '雄', startWeight: 30 })], sales: [sale('s', {
+      sex: '去勢', saleWeight: 304, marketName: '検証市場', saleDate: '2026-10-02', shippingDate: '2026-10-01',
+    })] });
+    const row = run(data).mothers[0];
+    const child = row.offspring[0];
+    expect(child).toMatchObject({ sex: '雄', saleSex: '去勢', marketName: '検証市場', birthWeight: 30, weight: 304 });
+    expect(offspringComparisonSex(child)).toBe('去勢');
+    expect(offspringSaleDg(child)).toBe(1);
+    expect(summarizeOffspringSales(row.offspring)).toMatchObject({ averageDg: 1, dgCount: 1, averageShippingAge: 273 });
+    expect(run(data, { sex: '去勢' }).mothers[0].offspring).toHaveLength(1);
+    expect(run(data, { sex: '雄' }).mothers[0].offspring).toHaveLength(0);
+    for (const extra of [{ birthWeight: null }, { birthWeight: 0 }, { weight: 0 }, { weight: 20 }, { saleDate: '' }, { saleDate: child.birthday }, { saleConflict: true }]) {
+      expect(offspringSaleDg({ ...child, ...extra })).toBeNull();
+    }
+  });
+
+  it('keeps conflicting female and male sale attributes out of sex-specific groups and still shows confirmed sales', () => {
+    const data = fixture({ calves: [calf(10, { sex: '雌' })], sales: [sale('s', { sex: '去勢' })] });
+    const result = run(data);
+    expect(offspringComparisonSex(result.mothers[0].offspring[0])).toBe('不明');
+    expect(summarizeOffspringSales(result.mothers[0].offspring).saleCount).toBe(1);
+    expect(run(data, { sex: '去勢' }).mothers[0].offspring).toHaveLength(0);
+    expect(run(data, { sex: '不明' }).mothers[0].offspring).toHaveLength(1);
+    expect(result.issues.join()).toContain('性別が一致しない');
+  });
+
+  it('does not assign a single calving weight to twins or guess through conflicting birth weights', () => {
+    const calving = { id: 'c1', cowId: '0123', cowName: '検証母A', actualCalvingDate: '2026-01-01', birthWeightKg: 32 };
+    const sold = sale('s', { saleWeight: 300 });
+    const row = run(fixture({ calvings: [calving], calves: [calf(10, { calvingId: 'c1' })], sales: [sold] })).mothers[0];
+    expect(row.offspring[0].birthWeight).toBe(32);
+    expect(summarizeOffspringSales(row.offspring).dgCount).toBe(1);
+    const twin = run(fixture({ calvings: [calving], calves: [calf(10, { calvingId: 'c1' }), calf(11, { calvingId: 'c1' })], sales: [sold] })).mothers[0];
+    expect(summarizeOffspringSales(twin.offspring).dgCount).toBe(0);
+    const conflict = run(fixture({ calvings: [calving, { ...calving, id: 'c2' }], calves: [calf(10, { calvingId: 'c1', startWeight: 30 })], sales: [sold] }));
+    expect(summarizeOffspringSales(conflict.mothers[0].offspring).dgCount).toBe(0);
+    expect(conflict.issues.join()).toContain('出生体重の記録が一致しない');
+  });
+
+  it('excludes duplicate completed sales entirely from the new performance summary', () => {
+    const row = run(fixture({ calves: [calf(10, { startWeight: 30 })], sales: [sale('s1', { saleWeight: 300 }), sale('s2', { saleWeight: 400 })] })).mothers[0];
+    expect(summarizeOffspringSales(row.offspring)).toMatchObject({ saleCount: 0, priceCount: 0, totalPrice: null, weightCount: 0, averageWeight: null, dgCount: 0 });
   });
 });

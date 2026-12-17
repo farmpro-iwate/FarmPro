@@ -125,4 +125,30 @@ describe('mother analysis page', () => {
     expect(within(table).getByText('366日')).toBeInTheDocument();
     expect(getMaternalSnapshot).toHaveBeenCalledTimes(1);
   });
+
+  it('shows sale count, priced total, weight, DG and sale market in the existing offspring comparison', async () => {
+    vi.mocked(getMaternalSnapshot).mockResolvedValue({
+      ...fixture,
+      calves: [{ ...fixture.calves[0], sex: '雄', startWeight: 30 }],
+      sales: [{ ...fixture.sales[0], sex: '去勢', saleWeight: '304', marketName: '検証家畜市場' }],
+    });
+    open('/analysis?scope=offspring');
+    const table = await screen.findByRole('table', { name: '母牛別の産子販売成績' });
+    const mother = within(table).getByText('検証母A').closest('tr')!;
+    expect(within(mother).getByText('去勢1頭')).toBeInTheDocument();
+    expect(within(mother).getByText('合計：700,000円')).toBeInTheDocument();
+    expect(within(mother).getByText('304kg')).toBeInTheDocument();
+    expect(within(mother).getByText('1.00kg/日')).toBeInTheDocument();
+    expect(within(mother).getByText('273日')).toBeInTheDocument();
+    fireEvent.click(within(mother).getByRole('button', { name: '検証母A（耳標 0123）の詳細' }));
+    expect(screen.getByRole('heading', { name: '性別別の産子・販売成績' })).toBeInTheDocument();
+    expect(screen.getByText('検証家畜市場')).toBeInTheDocument();
+    expect(screen.getByText('去勢 ／ 販売実績 1頭・件')).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '産子の性別' }));
+    fireEvent.click(screen.getByRole('option', { name: '雄' }));
+    expect(within(mother).queryByText('304kg')).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '産子の性別' }));
+    fireEvent.click(screen.getByRole('option', { name: '去勢' }));
+    expect(within(mother).getByText('304kg')).toBeInTheDocument();
+  });
 });
