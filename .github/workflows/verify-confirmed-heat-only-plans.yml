@@ -1,0 +1,29 @@
+name: Verify confirmed heat-only breeding plans
+on:
+  pull_request:
+    paths:
+      - 'client/src/utils/breedingPlans.ts'
+      - 'client/src/utils/breedingPlans.test.ts'
+      - 'client/src/utils/cattleBreedingPlans*'
+      - 'client/src/utils/homeBreedingAttention*'
+      - 'client/src/utils/homeTaskWindow*'
+      - 'client/src/pages/CattlePlans.shared-view.test.tsx'
+      - 'client/src/pages/HeatRegistrationForm*'
+      - '.github/workflows/verify-confirmed-heat-only-plans.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install client dependencies
+        run: npm ci --prefix client
+      - name: Install shared server dependencies
+        run: npm ci --prefix server
+      - name: Verify plans, home-window, registration and shared views
+        run: npm --prefix client test -- src/utils/breedingPlans.test.ts src/utils/cattleBreedingPlans.test.ts src/utils/homeTaskWindow.test.ts src/utils/homeBreedingAttention.test.ts src/pages/CattlePlans.shared-view.test.tsx src/pages/HeatRegistrationForm.test.tsx
