@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { medicationFarmStoryDetail, medicationHistoryDetail, resolveTreatmentAnimal, treatmentCourseDisplay, TreatmentHistory } from './TreatmentHistory';
+import { medicationFarmStoryDetail, medicationHistoryDetail, resolveTreatmentAnimal, treatmentCourseDisplay, TreatmentHistory, TreatmentHistoryPanel } from './TreatmentHistory';
 
 const cow = { id: 'cow-fixture', earTag: '0123', identificationNumber: '0000000123', name: '確認牛', birthday: '2022-04-01' };
 const calf = { id: 21, calfNumber: '0456', identificationNumber: '0000000456', name: '確認子牛', birthday: '2026-07-01' };
@@ -147,5 +147,27 @@ describe('治療・投薬の読み取り表示', () => {
   it('ストーリーとタイムラインの投薬説明に量と休薬日を含める', () => {
     expect(medicationHistoryDetail(medication)).toBe('薬品：確認用薬品　投薬量：3 mL　休薬終了日：2026-11-09');
     expect(medicationHistoryDetail({ medicine: '確認用薬品', dosage: '3 mL' })).toContain('休薬終了日：未設定');
+  });
+});
+
+describe('個体カルテの統一入口', () => {
+  it.each(['/cattle/123', '/calves/21'])('記録なしでも登録入口を表示し戻り先を保持する: %s', (returnTo) => {
+    const createPath = '/treatments/new?' + new URLSearchParams({ returnTo, targetNumber: '0456' });
+    render(<MemoryRouter><TreatmentHistoryPanel rows={[]} returnTo={returnTo} createPath={createPath} /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: '治療・投薬を記録' })).toHaveAttribute('href', createPath);
+    expect(screen.getByText('この個体の治療・投薬記録はまだありません。')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '投薬を記録', exact: true })).not.toBeInTheDocument();
+  });
+  it('個体を照合できない旧履歴の直接削除を出さない', () => {
+    render(<MemoryRouter><TreatmentHistoryPanel rows={[medication]} returnTo="/cattle/123" canDeleteRecord={() => false} /></MemoryRouter>);
+    expect(screen.getByText('個体未照合のため削除不可')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '削除の確認' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '確認・編集' })).toBeInTheDocument();
+  });
+  it('読み込み失敗を記録なしと誤表示しない', () => {
+    render(<MemoryRouter><TreatmentHistoryPanel rows={[]} returnTo="/cattle/123" loadError="読み込み失敗" /></MemoryRouter>);
+    expect(screen.getByRole('alert')).toHaveTextContent('読み込み失敗');
+    expect(screen.queryByText('この個体の治療・投薬記録はまだありません。')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '治療・投薬を記録' })).not.toBeInTheDocument();
   });
 });
