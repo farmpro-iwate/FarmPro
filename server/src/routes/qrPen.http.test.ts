@@ -28,6 +28,8 @@ async function putFixture(farm: string, name: string, data: unknown) {
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, JSON.stringify(data), 'utf8');
 }
+const sakuraIdentity = { earTag: '9001', identificationNumber: 'official-9001', name: 'さくら', birthday: '2020-01-01', sex: '雌' };
+const hanaIdentity = { earTag: '2022', identificationNumber: 'official-2022', name: 'はな', birthday: '2026-01-02', sex: '雄' };
 const contract = (farmId: string, expiresAt = '2099-01-01T00:00:00.000Z') => ({
   version: 1, farmId, status: 'active', paymentSource: 'stripe',
   providerContractId: 'sub_qr_fixture', expiresAt,
@@ -48,7 +50,9 @@ before(async () => {
   ]);
   await putFixture(farmA, 'calves.json', [
     { id: 21, calfNumber: 'TEMP-021', identificationNumber: '',
-      name: '子牛', birthday: '2026-01-01', sex: '雌' },
+      name: '子牛', birthday: '2026-01-01', sex: '雌', managementStatus: '育成中' },
+    { id: 22, calfNumber: '2022', identificationNumber: 'official-2022', name: 'はな', birthday: '2026-01-02', sex: '雄', managementStatus: '育成中' },
+    { id: 23, calfNumber: '2023', identificationNumber: 'official-2023', name: '販売済', birthday: '2026-01-03', sex: '雌', managementStatus: '販売済み' },
   ]);
   await putFixture(farmB, 'cattle.json', [
     { id: 11, earTag: 'B-11', identificationNumber: 'official-b', name: '別農場の牛',
@@ -113,7 +117,7 @@ test('validated movement reports real animal identities, rejects duplicates, sta
   const penId = list.pens[0].id;
   const move = (animal: { kind: string; recordId: string }, revision: number, from: string | null, to: string | null) =>
     request('owner-a', '/pens/move-animal', 'POST', {
-      animal, expectedRevision: revision, expectedFromPenId: from, toPenId: to,
+      animal, expectedIdentity: sakuraIdentity, expectedRevision: revision, expectedFromPenId: from, toPenId: to,
     });
   assert.equal((await request('member-a', '/pens/move-animal', 'POST', {
     animal: { kind: 'cattle', recordId: '11' }, expectedRevision: 1, expectedFromPenId: null, toPenId: penId,
@@ -136,6 +140,63 @@ test('validated movement reports real animal identities, rejects duplicates, sta
   assert.equal((await request('owner-b', '/pens/' + penId + '/animals')).status, 404);
   const cattleBytes = await fs.readFile(fixturePath(farmA, 'cattle.json'), 'utf8');
   assert.equal(JSON.parse(cattleBytes)[0].name, 'さくら');
+});
+
+test('management view safely creates, assigns, moves and unassigns confirmed animals without touching the ledgers', async () => {
+  const loadView = async () => {
+    const response = await request('owner-a', '/pens/management');
+    assert.equal(response.status, 200);
+    return response.json() as Promise<{ revision: number; pens: Array<{ id: string; name: string; placementCount: number; unverifiedCount: number }>;
+      animals: Array<{ kind: string; id: number; name: string; fromPenId: string | null }>; excludedCount: number }>;
+  };
+  const initial = await loadView();
+  assert.deepEqual(initial.animals.map(a => a.name).sort(), ['さくら', 'はな']);
+  assert.ok(initial.excludedCount >= 1); // TEMP-only calf is never selectable.
+  assert.equal((await request('free', '/pens/management')).status, 403);
+  const foreign = await (await request('owner-b', '/pens/management')).json() as { animals: Array<{ name: string }> };
+  assert.deepEqual(foreign.animals.map(a => a.name), ['別農場の牛']);
+  const originalId = initial.pens[0].id;
+  const cattleBefore = await fs.readFile(fixturePath(farmA, 'cattle.json'), 'utf8');
+  const calvesBefore = await fs.readFile(fixturePath(farmA, 'calves.json'), 'utf8');
+  const create = await request('owner-a', '/pens', 'POST', { name: '第2牛房', expectedRevision: initial.revision });
+  assert.equal(create.status, 201);
+  const second = await loadView();
+  const secondId = second.pens.find(p => p.name === '第2牛房')!.id;
+  const move = (kind: string, recordId: string, from: string | null, to: string | null, identity: unknown, revision: number) =>
+    request('owner-a', '/pens/move-animal', 'POST', {
+      animal: { kind, recordId }, expectedIdentity: identity, expectedRevision: revision,
+      expectedFromPenId: from, toPenId: to,
+    });
+  assert.equal((await move('cattle', '11', originalId, secondId, { ...sakuraIdentity, sex: '雄' }, second.revision)).status, 409);
+  assert.equal((await move('cattle', '011', originalId, secondId, sakuraIdentity, second.revision)).status, 400);
+  assert.equal((await move('cattle', '11', originalId, secondId, undefined, second.revision)).status, 400);
+  assert.equal((await move('calf', '23', null, secondId, { earTag: '2023', identificationNumber: 'official-2023', name: '販売済',
+    birthday: '2026-01-03', sex: '雌' }, second.revision)).status, 409);
+  assert.equal((await move('calf', '22', null, secondId, hanaIdentity, second.revision)).status, 200);
+  const assigned = await loadView();
+  assert.equal(assigned.animals.find(a => a.name === 'はな')?.fromPenId, secondId);
+  assert.equal((await move('cattle', '11', originalId, secondId, sakuraIdentity, second.revision)).status, 409);
+  assert.equal((await move('cattle', '11', originalId, secondId, sakuraIdentity, assigned.revision)).status, 200);
+  const moved = await loadView();
+  assert.equal(moved.pens.find(p => p.id === secondId)?.placementCount, 2);
+  // Reused numeric ID must never expose a different animal as the placed cow.
+  const priorCattle = JSON.parse(cattleBefore) as Array<Record<string, unknown>>;
+  await putFixture(farmA, 'cattle.json', [{ ...priorCattle[0], name: '別個体', identificationNumber: 'different-9001' }]);
+  try {
+    const conflict = await loadView();
+    assert.equal(conflict.animals.some(a => a.id === 11 && a.kind === 'cattle'), false);
+    assert.equal(conflict.pens.find(p => p.id === secondId)?.unverifiedCount, 1);
+    const detail = await (await request('owner-a', '/pens/' + secondId + '/animals')).json() as { animals: Array<{ name: string }>; unavailableCount: number };
+    assert.deepEqual(detail.animals.map(a => a.name), ['はな']);
+    assert.equal(detail.unavailableCount, 1);
+    assert.equal((await move('cattle', '11', secondId, null, { ...sakuraIdentity, name: '別個体', identificationNumber: 'different-9001' }, moved.revision)).status, 409);
+  } finally { await fs.writeFile(fixturePath(farmA, 'cattle.json'), cattleBefore); }
+  const confirmed = await loadView();
+  assert.equal((await move('cattle', '11', secondId, null, sakuraIdentity, confirmed.revision)).status, 200);
+  const unassigned = await loadView();
+  assert.equal(unassigned.animals.find(a => a.name === 'さくら')?.fromPenId, null);
+  assert.equal(await fs.readFile(fixturePath(farmA, 'cattle.json'), 'utf8'), cattleBefore);
+  assert.equal(await fs.readFile(fixturePath(farmA, 'calves.json'), 'utf8'), calvesBefore);
 });
 
 test('QR token resolver enforces add-on, farm membership, revoked status and current pen', async () => {
