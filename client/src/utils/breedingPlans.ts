@@ -160,7 +160,21 @@ export function projectBreedingPlans(record: BreedingPlanRecord, options: Breedi
     addAutomatic('next-heat', 'nextHeatExpectedDate', (date) => calculateNextHeatExpectedDate(date, cycleDays));
     addAutomatic('pregnancy-check', 'pregnancyCheckExpectedDate', (date) => calculatePregnancyCheckExpectedDate(date, cycleDays));
   } else if (heat) {
-    add('breeding-choice', null, 'none');
+    // A confirmed heat-only save is a completed observation, not unfinished AI/ET
+    // selection. Keep genuinely incomplete or contradictory records under review.
+    const confirmedHeatOnly = (record.breedingStatus || record.status) === '発情確認'
+      && (!hasValue(record.breedingMethod) || record.breedingMethod === '未選択')
+      && ![record.transferPlannedDate, record.pregnancyCheckExpectedDate,
+        record.expectedCalvingDate, record.recheckExpectedDate].some(hasValue);
+    if (confirmedHeatOnly) {
+      const stored = hasValue(record.nextHeatExpectedDate);
+      const date = stored ? read('nextHeatExpectedDate')
+        : breedingPlanDate(calculateNextHeatExpectedDate(heat, cycleDays));
+      if (!date) issue('missing-date', 'nextHeatExpectedDate');
+      add('next-heat', date, stored ? 'stored' : 'calculated');
+    } else {
+      add('breeding-choice', null, 'none');
+    }
   } else if (['nextHeatExpectedDate', 'pregnancyCheckExpectedDate', 'expectedCalvingDate'].some((field) => hasValue(record[field as keyof BreedingPlanRecord]))) {
     issue('missing-activity');
   }
