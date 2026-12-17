@@ -1,0 +1,27 @@
+name: Verify maternal offspring sales
+on:
+  pull_request:
+    paths:
+      - 'client/src/utils/maternalAnalysis*'
+      - 'client/src/pages/MaternalAnalysisPage*'
+      - 'client/src/services/maternalAnalysisApi*'
+      - '.github/workflows/verify-maternal-offspring-sales.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install client dependencies
+        run: npm ci --prefix client
+      - name: Install shared server dependencies
+        run: npm ci --prefix server
+      - name: Verify offspring sales, farm overview and reproductive analysis
+        run: npm --prefix client test -- src/utils/maternalAnalysis.test.ts src/pages/MaternalAnalysisPage.test.tsx src/services/maternalAnalysisApi.test.ts src/utils/reproductiveEfficiency.test.ts src/pages/ReproductiveEfficiencyPanel.test.tsx
+      - name: Build client
+        run: npm --prefix client run build
