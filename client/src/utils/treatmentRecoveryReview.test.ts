@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { treatmentRecoveryReviews } from './treatmentRecoveryReview';
+
+const original = {
+  id: 7, syncRecordId: 'care-7', recordType: '治療',
+  targetNumber: '5754', targetName: 'ひめこ',
+  treatmentDate: '2026-12-14', progress: '治療中',
+};
+const medication = {
+  id: 8, recordType: '投薬', targetNumber: '5754',
+  targetName: 'ひめこ', treatmentDate: '2026-12-16',
+};
+describe('home treatment recovery reminder (derived, never saved)', () => {
+  it('waits 7 days from latest medicine and automatically marks unconfirmed at 10 days', () => {
+    const records = [original, medication];
+    const previous = structuredClone(records);
+    expect(treatmentRecoveryReviews(records, '2026-12-22')).toHaveLength(0);
+    expect(treatmentRecoveryReviews(records, '2026-12-23')).toMatchObject([
+      { state: '確認待ち', latestDate: '2026-12-16', reviewDate: '2026-12-23' },
+    ]);
+    expect(treatmentRecoveryReviews(records, '2026-12-26')).toMatchObject([
+      { state: '自動回復扱い（未確認）', automaticDate: '2026-12-26' },
+    ]);
+    expect(records).toEqual(previous);
+  });
+  it('postpones review if additional medication was recorded', () => {
+    expect(treatmentRecoveryReviews([... [original, medication], {
+      ...medication, id: 9, treatmentDate: '2026-12-21',
+    }], '2026-12-26')).toHaveLength(0);
+  });
+  it('never auto-recovers while another treatment appointment is scheduled', () => {
+    expect(treatmentRecoveryReviews([
+      { ...original, nextScheduledDate: '2026-12-30' }, medication,
+    ], '2026-12-26')).toHaveLength(0);
+  });
+  it('explicitly recorded recovery takes precedence; same-animal unrelated medication does not get edited', () => {
+    expect(treatmentRecoveryReviews([original, medication, {
+      id: 9, recordType: '経過観察', targetNumber: '5754', targetName: 'ひめこ',
+      treatmentDate: '2026-12-20', progress: '回復', treatmentCourseId: 'care-7',
+    }], '2026-12-30')).toHaveLength(0);
+  });
+  it('avoids ambiguous or incomplete cattle identifiers', () => {
+    expect(treatmentRecoveryReviews([{ ...original, targetName: '' }], '2026-12-31')).toHaveLength(0);
+    expect(treatmentRecoveryReviews([{ ...original, targetNumber: 'TEMP-1' }], '2026-12-31')).toHaveLength(0);
+  });
+  it('never interprets missing or malformed dates as recovery', () => {
+    expect(treatmentRecoveryReviews([{ ...original, treatmentDate: '' }], '2026-12-31')).toHaveLength(0);
+    expect(treatmentRecoveryReviews([original], 'incorrect')).toHaveLength(0);
+  });
+});
