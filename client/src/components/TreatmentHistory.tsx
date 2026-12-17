@@ -143,8 +143,9 @@ export function treatmentCourseDisplay(row: Row, rows: readonly Row[]): string {
 }
 
 /** Display only: saving and inventory changes remain in the existing treatment form. */
-export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true }: {
+export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true, onRecordDeleted }: {
   rows: readonly Row[]; returnTo: string; initialLimit?: number; canEdit?: boolean;
+  onRecordDeleted?: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [deletedIds, setDeletedIds] = useState<string[]>([]);
@@ -175,7 +176,10 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true 
             {canEdit && <TableCell className="no-print"><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
               <Button component={RouterLink} to={treatmentHistoryEditPath(row, returnTo)}
                 variant="outlined" size="small" sx={{ whiteSpace: 'nowrap', minHeight: 44 }}>確認・編集</Button>
-              <SafeTreatmentDeleteButton row={row} onDeleted={id => setDeletedIds(current => [...current, id])} />
+              <SafeTreatmentDeleteButton row={row} onDeleted={id => {
+                setDeletedIds(current => [...current, id]);
+                onRecordDeleted?.(id);
+              }} />
             </Stack></TableCell>}
           </TableRow>;
         })}</TableBody>
