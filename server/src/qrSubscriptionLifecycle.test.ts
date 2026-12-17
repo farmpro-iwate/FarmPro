@@ -80,3 +80,16 @@ test('rejects another farm, account, customer, subscription or invalid period', 
   const existing = transitionQrSubscription(null, base, verified, now) as QrContractState;
   assert.equal(transitionQrSubscription({ ...existing, farmId: 'another-farm' }, base, verified, now), null);
 });
+
+
+test('canceled subscription with unknown Stripe period end is inactive and not usable', () => {
+  const stopped = transitionQrSubscription(null, {
+    ...base, eventId: 'evt_QrNoEnd123', status: 'canceled', periodEnd: null,
+  }, { ...verified, currentPeriodEnd: null }, now);
+  assert.equal(stopped?.status, 'inactive');
+  assert.equal(stopped?.expiresAt, null);
+  assert.equal(qrIsUsable(stopped ?? null, now * 1000), false);
+  assert.equal(transitionQrSubscription(null, {
+    ...base, eventId: 'evt_QrInvalidActive123', status: 'active', periodEnd: null,
+  }, { ...verified, currentPeriodEnd: null }, now), null);
+});
