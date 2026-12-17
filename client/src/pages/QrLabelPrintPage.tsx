@@ -217,7 +217,8 @@ export function QrLabelPrintPage() {
         </Paper>
       )}
       <Box className="qr-controls">
-        <Button component={RouterLink} to="/" variant="outlined">ホームへ戻る</Button>
+        <Button component={RouterLink} to="/qr-management" variant="outlined">牛房管理へ戻る</Button>
+      <Button component={RouterLink} to="/" variant="outlined">ホームへ戻る</Button>
       </Box>
     </Box>
   );
