@@ -37,6 +37,7 @@ import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { cattlePlanDestination, localCattlePlanToday, planAnimalMatch, type CattlePlanSnapshot } from '../utils/cattleBreedingPlans';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { homeTaskStatus, type HomeTaskStatus } from '../utils/homeTaskWindow';
+import { treatmentRecoveryReviews } from '../utils/treatmentRecoveryReview';
 import {
   FARM_STORY_CATEGORIES,
   farmStoryPreferenceKey,
@@ -787,6 +788,27 @@ function HomeContent({ preferenceScope, onContextChanged }: {
       ? formatTemporaryCalfNumber(selectedStory.earTag, selectedStory.birthday)
       : value(selectedStory?.earTag);
 
+  const recoveryTaskItems: HomeTaskItem[] = treatmentRecoveryReviews(treatments, todayText()).map(item => ({
+    id: `recovery-review-${item.source.id}`,
+    status: '要対応',
+    plannedDate: item.reviewDate,
+    content: (
+      <HomeTaskCard
+        to={`/treatments/${encodeURIComponent(String(item.source.id))}/edit`}
+        status={item.state}
+        statusColor={item.state === '確認待ち' ? 'warning' : 'default'}
+        category="治療の回復確認"
+        date={item.latestDate}
+        dateLabel="最終記録"
+        title={`耳標 ${item.source.targetNumber}　${item.source.targetName}`}
+        detail={item.state === '確認待ち'
+          ? '治療・投薬の追加記録がありません。回復したか確認してください。'
+          : '一定期間記録がないため自動回復扱い（未確認）です。実際の状態を確認してください。'}
+        note="確認すると治療記録を開きます。過去の投薬・休薬情報は変更されません。"
+      />
+    ),
+  }));
+
   const breedingTaskItems: HomeTaskItem[] = todayPlans.map((item) => ({
     id: `breeding-${item.id}`,
     status: item.status,
@@ -941,7 +963,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
                   suppressedScheduleKeys={suppressedTodayScheduleKeys}
                   renderItems={(items, taskLoading, taskIssues) => (
                     <HomeTaskSections
-                      items={[...breedingTaskItems, ...items]}
+                      items={[...recoveryTaskItems, ...breedingTaskItems, ...items]}
                       today={todayText()}
                       loading={loading || taskLoading}
                       issues={[...todayPlanIssues, ...taskIssues]}
