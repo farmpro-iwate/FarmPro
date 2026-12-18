@@ -7,6 +7,8 @@ export type AnalysisOffspring = {
   key: string; number: string; name: string; birthday: string; sex: string; sire: string;
   birthMother: string; geneticMother: string; et: boolean; sources: string[];
   shippingDate: string; shippingAge: number | null; saleDate: string;
+  /** The date source for the combined shipping/sale age; shippingDate itself is never substituted. */
+  shippingAgeBasis?: 'shipping' | 'sale';
   price: number | null; weight: number | null; saleConflict: boolean;
   /** Actual birth weight and completed sale attributes, never estimated from age. */
   birthWeight?: number | null; marketName?: string; saleSex?: string; saleRecordId?: string; recordedSaleMother?: string;
@@ -78,6 +80,10 @@ export function offspringSaleDg(child: AnalysisOffspring): number | null {
   return !child.saleConflict && age !== null && age > 0 && birth !== null && weight !== null && weight >= birth
     ? (weight - birth) / age : null;
 }
+/** Date used to group the same age observation in farm and maternal views. */
+export function offspringAgeDate(child: AnalysisOffspring): string {
+  return child.shippingAge === null || child.saleConflict ? '' : child.shippingAgeBasis === 'sale' ? child.saleDate : child.shippingDate;
+}
 export function summarizeOffspringSales(children: readonly AnalysisOffspring[]) {
   const clear = children.filter(c => !c.saleConflict);
   const sold = clear.filter(c => Boolean(analysisDate(c.saleDate)) || c.price !== null);
@@ -91,6 +97,7 @@ export function summarizeOffspringSales(children: readonly AnalysisOffspring[]) 
     averagePrice: analysisMean(prices),
     weightCount: weights.length, averageWeight: analysisMean(weights),
     shippingCount: ages.length, averageShippingAge: analysisMean(ages),
+    saleDateAgeCount: clear.filter(c => c.shippingAge !== null && c.shippingAgeBasis === 'sale').length,
     dgCount: dgs.length, averageDg: analysisMean(dgs),
     sexCounts: (['雄', '去勢', '雌', '不明'] as const).map(sex => ({ sex, count: sold.filter(c => offspringComparisonSex(c) === sex).length })),
   };
@@ -314,8 +321,14 @@ export function buildMaternalAnalysis(
         (other.birthMother === mother || other.geneticMother === mother))) child.birthMother = mother;
     }
     child.sources = unique([...child.sources, '出荷販売']);
-    child.shippingDate = shippingDate; child.shippingAge = analysisDays(child.birthday, shippingDate);
+    child.shippingDate = shippingDate;
     child.saleDate = sale.status === '販売済み' ? saleDate : '';
+    // Use actual shipment first. Only an EMPTY actual shipment date allows fallback to a completed sale.
+    // A malformed/future shipment date or a planned date must never silently become an actual shipment.
+    const ageDate = shippingDate || (!text(sale.shippingDate) ? child.saleDate : '');
+    child.shippingAge = analysisDays(child.birthday, ageDate);
+    child.shippingAgeBasis = child.shippingAge === null ? undefined : shippingDate ? 'shipping' : 'sale';
+    if (text(sale.shippingDate) && !shippingDate) issues.add('不正・未来の実出荷日があるため、該当する出荷・販売日齢を集計していません。');
     child.marketName = text(sale.marketName);
     child.saleSex = sale.status === '販売済み' ? text(sale.sex) : '';
     child.saleRecordId = sale.status === '販売済み' ? text(sale.id) : '';

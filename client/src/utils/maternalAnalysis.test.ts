@@ -55,11 +55,19 @@ describe('maternal analysis from existing records', () => {
     expect(row.averageInterval).toBeNull(); expect(row.averagePrice).toBeNull(); expect(row.priceCount).toBe(0);
     expect(run(fixture({ calves: [calf()], sales: [sale('s1', { salePrice: '0' })] })).mothers[0].averagePrice).toBe(0);
   });
-  it('uses the shipping date, never the sale or planned date, for shipping age', () => {
+  it('prefers actual shipping date, falls back to completed sale date only when shipping is blank, never uses a plan', () => {
     const row = run(fixture({ calves: [calf()], sales: [sale()] })).mothers[0];
     expect(row.averageShippingAge).toBe(273); expect(row.averagePrice).toBe(700000);
     const noShipping = run(fixture({ calves: [calf()], sales: [sale('s', { shippingDate: '', shippingPlanDate: '2026-10-01' })] })).mothers[0];
-    expect(noShipping.averageShippingAge).toBeNull(); expect(noShipping.averagePrice).toBe(700000);
+    expect(noShipping.averageShippingAge).toBe(274); expect(noShipping.averagePrice).toBe(700000);
+    expect(noShipping.offspring[0]).toMatchObject({ shippingDate: '', shippingAgeBasis: 'sale', shippingAge: 274 });
+    expect(row.offspring[0].shippingAgeBasis).toBe('shipping');
+    const exact = run(fixture({ calves: [calf(10, { birthday: '2026-02-06' })], sales: [sale('s', { birthday: '2026-02-06', shippingDate: '', saleDate: '2026-10-02' })] })).mothers[0];
+    expect(exact.averageShippingAge).toBe(238);
+    for (const shippingDate of ['2026-02-30', '2027-01-01']) {
+      expect(run(fixture({ calves: [calf()], sales: [sale('s', { shippingDate })] })).mothers[0].averageShippingAge).toBeNull();
+    }
+    expect(run(fixture({ calves: [calf()], sales: [sale('s', { status: '出荷済み', shippingDate: '', shippingPlanDate: '2026-10-01' })] })).mothers[0].averageShippingAge).toBeNull();
   });
   it('excludes plans, cancellations, adult sales, deletions, future and invalid sale dates', () => {
     for (const extra of [{ status: '出荷予定' }, { status: '取消' }, { targetType: '成牛' }, { deletedAt: '2026-10-03' }, { saleDate: '2027-01-01' }, { saleDate: '2026-02-30' }]) {

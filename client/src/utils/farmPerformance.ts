@@ -1,10 +1,10 @@
-import { analysisMean, type MaternalAnalysis } from './maternalAnalysis';
+import { analysisMean, offspringAgeDate, type MaternalAnalysis } from './maternalAnalysis';
 
 export type FarmPerformanceRow = {
   period: string; calvingCount: number; intervalCount: number; averageInterval: number | null;
   serviceCount: number; checkedCount: number; conceivedCount: number; pregnancyRate: number | null;
   soldCount: number; priceCount: number; saleTotal: number | null; averagePrice: number | null;
-  shippingCount: number; averageShippingAge: number | null; unmatchedCalvings: number;
+  shippingCount: number; saleDateAgeCount: number; averageShippingAge: number | null; unmatchedCalvings: number;
 };
 export type FarmPerformance = {
   total: FarmPerformanceRow; periods: FarmPerformanceRow[]; years: string[];
@@ -22,13 +22,14 @@ export function buildFarmPerformance(analysis: MaternalAnalysis, year: string, a
     const conceived = checks.filter(s => s.conceived).length;
     const sold = offspring.filter(c => !c.saleConflict && matches(c.saleDate, period));
     const prices = sold.flatMap(c => c.price !== null ? [c.price] : []);
-    const shipped = offspring.filter(c => !c.saleConflict && c.shippingAge !== null && matches(c.shippingDate, period));
+    const shipped = offspring.filter(c => !c.saleConflict && c.shippingAge !== null && matches(offspringAgeDate(c), period));
     return {
       period, calvingCount: calvings.length, intervalCount: intervals.length, averageInterval: analysisMean(intervals),
       serviceCount: services.filter(s => matches(s.date, period)).length,
       checkedCount: checks.length, conceivedCount: conceived, pregnancyRate: checks.length ? conceived / checks.length * 100 : null,
       soldCount: sold.length, priceCount: prices.length, saleTotal: prices.length ? prices.reduce((sum, v) => sum + v, 0) : null,
       averagePrice: analysisMean(prices), shippingCount: shipped.length,
+      saleDateAgeCount: shipped.filter(c => c.shippingAgeBasis === 'sale').length,
       averageShippingAge: analysisMean(shipped.map(c => c.shippingAge!)), unmatchedCalvings: calvings.filter(c => !c.matchedMother).length,
     };
   };
