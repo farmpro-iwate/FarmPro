@@ -30,6 +30,8 @@ export type Cattle = {
   blvStatus: string;
   stage?: CattleStage;
   sourceCalfId?: number;
+  /** Stable source ledger ID, verified together with animalUid. */
+  sourceCalfSyncId?: string;
   acquisitionMethod?: CattleAcquisitionMethod;
   acquisitionDate?: string;
   acquisitionPrice?: number;
