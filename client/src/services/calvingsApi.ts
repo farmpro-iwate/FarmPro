@@ -1,3 +1,4 @@
+import { hasBreedingAnimalLink,resolveBoundBreedingCow } from './breedingAnimalLink';
 import {
   deleteRecord,
   getAllRecords,
@@ -391,14 +392,14 @@ export async function fetchCalving(id: string) {
 
 export async function createCalving(record: CalvingRecord) {
   const context = calvingSyncContext();
-  const normalized = protectFreeCalvingEdit(normalizeRecord(record), getFarmProPlan(context.plan).multiDeviceSync);
+  let normalized = protectFreeCalvingEdit(normalizeRecord(record), getFarmProPlan(context.plan).multiDeviceSync);
   if (!record.breedingId) {
     const saved = await saveRecord('calvings', normalized);
     return withComputedFields(await syncSavedCalvingIfEnabled(saved, context));
   }
 
   const database = await openFarmProDatabase();
-  const transaction = database.transaction(['calvings', 'breedings'], 'readwrite');
+  const transaction = database.transaction(['calvings', 'breedings','cattle'], 'readwrite');
   const calvingsStore = transaction.objectStore('calvings');
   const breedingsStore = transaction.objectStore('breedings');
   let breeding = await waitForRequest(
@@ -414,6 +415,17 @@ export async function createCalving(record: CalvingRecord) {
   if (!breeding) {
     transaction.abort();
     throw new Error('連携する繁殖記録が見つかりません。');
+  }
+  if (hasBreedingAnimalLink(breeding)) {
+    const cattle = await waitForRequest(transaction.objectStore('cattle').getAll());
+    const cow=resolveBoundBreedingCow(breeding,cattle);
+    if (!cow || (record.cattleId && String(cow.id)!==String(record.cattleId)) ||
+        (record.cowId!==cow.earTag && record.cowId!==breeding.cowEarTag) ||
+        (record.cowName!==cow.name && record.cowName!==breeding.cowName)) {
+      transaction.abort();
+      throw new Error('繁殖記録の母牛と分娩対象の共通IDが一致しません。分娩記録は保存していません。');
+    }
+    normalized={...normalized,cattleId:String(cow.id),cowId:cow.earTag,cowName:cow.name};
   }
   if (breeding.calvingId) {
     const linkedRecord = await waitForRequest(
