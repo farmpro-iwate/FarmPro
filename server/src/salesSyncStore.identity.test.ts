@@ -46,3 +46,9 @@ test('unrelated targets are never compared as two calves', () => {
   assert.equal(sameSaleAnimal(sale(),
     sale({ id: 'sale-b', targetType: '成牛' })), false);
 });
+
+test('portable sale duplicate remains detectable after local ID or label changes',()=>{
+ const bound=sale({targetAnimalUid:'11111111-1111-4111-8111-111111111111',targetAnimalSyncId:'manual-calf:one',targetAnimalKind:'calf'});
+ assert.equal(sameSaleAnimal(bound,{...bound,id:'another',calfId:'99',targetNumber:'9999'}),true);
+ assert.equal(sameSaleAnimal(bound,{...bound,targetAnimalUid:'22222222-2222-4222-8222-222222222222',targetAnimalSyncId:'manual-calf:two'}),false);
+});
