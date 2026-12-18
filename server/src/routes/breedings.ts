@@ -10,6 +10,10 @@ function mutationError(error: unknown, res: Response, deleting = false): void {
     res.status(412).json({ message: deleting
       ? '繁殖記録が変更されているため、削除していません。最新の記録を確認してください'
       : '繁殖記録の確認条件が一致しないため、保存していません。最新の記録を確認してください' });
+  } else if (code === 'TREATMENT_ANIMAL_SOURCE_PENDING') {
+    res.status(503).json({message:'対象牛のクラウド同期がまだ完了していません。繁殖記録を保持して再送します'});
+  } else if (code === 'TREATMENT_ANIMAL_LINK_CONFLICT') {
+    res.status(409).json({message:'繁殖対象牛の共通IDが一致しないため、同期を中止しました'});
   } else if (code === 'BREEDING_RECORD_DELETED') {
     res.status(409).json({ message: 'この繁殖記録は削除済みのため、保存していません。最新の記録を確認してください' });
   } else if (code === 'BREEDING_SYNC_CONFLICT') {
@@ -75,7 +79,7 @@ breedingsRouter.post('/', async (req, res) => {
   }
   try {
     const item = await createBreeding(req.body);
-    if (item.inseminationDate || item.transferDate) {
+    if (!item.targetAnimalUid && (item.inseminationDate || item.transferDate)) {
       await markCattleAsBreeding(item.cowEarTag);
     }
     res.status(201).json(item);
@@ -98,7 +102,7 @@ breedingsRouter.put('/:id', async (req, res) => {
       res.status(404).json({ message: '繁殖記録が見つかりません' });
       return;
     }
-    if (item.inseminationDate || item.transferDate) {
+    if (!item.targetAnimalUid && (item.inseminationDate || item.transferDate)) {
       await markCattleAsBreeding(item.cowEarTag);
     }
     res.json(item);

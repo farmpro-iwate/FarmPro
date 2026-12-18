@@ -1,3 +1,6 @@
+import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
+import { getCattleList } from '../services/api';
+import type { Cattle } from '../types/cattle';
 ﻿import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -97,6 +100,7 @@ export function CalvingForm() {
     actualCalvingDate: openedFromCattle ? '' : today(),
   }));
   const [breedingRecords, setBreedingRecords] = useState<Breeding[]>([]);
+  const [cattleLedger,setCattleLedger]=useState<Cattle[]>([]);
   const [manualEntry, setManualEntry] = useState(false);
   const [loadingBreedings, setLoadingBreedings] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -114,7 +118,8 @@ export function CalvingForm() {
   useEffect(() => {
     async function loadBreedings() {
       try {
-        const records = await getBreedingList();
+        const [records,cattle] = await Promise.all([getBreedingList(),getCattleList()]);
+        setCattleLedger(cattle);
         setBreedingRecords(records);
       } catch (err) {
         const errorMessage = err instanceof Error ? err.message : '分娩記録を登録できませんでした。';
@@ -134,29 +139,33 @@ export function CalvingForm() {
     loadBreedings();
   }, []);
 
+  const matchesLinkedCow=(record:Breeding) => {
+    if (!hasBreedingAnimalLink(record)) return record.cowEarTag===linkedEarTag && (!linkedCowName || !record.cowName || record.cowName===linkedCowName);
+    const cow=resolveBoundBreedingCow(record,cattleLedger);
+    return !!cow && (linkedCattleId ? String(cow.id)===linkedCattleId : cow.earTag===linkedEarTag && cow.name===linkedCowName);
+  };
   const pregnantBreedingRecords = useMemo(
-    () => breedingRecords.filter(isPregnantBreeding),
-    [breedingRecords],
+    () => breedingRecords.filter(record=>isPregnantBreeding(record) && (!hasBreedingAnimalLink(record) || resolveBoundBreedingCow(record,cattleLedger))),
+    [breedingRecords,cattleLedger],
   );
 
   const availableBreedingRecords = useMemo(
     () => openedFromBreeding
-      ? pregnantBreedingRecords.filter((record) => record.cowEarTag === linkedEarTag && record.cowName === linkedCowName)
+      ? pregnantBreedingRecords.filter(matchesLinkedCow)
       : pregnantBreedingRecords,
-    [linkedCowName, linkedEarTag, openedFromBreeding, pregnantBreedingRecords],
+    [linkedCowName, linkedEarTag, linkedCattleId, cattleLedger, openedFromBreeding, pregnantBreedingRecords],
   );
 
   const currentCowExpectedRecord = useMemo(() => {
     if (!openedFromCattle) return undefined;
     return [...breedingRecords]
       .filter((record) =>
-        record.cowEarTag === linkedEarTag &&
-        (!linkedCowName || !record.cowName || record.cowName === linkedCowName) &&
+        matchesLinkedCow(record) &&
         record.breedingStatus !== '分娩済み' &&
         Boolean(record.expectedCalvingDate),
       )
       .sort((a, b) => breedingActionDate(b).localeCompare(breedingActionDate(a)))[0];
-  }, [breedingRecords, linkedCowName, linkedEarTag, openedFromCattle]);
+  }, [breedingRecords, cattleLedger, linkedCattleId, linkedCowName, linkedEarTag, openedFromCattle]);
 
   const daysText = useMemo(
     () => calculateDaysFromExpected(form.actualCalvingDate, form.expectedCalvingDate),
@@ -186,13 +195,17 @@ export function CalvingForm() {
   }
 
   function applyBreeding(record: Breeding) {
+    const bound=hasBreedingAnimalLink(record)?resolveBoundBreedingCow(record,cattleLedger):undefined;
+    if (hasBreedingAnimalLink(record) && (!bound || (linkedCattleId && String(bound.id)!==linkedCattleId))) {
+      setError('繁殖記録の対象牛を確認できません。牛台帳を確認してください。');return;
+    }
     const sameLinkedCow = Boolean(linkedCattleId) && record.cowEarTag === linkedEarTag;
     setForm((prev) => ({
       ...prev,
-      cattleId: sameLinkedCow ? linkedCattleId : '',
+      cattleId: bound ? String(bound.id) : sameLinkedCow ? linkedCattleId : '',
       breedingId: String(record.id),
-      cowId: record.cowEarTag,
-      cowName: record.cowName,
+      cowId: bound ? bound.earTag : record.cowEarTag,
+      cowName: bound ? bound.name : record.cowName,
       expectedCalvingDate: record.expectedCalvingDate,
     }));
   }

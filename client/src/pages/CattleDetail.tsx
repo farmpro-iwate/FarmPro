@@ -1,3 +1,4 @@
+import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { AnimalActivityRecords } from '../components/AnimalActivityRecords';
 import { medicationHistoryDetail, resolveTreatmentAnimal, TreatmentHistoryPanel, treatmentHistoryEditPath } from '../components/TreatmentHistory';
@@ -282,7 +283,7 @@ export function CattleDetail() {
       const calvingData = [...snapshot.calvings] as AnyRow[];
       const salesData = [...snapshot.sales] as AnyRow[];
       const cycleDays = snapshot.cycleDays || 21;
-      setBreedings(breedingData.map((row) => withEtHeatBasedSchedule(row, cycleDays)).filter((row) => sameCow(row, selected)));
+      setBreedings(breedingData.map((row) => withEtHeatBasedSchedule(row, cycleDays)).filter((row) => hasBreedingAnimalLink(row) ? String(resolveBoundBreedingCow(row,cattleLedger)?.id ?? '')===String(selected.id) : sameCow(row, selected)));
       setVaccines((vaccineData as AnyRow[]).filter((row) => sameCow(row, selected)));
       setSchedules((scheduleData as AnyRow[]).filter((row) => sameCow(row, selected)));
       const treatmentLedger = {

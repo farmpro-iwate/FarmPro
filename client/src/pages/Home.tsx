@@ -1,3 +1,4 @@
+import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
@@ -516,7 +517,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
       const eventDate = performedDate || confirmedHeatDate;
       if (!eventDate || eventDate > todayText()) return;
       const detailParts = [row.breedingStatus, row.pregnancyResult !== '未鑑定' ? row.pregnancyResult : '', row.transferCancelReason].filter(Boolean);
-      const cattleMatch = cattle.find((animal) => String(animal.earTag) === String(row.cowEarTag));
+      const cattleMatch = hasBreedingAnimalLink(row) ? resolveBoundBreedingCow(row,cattle) : cattle.find((animal) => String(animal.earTag) === String(row.cowEarTag));
       items.push({
         id: `breeding-${row.id}`,
         date: eventDate,
@@ -733,7 +734,8 @@ function HomeContent({ preferenceScope, onContextChanged }: {
       const breedingStatus = String(row.breedingStatus || '');
       const isCalved = breedingStatus === '分娩済み';
       const isPregnant = ['受胎', '妊娠'].includes(pregnancyResult);
-      const cowKey = String(row.cowEarTag || row.cowName || row.id);
+      if (hasBreedingAnimalLink(row) && !resolveBoundBreedingCow(row,cattle)) return;
+      const cowKey = String(row.targetAnimalUid || row.cowEarTag || row.cowName || row.id);
 
       if (!isCalved && isPregnant) pregnantCows.add(cowKey);
       if (isCalved) return;

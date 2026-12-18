@@ -249,3 +249,31 @@ test('backup validation accepts valid tombstones and rejects ambiguous IDs and n
     [{ id: 'bad', deletedAt: 'not-a-date' }], [{ id: 'bad', deletedAt: '1' }], [{ id: 'bad', deletedAt: true }],
   ]) assert.throws(() => store.validateBreedingBackupRecords(invalid), /INVALID_BACKUP_BREEDINGS/);
 });
+
+test('portable breeding link is farm scoped and immutable, including old-client edits', async () => {
+  const uid='aaaa1111-1111-4111-8111-111111111111';
+  const syncId='idn:1234567890';
+  const linked=input({targetAnimalUid:uid,targetAnimalSyncId:syncId,targetAnimalKind:'cattle'});
+  const otherFarm='breeding-portable-other';
+  const farm='breeding-portable-main';
+  const seed=async (id:string)=>{
+    const dir=path.join(temporaryDataDir,'farms',id);
+    await fs.mkdir(dir,{recursive:true});
+    await fs.writeFile(path.join(dir,'cattle-record-sync.json'),JSON.stringify([{id:syncId,animalUid:uid,earTag:'FIXTURE-COW',name:'Fixture cow'}]));
+  };
+  await seed(otherFarm);
+  await runWithFarm(farm,async()=>{
+    await assert.rejects(store.syncBreeding('portable',linked),/TREATMENT_ANIMAL_SOURCE_PENDING/);
+    await seed(farm);
+    await assert.rejects(store.syncBreeding('portable',{...linked,targetAnimalSyncId:'idn:wrong'}),/TREATMENT_ANIMAL_LINK_CONFLICT/);
+    const saved=await store.syncBreeding('portable',linked);
+    assert.equal(saved.targetAnimalUid,uid);
+    const edited=await store.syncBreeding('portable',input({note:'old-client edit',updatedAt:laterTime}));
+    assert.equal(edited.targetAnimalUid,uid);
+    assert.equal(edited.targetAnimalSyncId,syncId);
+    const before=await bytes(farm);
+    await assert.rejects(store.syncBreeding('portable',{...linked,cowEarTag:'OTHER',updatedAt:laterTime}),/TREATMENT_ANIMAL_LINK_CONFLICT/);
+    await assert.rejects(store.syncBreeding('portable',{...linked,targetAnimalUid:'bbbb2222-2222-4222-8222-222222222222',updatedAt:laterTime}),/TREATMENT_ANIMAL_LINK_CONFLICT/);
+    assert.equal(await bytes(farm),before);
+  });
+});

@@ -12,6 +12,7 @@ import { createPasswordHash, createToken, type AuthUser, type FarmProUser } from
 import { requireAuth } from '../../../server/src/authMiddleware';
 import { animalUidMigrationRouter } from '../../../server/src/routes/animalUidMigration';
 import { cattleRouter } from '../../../server/src/routes/cattle';
+import { breedingsRouter } from '../../../server/src/routes/breedings';
 import { treatmentsRouter } from '../../../server/src/routes/treatments';
 import { calvesRouter } from '../../../server/src/routes/calves';
 import type { CattleInput } from '../types/cattle';
@@ -155,9 +156,10 @@ beforeEach(async () => {
   app.use('/api/cattle', cattleRouter);
   app.use('/api/calves', calvesRouter);
   app.use('/api/treatments', treatmentsRouter);
+  app.use('/api/breedings', breedingsRouter);
   // Unchanged secondary readers used by the actual list UI get empty fixture histories.
   app.get('/api/operator/access', (_request: unknown, response: any) => response.json({ operator: false }));
-  for (const resource of ['masters', 'breedings', 'calvings', 'sales', 'expenses']) {
+  for (const resource of ['masters', 'calvings', 'sales', 'expenses']) {
     app.get(`/api/${resource}/record-sync`, (_request: unknown, response: any) => response.json([]));
   }
   server = app.listen(0, '127.0.0.1') as Server;
@@ -731,4 +733,30 @@ it('calf treatment keeps a portable link across devices and promotion, not a reu
   expect(await raw(cloudFile)).toBe(before);
   await expect(phone.treatments.updateTreatment(history[0].id,{...input,targetNumber:'OTHER',targetName:'unrelated'})).rejects.toThrow('対象牛');
   expect(await raw(cloudFile)).toBe(before);
+});
+
+it('breeding history travels across two device stores without attaching to reused display labels', async()=>{
+  const pc=await enterBrowser(undefined,users[0]);
+  const cow=await pc.cattle.createCattle({...cattleInput,stage:'育成牛'});
+  const pcBreeding=await import('./breedingApi');
+  const {toCloudBreeding}=await import('./breedingSyncProtocol');
+  const form=toCloudBreeding({id:'fixture',cowEarTag:cow.earTag,cowName:cow.name,heatDate:'2026-12-01',breedingStatus:'発情確認'}) as unknown as import('../types/breeding').BreedingInput;
+  const saved=await pcBreeding.createBreeding(form,String(cow.id));
+  expect(saved).toMatchObject({targetAnimalUid:cow.animalUid,targetAnimalKind:'cattle',cloudSyncPending:false});
+  await pc.cattle.updateCattle(String(cow.id),{...cattleInput,stage:'育成牛',earTag:'FIXTURE-RENAMED',name:'変更後'});
+  const phone=await enterBrowser(undefined,users[0]);
+  const cows=await pull(phone,'cattle');
+  const original=cows.find(row=>row.animalUid===cow.animalUid)!;
+  expect(original.earTag).toBe('FIXTURE-RENAMED');
+  const phoneBreeding=await import('./breedingApi');
+  const history=await phoneBreeding.getBreedingList();
+  expect(history).toHaveLength(1);
+  const {resolveBoundBreedingCow}=await import('./breedingAnimalLink');
+  const unrelated={...original,id:999,earTag:cattleInput.earTag,name:cattleInput.name,animalUid:'bbbb2222-2222-4222-8222-222222222222',syncId:'idn:9999999999'};
+  expect(resolveBoundBreedingCow(history[0],[original,unrelated])).toBe(original);
+  expect(resolveBoundBreedingCow(history[0],[unrelated])).toBeUndefined();
+  await expect(phoneBreeding.updateBreeding(history[0].id,{...history[0],cowEarTag:'OTHER'})).rejects.toThrow('対象牛');
+  const {createCalving}=await import('./calvingsApi');
+  await expect(createCalving({breedingId:String(history[0].id),cattleId:'999',cowId:cattleInput.earTag,cowName:cattleInput.name,actualCalvingDate:'2026-12-18'} as import('./calvingsApi').CalvingRecord)).rejects.toThrow('共通ID');
+  expect(await phone.repository.getAllRecords('calvings')).toEqual([]);
 });

@@ -7,7 +7,7 @@ import * as breedingApi from '../services/breedingApi';
 
 vi.mock('../components/CattlePicker', () => ({
   CattlePicker: ({ onSelect }: any) => (
-    <button type="button" onClick={() => onSelect({ earTag: '9130', name: 'はな' })}>
+    <button type="button" onClick={() => onSelect({ id: 123, earTag: '9130', name: 'はな' })}>
       テスト牛を選択
     </button>
   ),
@@ -96,7 +96,7 @@ describe('HeatRegistrationForm', () => {
       note: '夕方に確認',
       breedingMethod: '未選択',
       breedingStatus: '発情確認',
-    }));
+    }), '123');
 
     expect(await screen.findByText('発情を保存しました。必要な場合だけ次の作業へ進んでください。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '種付を登録' })).toBeInTheDocument();

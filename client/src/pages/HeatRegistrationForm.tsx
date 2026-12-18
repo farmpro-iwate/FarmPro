@@ -72,10 +72,13 @@ export function HeatRegistrationForm() {
     cowName: targetName,
     heatDate,
   }));
+  const [selectedCattleId,setSelectedCattleId]=useState<string>();
+  const cardCattleId=returnTo.match(/^\/cattle\/([^/]+)$/)?.[1];
   const [saving, setSaving] = useState(false);
   const [savedId, setSavedId] = useState<string | number | null>(null);
 
   const setValue = (key: keyof BreedingInput, value: string) => {
+    if (key==='cowEarTag' || key==='cowName') setSelectedCattleId(undefined);
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -94,7 +97,7 @@ export function HeatRegistrationForm() {
         cowName,
         breedingMethod: '未選択',
         breedingStatus: '発情確認',
-      });
+      },selectedCattleId || (openedFromCattle && cardCattleId ? decodeURIComponent(cardCattleId) : undefined));
       setSavedId(created.id);
     } catch (error) {
       alert(error instanceof Error ? error.message : '発情を保存できませんでした。');
@@ -131,7 +134,7 @@ export function HeatRegistrationForm() {
               </Card>
             ) : (
               <CattlePicker breedingOnly
-                onSelect={(cattle) => setForm((prev) => ({ ...prev, cowEarTag: cattle.earTag, cowName: cattle.name }))}
+                onSelect={(cattle) => { setSelectedCattleId(String(cattle.id)); setForm((prev) => ({ ...prev, cowEarTag: cattle.earTag, cowName: cattle.name })); }}
               />
             )}
 

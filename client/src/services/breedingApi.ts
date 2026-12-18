@@ -1,3 +1,5 @@
+import { bindNewBreedingAnimal,retainBreedingAnimalLink,hasBreedingAnimalLink,sameBreedingAnimalLink } from './breedingAnimalLink';
+import { sameAnimalUid } from './animalUidIdentity';
 import {
   getAllRecords,
   getRecordById,
@@ -236,14 +238,19 @@ function sameCow(a?: string, b?: string) {
   return normalizeText(a) !== '' && normalizeText(a) === normalizeText(b);
 }
 
+function sameBreedingCow(input: BreedingInput, existing: StoredBreeding) {
+  if (hasBreedingAnimalLink(input) && hasBreedingAnimalLink(existing)) return sameAnimalUid(input.targetAnimalUid,existing.targetAnimalUid);
+  return sameCow(input.cowEarTag,existing.cowEarTag);
+}
+
 function isDuplicateHeat(input: BreedingInput, existing: StoredBreeding) {
   if (!input.heatDate) return false;
-  return sameCow(input.cowEarTag, existing.cowEarTag) && input.heatDate === existing.heatDate;
+  return sameBreedingCow(input, existing) && input.heatDate === existing.heatDate;
 }
 
 function isDuplicateInsemination(input: BreedingInput, existing: StoredBreeding) {
   if (input.breedingMethod !== '種付' || !input.inseminationDate) return false;
-  if (!sameCow(input.cowEarTag, existing.cowEarTag)) return false;
+  if (!sameBreedingCow(input, existing)) return false;
   if (input.inseminationDate !== existing.inseminationDate) return false;
   return normalizeText(input.bullName) === normalizeText(existing.bullName);
 }
@@ -692,7 +699,7 @@ export async function getBreedingListForHomeSummary(): Promise<Breeding[]> {
         const linkedPending = await hasPendingSupplyLinkedRecord('breedings', cloudId);
         assertBreedingSyncContext(context);
         included.add(cloudId);
-        if (linkedPending || local?.cloudSyncPending || local?.breedingSyncDeletePending || !sameBreedingRecord(previous, local)) {
+        if ((local && !sameBreedingAnimalLink(local,record)) || linkedPending || local?.cloudSyncPending || local?.breedingSyncDeletePending || !sameBreedingRecord(previous, local)) {
           if (local) result.push(local);
         } else {
           result.push({ ...record, recordKind: 'standard' } as StoredBreeding);
@@ -780,12 +787,15 @@ async function promoteHeiferAfterConfirmedPregnancy(record: Breeding): Promise<v
   }
 }
 
-export async function createBreeding(input: BreedingInput): Promise<Breeding> {
+export async function createBreeding(input: BreedingInput, selectedCattleId?: string): Promise<Breeding> {
   return saveBreedingThenPromote(() => withBreedingSync(async context => {
     ensureEtExpenseBreakdownIsSafe(input);
-    await ensureNoDuplicateBreeding(input);
+    const cattle = await getAllRecords('cattle');
     assertBreedingSyncContext(context);
-    const resolvedInput = await withResolvedBreedingMasters(input, context);
+    const linkedInput = {...input,...bindNewBreedingAnimal(input,cattle,selectedCattleId)} as BreedingInput;
+    await ensureNoDuplicateBreeding(linkedInput);
+    assertBreedingSyncContext(context);
+    const resolvedInput = await withResolvedBreedingMasters(linkedInput, context);
     assertBreedingSyncContext(context);
     const now = new Date().toISOString();
     const record: StoredBreeding = {
@@ -822,9 +832,10 @@ export async function updateBreeding(id: string | number, input: BreedingInput):
     assertBreedingNotBeingDeleted(existing);
 
     ensureEtExpenseBreakdownIsSafe(input);
-    await ensureNoDuplicateBreeding(input, id);
+    const linkedInput = {...input,...retainBreedingAnimalLink(existing,input)} as BreedingInput;
+    await ensureNoDuplicateBreeding(linkedInput, id);
     assertBreedingSyncContext(context);
-    const resolvedInput = await withResolvedBreedingMasters(input, context);
+    const resolvedInput = await withResolvedBreedingMasters(linkedInput, context);
     assertBreedingSyncContext(context);
     if (resolvedInput.embryoSource === 'farm_stock' && Number(resolvedInput.embryoCost || 0) > 0) {
       throw new Error('農場在庫の受精卵代は購入時に計上します。移植記録の受精卵代は0円にしてください。');
@@ -953,7 +964,7 @@ async function pullBreedingChanges(context: BreedingSyncContext): Promise<number
     .map(item => [String(item.cloudRecordId), item]));
   const legacyByIdentity = new Map<string, StoredBreeding[]>();
   for (const record of localRecords) {
-    if (record.cloudRecordId !== undefined && record.cloudRecordId !== '') continue;
+    if (hasBreedingAnimalLink(record) || (record.cloudRecordId !== undefined && record.cloudRecordId !== '')) continue;
     const identity = syncIdentity(record);
     legacyByIdentity.set(identity, [...(legacyByIdentity.get(identity) ?? []), record]);
   }
@@ -968,7 +979,9 @@ async function pullBreedingChanges(context: BreedingSyncContext): Promise<number
     const localRecord = localByCloudId.get(cloudId)
       ?? (direct && (direct.cloudRecordId === undefined || direct.cloudRecordId === '' ||
         String(direct.cloudRecordId) === cloudId) ? direct : undefined)
-      ?? (identityMatches.length === 1 ? identityMatches[0] : undefined);
+      ?? (!hasBreedingAnimalLink(cloudRecord) && identityMatches.length === 1 ? identityMatches[0] : undefined);
+    if (localRecord && !sameBreedingAnimalLink(localRecord,cloudRecord)) continue;
+    if (!localRecord && hasBreedingAnimalLink(cloudRecord) && identityMatches.length) continue;
     if (!isCloudRecordNewer(cloudRecord, localRecord)) continue;
     const localId = localRecord?.id ?? cloudRecord.id;
     const now = new Date().toISOString();
@@ -990,6 +1003,10 @@ async function pullBreedingChanges(context: BreedingSyncContext): Promise<number
     if (!localRecord.cloudSyncPending && !localRecord.breedingSyncDeletePending &&
         cloudId !== undefined && cloudId !== '' && !cloudIds.has(String(cloudId)) &&
         !await hasPendingSupplyLinkedRecord('breedings', String(cloudId))) {
+      if (hasBreedingAnimalLink(localRecord)) {
+        const tombstone = await fetchCloudBreeding(String(cloudId),context);
+        if (!tombstone?.deletedAt || !sameBreedingAnimalLink(localRecord,tombstone)) continue;
+      }
       if (await changeMatchingBreeding(context, localRecord.id, localRecord, undefined)) applied += 1;
     }
   }
