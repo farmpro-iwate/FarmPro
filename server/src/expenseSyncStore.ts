@@ -137,7 +137,7 @@ function hasSourceConflict(
 ): boolean {
   const identity = expenseSourceIdentity(input);
   return Boolean(identity && records.some(record =>
-    String(record.id) !== id && (!record.deletedAt || isFeedPurchase(input)) && expenseSourceIdentity(record) === identity));
+    String(record.id) !== id && expenseSourceIdentity(record) === identity));
 }
 
 export async function syncExpense(
@@ -157,7 +157,6 @@ export async function syncExpense(
     const index = records.findIndex((record) => String(record.id) === id);
     const existing = index >= 0 ? records[index] : undefined;
     if(records.filter(record=>String(record.id)===id).length>1)throw new Error('EXPENSE_SYNC_CONFLICT');
-    if(existing?.deletedAt&&!input.deletedAt)throw new Error('EXPENSE_SYNC_DELETED');
     const revision=existing?normalizeRecord(existing,existing).cloudUpdatedAt:undefined;
     if(options.ifMatch!==undefined&&(!revision||options.ifMatch!==JSON.stringify(revision)))throw new Error('EXPENSE_SYNC_CONFLICT');
     if(existing?.animalUid&&!options.ifMatch)throw new Error('EXPENSE_SYNC_CONFLICT');
@@ -169,6 +168,7 @@ export async function syncExpense(
         throw new Error('EXPENSE_SYNC_ALREADY_EXISTS');
       }
     }
+    if(existing?.deletedAt&&!input.deletedAt)throw new Error('EXPENSE_SYNC_DELETED');
     if (isFeedPurchase(existing)) {
       for (const key of ['sourceType', 'sourceId', 'sourceDetail'] as const) {
         if (input[key] !== undefined && input[key] !== existing![key]) {
