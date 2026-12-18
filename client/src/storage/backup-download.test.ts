@@ -16,6 +16,10 @@ import { clearStore } from './repository';
 
 describe('FarmPro backup download', () => {
   beforeEach(async () => {
+    window.localStorage.clear();
+    window.localStorage.setItem('farmpro.authUser', JSON.stringify({
+      id: 'backup-test-user', farmId: 'backup-test-farm', active: true, plan: 'free',
+    }));
     await clearStore('metadata');
     document.body.innerHTML = '';
   });
