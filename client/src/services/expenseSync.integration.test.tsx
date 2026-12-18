@@ -143,7 +143,7 @@ it('recovers one formal ET fee through real reconnect UI and authenticated HTTP,
   ]);
   expect(JSON.parse(await raw(farmFile('expenses-sync.json')))).toEqual([]);
   expect(requests.filter(row => row.method === 'PUT')).toEqual([
-    { stage: 'pc', method: 'PUT', pathname: uploadPath, condition: null, status: undefined },
+    { stage: 'pc', method: 'PUT', pathname: uploadPath, condition: '*', status: undefined },
   ]);
 
   const page = render(<MemoryRouter initialEntries={['/expenses']}>
@@ -207,12 +207,21 @@ it('recovers one formal ET fee through real reconnect UI and authenticated HTTP,
   expect(requests.filter(row => row.stage === 'pc-reload').every(row => row.method === 'GET')).toBe(true);
   opened.push(await (await import('../storage/db')).openFarmProDatabase());
 
+  const phoneUpdated=await phoneExpenses.updateExpense(phoneRows[0].id,{...phoneExpenses.recordToInput(phoneRows[0]),amount:'12000'});
+  expect(phoneUpdated.amount).toBe('12000');
+  const afterPhone=await raw(farmFile('expenses-sync.json'));
+  opened[2].close();vi.resetModules();stage='pc-stale';vi.stubGlobal('indexedDB',pcFactory);signIn(users[0]);
+  const stale=await import('./expensesApi');const staleRepo=await import('../storage/repository');
+  await expect(stale.updateExpense(saved.id,{...stale.recordToInput(afterReload[0]),amount:'9000'})).rejects.toThrow();
+  expect(await staleRepo.getRecordById('expenses',saved.id)).toMatchObject({amount:'10000'});
+  expect(await raw(farmFile('expenses-sync.json'))).toBe(afterPhone);
+  opened.push(await (await import('../storage/db')).openFarmProDatabase());
   stage = 'other-farm';
   const otherResponse = await fetch(`${origin}/api/expenses/record-sync`, {
     headers: { Authorization: `Bearer ${createToken(authUser(users[2]))}` },
   });
   expect(otherResponse.status).toBe(200);
   expect((await otherResponse.json()).map((row: { id: string }) => row.id)).toEqual(['expense:other-farm']);
-  expect(await raw(farmFile('expenses-sync.json'))).toBe(cloudAfterSave);
+  expect(await raw(farmFile('expenses-sync.json'))).toBe(afterPhone);
   expect(await Promise.all(protectedFiles.map(raw))).toEqual(beforeProtected);
 }, 20000);
