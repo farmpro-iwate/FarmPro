@@ -7,6 +7,7 @@ export function hasPendingSnapshotWrites(stores: FarmProBackup['stores']): boole
     for (const row of rows) {
       if (Object.entries(row).some(([field, value]) =>
         /Sync(?:FreeEdit|Delete)?Pending$/.test(field) && value === true)) return true;
+      if (name === 'metadata' && String(row.id).startsWith('supply-linked-sync:')) return true;
       if (name === 'metadata' && row.id === 'supply-inventory-sync-v1' &&
           (!Array.isArray(row.pending) || row.pending.length > 0)) return true;
     }
