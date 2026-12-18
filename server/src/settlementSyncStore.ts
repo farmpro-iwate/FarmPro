@@ -17,6 +17,7 @@ export type CloudSettlementExpense = {
   amount: string;
   target: string;
   animalType?: 'cattle' | 'calf';
+  animalUid?:string; animalSyncId?:string;
   animalId?: string;
   animalEarTag?: string;
   animalName?: string;
@@ -38,6 +39,7 @@ export type CloudSettlement = {
   saleIdentity?: {
     targetType: string; targetNumber: string; targetName: string;
     birthday: string; saleDate: string; calfId?: string; cattleId?: string;
+    targetAnimalUid?:string;targetAnimalSyncId?:string;targetAnimalKind?:'calf'|'cattle';cloudUpdatedAt?:string;
   };
   createdAt: string;
 };
