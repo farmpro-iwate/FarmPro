@@ -575,3 +575,70 @@ it('migration device inspection does not create a missing IndexedDB or upgrade a
   await expect(captureDeviceAnimalMigrationSnapshot('pc', farmId)).rejects.toThrow('揃っていません');
   expect(await factory.databases()).toEqual([{ name, version: 1 }]);
 });
+
+it('historical cloud inspection accounts for both legacy ledgers and both snapshot files without migrating them', async () => {
+  const pc = await enterBrowser(undefined, users[0]);
+  await create(pc, 'cattle');
+  await create(pc, 'calves');
+  const folder = path.join(root, 'farms', farmId);
+  const stamp = '2026-07-01T00:00:00.000Z';
+  const files: Record<string, string> = {
+    'cattle.json': JSON.stringify([{ ...cattleInput, id: 77, note: 'private legacy note' }]),
+    'calves.json': JSON.stringify([{ ...calfInput, id: 77 }]),
+    'cloudSnapshot.json': JSON.stringify({ savedAt: stamp, snapshot: { format:'farmpro-backup', schemaVersion:4,
+      appVersion:'old', exportedAt:stamp, farm:{ id:farmId, name:'private farm' }, stores:{
+        cattle:[{ ...cattleInput, id: 11 }], calves:[{ ...calfInput, id: 11, cloudSyncPending:true, animalSyncAttempt:{ secret:'private queue' } }],
+      } } }),
+    [`cloudSnapshot-${farmId}.json`]: JSON.stringify({ savedAt: stamp, revision:1, snapshot: { format:'farmpro-backup',
+      schemaVersion:5, appVersion:'new', exportedAt:stamp, farm:{ id:farmId, name:'private farm' },
+      stores:{ cattle:[], calves:[{ id:90, identificationNumber:'9999999999', birthday:'2025-01-01' }] } } }),
+  };
+  const originalLegacy = await raw(`farms/${farmId}/cattle.json`);
+  for (const [name, bytes] of Object.entries(files)) await fs.writeFile(path.join(folder,name), bytes);
+  const beforeCloud = await Promise.all([raw(file('cattle')), raw(file('calves'))]);
+  try {
+    const { captureHistoricalCloudAnimalInspection } = await import('./animalUidMigrationCapture');
+    const { auditHistoricalCloudAnimals } = await import('./animalUidHistoricalAudit');
+    const capture = await captureHistoricalCloudAnimalInspection(farmId);
+    expect(capture.sources).toHaveLength(8);
+    expect(JSON.stringify(capture)).not.toContain('private');
+    const report = auditHistoricalCloudAnimals(farmId,capture);
+    expect(report.historicalRowCount).toBe(5);
+    expect(report.findings.filter(f => f.status === 'corroborated-review-only')).toHaveLength(3);
+    expect(report.findings.filter(f => f.reasons.includes('historical-pending'))).toHaveLength(1);
+    expect(report.findings.filter(f => f.status === 'not-found-in-current')).toHaveLength(1);
+    expect(report.canWrite).toBe(false);
+    for (const [name, bytes] of Object.entries(files)) expect(await fs.readFile(path.join(folder,name),'utf8')).toBe(bytes);
+    expect(await Promise.all([raw(file('cattle')), raw(file('calves'))])).toEqual(beforeCloud);
+  } finally { await fs.writeFile(path.join(folder,'cattle.json'), originalLegacy); }
+});
+
+it('historical cloud inspection never copies a legacy snapshot and distinguishes missing, null, corrupt, and foreign data', async () => {
+  await enterBrowser(undefined, users[0]);
+  const folder = path.join(root, 'farms', farmId);
+  const scoped = path.join(folder,`cloudSnapshot-${farmId}.json`);
+  const legacy = path.join(folder,'cloudSnapshot.json');
+  const { captureHistoricalCloudAnimalInspection } = await import('./animalUidMigrationCapture');
+  let captured = await captureHistoricalCloudAnimalInspection(farmId);
+  expect(captured.sources.filter(s => s.source === 'scoped-snapshot' || s.source === 'legacy-snapshot').every(s => s.status === 'missing')).toBe(true);
+  await expect(fs.stat(scoped)).rejects.toMatchObject({ code:'ENOENT' });
+  await fs.writeFile(legacy, 'null');
+  captured = await captureHistoricalCloudAnimalInspection(farmId);
+  expect(captured.sources.filter(s => s.source === 'legacy-snapshot').every(s => s.status === 'empty-placeholder')).toBe(true);
+  const stamp = '2026-07-01T00:00:00.000Z';
+  const valid = { snapshot:{ format:'farmpro-backup', schemaVersion:4, appVersion:'old', exportedAt:stamp,
+    farm:{ id:farmId }, stores:{ cattle:[{ id:10, earTag:'9999' }] } } };
+  await fs.writeFile(legacy, JSON.stringify(valid));
+  captured = await captureHistoricalCloudAnimalInspection(farmId);
+  expect(captured.sources.find(s => s.source === 'legacy-snapshot' && s.ledger === 'cattle')).toMatchObject({ status:'present', rows:[{ id:10, earTag:'9999' }] });
+  expect(captured.sources.find(s => s.source === 'legacy-snapshot' && s.ledger === 'calves')?.status).toBe('missing');
+  await expect(fs.stat(scoped)).rejects.toMatchObject({ code:'ENOENT' });
+  await fs.writeFile(scoped,'broken-json');
+  await fs.writeFile(legacy,JSON.stringify({ snapshot:{ ...valid.snapshot, farm:{ id:otherFarmId } } }));
+  const foreignBytes = await fs.readFile(legacy,'utf8');
+  captured = await captureHistoricalCloudAnimalInspection(farmId);
+  expect(captured.sources.filter(s => s.source === 'scoped-snapshot').every(s => s.status === 'unavailable' && s.rows === undefined)).toBe(true);
+  expect(captured.sources.filter(s => s.source === 'legacy-snapshot').every(s => s.status === 'farm-unverified' && s.rows === undefined)).toBe(true);
+  expect(await fs.readFile(scoped,'utf8')).toBe('broken-json');
+  expect(await fs.readFile(legacy,'utf8')).toBe(foreignBytes);
+});
