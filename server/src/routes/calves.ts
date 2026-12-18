@@ -30,6 +30,18 @@ calvesRouter.put('/record-sync/:id', async (req, res) => {
     }));
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
+    if (code === 'ANIMAL_UID_PRECONDITION_REQUIRED') {
+      res.status(412).json({ message: '個体の更新条件が確認できないため保存していません。最新の記録を確認してください' });
+      return;
+    }
+    if (code === 'ANIMAL_UID_CONFLICT' || code === 'ANIMAL_UID_REVIEW_REQUIRED') {
+      res.status(409).json({ message: '個体共通IDを安全に確認できないため保存していません。既存記録を保持します' });
+      return;
+    }
+    if (code === 'ANIMAL_UID_INVALID') {
+      res.status(400).json({ message: '個体共通IDの形式が不正です' });
+      return;
+    }
     if (code === 'CALF_SYNC_PRECONDITION_FAILED') {
       res.status(412).json({ message: '子牛台帳の確認条件が一致しないため、保存していません。最新の記録を確認してください' });
       return;
@@ -54,7 +66,20 @@ calvesRouter.delete('/record-sync/:id', async (req, res) => {
       ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match'),
     }));
   } catch (error) {
-    if (error instanceof Error && error.message === 'CALF_SYNC_PRECONDITION_FAILED') {
+    const code = error instanceof Error ? error.message : '';
+    if (code === 'ANIMAL_UID_PRECONDITION_REQUIRED') {
+      res.status(412).json({ message: '個体の更新条件が確認できないため保存していません。最新の記録を確認してください' });
+      return;
+    }
+    if (code === 'ANIMAL_UID_CONFLICT' || code === 'ANIMAL_UID_REVIEW_REQUIRED') {
+      res.status(409).json({ message: '個体共通IDを安全に確認できないため保存していません。既存記録を保持します' });
+      return;
+    }
+    if (code === 'ANIMAL_UID_INVALID') {
+      res.status(400).json({ message: '個体共通IDの形式が不正です' });
+      return;
+    }
+    if (code === 'CALF_SYNC_PRECONDITION_FAILED') {
       res.status(412).json({ message: '子牛台帳が変更されているため、削除していません。最新の記録を確認してください' });
       return;
     }

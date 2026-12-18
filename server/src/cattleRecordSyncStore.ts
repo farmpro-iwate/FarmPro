@@ -1,11 +1,13 @@
 import { readJson, writeJson } from './jsonStore';
 import { currentFarmId } from './farmContext';
 import { isDeepStrictEqual } from 'node:util';
+import { validateAnimalUidWrite } from './animalUidWriteGuard';
 import type { AnimalLifecycle } from './animalLifecycle';
 
 export type SyncedCattleRecord = {
   lifecycle?: AnimalLifecycle;
   id: string;
+  animalUid?: string;
   legacyId?: number;
   earTag: string;
   identificationNumber?: string;
@@ -158,7 +160,8 @@ export async function syncCattleRecord(
   }
   if (existing?.deletedAt && !input.deletedAt) throw new Error('CATTLE_RECORD_DELETED');
 
-  const synced = normalizeRecord({ ...input, id }, existing);
+  const animalUid = validateAnimalUidWrite(records, { ...input, id }, existing, { expectedRevision: expected, createOnly: conditions.ifNoneMatch === '*' });
+  const synced = normalizeRecord({ ...input, id, ...(animalUid !== undefined ? { animalUid } : {}) }, existing);
   // A repeated successful PUT can carry the previous revision after its ACK
   // was lost. Confirm the exact content and timestamp without another write.
   if (existing && sameRecordContent(synced, normalizeRecord(existing, existing))) {
@@ -211,6 +214,7 @@ export async function deleteSyncedCattleRecord(id: string, conditions: CattleRec
     const existing = index >= 0 ? records[index] : undefined;
     // Retrying a confirmed deletion must not advance its revision or revive it.
     if (existing?.deletedAt) return withoutLocalSyncState(existing);
+    if (existing?.animalUid !== undefined) validateAnimalUidWrite(records, existing, existing, { expectedRevision: expected, createOnly: false });
     if (expected !== undefined && (!existing || existing.cloudUpdatedAt !== expected)) {
       throw new Error('CATTLE_RECORD_SYNC_PRECONDITION_FAILED');
     }
@@ -238,7 +242,8 @@ export async function createSyncedCattleRecordIfAbsent(id: string, input: Synced
       !r.deletedAt && (r.earTag.trim() === input.earTag.trim() ||
       String(r.identificationNumber ?? '').trim() === identificationNumber)
     ))) throw new Error('CATTLE_RECORD_ALREADY_EXISTS');
-    const created = normalizeRecord({ ...input, id });
+    const animalUid = validateAnimalUidWrite(records, { ...input, id }, undefined, { createOnly: true });
+    const created = normalizeRecord({ ...input, id, ...(animalUid !== undefined ? { animalUid } : {}) });
     records.push(created);
     await writeJson(fileName, records);
     return created;

@@ -15,6 +15,8 @@ export type ImportedOffspringHistory = {
 };
 
 export type Cattle = {
+  /** Internal immutable identity; legacy rows may not have one. */
+  animalUid?: string;
   lifecycle?: AnimalLifecycle;
   id: number;
   earTag: string;

@@ -1,0 +1,33 @@
+name: Verify animal UID write safety
+on:
+  pull_request:
+    paths:
+      - 'server/src/animalUidWriteGuard*'
+      - 'server/src/calfSyncStore.ts'
+      - 'server/src/cattleRecordSyncStore.ts'
+      - 'server/src/routes/calves.ts'
+      - 'server/src/routes/cattle.ts'
+      - 'client/src/services/calfPromotionRecovery*'
+      - 'client/src/services/api.ts'
+      - 'client/src/services/calfApi.ts'
+      - 'client/src/types/calf.ts'
+      - 'client/src/types/cattle.ts'
+      - '.github/workflows/verify-animal-uid-safety.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix server
+      - working-directory: server
+        run: npx tsx --test src/animalUidWriteGuard.test.ts src/cattleCalfRecordSync.conflict.test.ts src/routes/cattleRecordSync.createOnly.test.ts src/salesSyncStore.identity.test.ts
+      - run: npm --prefix server run build
+      - run: npm ci --prefix client
+      - run: npm --prefix client test -- src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/services/animalSync.integration.test.tsx
+      - run: npm --prefix client run build

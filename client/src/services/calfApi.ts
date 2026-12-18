@@ -1161,13 +1161,14 @@ export async function promoteCalf(id: string): Promise<Cattle> {
       String(cow.sourceCalfId ?? '') === String(calf.id))) {
       throw new Error('移行元の子牛に紐づく牛台帳が見つかりましたが、識別情報を安全に確認できません。牛を二重登録せず元の台帳を確認してください。');
     }
-    const cattle = resumable ?? await createCattle({
+    const cattleInput = {
       earTag: calf.calfNumber, identificationNumber: calf.identificationNumber ?? '', name: calf.name,
       birthday: calf.birthday, sex: normalizeCattleSex(calf.sex), sire: calf.sireName || '',
       dam: calf.geneticMotherCowName || calf.motherName, parity: 0, blvStatus: '未検査', stage: '育成牛',
       sourceCalfId: calf.id, acquisitionMethod: 'retained', acquisitionDate: retainedAt.slice(0, 10),
       acquisitionCost, note: calf.note,
-    });
+    } as const;
+    const cattle = resumable ?? await (calf.animalUid === undefined ? createCattle(cattleInput) : createCattle(cattleInput, calf.animalUid));
     assertAnimalSyncContext(context);
     const savedCalf = await saveAndSyncCalf({
       ...calf, managementStatus: '牛台帳へ移行済み', promotedCattleId: cattle.id, promotedAt: retainedAt,
