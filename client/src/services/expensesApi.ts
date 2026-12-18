@@ -891,7 +891,13 @@ export async function upsertExpenseBySource(
     const sourceId=input.sourceId.trim();
     if(!sourceId)throw new Error('元記録IDがないため経費を登録できませんでした。');
     const normalized={...input,sourceId,sourceDetail:input.sourceDetail?.trim()||undefined};
-    if(context.cloudEnabled&&context.token&&navigator.onLine!==false)await pullExpenseChangesFromCloud(context);
+    if(context.cloudEnabled&&context.token&&navigator.onLine!==false){
+      try{await pullExpenseChangesFromCloud(context);}catch(error){
+        assertExpenseSyncContext(context);
+        if(!(error instanceof TypeError)&&!(error instanceof Error&&error.name==='AbortError'))throw error;
+        // Offline initial writes remain pending; create-only server delivery cannot overwrite another device.
+      }
+    }
     const rows=await getAllRecords<SyncedExpenseRecord>('expenses');
     const matches=rows.filter(row=>!row.deletedAt&&expenseSourceKey(row)===expenseSourceKey(normalized));
     if(matches.length>1)throw new Error('同じ元記録の経費が複数あります。既存記録を確認してください。');
@@ -913,24 +919,23 @@ export async function deleteExpenseBySource(
   category: string,
   sourceDetail?: string,
 ): Promise<void> {
-  const normalizedSourceId = sourceId.trim();
-  if (!normalizedSourceId) return;
-  const normalizedSourceDetail = sourceDetail?.trim() || '';
-
-  const records = await getAllRecords<ExpenseRecord>('expenses');
-  const matches = records.filter((record) =>
-    record.sourceType === sourceType
-    && record.sourceId === normalizedSourceId
-    && record.category === category
-    && (record.sourceDetail?.trim() || '') === normalizedSourceDetail
-  );
-
-  if(matches.length>1)throw new Error('同じ元記録の経費が複数あります。自動削除せず確認してください。');
-  await Promise.all(matches.map((record) => deleteExpense(record.id)));
+  return withExpenseSync(async context=>{
+    const normalizedSourceId=sourceId.trim();
+    if(!normalizedSourceId)return;
+    if(context.cloudEnabled&&context.token&&navigator.onLine!==false){
+      try{await pullExpenseChangesFromCloud(context);}catch(error){
+        assertExpenseSyncContext(context);
+        if(!(error instanceof TypeError)&&!(error instanceof Error&&error.name==='AbortError'))throw error;
+      }
+    }
+    const records=await getAllRecords<SyncedExpenseRecord>('expenses');
+    const matches=records.filter(row=>!row.deletedAt&&row.sourceType===sourceType&&row.sourceId===normalizedSourceId&&row.category===category&&(row.sourceDetail?.trim()||'')===(sourceDetail?.trim()||''));
+    if(matches.length>1)throw new Error('同じ元記録の経費が複数あります。自動削除せず確認してください。');
+    if(matches.length===1)await deleteExpenseInternal(matches[0].id,context);
+  });
 }
-
-export async function deleteExpense(id: string): Promise<void> {
-  return withExpenseSync(async (context) => {
+export async function deleteExpense(id:string):Promise<void>{return withExpenseSync(context=>deleteExpenseInternal(id,context));}
+async function deleteExpenseInternal(id:string,context:ExpenseSyncContext):Promise<void>{
     const existing = await getRecordById<SyncedExpenseRecord>('expenses', id);
     assertExpenseSyncContext(context);
     if (!existing) return;
@@ -951,7 +956,6 @@ export async function deleteExpense(id: string): Promise<void> {
     assertExpenseSyncContext(context);
     if(!await expenseUnchanged(existing,context))throw new Error('端末の経費が変更されています。');
     await removeLocalExpense(existing, context);
-  });
 }
 
 async function expenseAnimalRows(){return Promise.all([getAllRecords('calves'),getAllRecords('cattle')]);}
