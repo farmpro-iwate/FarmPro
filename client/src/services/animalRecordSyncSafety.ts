@@ -2,8 +2,8 @@ import { getAuthToken, getStoredAuthUser } from './authClient';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { openFarmProDatabase } from '../storage/db';
-import { matchingPromotionSource } from './animalPromotionIdentity';
-import { assertAnimalUidWrite } from './animalUidIdentity';
+import { matchingPromotionSource, promotionSourceSyncId } from './animalPromotionIdentity';
+import { assertAnimalUidWrite, sameAnimalUid } from './animalUidIdentity';
 import type { StoredRecord } from '../storage/types';
 
 export type AnimalSyncStore = 'cattle' | 'calves';
@@ -152,7 +152,11 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
   const database = await openFarmProDatabase();
   assertAnimalSyncContext(context);
   return new Promise((resolve, reject) => {
-    const transaction = database.transaction(storeName === 'cattle' && next ? ['cattle','calves'] : [storeName], 'readwrite');
+    const calfNext = storeName === 'calves' ? next as (T & {animalUid?:string;managementStatus?:string;cloudSyncPending?:boolean;promotedCattleId?:number}) | undefined : undefined;
+    const calfPrevious = storeName === 'calves' ? expected as typeof calfNext : undefined;
+    const completing = calfNext?.animalUid !== undefined && calfNext.managementStatus === '牛台帳へ移行済み' &&
+      calfNext.cloudSyncPending === true && calfPrevious?.managementStatus !== '牛台帳へ移行済み';
+    const transaction = database.transaction((storeName === 'cattle' && next) || completing ? ['cattle','calves'] : [storeName], 'readwrite');
     const store = transaction.objectStore(storeName);
     let changed = false;
     let failure: unknown;
@@ -168,9 +172,10 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
     // just the form's pre-flight duplicate check.
     const allRows = next ? store.getAll() as IDBRequest<(CalfIdentity & { animalUid?: unknown })[]> : null;
     const calves = storeName === 'cattle' && next ? transaction.objectStore('calves').getAll() : null;
+    const destination = completing ? transaction.objectStore('cattle').getAll() : null;
     const commit = () => {
       if (request.readyState !== 'done' || (allRows && allRows.readyState !== 'done') ||
-          (calves && calves.readyState !== 'done')) return;
+          (calves && calves.readyState !== 'done') || (destination && destination.readyState !== 'done')) return;
       try {
         assertAnimalSyncContext(context);
         if (!sameAnimalSyncRecord(request.result, expected)) return;
@@ -191,6 +196,22 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
               throw new Error('移行元の子牛を安全に確認できません。端末の記録を保持しています。');
             }
           }
+          if (calfNext?.animalUid !== undefined && calfPrevious?.managementStatus === '牛台帳へ移行済み' &&
+              calfNext.managementStatus !== '牛台帳へ移行済み') {
+            throw new Error('牛台帳への移行状態を元に戻すことはできません。');
+          }
+          if (destination && calfNext && allRows) {
+            const source = calfNext as typeof calfNext & {syncRecordId?:string;calvingId?:string};
+            const candidates = destination.result.filter(row => sameAnimalUid(row.animalUid,source.animalUid) ||
+              row.sourceCalfSyncId === promotionSourceSyncId(source));
+            const cow = candidates.length === 1 ? candidates[0] : undefined;
+            const proof = cow && matchingPromotionSource(allRows.result as any[],cow);
+            if (!cow || cow.deletedAt || cow.id !== calfNext.promotedCattleId ||
+                !proof || proof.conflict || proof.source?.id !== id ||
+                (cow.sourceCalfId !== undefined && cow.sourceCalfId !== id)) {
+              throw new Error('移行先の牛台帳を安全に確認できません。子牛の原本を保持しています。');
+            }
+          }
           store.put(next);
         } else store.delete(id);
         changed = true;
@@ -202,6 +223,7 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
     request.onsuccess = commit;
     if (allRows) allRows.onsuccess = commit;
     if (calves) calves.onsuccess = commit;
+    if (destination) destination.onsuccess = commit;
   });
 }
 
@@ -287,4 +309,45 @@ export function isOwnedAnimalSyncPending(
 /** Automatic retries belong to normal cattle/calves use, never recovery or settlement. */
 export function canRetryAnimalSyncOnPage(pathname: string): boolean {
   return pathname === '/' || /^\/(?:cattle|calves|animal-lifecycle)(?:\/|$)/.test(pathname);
+}
+
+/** Repair only device-local references for a uniquely proven, completed promotion.
+ * Neither cloud revision, business status nor queue metadata is changed. Both
+ * pointers are committed together, or neither is. Never guess from numeric IDs.
+ */
+export async function reconcileConfirmedPromotionLinks(context: AnimalSyncContext): Promise<number> {
+  assertAnimalSyncContext(context);
+  const database = await openFarmProDatabase();
+  assertAnimalSyncContext(context);
+  return new Promise((resolve,reject) => {
+    const tx = database.transaction(['calves','cattle'],'readwrite');
+    const calfStore = tx.objectStore('calves'), cowStore = tx.objectStore('cattle');
+    const calves = calfStore.getAll(), cows = cowStore.getAll();
+    let count = 0, failure: unknown;
+    const confirmed = (row: any) => row.cloudSyncPending === false &&
+      typeof row.cloudUpdatedAt === 'string' && Number.isFinite(Date.parse(row.cloudUpdatedAt)) && !row.deletedAt;
+    const commit = () => {
+      if (calves.readyState !== 'done' || cows.readyState !== 'done') return;
+      try {
+        assertAnimalSyncContext(context);
+        for (const cow of cows.result) {
+          if (!cow.sourceCalfSyncId || !confirmed(cow)) continue;
+          const proof = matchingPromotionSource(calves.result,cow);
+          if (proof.conflict || !proof.source) continue;
+          const calf = calves.result.find(row => row.id === proof.source!.id);
+          if (!calf || !confirmed(calf) || calf.managementStatus !== '牛台帳へ移行済み' ||
+              cows.result.filter(row => sameAnimalUid(row.animalUid,calf.animalUid) ||
+                row.sourceCalfSyncId === promotionSourceSyncId(calf)).length !== 1) continue;
+          if ((cow.sourceCalfId !== undefined && cow.sourceCalfId !== calf.id) ||
+              (calf.promotedCattleId !== undefined && calf.promotedCattleId !== cow.id)) continue;
+          if (cow.sourceCalfId === undefined) cowStore.put({...cow,sourceCalfId:calf.id});
+          if (calf.promotedCattleId === undefined) calfStore.put({...calf,promotedCattleId:cow.id});
+          if (cow.sourceCalfId === undefined || calf.promotedCattleId === undefined) count++;
+        }
+      } catch (error) { failure = error; tx.abort(); }
+    };
+    calves.onsuccess = commit; cows.onsuccess = commit;
+    tx.oncomplete = () => { try { assertAnimalSyncContext(context); resolve(count); } catch(error) { reject(error); } };
+    tx.onabort = () => reject(failure ?? tx.error ?? new Error('移行元と移行先の照合を中止しました。'));
+  });
 }

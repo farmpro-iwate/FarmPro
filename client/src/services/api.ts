@@ -23,7 +23,7 @@ import {
 } from './cattleRecordSyncApi';
 import {
   assertAnimalSyncContext, canRetryAnimalSyncOnPage, changeMatchingAnimal,
-  isOwnedAnimalSyncPending, newAnimalSyncOrigin, sameAnimalSyncRecord, withAnimalSync,
+  isOwnedAnimalSyncPending, newAnimalSyncOrigin, sameAnimalSyncRecord, withAnimalSync, reconcileConfirmedPromotionLinks,
   type AnimalSyncContext, type AnimalSyncOrigin,
 } from './animalRecordSyncSafety';
 
@@ -615,6 +615,7 @@ export async function pullNewerCattleRecordsFromCloud(): Promise<number> {
   }
 
   assertAnimalSyncContext(context);
+  await reconcileConfirmedPromotionLinks(context);
   return applied;
   });
 }

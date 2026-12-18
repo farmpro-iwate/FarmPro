@@ -60,3 +60,22 @@ test('concurrent direct creation in separate ledgers cannot claim one UID twice'
     assert.equal((await listSyncedCalves()).length+(await listSyncedCattleRecords()).length,1);
   });
 });
+
+test('completed source cannot return to active, even before the destination arrives', async () => {
+  await runWithFarm('promotion-status-fixture',async () => {
+    const source = await syncCalf(calf.id,{...calf,managementStatus:'牛台帳へ移行済み'},create);
+    const before = await listSyncedCalves();
+    await assert.rejects(syncCalf(calf.id,{...source,managementStatus:'育成中'},{ifMatch:JSON.stringify(source.cloudUpdatedAt)}),/ANIMAL_PROMOTION_CONFLICT/);
+    await assert.rejects(deleteSyncedCalf(calf.id,{ifMatch:JSON.stringify(source.cloudUpdatedAt)}),/ANIMAL_PROMOTION_CONFLICT/);
+    assert.deepEqual(await listSyncedCalves(),before);
+    await syncCattleRecord(cow.id,{...cow,sourceCalfSyncId:calf.id},create);
+  });
+});
+test('sold or deceased calf cannot become a new promoted cow',async () => {
+  for (const [index,status] of ['販売済み','死亡・その他'].entries()) {
+    await runWithFarm('promotion-ineligible-'+index,async () => {
+      await syncCalf(calf.id,{...calf,managementStatus:status},create);
+      await assert.rejects(syncCattleRecord(cow.id,{...cow,sourceCalfSyncId:calf.id},create),/ANIMAL_PROMOTION_CONFLICT/);
+    });
+  }
+});
