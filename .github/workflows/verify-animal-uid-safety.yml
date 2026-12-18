@@ -2,6 +2,10 @@ name: Verify animal UID write safety
 on:
   pull_request:
     paths:
+      - 'server/src/calvingSyncStore*'
+      - 'server/src/routes/calvings.ts'
+      - 'client/src/services/calving*'
+      - 'client/src/pages/Calving*'
       - 'server/src/breedingStore*'
       - 'server/src/routes/breedings.ts'
       - 'client/src/services/breeding*'
@@ -57,8 +61,8 @@ jobs:
           node-version: '22'
       - run: npm ci --prefix server
       - working-directory: server
-        run: npx tsx --test src/breedingStore.conflict.test.ts src/animalUidWriteGuard.test.ts src/animalPromotionIdentity.test.ts src/treatmentAnimalLink.test.ts src/treatmentSyncStore.conflict.test.ts src/cattleCalfRecordSync.conflict.test.ts src/routes/cattleRecordSync.createOnly.test.ts src/salesSyncStore.identity.test.ts
+        run: npx tsx --test src/calvingSyncStore.identity.test.ts src/breedingStore.conflict.test.ts src/animalUidWriteGuard.test.ts src/animalPromotionIdentity.test.ts src/treatmentAnimalLink.test.ts src/treatmentSyncStore.conflict.test.ts src/cattleCalfRecordSync.conflict.test.ts src/routes/cattleRecordSync.createOnly.test.ts src/salesSyncStore.identity.test.ts
       - run: npm --prefix server run build
       - run: npm ci --prefix client
-      - run: npm --prefix client test -- src/services/breedingAnimalLink.test.ts src/services/breedingStagePromotion.test.ts src/utils/cattleBreedingPlans.test.ts src/services/treatmentAnimalLink.test.ts src/services/treatmentApi.test.ts src/services/treatmentCattleIdentity.test.ts src/components/TreatmentHistory.test.tsx src/pages/TreatmentForm.test.tsx src/utils/animalLifecycleAlerts.test.ts src/services/soldCalfClassificationGuard.test.ts src/pages/CalfForm.test.tsx src/services/calfApi.test.ts src/services/animalUidIdentity.test.ts src/services/animalUidMigrationPlan.test.ts src/services/animalUidHistoricalAudit.test.ts src/services/animalUidReadinessAudit.test.ts src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/services/animalSync.integration.test.tsx
+      - run: npm --prefix client test -- src/services/calvingAnimalLink.test.ts src/services/calvingsApi.test.ts src/services/calvingRecordSync.test.ts src/services/breedingAnimalLink.test.ts src/services/breedingStagePromotion.test.ts src/utils/cattleBreedingPlans.test.ts src/services/treatmentAnimalLink.test.ts src/services/treatmentApi.test.ts src/services/treatmentCattleIdentity.test.ts src/components/TreatmentHistory.test.tsx src/pages/TreatmentForm.test.tsx src/utils/animalLifecycleAlerts.test.ts src/services/soldCalfClassificationGuard.test.ts src/pages/CalfForm.test.tsx src/services/calfApi.test.ts src/services/animalUidIdentity.test.ts src/services/animalUidMigrationPlan.test.ts src/services/animalUidHistoricalAudit.test.ts src/services/animalUidReadinessAudit.test.ts src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/services/animalSync.integration.test.tsx
       - run: npm --prefix client run build
