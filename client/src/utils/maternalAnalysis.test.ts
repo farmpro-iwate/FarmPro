@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analysisDate, analysisDays, buildMaternalAnalysis, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales, type MaternalSnapshot } from './maternalAnalysis';
+import { analysisDate, analysisDays, buildMaternalAnalysis, filterMaternalOffspringPeriod, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales, type MaternalSnapshot } from './maternalAnalysis';
 
 const cow = (id = 1, earTag = '0123', name = '検証母A') => ({ id, earTag, name, sex: '雌' });
 const calf = (id = 10, extra = {}) => ({ id, calfNumber: `TEST-${id}`, motherCowId: '0123', motherName: '検証母A', birthday: '2026-01-01', sex: '去勢', ...extra });
@@ -253,5 +253,47 @@ describe('maternal analysis from existing records', () => {
   it('excludes duplicate completed sales entirely from the new performance summary', () => {
     const row = run(fixture({ calves: [calf(10, { startWeight: 30 })], sales: [sale('s1', { saleWeight: 300 }), sale('s2', { saleWeight: 400 })] })).mothers[0];
     expect(summarizeOffspringSales(row.offspring)).toMatchObject({ saleCount: 0, priceCount: 0, totalPrice: null, weightCount: 0, averageWeight: null, dgCount: 0 });
+  });
+});
+
+describe('maternal offspring period views', () => {
+  it('keeps lifetime default, filters by calendar sale year, and counts the latest 3 actual calvings including twins without guessing sale-only parity', () => {
+    const data = fixture({
+      calves: [
+        calf(10, { birthday: '2022-01-01' }), calf(11, { birthday: '2023-01-01' }),
+        calf(12, { birthday: '2024-01-01' }), calf(13, { birthday: '2024-01-01' }),
+        calf(14, { birthday: '2025-01-01' }),
+      ],
+      sales: [
+        sale('old', { birthday:'2022-01-01', shippingDate:'2022-10-01', saleDate:'2022-10-02', salePrice:'500000' }),
+        sale('next', { targetNumber:'TEST-11', birthday:'2023-01-01', shippingDate:'2023-10-01', saleDate:'2023-10-02', salePrice:'600000' }),
+        sale('twin-a', { targetNumber:'TEST-12', birthday:'2024-01-01', shippingDate:'2024-10-01', saleDate:'2024-10-02', salePrice:'700000' }),
+        sale('twin-b', { targetNumber:'TEST-13', birthday:'2024-01-01', shippingDate:'2024-10-01', saleDate:'2024-10-02', salePrice:'800000' }),
+        sale('last', { targetNumber:'TEST-14', birthday:'2025-01-01', shippingDate:'2025-12-31', saleDate:'2026-01-01', salePrice:'900000' }),
+        sale('legacy', { targetNumber:'OLD-ONLY', birthday:'2025-02-01', shippingDate:'', saleDate:'2026-01-02', motherName:'検証母A', salePrice:'1000000' }),
+        sale('unmatched', { targetNumber:'MISSING-MOTHER', birthday:'2025-02-01', shippingDate:'', saleDate:'2026-01-02', motherName:'台帳にいない母', salePrice:'1100000' }),
+      ],
+    });
+    const full = run(data);
+    const before = JSON.stringify(full);
+    expect(filterMaternalOffspringPeriod(full, 'all', 'birth')).toBe(full);
+    const recent = filterMaternalOffspringPeriod(full, 'recent3', 'birth');
+    expect(recent.observations.offspring.map(c => c.number).sort()).toEqual(['TEST-11','TEST-12','TEST-13','TEST-14']);
+    expect(recent.mothers[0]).toMatchObject({priceCount:4,averagePrice:750000,shippingCount:4});
+    expect(recent.mothers[0].calvings).toHaveLength(4);
+    const year = filterMaternalOffspringPeriod(full, '2026', 'birth');
+    expect(year.observations.offspring.map(c => c.number).sort()).toEqual(['MISSING-MOTHER','OLD-ONLY','TEST-14']);
+    expect(year.mothers[0]).toMatchObject({priceCount:2,averagePrice:950000});
+    expect(summarizeOffspringSales(year.observations.offspring).saleCount).toBe(3);
+    expect(filterMaternalOffspringPeriod(full, 'recent3', 'genetic')).toBe(full);
+    expect(JSON.stringify(full)).toBe(before);
+  });
+  it('excludes undated imported sales from calendar years but retains them for confirmed recent calvings', () => {
+    const full = run(fixture({ cattle: [{ ...cow(), importedOffspringHistory: [
+      { birthday:'2021-01-01', salePrice:'100000' }, { birthday:'2022-01-01', salePrice:'200000' },
+      { birthday:'2023-01-01', salePrice:'300000' }, { birthday:'2024-01-01', salePrice:'400000' },
+    ] }] }));
+    expect(filterMaternalOffspringPeriod(full, '2024', 'birth').mothers[0].priceCount).toBe(0);
+    expect(filterMaternalOffspringPeriod(full, 'recent3', 'birth').mothers[0]).toMatchObject({priceCount:3,averagePrice:300000});
   });
 });
