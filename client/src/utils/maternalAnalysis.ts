@@ -401,3 +401,27 @@ export function buildMaternalAnalysis(
   return { mothers: [...byCow.values()], issues: [...issues], observations: { births, services, offspring: children, unclassifiedServices, heats },
     candidateSources: { cattle: cows, breedings, sales: validRows(input.sales) } };
 }
+
+/** Calendar-year sale/shipment cohorts, or the last three recorded calvings per birth mother.
+ * Never infer a calving from a sale alone. Twins born on the same date count as one calving.
+ * Reproduction, original sale records and market registration inputs remain unchanged.
+ */
+export function filterMaternalOffspringPeriod(analysis: MaternalAnalysis, period: string, basis: MotherBasis): MaternalAnalysis {
+  if (period === 'all' || (period === 'recent3' && basis !== 'birth')) return analysis;
+  if (period !== 'recent3' && !/^\d{4}$/.test(period)) return analysis;
+  const recent = period === 'recent3';
+  const eligible = recent ? new Set(analysis.mothers.flatMap(row => {
+    const dates = new Set([...new Set(row.calvings.map(c => c.date))].filter(Boolean).sort().slice(-3));
+    return analysis.observations.offspring.filter(c => c.birthMother === row.key &&
+      dates.has(c.birthday) && c.sources.some(s => s === '子牛台帳' || s === '分娩記録' || s === '取込履歴')).map(c => c.key);
+  })) : new Set(analysis.observations.offspring.filter(c =>
+    (c.saleDate || c.shippingDate).startsWith(period + '-')).map(c => c.key));
+  const mothers = analysis.mothers.map(row => {
+    const offspring = row.offspring.filter(c => eligible.has(c.key));
+    const stats = summarizeOffspringSales(offspring);
+    return { ...row, offspring, priceCount: stats.priceCount, averagePrice: stats.averagePrice,
+      shippingCount: stats.shippingCount, averageShippingAge: stats.averageShippingAge };
+  });
+  return { ...analysis, mothers, observations: { ...analysis.observations,
+    offspring: analysis.observations.offspring.filter(c => eligible.has(c.key)) } };
+}
