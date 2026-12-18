@@ -683,7 +683,9 @@ export function TreatmentForm({ mode }: Props) {
   const syncTreatmentExpenses = async (treatment: Treatment, assertCurrent: () => void) => {
     assertCurrent();
     const sourceId = String(treatment.id);
-    const animal = await resolveExpenseAnimal();
+    const animal = treatment.targetAnimalUid&&treatment.targetAnimalSyncId&&treatment.targetAnimalKind?{
+      animalType:treatment.targetAnimalKind,animalUid:treatment.targetAnimalUid,animalSyncId:treatment.targetAnimalSyncId,animalEarTag:treatment.targetNumber,animalName:treatment.targetName,
+    }:await resolveExpenseAnimal();
     assertCurrent();
     const common = {
       paymentDate: form.treatmentDate,
