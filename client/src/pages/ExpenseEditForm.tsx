@@ -84,7 +84,7 @@ export function ExpenseEditForm() {
       return;
     }
 
-    if (form.animalType && !form.animalId) {
+    if (form.animalType && !form.animalId && !form.animalUid) {
       setError('対象区分が「個体」の場合は、対象牛を選択してください。');
       return;
     }
