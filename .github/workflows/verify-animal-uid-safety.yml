@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'server/src/animalUidWriteGuard*'
+      - 'server/src/animalPromotionIdentity*'
+      - 'client/src/services/animalPromotionIdentity.ts'
       - 'server/src/animalUidHistoricalInspection.ts'
       - 'client/src/services/animalUidHistoricalAudit*'
       - 'server/src/routes/animalUidMigration.ts'
@@ -41,7 +43,7 @@ jobs:
           node-version: '22'
       - run: npm ci --prefix server
       - working-directory: server
-        run: npx tsx --test src/animalUidWriteGuard.test.ts src/cattleCalfRecordSync.conflict.test.ts src/routes/cattleRecordSync.createOnly.test.ts src/salesSyncStore.identity.test.ts
+        run: npx tsx --test src/animalUidWriteGuard.test.ts src/animalPromotionIdentity.test.ts src/cattleCalfRecordSync.conflict.test.ts src/routes/cattleRecordSync.createOnly.test.ts src/salesSyncStore.identity.test.ts
       - run: npm --prefix server run build
       - run: npm ci --prefix client
       - run: npm --prefix client test -- src/services/animalUidIdentity.test.ts src/services/animalUidMigrationPlan.test.ts src/services/animalUidHistoricalAudit.test.ts src/services/animalUidReadinessAudit.test.ts src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/services/animalSync.integration.test.tsx
