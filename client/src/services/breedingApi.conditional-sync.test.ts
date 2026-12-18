@@ -43,9 +43,10 @@ type Fixture = {
   loseAckAt?: number; failAt?: number; deleteStatus?: number;
 };
 
-function serve(): Fixture {
+function serve(seedExpense = true): Fixture {
   const fixture: Fixture = { remote: { ...original, id: original.cloudRecordId }, calls: [] };
   let puts = 0;
+  let remoteExpense: StoredRecord | undefined = seedExpense ? { ...expense, id: expense.syncRecordId!, cloudUpdatedAt: revisionA } : undefined;
   const conditionMatches = (request: RequestLog) => fixture.remote
     ? request.headers.get('If-Match') === JSON.stringify(fixture.remote.cloudUpdatedAt)
     : request.headers.get('If-None-Match') === '*';
@@ -78,8 +79,23 @@ function serve(): Fixture {
       fixture.remote = { id: original.cloudRecordId, deletedAt: '2026-11-04T00:00:00.000Z', cloudUpdatedAt: '2026-11-04T00:00:00.000Z' };
       return new Response(null, { status: 204 });
     }
+    if (request.path === '/api/expenses/record-sync' && request.method === 'GET') {
+      return Response.json(remoteExpense ? [remoteExpense] : []);
+    }
     if (request.path.startsWith('/api/expenses/record-sync/')) {
-      return Response.json({ ...request.body, id: decodeURIComponent(request.path.split('/').pop()!), cloudUpdatedAt: '2026-11-04T00:00:00.000Z' });
+      const id = decodeURIComponent(request.path.split('/').pop()!);
+      const current = remoteExpense?.id === id ? remoteExpense : undefined;
+      const matches = current ? request.headers.get('If-Match') === JSON.stringify(current.cloudUpdatedAt)
+        : request.headers.get('If-None-Match') === '*';
+      if (!matches) return Response.json({ message: 'Fixture expense revision changed' }, { status: 412 });
+      if (request.method === 'DELETE') {
+        remoteExpense = { ...current, id, deletedAt: '2026-11-04T00:00:00.000Z', cloudUpdatedAt: '2026-11-04T00:00:00.000Z' };
+        return new Response(null, { status: 204 });
+      }
+      if (request.method === 'PUT') {
+        remoteExpense = { ...request.body, id, cloudUpdatedAt: '2026-11-04T00:00:00.000Z' };
+        return Response.json(remoteExpense);
+      }
     }
     throw new Error(`Unexpected fixture request: ${request.method} ${request.path}`);
   }));
@@ -208,7 +224,7 @@ describe('conditional breeding saves and explicit retries', () => {
 
   it('uses create-only delivery for a new record without sending local synchronization metadata', async () => {
     await clearStore('breedings'); await clearStore('expenses');
-    const fixture = serve(); fixture.remote = null;
+    const fixture = serve(false); fixture.remote = null;
 
     const saved = await createBreeding(input);
 

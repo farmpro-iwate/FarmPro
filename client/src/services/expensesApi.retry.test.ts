@@ -505,7 +505,8 @@ describe('retry races keep the current local record', () => {
     await expect(deleteExpense(original.id)).rejects.toThrow('fixture: deletion unavailable');
 
     expect(await read(original.id)).toEqual(original);
-    expect(requests.map(request => request.method)).toEqual(['DELETE']);
+    expect(requests.map(request => request.method)).toEqual(['GET', 'DELETE']);
+    expect(requests[1].headers.get('If-None-Match')).toBe('*');
     expect(cloud.size).toBe(0);
     expect(await getExpensesList()).toEqual([original]);
     expect(putRequests()).toHaveLength(0);

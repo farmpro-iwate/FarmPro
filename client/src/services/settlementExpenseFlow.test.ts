@@ -5,7 +5,7 @@ import { deleteExpense, getAnimalExpenseTotals, getExpensesList, recordToInput, 
 import { getCalfProductionCostBreakdown } from './calfProductionCost';
 import { getOrCreateSaleCostSnapshot } from './saleCostSnapshot';
 import { getMonthlyBalance } from './monthlyBalanceApi';
-import { getSalesList, type SaleRecord } from './salesApi';
+import { getSalesList, saveSaleCostFields, type SaleRecord } from './salesApi';
 import { settlementProfit } from './settlementSellingFees';
 
 const plan = vi.hoisted(() => ({ cloud: true }));
@@ -20,7 +20,7 @@ vi.mock('./farmExpenseAllocation', () => ({ getCalfFarmExpenseAllocation: async 
 vi.mock('./allFarmExpenseAllocation', () => ({ getAllFarmExpenseAllocation: async () => 0 }));
 vi.mock('./cattleFarmExpenseAllocation', () => ({ getCattleFarmExpenseAllocation: async () => 0 }));
 vi.mock('./breedingCattleAcquisitionAllocation', () => ({ getBreedingCattleAcquisitionAllocationForCalf: async () => ({ amount: 0 }) }));
-vi.mock('./salesApi', () => ({ getSalesList: vi.fn(), updateSale: vi.fn(), recordToInput: (record: unknown) => record }));
+vi.mock('./salesApi', () => ({ getSalesList: vi.fn(), updateSale: vi.fn(), saveSaleCostFields: vi.fn(), recordToInput: (record: unknown) => record }));
 
 const sale = {
   id: 'local-sale', syncRecordId: 'sale:shared-sale', status: '販売済み', targetType: '子牛',
@@ -48,6 +48,11 @@ beforeEach(async () => {
   await saveRecordPreservingTimestamps('sales', { ...sale });
   await saveRecordPreservingTimestamps('calves', { id: 'device-two-calf', calfNumber: 'TEST5954', birthday: '2026-01-01' });
   vi.mocked(getSalesList).mockImplementation(() => getAllRecords<SaleRecord>('sales'));
+  vi.mocked(saveSaleCostFields).mockImplementation(async (expected, fields) => {
+    const current = await getRecordById<SaleRecord>('sales', expected.id);
+    if (!current || current.updatedAt !== expected.updatedAt) throw new Error('Fixture sale revision mismatch');
+    await saveRecordPreservingTimestamps('sales', { ...current, ...fields });
+  });
   cloud = [{ ...production }, { ...fee }];
   vi.stubGlobal('fetch', vi.fn(async (input: string) => new Response(
     JSON.stringify(String(input).includes('/settlement-adjustments') ? [] : cloud),
@@ -165,6 +170,19 @@ describe('settled expense edit/delete protection', () => {
     expect(await getRecordById('expenses', existing.id)).toEqual(existing);
   });
 
+  it('retains existing Free local editing behavior for never-synced expenses', async () => {
+    plan.cloud = false;
+    const { cloudUpdatedAt: _revision, ...localOnly } = production;
+    const existing = { ...localOnly, id: 'production' } as unknown as ExpenseRecord;
+    await saveRecordPreservingTimestamps('expenses', existing);
+    const updated = await updateExpense(existing.id, { ...recordToInput(existing), amount: '999' });
+    expect(updated.amount).toBe('999');
+    expect(fetch).not.toHaveBeenCalled();
+    await deleteExpense(existing.id);
+    expect(await getRecordById('expenses', existing.id)).toBeUndefined();
+  });
+
+  // Keep the original downgrade behavior expectation visible until a safe local-deletion design is verified.
   it('retains existing Free local editing behavior', async () => {
     plan.cloud = false;
     const existing = { ...production, id: 'production' } as unknown as ExpenseRecord;

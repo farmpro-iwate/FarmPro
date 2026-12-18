@@ -136,6 +136,9 @@ beforeEach(async () => {
       }
       return new Response(null, { status: 204 });
     }
+    if (request.path === '/api/expenses/record-sync' && request.method === 'GET') {
+      return Response.json([remoteExpense]);
+    }
     if (request.path.startsWith('/api/expenses/record-sync/') && request.method === 'PUT') {
       request.sourcePending = (await readSource())?.cloudSyncPending;
       request.sourceQueued = await hasPendingSupplyLinkedRecord('breedings', cloudId);

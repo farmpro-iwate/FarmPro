@@ -80,6 +80,7 @@ function holdBreedingPut() {
       started.resolve();
       return response.promise;
     }
+    if (path === '/api/expenses/record-sync' && method === 'GET') return Response.json([{ ...originalExpense, id: originalExpense.syncRecordId }]);
     if (path.startsWith('/api/expenses/record-sync/')) {
       return Response.json({
         ...(init?.body ? JSON.parse(String(init.body)) : {}),
@@ -104,6 +105,7 @@ function holdBreedingDelete() {
   const response = deferred<Response>();
   const requests: Array<{ path: string; method: string }> = [];
   let deleting = false;
+  let expenseDeleted = false;
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url);
     const method = init?.method ?? 'GET';
@@ -118,7 +120,14 @@ function holdBreedingDelete() {
       deleting = true; started.resolve(); return response.promise;
     }
     if (path === '/api/breedings/record-sync' && method === 'GET') return Response.json([]);
-    if (path.startsWith('/api/expenses/record-sync/') && method === 'DELETE') return Response.json({});
+    if (path === '/api/expenses/record-sync' && method === 'GET') return Response.json([{
+      ...originalExpense, id: originalExpense.syncRecordId,
+      ...(expenseDeleted ? { deletedAt: '2026-11-03T00:00:00.000Z', cloudUpdatedAt: '2026-11-03T00:00:00.000Z' } : {}),
+    }]);
+    if (path.startsWith('/api/expenses/record-sync/') && method === 'DELETE') {
+      expenseDeleted = true;
+      return new Response(null, { status: 204 });
+    }
     throw new Error(`Unexpected fixture request: ${method} ${path}`);
   }));
   return {
@@ -330,7 +339,7 @@ describe.each(['fallback', 'Web Locks'] as const)('breeding response races with 
     expect(await read()).toBeUndefined();
     expect(await getAllRecords('expenses')).toEqual([]);
     expect(cloud.requests.filter(request => request.method === 'PUT')).toEqual([]);
-    expect(cloud.requests.filter(request => request.path.startsWith('/api/expenses/'))).toHaveLength(1);
+    expect(cloud.requests.filter(request => request.path.startsWith('/api/expenses/') && request.method === 'DELETE')).toHaveLength(1);
   });
 
   it('keeps the breeding and expense after a lost DELETE ACK until an explicit retry completes both deletions', async () => {
@@ -352,7 +361,7 @@ describe.each(['fallback', 'Web Locks'] as const)('breeding response races with 
 
     expect(await read()).toBeUndefined();
     expect(await getAllRecords('expenses')).toEqual([]);
-    expect(cloud.requests.filter(request => request.path.startsWith('/api/expenses/'))).toHaveLength(1);
+    expect(cloud.requests.filter(request => request.path.startsWith('/api/expenses/') && request.method === 'DELETE')).toHaveLength(1);
     expect(cloud.requests.filter(request => request.path === `/api/breedings/${original.cloudRecordId}`)).toHaveLength(2);
   });
 
@@ -361,6 +370,7 @@ describe.each(['fallback', 'Web Locks'] as const)('breeding response races with 
     const expenseResponse = deferred<Response>();
     const requests: Array<{ path: string; method: string }> = [];
     let deleted = false;
+    let expenseDeleted = false;
     vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const path = String(url);
       const method = init?.method ?? 'GET';
@@ -373,8 +383,15 @@ describe.each(['fallback', 'Web Locks'] as const)('breeding response races with 
       if (path === `/api/breedings/${original.cloudRecordId}` && method === 'DELETE') {
         deleted = true; return Response.json({});
       }
+      if (path === '/api/expenses/record-sync' && method === 'GET') return Response.json([{
+        ...originalExpense, id: originalExpense.syncRecordId,
+        ...(expenseDeleted ? { deletedAt: '2026-11-03T00:00:00.000Z', cloudUpdatedAt: '2026-11-03T00:00:00.000Z' } : {}),
+      }]);
       if (path.startsWith('/api/expenses/record-sync/') && method === 'DELETE') {
-        expenseStarted.resolve(); return expenseResponse.promise;
+        expenseStarted.resolve();
+        const result = await expenseResponse.promise;
+        expenseDeleted = result.ok;
+        return result;
       }
       if (path === '/api/breedings/record-sync' && method === 'GET') return Response.json([]);
       throw new Error(`Unexpected fixture request: ${method} ${path}`);
@@ -441,6 +458,9 @@ describe.each(['fallback', 'Web Locks'] as const)('breeding response races with 
         const response = Response.json({});
         vi.spyOn(response, 'json').mockImplementation(() => { bodyStarted.resolve(); return body.promise; });
         return response;
+      }
+      if (String(url) === '/api/expenses/record-sync' && (!init?.method || init.method === 'GET')) {
+        return Response.json([{ ...originalExpense, id: originalExpense.syncRecordId }]);
       }
       return Response.json({
         ...JSON.parse(String(init?.body)), id: decodeURIComponent(String(url).split('/').pop()!), cloudUpdatedAt: '2026-11-04T00:00:00.000Z',
