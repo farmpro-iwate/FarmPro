@@ -578,7 +578,7 @@ export async function getSalesList(options: { requireCloudSync?: boolean } = {})
 export async function getSale(id: string): Promise<SaleRecord> {
   const record = await getRecordById<SaleRecord>('sales', id);
 
-  if (!record) {
+  if (!record || (record as SyncedSaleRecord).deletedAt) {
     throw new Error('出荷・販売記録を取得できませんでした。');
   }
 
@@ -639,7 +639,7 @@ async function updateSaleInternal(id:string,input:SaleInput,context:AnimalSyncCo
   const marker = await getRecordById<{ id: string }>('metadata', `settlement:sale:${id}`);
   if (marker) throw new Error('精算登録済みの販売記録は変更できません。');
 
-  const pending: SyncedSaleRecord = {
+  let pending: SyncedSaleRecord = {
     ...existing,
     ...fields,...link,
     id,
@@ -649,15 +649,15 @@ async function updateSaleInternal(id:string,input:SaleInput,context:AnimalSyncCo
     updatedAt: new Date().toISOString(),
   };
 
+  if(hasSaleAnimalLink(pending))pending=localizeSaleAnimal(pending,await getAllRecords<CalfLinkRecord>('calves'),await getAllRecords<CattleLinkRecord>('cattle'));
+  assertAnimalSyncContext(context);
   // A sold/synced record can have been settled on another device. A cloud
   // rejection must occur before changing IndexedDB, not after a local success.
   if (shouldUseCloudSync()) {
     if (!getAuthToken()) throw new Error('販売記録の確認のため、再ログインしてください。');
     const synced = await syncSaleRecordToCloud(pending);
     if (!synced?.cloudUpdatedAt || synced.id!==pending.syncRecordId || hasSaleAnimalLink(pending)&&!sameSaleAnimalLink(pending,synced)) throw new Error('販売記録の保存結果を確認できません。読み直して確認してください。');
-    return saveRecordPreservingTimestamps<SyncedSaleRecord>('sales', {
-      ...pending, syncRecordId: synced.id, cloudUpdatedAt: synced.cloudUpdatedAt, cloudSyncPending: false,
-    });
+    return commitSale(context,existing,{...pending,syncRecordId:synced.id,cloudUpdatedAt:synced.cloudUpdatedAt,cloudSyncPending:false});
   }
 
   const saved = await saveRecord<SyncedSaleRecord>('sales', pending);
