@@ -24,7 +24,7 @@ const envKeys = ['FARMPRO_DATA_DIR', 'FARMPRO_AUTH_SECRET', 'NODE_ENV'] as const
 const farmId = 'farm-animal-sync-fixture';
 const otherFarmId = 'farm-animal-sync-other';
 type Kind = 'cattle' | 'calves';
-type Animal = StoredRecord & { name: string; cloudSyncPending?: boolean; cloudUpdatedAt?: string; syncId?: string; syncRecordId?: string };
+type Animal = StoredRecord & { animalUid?: string; name: string; cloudSyncPending?: boolean; cloudUpdatedAt?: string; syncId?: string; syncRecordId?: string };
 type BrowserState = { factory: IDBFactory; storage: Array<[string, string]> };
 let root = '';
 let server: Server | undefined;
@@ -228,7 +228,8 @@ it.each(['cattle', 'calves'] as const)('%s: retries a formal offline save throug
   await waitFor(() => expect(screen.queryByText(pendingWarning)).not.toBeInTheDocument());
   const firstCloud = await cloudRows(kind);
   expect(firstCloud).toHaveLength(1);
-  expect(firstCloud[0]).toMatchObject(input);
+  expect(saved.animalUid).toMatch(/^[a-f0-9-]{36}$/);
+  expect(firstCloud[0]).toMatchObject({ ...input, animalUid: saved.animalUid });
   expect(firstCloud[0]).not.toHaveProperty('animalSyncOrigin');
   expect(firstCloud[0]).not.toHaveProperty('animalSyncAttempt');
   expect(firstCloud[0]).not.toHaveProperty('cloudSyncPending');
@@ -247,11 +248,11 @@ it.each(['cattle', 'calves'] as const)('%s: retries a formal offline save throug
   const rows = await pull(phone, kind);
   expect(rows).toHaveLength(2);
   const received = rows.find(row => row.identificationNumber === input.identificationNumber)!;
-  expect(received).toMatchObject({ ...input, cloudSyncPending: false });
+  expect(received).toMatchObject({ ...input, animalUid: saved.animalUid, cloudSyncPending: false });
   expect(received.id).not.toBe(saved.id);
   const phoneName = `${input.name}・スマホで編集`;
   await edit(phone, kind, received.id, phoneName);
-  expect(await phone.repository.getRecordById(kind, received.id)).toMatchObject({ name: phoneName, cloudSyncPending: false });
+  expect(await phone.repository.getRecordById(kind, received.id)).toMatchObject({ name: phoneName, animalUid: saved.animalUid, cloudSyncPending: false });
   expect(await phone.repository.getRecordById(kind, unrelated.id)).toEqual(unrelated);
   expect(await cloudRows(kind)).toHaveLength(1);
   expect((await cloudRows(kind))[0]).toMatchObject({ id: firstCloud[0].id, name: phoneName });
@@ -279,6 +280,7 @@ it.each(['cattle', 'calves'] as const)('%s: resolves a lost ACK by reading, keep
   expect(await pc.repository.getRecordById(kind, saved.id)).toMatchObject({ cloudSyncPending: true });
   const committed = await cloudRows(kind);
   expect(committed).toHaveLength(1);
+  expect(committed[0].animalUid).toBe(saved.animalUid);
   const afterCommit = await raw(file(kind));
   expect(await retry(pc, kind)).toBe(1);
   expect(await raw(file(kind))).toBe(afterCommit);
@@ -393,6 +395,8 @@ it('calving registration keeps its offline calf queued and sends that same linke
   const result = await registerCalvingToCalfLedger(calving.id);
   const pending = await pc.repository.getRecordById('calves', result.calf.id);
   expect(pending).toMatchObject({ calvingId: calving.id, cloudSyncPending: true });
+  expect(result.calf.animalUid).toMatch(/^[a-f0-9-]{36}$/);
+  await expect(registerCalvingToCalfLedger(calving.id)).rejects.toThrow('登録済み');
   expect(pending?.animalSyncOrigin).toBeTruthy();
   expect(await pc.repository.getRecordById('calvings', calving.id)).toMatchObject({
     registeredToCalfLedger: true, calfId: String(result.calf.id),
@@ -410,12 +414,12 @@ it('calving registration keeps its offline calf queued and sends that same linke
   await retry(pc, 'calves');
   const cloud = await cloudRows('calves');
   expect(cloud).toHaveLength(1);
-  expect(cloud[0]).toMatchObject({ id: `calving:${calving.id}`, calvingId: calving.id });
+  expect(cloud[0]).toMatchObject({ id: `calving:${calving.id}`, calvingId: calving.id, animalUid: result.calf.animalUid });
   expect(cloud[0].memo).toContain(calving.memo);
   const phone = await enterBrowser(undefined, users[1]);
   const received = await pull(phone, 'calves');
   expect(received).toHaveLength(1);
-  expect(received[0]).toMatchObject({ calvingId: calving.id, calfNumber: calving.calfName });
+  expect(received[0]).toMatchObject({ calvingId: calving.id, calfNumber: calving.calfName, animalUid: result.calf.animalUid });
   expect(received[0].note).toContain(calving.memo);
 }, 25000);
 
@@ -423,6 +427,9 @@ it('Free keeps new cattle and calf records local through resume events without c
   const device = await enterBrowser(undefined, users[3]);
   const cow = await create(device, 'cattle');
   const calf = await create(device, 'calves');
+  expect(cow.animalUid).toMatch(/^[a-f0-9-]{36}$/);
+  expect(calf.animalUid).toMatch(/^[a-f0-9-]{36}$/);
+  expect(cow.animalUid).not.toBe(calf.animalUid);
   const view = await mountList('cattle');
   fireEvent(window, new Event('online'));
   fireEvent(window, new Event('focus'));
@@ -441,3 +448,31 @@ it('Free keeps new cattle and calf records local through resume events without c
   expect(requests.filter(request => /^\/api\/(?:cattle|calves)\/record-sync/.test(request.pathname))).toEqual([]);
   calfView.unmount();
 }, 20000);
+
+it('manual calf submission retries retain the same UID; legacy edits do not assign one', async () => {
+  const device = await enterBrowser(undefined, users[3]);
+  const saved = await device.calves.createCalf(calfInput, 'submission-one');
+  const repeated = await device.calves.createCalf(calfInput, 'submission-one');
+  expect(repeated.animalUid).toBe(saved.animalUid);
+  expect(await device.repository.getAllRecords('calves')).toHaveLength(1);
+  const edited = await edit(device, 'calves', saved.id, 'edited calf');
+  expect(edited.animalUid).toBe(saved.animalUid);
+  const old = await device.repository.saveRecord('cattle', { ...cattleInput, id: 77 });
+  expect((await edit(device, 'cattle', old.id, 'legacy cow')).animalUid).toBeUndefined();
+});
+it.each(['cattle', 'calves'] as const)('%s: remote UID mismatch, omission and duplicate never replace a confirmed local record', async kind => {
+  const pc = await enterBrowser(undefined, users[0]);
+  const saved = await create(pc, kind);
+  const original = await pc.repository.getRecordById(kind, saved.id);
+  const [remote] = await cloudRows(kind);
+  const changed = { ...remote, name: 'must not import', updatedAt: '2099-01-01T00:00:00.000Z', cloudUpdatedAt: '2099-01-01T00:00:00.000Z' };
+  for (const wire of [
+    [{ ...changed, animalUid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }],
+    [{ ...changed, animalUid: undefined, deletedAt: changed.updatedAt }],
+    [changed, { ...changed, id: 'different-stable-id' }],
+  ]) {
+    await fs.writeFile(path.join(root, file(kind)), JSON.stringify(wire));
+    await pull(pc, kind);
+    expect(await pc.repository.getAllRecords(kind)).toEqual([original]);
+  }
+});
