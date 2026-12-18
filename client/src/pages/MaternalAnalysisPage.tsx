@@ -12,6 +12,7 @@ import { MarketBenchmarkEditor } from './MarketBenchmarkEditor';
 import { buildMarketGroups, compareMarketSale, summarizeMarketComparison, type MarketBenchmark, type MarketBenchmarkInput, type MarketValueComparison, type MarketComparison } from '../utils/marketComparison';
 import { AnalysisBarChart } from '../components/AnalysisBarChart';
 import { FarmPerformancePanel } from './FarmPerformancePanel';
+import { MotherRenewalPanel } from './MotherRenewalPanel';
 import { ReproductiveEfficiencyPanel } from './ReproductiveEfficiencyPanel';
 import { buildReproductiveEfficiency } from '../utils/reproductiveEfficiency';
 import {
@@ -179,7 +180,7 @@ function MarketComparisonPanel({ mothers, allMothers, observations, rawSales, ba
 export function MaternalAnalysisPage() {
   const [params, setParams] = useSearchParams();
   const requestedScope = params.get('scope');
-  const scope = requestedScope === 'offspring' ? 'offspring' : ['mothers', 'efficiency'].includes(requestedScope || '') ? 'efficiency' : 'farm';
+  const scope = requestedScope === 'renewal' ? 'renewal' : requestedScope === 'offspring' ? 'offspring' : ['mothers', 'efficiency'].includes(requestedScope || '') ? 'efficiency' : 'farm';
   const [snapshot, setSnapshot] = useState<MaternalSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -210,7 +211,7 @@ export function MaternalAnalysisPage() {
   useEffect(() => { void load(); return () => { request.current++; }; }, []);
   useEffect(() => {
     setMarketSnapshot(null); setMarketError('');
-    if (scope !== 'offspring' || !snapshot) return;
+    if (scope !== 'offspring' && scope !== 'renewal' || !snapshot) return;
     let active = true;
     void getMarketBenchmarkSnapshot().then(data => { if (active) setMarketSnapshot(data); })
       .catch(err => { if (active) setMarketError(err instanceof Error ? err.message : '市場平均を読み込めませんでした。'); });
@@ -316,13 +317,14 @@ export function MaternalAnalysisPage() {
     </Stack>
     <Alert severity="info">この端末に保存された記録から集計します。</Alert>
     <Tabs value={scope} onChange={(_, v) => { const next = new URLSearchParams(params); next.set('scope', v); setParams(next); setSelected(''); setSort('name'); }} variant="fullWidth" aria-label="分析の対象" sx={{ '& .MuiTab-root': { minHeight: 48, minWidth: 0, fontWeight: 800, px: 1 } }}>
-      <Tab value="farm" label="農場全体" /><Tab value="efficiency" label="繁殖成績" /><Tab value="offspring" label="産子・販売成績" id="maternal-offspring-tab" aria-controls="maternal-offspring-panel" />
+      <Tab value="farm" label="農場全体" /><Tab value="efficiency" label="繁殖成績" /><Tab value="offspring" label="産子・販売成績" id="maternal-offspring-tab" aria-controls="maternal-offspring-panel" /><Tab value="renewal" label="母牛更新・後継牛" wrapped />
     </Tabs>
     {loading && <Typography role="status">記録を集計しています…</Typography>}
     {error && <Alert severity="error">{error}</Alert>}
     {analysis && <>
       {scope === 'farm' && <FarmPerformancePanel analysis={analysis} asOf={asOf} />}
-      {scope !== 'farm' && warningIssues.length > 0 && <Alert severity="warning">照合できない記録や集計から除外した記録があります。画面下の「確認が必要な記録」で内容を確認できます。</Alert>}
+      {scope === 'renewal' && snapshot && <MotherRenewalPanel snapshot={snapshot} analysis={analysis} asOf={asOf} references={marketSnapshot?.references || []} marketError={marketError} />}
+      {(scope === 'offspring' || scope === 'efficiency') && warningIssues.length > 0 && <Alert severity="warning">照合できない記録や集計から除外した記録があります。画面下の「確認が必要な記録」で内容を確認できます。</Alert>}
       {scope === 'efficiency' && <ReproductiveEfficiencyPanel analysis={analysis} asOf={asOf}
         year={reproductionYear} onYearChange={value => { setReproductionYear(value); setSelected(''); }}
         query={query} onQueryChange={value => { setQuery(value); setSelected(''); }}
@@ -420,7 +422,7 @@ export function MaternalAnalysisPage() {
         </>}
       </Box>
       </>}
-      {scope !== 'farm' && selectedRow && <Card variant="outlined" sx={{ borderColor: 'primary.main', overflowWrap: 'anywhere' }}><CardContent><Stack spacing={2}>
+      {(scope === 'offspring' || scope === 'efficiency') && selectedRow && <Card variant="outlined" sx={{ borderColor: 'primary.main', overflowWrap: 'anywhere' }}><CardContent><Stack spacing={2}>
         <Typography ref={detailHeading} tabIndex={-1} component="h2" variant="h6" fontWeight={900} sx={{ scrollMarginTop: 90 }}>{motherLabel(selectedRow)}の記録</Typography>
         <Button component={RouterLink} to={`/cattle/${encodeURIComponent(selectedRow.key)}`} variant="outlined" sx={{ alignSelf: 'flex-start', minHeight: 44 }}>牛台帳を見る</Button>
         <Box sx={{ bgcolor: 'action.hover', p: 2, borderRadius: 2 }}>
@@ -496,7 +498,7 @@ export function MaternalAnalysisPage() {
         <Typography variant="body2">上部の台帳実績は実販売日のある記録、母牛ごとの参考成績は実販売日または取込販売価格を確認できる産子です。母牛が照合できない販売記録は農場全体の成績に含め、母牛別には割り当てません。販売金額合計は金額の記録がある分だけを合計します。出荷・販売体重の記録を平均し、DGは実販売日までの日数と記録された出生体重・販売体重から計算します。必要な記録がない場合は推測しません。性別は販売時の記録を優先し、雌と雄・去勢が矛盾する場合は不明に分類します。</Typography>
         <Typography variant="body2">価格は記録された金額の単純比較です。税込・税抜、市場、販売時期、性別などの条件を揃えて確認してください。経費控除後の利益とは異なります。</Typography>
       </Stack></AccordionDetails></Accordion>}
-      {scope !== 'farm' && warningIssues.length > 0 && <Accordion disableGutters><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={700}>確認が必要な記録（{warningIssues.length}項目）</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
+      {(scope === 'offspring' || scope === 'efficiency') && warningIssues.length > 0 && <Accordion disableGutters><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={700}>確認が必要な記録（{warningIssues.length}項目）</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
         {warningIssues.map(issue => <Alert key={issue} severity="warning">{issue}</Alert>)}
       </Stack></AccordionDetails></Accordion>}
     </>}
