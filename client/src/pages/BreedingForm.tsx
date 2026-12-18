@@ -55,6 +55,8 @@ export function BreedingForm({ mode }: Props) {
   const openedFromCattle = mode === 'create' && Boolean(targetNumber && targetName);
 
   const [form, setForm] = useState<BreedingInput>(initialForm);
+  const [selectedCattleId,setSelectedCattleId]=useState<string>();
+  const cardCattleId=returnTo.match(/^\/cattle\/([^/]+)$/)?.[1];
   const [cycleDays, setCycleDays] = useState(21);
   const [loading, setLoading] = useState(true);
   const [operationError, setOperationError] = useState('');
@@ -117,7 +119,10 @@ export function BreedingForm({ mode }: Props) {
       ] as const).filter(([, saved, calculated]) => Boolean(saved) && saved !== calculated)
     : [];
 
-  const setValue = (key: keyof BreedingInput, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
+  const setValue = (key: keyof BreedingInput, value: string) => {
+    if (key==='cowEarTag' || key==='cowName') setSelectedCattleId(undefined);
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
 
   const handleSubmit = async () => {
     if (operationRef.current) return;
@@ -159,7 +164,7 @@ export function BreedingForm({ mode }: Props) {
     setSaving(true);
     try {
       if (mode === 'create') {
-        await createBreeding(submitForm);
+        await createBreeding(submitForm,selectedCattleId || (openedFromCattle && cardCattleId ? decodeURIComponent(cardCattleId) : undefined));
       } else if (id) {
         const latest = await getBreeding(id);
         const protectedSubmitForm: BreedingInput = {
@@ -234,7 +239,7 @@ export function BreedingForm({ mode }: Props) {
                 </CardContent>
               </Card>
             ) : mode === 'create' ? (
-              <CattlePicker breedingOnly onSelect={(cattle) => setForm((prev) => ({ ...prev, cowEarTag: cattle.earTag, cowName: cattle.name }))} />
+              <CattlePicker breedingOnly onSelect={(cattle) => { setSelectedCattleId(String(cattle.id)); setForm((prev) => ({ ...prev, cowEarTag: cattle.earTag, cowName: cattle.name })); }} />
             ) : null}
 
             {!openedFromCattle && (
