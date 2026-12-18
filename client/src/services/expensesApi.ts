@@ -1,9 +1,10 @@
+import {bindExpenseAnimal,retainExpenseAnimal,localizeExpenseAnimal,hasExpenseAnimalLink,sameExpenseAnimalLink,expenseMatchesAnimal,expenseWire,expenseSourceKey} from './expenseAnimalLink';
+import {sameAnimalSyncRecord} from './animalRecordSyncSafety';
 ﻿import {
   deleteRecord,
   getAllRecords,
   getRecordById,
   saveRecord,
-  saveRecordPreservingTimestamps,
 } from '../storage/repository';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
@@ -46,6 +47,7 @@ export type ExpenseRecord = {
   /** Stable cloud key; the local IndexedDB key may differ between devices. */
   syncRecordId?: string;
   cloudSyncPending?: boolean;
+  cloudUpdatedAt?: string;
   /** Server-projected settlement ownership; never inferred from the memo. */
   settlementSaleId?: string;
   settlementNumber?: string;
@@ -96,8 +98,8 @@ type CloudExpenseRecord = Omit<Partial<SyncedExpenseRecord>, 'id'> & {
 
 export type ExpenseInput = Omit<
   ExpenseRecord,
-  'id' | 'createdAt' | 'updatedAt'
->;
+  'id' | 'createdAt' | 'updatedAt' | 'cloudUpdatedAt'
+> & {expectedExpenseRevision?:string;expectedExpenseUpdatedAt?:string};
 
 export type SourceLinkedExpenseInput = ExpenseInput & {
   sourceType: ExpenseSourceType;
@@ -283,7 +285,7 @@ function sameExpenseContent(left: SyncedExpenseRecord | CloudExpenseRecord,
       cloudSyncPending: _pending, expenseRetryOrigin: _origin, ...fields } = record;
     // Match the server's empty defaults, without treating a blank payment method as cash.
     return stableExpenseValue({ paymentDate: '', category: '', description: '', vendor: '', amount: '',
-      paymentMethod: '', target: '', memo: '', ...fields });
+      paymentMethod: '', target: '', memo: '', ...expenseWire(fields) });
   };
   return JSON.stringify(content(left)) === JSON.stringify(content(right));
 }
@@ -352,10 +354,6 @@ function parseTimestamp(value?: string) {
   return Date.parse(value);
 }
 
-function normalizeIdentity(value?: string) {
-  return (value || '').trim().toLocaleLowerCase();
-}
-
 function cloudRecordIsNewer(
   cloud: CloudExpenseRecord,
   local: SyncedExpenseRecord,
@@ -395,13 +393,13 @@ async function syncExpenseRecordToCloud(
   if (!context.cloudEnabled || !context.token) return null;
 
   const syncRecordId = expenseCloudId(record);
-  const { expenseRetryOrigin: _origin, ...payload } = record;
+  const payload=expenseWire(record);
   const synced = await requestExpenseSync<CloudExpenseRecord>(`/api/expenses/record-sync/${encodeURIComponent(syncRecordId)}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${context.token}`,
-      ...(createOnly ? { 'If-None-Match': '*' } : {}),
+      ...(record.cloudUpdatedAt&&!createOnly ? {'If-Match':JSON.stringify(record.cloudUpdatedAt)} : {'If-None-Match':'*'}),
     },
     body: JSON.stringify({ ...payload, id: syncRecordId, syncRecordId }),
   });
@@ -410,15 +408,25 @@ async function syncExpenseRecordToCloud(
   return synced;
 }
 
-async function syncExpenseDeletionToCloud(syncRecordId: string, context: ExpenseSyncContext) {
+async function syncExpenseDeletionToCloud(record:SyncedExpenseRecord, context: ExpenseSyncContext) {
   assertExpenseSyncContext(context);
   if (!context.cloudEnabled) return;
   if (!context.token) throw new Error('経費の登録状況を確認するため、ログインして通信できる状態で削除してください。');
 
+  const syncRecordId=expenseCloudId(record);
+  let revision=record.cloudUpdatedAt;
+  if(!revision){
+    const rows=await requestExpenseSync<CloudExpenseRecord[]>('/api/expenses/record-sync',{headers:{Authorization:`Bearer ${context.token}`},cache:'no-store'});
+    const matches=rows.filter(row=>row.id===syncRecordId);
+    if(matches.length>1)throw new Error('経費の同期IDが重複しています。');
+    if(matches[0]?.deletedAt)return;
+    if(matches[0]&&!sameExpenseContent(record,matches[0]))throw new Error('経費が別端末で更新されています。');
+    revision=matches[0]?.cloudUpdatedAt;
+  }
+  assertExpenseSyncContext(context);
   await requestExpenseSync<void>(`/api/expenses/record-sync/${encodeURIComponent(syncRecordId)}`, {
-    method: 'DELETE',
-    headers: { Authorization: `Bearer ${context.token}` },
-  }, false);
+    method:'DELETE',headers:{Authorization:`Bearer ${context.token}`,...(revision?{'If-Match':JSON.stringify(revision)}:{'If-None-Match':'*'})},
+  },false);
 
   assertExpenseSyncContext(context);
 }
@@ -427,7 +435,7 @@ async function syncExpenseAfterLocalSave(record: SyncedExpenseRecord, context: E
   try {
     if (!context.cloudEnabled || !context.token || !await checkPendingExpense(record, context)) return;
     const synced = await syncExpenseRecordToCloud(record, context);
-    if (!synced?.cloudUpdatedAt) return;
+    if (!synced?.cloudUpdatedAt || !sameExpenseContent(record,synced)) return;
     await checkPendingExpense(record, context, synced);
   } catch (error) {
     console.warn('経費記録は端末内に保存しましたが、クラウド同期に失敗しました。', error);
@@ -486,14 +494,16 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
     cache: 'no-store',
   });
   assertExpenseSyncContext(context);
-  if (!Array.isArray(cloudRecords)) throw new Error('経費の取得結果を確認できませんでした。');
+  if (!Array.isArray(cloudRecords)||cloudRecords.some(row=>!row||typeof row.id!=='string'||!row.id)||new Set(cloudRecords.map(row=>row.id)).size!==cloudRecords.length) throw new Error('経費の取得結果を確認できませんでした。');
   const localRecords = await getAllRecords<SyncedExpenseRecord>('expenses');
+  const [calves,cattle]=await expenseAnimalRows();
   assertExpenseSyncContext(context);
   const localById = new Map(localRecords.map((record) => [record.id, record]));
   const localBySyncId = new Map<string, SyncedExpenseRecord>();
 
   for (const item of localRecords) {
-    localBySyncId.set(item.syncRecordId || `expense:${item.id}`, item);
+    const key=expenseCloudId(item);if(localBySyncId.has(key))throw new Error('端末の経費同期IDが重複しています。');
+    localBySyncId.set(key,item);
   }
 
   let applied = 0;
@@ -505,6 +515,7 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
     assertExpenseSyncContext(context);
 
     const local = localBySyncId.get(syncId);
+    if(local&&hasExpenseAnimalLink(local)&&!sameExpenseAnimalLink(local,cloud))throw new Error('経費の対象牛が一致しません。');
 
     if (cloud.deletedAt) {
       if (!local) {
@@ -516,6 +527,7 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
       if (local.cloudSyncPending) continue;
       if (!cloudRecordIsNewer(cloud, local)) continue;
 
+      if(!await expenseUnchanged(local,context))continue;
       await removeLocalExpense({ ...local,
         sourceType: cloud.sourceType ?? local.sourceType,
         sourceId: cloud.sourceId ?? local.sourceId }, context);
@@ -533,10 +545,8 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
       }
       if (!cloudRecordIsNewer(cloud, local)) continue;
 
-      const saved = await saveRecordPreservingTimestamps<SyncedExpenseRecord>(
-        'expenses',
-        normalizeCloudExpense(cloud, local.id),
-      );
+      const saved=localizeExpenseAnimal(normalizeCloudExpense(cloud,local.id),calves,cattle);
+      if(!await commitExpense(context,local,saved))continue;
       localBySyncId.set(syncId, saved);
       applied += 1;
       continue;
@@ -548,10 +558,10 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
       throw new Error('経費の同期IDが既存データと一致しません。既存経費は変更していません。');
     }
 
-    const saved = await saveRecordPreservingTimestamps<SyncedExpenseRecord>(
-      'expenses',
-      normalizeCloudExpense(cloud, localId),
-    );
+    const source=expenseSourceKey(cloud);
+    if(source&&localRecords.some(row=>row.cloudSyncPending&&expenseSourceKey(row)===source&&expenseCloudId(row)!==syncId))throw new Error('同じ元記録の経費に未同期の変更があります。二重計上を避けるため確認してください。');
+    const saved=localizeExpenseAnimal(normalizeCloudExpense(cloud,localId),calves,cattle);
+    if(!await commitExpense(context,undefined,saved))continue;
     localBySyncId.set(syncId, saved);
     localById.set(localId, saved);
     applied += 1;
@@ -562,6 +572,7 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
 
 export function recordToInput(record: ExpenseRecord): ExpenseInput {
   return {
+    expectedExpenseRevision:record.cloudUpdatedAt,expectedExpenseUpdatedAt:record.updatedAt,
     paymentDate: record.paymentDate || '',
     category: record.category || '',
     expenseCategoryMasterId: record.expenseCategoryMasterId,
@@ -598,7 +609,8 @@ export async function getExpensesList(options: { requireCloudSync?: boolean } = 
     assertExpenseSyncContext(context);
     const records = await getAllRecords<ExpenseRecord>('expenses');
     assertExpenseSyncContext(context);
-    return records;
+    const [calves,cattle]=await expenseAnimalRows();
+    return records.filter(row=>!(row as SyncedExpenseRecord).deletedAt).map(row=>localizeExpenseAnimal(row,calves,cattle));
   });
 }
 
@@ -629,18 +641,11 @@ export async function getAnimalExpenseTotals(
   animalEarTag?: string,
 ): Promise<AnimalExpenseTotals> {
   const records = await getExpensesList();
-  const normalizedId = String(animalId || '').trim();
-  const normalizedEarTag = normalizeIdentity(animalEarTag);
-
-  const linked = records.filter((record) => {
-    if (record.animalType !== animalType) return false;
-
-    const recordAnimalId = String(record.animalId || '').trim();
-    if (normalizedId && recordAnimalId && recordAnimalId === normalizedId) return true;
-
-    const recordEarTag = normalizeIdentity(record.animalEarTag);
-    return Boolean(normalizedEarTag && recordEarTag && recordEarTag === normalizedEarTag);
-  });
+  const [calves,cattle]=await expenseAnimalRows();
+  const rows=animalType==='calf'?calves:cattle;
+  const candidates=rows.filter(row=>String(row.id)===String(animalId));
+  const animal=candidates.length===1?candidates[0]:undefined;
+  const linked=records.filter(record=>expenseMatchesAnimal(record,animal,animalType,animalEarTag||''));
 
   return linked.reduce<AnimalExpenseTotals>((totals, record) => {
     const amount = Number(record.amount);
@@ -669,19 +674,27 @@ export async function getExpense(id: string): Promise<ExpenseRecord> {
     throw new Error('経費記録を取得できませんでした。');
   }
 
-  return record;
+  const [calves,cattle]=await expenseAnimalRows();return localizeExpenseAnimal(record,calves,cattle);
 }
 
 export async function createExpense(
   input: ExpenseInput,
 ): Promise<ExpenseRecord> {
-  return withExpenseSync(async (context) => {
+  return withExpenseSync(context=>createExpenseInternal(input,context));
+}
+async function createExpenseInternal(input:ExpenseInput,context:ExpenseSyncContext):Promise<ExpenseRecord>{
+    const {expectedExpenseRevision:_rev,expectedExpenseUpdatedAt:_at,...fields}=input;
+    const [calves,cattle]=await expenseAnimalRows();
+    const bound=bindExpenseAnimal(fields,calves,cattle);
+    const source=expenseSourceKey(bound);
+    if(source&&(await getAllRecords<SyncedExpenseRecord>('expenses')).some(row=>!row.deletedAt&&expenseSourceKey(row)===source))throw new Error('同じ元記録の経費が登録済みです。');
+    assertExpenseSyncContext(context);
     const now = new Date().toISOString();
     const id = createExpenseId();
 
     const saved = await saveRecord<SyncedExpenseRecord>('expenses', {
       id,
-      ...input,
+      ...bound,
       syncRecordId: `expense:${id}`,
       cloudSyncPending: context.cloudEnabled,
       expenseRetryOrigin: newExpenseRetryOrigin(context),
@@ -691,8 +704,7 @@ export async function createExpense(
 
     assertExpenseSyncContext(context);
     await syncExpenseAfterLocalSave(saved, context);
-    return saved;
-  });
+    return await getRecordById<SyncedExpenseRecord>('expenses',saved.id)??saved;
 }
 
 export async function retryPendingExpenseSync(ids: string[]): Promise<number> {
@@ -816,7 +828,9 @@ export async function updateExpense(
   id: string,
   input: ExpenseInput,
 ): Promise<ExpenseRecord> {
-  return withExpenseSync(async (context) => {
+  return withExpenseSync(context=>updateExpenseInternal(id,input,context));
+}
+async function updateExpenseInternal(id:string,input:ExpenseInput,context:ExpenseSyncContext):Promise<ExpenseRecord>{
     const existing = await getRecordById<SyncedExpenseRecord>('expenses', id);
     assertExpenseSyncContext(context);
 
@@ -827,9 +841,13 @@ export async function updateExpense(
       throw new Error('精算確定済みの経費は変更できません。販売精算の内容を確認してください。');
     }
 
+    if(input.expectedExpenseRevision!==undefined&&input.expectedExpenseRevision!==existing.cloudUpdatedAt||input.expectedExpenseUpdatedAt!==undefined&&input.expectedExpenseUpdatedAt!==existing.updatedAt)throw new Error('経費が変更されています。画面を開き直してください。');
+    const {expectedExpenseRevision:_rev,expectedExpenseUpdatedAt:_at,...fields}=input;
+    const [calves,cattle]=await expenseAnimalRows();
+    const bound=retainExpenseAnimal(existing,fields,calves,cattle);
     const next: SyncedExpenseRecord = {
       ...existing,
-      ...input,
+      ...bound,
       id,
       syncRecordId: existing.syncRecordId || `expense:${id}`,
       // A Free edit is not acknowledged by the retained cloud revision.
@@ -846,56 +864,47 @@ export async function updateExpense(
     }
     // A different device may have finalized this expense since the last pull.
     // Obtain server acceptance before changing a previously synced local record.
-    if (shouldUseCloudSync() && (existing.cloudUpdatedAt ||
+    if (context.cloudEnabled && (existing.cloudUpdatedAt ||
         (existing.syncRecordId && existing.cloudSyncPending !== true))) {
       const synced = await syncExpenseRecordToCloud(next, context);
       assertExpenseSyncContext(context);
       if (!synced) throw new Error('経費の登録状況を確認するため、ログインして通信できる状態で保存してください。');
       const { expenseRetryOrigin: _origin, ...acknowledged } = next;
-      return saveRecordPreservingTimestamps<SyncedExpenseRecord>('expenses', {
-        ...acknowledged,
-        syncRecordId: synced.id,
-        cloudUpdatedAt: synced.cloudUpdatedAt,
-        cloudSyncPending: false,
-      });
+      if(synced.id!==expenseCloudId(next)||!synced.cloudUpdatedAt||!sameExpenseContent(next,synced))throw new Error('経費の保存結果を確認できません。');
+      const saved={...acknowledged,syncRecordId:synced.id,cloudUpdatedAt:synced.cloudUpdatedAt,cloudSyncPending:false};
+      if(!await commitExpense(context,existing,saved))throw new Error('端末の経費が変更されています。');
+      return saved;
     }
     next.expenseRetryOrigin = newExpenseRetryOrigin(context);
-    const saved = await saveRecord<SyncedExpenseRecord>('expenses', next);
+    if(!await commitExpense(context,existing,next))throw new Error('端末の経費が変更されています。');
+    const saved=next;
 
     assertExpenseSyncContext(context);
     await syncExpenseAfterLocalSave(saved, context);
-    return saved;
-  });
+    return await getRecordById<SyncedExpenseRecord>('expenses',saved.id)??saved;
 }
 
 export async function upsertExpenseBySource(
   input: SourceLinkedExpenseInput,
 ): Promise<ExpenseRecord> {
-  const sourceId = input.sourceId.trim();
-  if (!sourceId) {
-    throw new Error('元記録IDがないため経費を登録できませんでした。');
-  }
-
-  const sourceDetail = input.sourceDetail?.trim() || '';
-  const records = await getAllRecords<ExpenseRecord>('expenses');
-  const existing = records.find((record) =>
-    record.sourceType === input.sourceType
-    && record.sourceId === sourceId
-    && record.category === input.category
-    && (record.sourceDetail?.trim() || '') === sourceDetail
-  );
-
-  const normalizedInput: SourceLinkedExpenseInput = {
-    ...input,
-    sourceId,
-    sourceDetail: sourceDetail || undefined,
-  };
-
-  if (existing) {
-    return updateExpense(existing.id, normalizedInput);
-  }
-
-  return createExpense(normalizedInput);
+  return withExpenseSync(async context=>{
+    const sourceId=input.sourceId.trim();
+    if(!sourceId)throw new Error('元記録IDがないため経費を登録できませんでした。');
+    const normalized={...input,sourceId,sourceDetail:input.sourceDetail?.trim()||undefined};
+    if(context.cloudEnabled&&context.token&&navigator.onLine!==false)await pullExpenseChangesFromCloud(context);
+    const rows=await getAllRecords<SyncedExpenseRecord>('expenses');
+    const matches=rows.filter(row=>!row.deletedAt&&expenseSourceKey(row)===expenseSourceKey(normalized));
+    if(matches.length>1)throw new Error('同じ元記録の経費が複数あります。既存記録を確認してください。');
+    if(matches.length===1){
+      const old=matches[0];
+      if(old.settlementSaleId)throw new Error('精算済み経費は変更できません。');
+      if(old.sourceDetail==='pregnancy-check')return old; // the expense ledger owns later diagnosis amount edits
+      // Never add a shared animal ID to an existing historical expense without reviewed migration.
+      const update=hasExpenseAnimalLink(old)?{...normalized,animalType:old.animalType,animalUid:old.animalUid,animalSyncId:old.animalSyncId,animalEarTag:old.animalEarTag,animalName:old.animalName,animalId:old.animalId}:{...normalized,animalUid:undefined,animalSyncId:undefined};
+      return updateExpenseInternal(old.id,update,context);
+    }
+    return createExpenseInternal(normalized,context);
+  });
 }
 
 export async function deleteExpenseBySource(
@@ -916,6 +925,7 @@ export async function deleteExpenseBySource(
     && (record.sourceDetail?.trim() || '') === normalizedSourceDetail
   );
 
+  if(matches.length>1)throw new Error('同じ元記録の経費が複数あります。自動削除せず確認してください。');
   await Promise.all(matches.map((record) => deleteExpense(record.id)));
 }
 
@@ -927,8 +937,8 @@ export async function deleteExpense(id: string): Promise<void> {
     if (existing?.settlementSaleId) {
       throw new Error('精算確定済みの経費は削除できません。販売精算の内容を確認してください。');
     }
-    if (existing.sourceType === 'feed-purchase' && existing.cloudUpdatedAt && !context.cloudEnabled) {
-      throw new Error('クラウドに保存済みの購入経費です。同期を利用できるプランで登録状況を確認してから削除してください。');
+    if (existing.cloudUpdatedAt && !context.cloudEnabled) {
+      throw new Error('クラウドに保存済みの経費です。同期を利用できるプランで登録状況を確認してから削除してください。');
     }
     const syncRecordId = existing?.syncRecordId || `expense:${id}`;
     if (existing && (await hasPendingSupplyLinkedRecord('expenses', syncRecordId) ||
@@ -937,8 +947,30 @@ export async function deleteExpense(id: string): Promise<void> {
       return;
     }
     // A timed-out initial PUT may already exist remotely. Confirm its tombstone before local removal.
-    await syncExpenseDeletionToCloud(syncRecordId, context);
+    await syncExpenseDeletionToCloud(existing, context);
     assertExpenseSyncContext(context);
+    if(!await expenseUnchanged(existing,context))throw new Error('端末の経費が変更されています。');
     await removeLocalExpense(existing, context);
   });
+}
+
+async function expenseAnimalRows(){return Promise.all([getAllRecords('calves'),getAllRecords('cattle')]);}
+async function expenseUnchanged(expected:SyncedExpenseRecord,context:ExpenseSyncContext){
+ assertExpenseSyncContext(context);const current=await getRecordById<SyncedExpenseRecord>('expenses',expected.id);assertExpenseSyncContext(context);
+ return sameAnimalSyncRecord(current,expected);
+}
+async function commitExpense(context:ExpenseSyncContext,expected:SyncedExpenseRecord|undefined,next:SyncedExpenseRecord):Promise<boolean>{
+ assertExpenseSyncContext(context);const db=await openFarmProDatabase();assertExpenseSyncContext(context);
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(['expenses','metadata'],'readwrite'),store=tx.objectStore('expenses');
+  const read=store.get(next.id),queue=tx.objectStore('metadata').get(supplyExpenseQueueId(next));let changed=false;
+  const commit=()=>{if(read.readyState!=='done'||queue.readyState!=='done')return;
+    try{assertExpenseSyncContext(context);if(queue.result||!sameAnimalSyncRecord(read.result,expected))return;
+      store.put(next);changed=true;
+    }catch{tx.abort();}
+  };
+  read.onsuccess=commit;queue.onsuccess=commit;
+  tx.oncomplete=()=>{try{assertExpenseSyncContext(context);resolve(changed);}catch(error){reject(error);}};
+  tx.onabort=()=>reject(tx.error||new Error('経費の保存を中止しました。'));
+ });
 }
