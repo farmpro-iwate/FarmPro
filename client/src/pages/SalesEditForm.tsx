@@ -5,52 +5,16 @@ import { emptySaleInput, getSale, recordToInput, SaleInput, SaleStatus, TargetTy
 import { getCalfList, markCalfSold, resetCalfSoldStatus } from '../services/calfApi';
 import { clearSaleCostSnapshot, refreshSaleProfitFromFixedCost } from '../services/saleCostSnapshot';
 import { PartnerSearchField } from '../components/PartnerSearchField';
-import type { Calf } from '../types/calf';
+import { matchesCalfSaleIdentity } from '../services/soldCalfClassificationGuard';
 
 const targetTypes: TargetType[] = ['子牛', '成牛', 'その他'];
 const statuses: SaleStatus[] = ['出荷予定', '出荷済み', '販売済み', '取消'];
 
-function dateOnly(value?: string) {
-  return String(value || '').slice(0, 10);
-}
-
 async function resolveCalfId(input: SaleInput) {
   if (input.targetType !== '子牛') return '';
-
   const calves = await getCalfList();
-  const storedCalfId = String(input.calfId || '').trim();
-  if (storedCalfId) {
-    const existing = calves.find((calf) => String(calf.id) === storedCalfId);
-    if (existing) return String(existing.id);
-  }
-
-  const calvingId = String(input.calvingId || '').trim();
-  if (calvingId) {
-    const matches = calves.filter((calf) => String(calf.calvingId || '').trim() === calvingId);
-    if (matches.length === 1) return String(matches[0].id);
-  }
-
-  const birthday = dateOnly(input.birthday);
-  const targetNumber = String(input.targetNumber || '').trim();
-  if (birthday && targetNumber) {
-    const matches = calves.filter((calf) => {
-      const numbers = [calf.calfNumber, calf.identificationNumber]
-        .map((value) => String(value || '').trim())
-        .filter(Boolean);
-      return dateOnly(calf.birthday) === birthday && numbers.includes(targetNumber);
-    });
-    if (matches.length === 1) return String(matches[0].id);
-  }
-
-  const targetName = String(input.targetName || '').trim();
-  if (birthday && targetName) {
-    const matches = calves.filter((calf: Calf) =>
-      dateOnly(calf.birthday) === birthday && String(calf.name || '').trim() === targetName,
-    );
-    if (matches.length === 1) return String(matches[0].id);
-  }
-
-  return '';
+  const matches = calves.filter(calf => matchesCalfSaleIdentity(calf, input));
+  return matches.length === 1 ? String(matches[0].id) : '';
 }
 
 export function SalesEditForm() {

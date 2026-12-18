@@ -565,7 +565,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
                   fullWidth
                 >
                   <MenuItem value="販売予定">販売予定</MenuItem>
-                  <MenuItem value="販売済み">販売済み</MenuItem>
+                  {soldHistoryEdit && <MenuItem value="販売済み">販売済み</MenuItem>}
                   <MenuItem value="育成中">育成中</MenuItem>
                   <MenuItem value="繁殖候補として留保">繁殖候補として留保</MenuItem>
                   <MenuItem value="牛台帳へ移行済み">牛台帳へ移行済み</MenuItem>

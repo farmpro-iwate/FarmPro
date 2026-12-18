@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isSoldCalfForList, uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from './soldCalfClassificationGuard';
+import { effectiveCalfStatus, matchesCalfSaleIdentity, isSoldCalfForList, uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from './soldCalfClassificationGuard';
 
 describe('safe calf-list sale classification, Issue #947', () => {
   it('keeps unsold 仮-1111 in resident view when a 5755 sale reuses its local numeric ID', () => {
@@ -80,5 +80,31 @@ describe('sold history editing links', () => {
     expect(unlinkedCompletedCalfSales([calf], [sale, historical, { ...historical, status: '取消' },
       { ...historical, targetType: '成牛' }, { ...historical, deletedAt: '2026-12-01' }])).toEqual([historical]);
     expect(unlinkedCompletedCalfSales([calf], null)).toEqual([]);
+  });
+});
+
+describe('sale-backed calf status', () => {
+  const calf = { id: 9, calfNumber: 'TEMP-calving-a', calvingId: 'calving-a',
+    birthday: '2026-07-21', managementStatus: '販売済み' };
+  it('returns an unsold calf to the normal list without changing the saved record', () => {
+    const sale = { calfId: '9', targetNumber: '5755', birthday: '2026-01-16',
+      targetType: '子牛', status: '販売済み' };
+    expect(isSoldCalfForList(calf, [sale])).toBe(false);
+    expect(effectiveCalfStatus(calf, [sale]).managementStatus).toBe('育成中');
+    expect(calf.managementStatus).toBe('販売済み');
+    expect(effectiveCalfStatus(calf, null)).toBe(calf);
+  });
+  it('uses matching calf identity even with a stale local ID, not a matching ID alone', () => {
+    const real = { ...calf, id: 2, calfNumber: '5755', calvingId: '', birthday: '2026-01-16' };
+    const sale = { calfId: '9', targetNumber: '5755', birthday: '2026-01-16', targetType: '子牛', status: '取消' };
+    expect(matchesCalfSaleIdentity(real, sale)).toBe(true);
+    expect(matchesCalfSaleIdentity(calf, sale)).toBe(false);
+    expect(effectiveCalfStatus(real, [sale]).managementStatus).toBe('育成中');
+    expect(effectiveCalfStatus({...real, managementStatus:'育成中'}, [{...sale,status:'販売済み'}]).managementStatus).toBe('販売済み');
+  });
+  it('accepts an exact calving link and date for a genuinely sold untagged calf', () => {
+    const sale = { calvingId: calf.calvingId, birthday: calf.birthday, targetNumber: '', targetType: '子牛', status: '販売済み' };
+    expect(isSoldCalfForList(calf, [sale])).toBe(true);
+    expect(isSoldCalfForList(calf, [{...sale,birthday:''}])).toBe(false);
   });
 });

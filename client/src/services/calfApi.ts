@@ -1,3 +1,5 @@
+import { effectiveCalfStatus, matchesCompletedCalfSale, uniqueCompletedCalfSale, type SoldCalfViewSale } from './soldCalfClassificationGuard';
+import { getSalesList } from './salesApi';
 import { Calf, CalfInput } from '../types/calf';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
 import { applyAnimalLifecycleChange, assertAnimalLifecycleIdentity, isAnimalBreedingInactive, isAnimalDeceased, validateAnimalLifecycle } from '../utils/animalLifecycle';
@@ -838,6 +840,24 @@ function dedupeLocalCalfList(records: StoredCalf[]): StoredCalf[] {
   );
 }
 
+// A successful read of the sale ledger is required before ignoring a legacy sold flag.
+// Cloud accounts must first confirm the ledger; offline failures keep the last-known status.
+async function readCalfSaleEvidence(context: AnimalSyncContext): Promise<SoldCalfViewSale[] | null> {
+  try {
+    if (context.cloudEnabled) await getSalesList({ requireCloudSync: true });
+    const sales = await getAllRecords<SoldCalfViewSale & { id: string }>('sales');
+    assertAnimalSyncContext(context);
+    return sales;
+  } catch {
+    assertAnimalSyncContext(context);
+    return null;
+  }
+}
+async function withEffectiveCalfStatuses<T extends Calf>(rows: T[], context: AnimalSyncContext): Promise<T[]> {
+  const sales = await readCalfSaleEvidence(context);
+  return rows.map(row => effectiveCalfStatus(row, sales));
+}
+
 export async function getCalfList() {
   return withAnimalSync('calves', async context => {
     try { await pullCalfChangesFromCloud(context); }
@@ -847,7 +867,7 @@ export async function getCalfList() {
     }
     const records = await getAllRecords<StoredCalf>('calves');
     assertAnimalSyncContext(context);
-    return dedupeLocalCalfList(records);
+    return withEffectiveCalfStatuses(dedupeLocalCalfList(records), context);
   });
 }
 
@@ -855,7 +875,7 @@ export async function getCalfListForHomeSummary(): Promise<Calf[]> {
   return withAnimalSync('calves', async context => {
   const local = await getAllRecords<StoredCalf>('calves');
   assertAnimalSyncContext(context);
-  if (!context.cloudEnabled || !context.token) return dedupeLocalCalfList(local);
+  if (!context.cloudEnabled || !context.token) return withEffectiveCalfStatuses(dedupeLocalCalfList(local), context);
   try {
     const cloudRecords = await fetchCloudCalves(context);
     const pending = local.filter(hasUnconfirmedCalfChanges);
@@ -914,11 +934,11 @@ export async function getCalfListForHomeSummary(): Promise<Calf[]> {
         (!calfSyncId(item) && sameStrongCalfIdentity(item, record))))
       .map((record, index) => normalizeCloudCalf(record, index + 1));
     assertAnimalSyncContext(context);
-    return [...visibleCloud, ...pending];
+    return withEffectiveCalfStatuses([...visibleCloud, ...pending], context);
   } catch (error) {
     assertAnimalSyncContext(context);
     console.warn('ホームの子牛集計は端末内データへフォールバックしました', error);
-    return dedupeLocalCalfList(local);
+    return withEffectiveCalfStatuses(dedupeLocalCalfList(local), context);
   }
   });
 }
@@ -929,7 +949,7 @@ export async function getCalf(id: string) {
   const calf = await getRecordById<StoredCalf>('calves', numericId);
   assertAnimalSyncContext(context);
   if (!calf) throw new Error('指定された子牛が見つかりません。');
-  return calf;
+  return effectiveCalfStatus(calf, await readCalfSaleEvidence(context));
 }
 
 async function saveAndSyncCalf(next: StoredCalf, previous: StoredCalf | undefined, context: AnimalSyncContext) {
@@ -955,6 +975,7 @@ export async function createCalf(input: CalfInput, submissionId?: string) {
     ? `manual-calf:${submissionId}`
     : `manual-calf:${crypto.randomUUID()}`;
   return withAnimalSync('calves', async context => {
+    if (input.managementStatus === '販売済み') throw new Error('販売済みは出荷・販売記録から登録してください。');
     const normalized = normalizeInput(input);
     const calves = await getAllRecords<StoredCalf>('calves');
     assertAnimalSyncContext(context);
@@ -991,8 +1012,11 @@ async function editCalf(id: string, edit: (existing: StoredCalf) => Promise<Stor
 
 export async function updateCalf(id: string, input: CalfInput, options?: { preserveSoldStatus?: boolean }) {
   return editCalf(id, async existing => {
-    if (options?.preserveSoldStatus && existing.managementStatus !== '販売済み') {
-      throw new Error('販売済み状態が変更されています。画面を開き直してください。');
+    if (options?.preserveSoldStatus || input.managementStatus === '販売済み') {
+      const sales = await getAllRecords<SoldCalfViewSale & { id: string }>('sales');
+      if (!sales.some(sale => matchesCompletedCalfSale(existing, sale))) {
+        throw new Error('販売済みは出荷・販売記録から登録してください。');
+      }
     }
     const normalized = normalizeInput(options?.preserveSoldStatus ? { ...input, managementStatus: '販売済み' } : input);
     await validateCalfUniqueness(normalized, existing.id);
@@ -1039,7 +1063,8 @@ export async function updateCalfLifecycle(
     const existing = await getRecordById<StoredCalf>('calves', parseCalfId(id));
     assertAnimalSyncContext(context);
     if (!existing || existing.deletedAt) throw new Error('記録する子牛が見つかりません。対象の牛を選び直してください。');
-    if (existing.managementStatus === '販売済み' || existing.managementStatus === '牛台帳へ移行済み' || existing.promotedCattleId) {
+    const effective = effectiveCalfStatus(existing, await readCalfSaleEvidence(context));
+    if (effective.managementStatus === '販売済み' || existing.managementStatus === '牛台帳へ移行済み' || existing.promotedCattleId) {
       throw new Error('販売済み・牛台帳へ移行済みの子牛には、死亡・廃用を登録できません。最新の台帳を確認してください。');
     }
     assertAnimalLifecycleIdentity(existing, expectedAnimal);
@@ -1060,12 +1085,23 @@ export async function updateCalfLifecycle(
 }
 
 export async function markCalfSold(id: string): Promise<Calf> {
-  return editCalf(id, async existing => ({ ...existing, managementStatus: '販売済み' }));
+  return editCalf(id, async existing => {
+    const [calves, sales] = await Promise.all([
+      getAllRecords<StoredCalf>('calves'), getAllRecords<SoldCalfViewSale & { id: string }>('sales'),
+    ]);
+    // A stale/reused local ID must never change another calf's status.
+    if (!uniqueCompletedCalfSale(existing, calves, sales) || existing.managementStatus === '販売済み' ||
+        isAnimalDeceased(existing) || existing.promotedCattleId || existing.managementStatus === '牛台帳へ移行済み') return existing;
+    return { ...existing, managementStatus: '販売済み' };
+  });
 }
 
 export async function resetCalfSoldStatus(id: string): Promise<Calf> {
-  return editCalf(id, async existing => existing.managementStatus !== '販売済み' ? existing :
-    { ...existing, managementStatus: '育成中' });
+  return editCalf(id, async existing => {
+    const sales = await getAllRecords<SoldCalfViewSale & { id: string }>('sales');
+    return existing.managementStatus !== '販売済み' || sales.some(sale => matchesCompletedCalfSale(existing, sale)) ? existing :
+      { ...existing, managementStatus: '育成中' };
+  });
 }
 
 export async function registerCalfEarTag(id: string, earTag: string): Promise<Calf> {
@@ -1147,6 +1183,11 @@ export async function deleteCalf(id: number) {
     const existing = await getRecordById<StoredCalf>('calves', id);
     assertAnimalSyncContext(context);
     if (!existing) return;
+    const sales = await getAllRecords<SoldCalfViewSale & { id: string }>('sales');
+    assertAnimalSyncContext(context);
+    if (sales.some(sale => matchesCompletedCalfSale(existing, sale))) {
+      throw new Error('販売記録がある子牛は削除できません。');
+    }
     // Issue #947: never delete either side of a duplicate calving linkage
     // through ordinary calf-list deletion. The correct original and all
     // indirect references must be reviewed before any separate repair flow.

@@ -23,5 +23,5 @@ jobs:
       - run: npm ci
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: server
-      - run: npm test -- src/services/soldCalfClassificationGuard.test.ts src/pages/CalfForm.test.tsx
+      - run: npm test -- src/services/soldCalfClassificationGuard.test.ts src/pages/CalfForm.test.tsx src/services/calfApi.test.ts
       - run: npm run build
