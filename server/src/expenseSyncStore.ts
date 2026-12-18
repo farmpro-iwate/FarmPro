@@ -37,6 +37,7 @@ export type SyncedExpenseRecord = {
 };
 
 const fileName = 'expenses-sync.json';
+const validRevision=(...values:(string|undefined)[])=>values.find(value=>!!value&&Number.isFinite(Date.parse(value)))??'1970-01-01T00:00:00.000Z';
 
 function normalizeRecord(
   input: SyncedExpenseRecord,
@@ -64,7 +65,7 @@ function normalizeRecord(
     createdAt: input.createdAt ?? existing?.createdAt ?? '',
     updatedAt: input.updatedAt ?? existing?.updatedAt ?? '',
     deletedAt: input.deletedAt ?? existing?.deletedAt,
-    cloudUpdatedAt: input.cloudUpdatedAt ?? existing?.cloudUpdatedAt ?? input.updatedAt ?? existing?.updatedAt ?? input.createdAt ?? existing?.createdAt ?? '1970-01-01T00:00:00.000Z',
+    cloudUpdatedAt: validRevision(input.cloudUpdatedAt,existing?.cloudUpdatedAt,input.updatedAt,existing?.updatedAt,input.createdAt,existing?.createdAt),
   };
 }
 
@@ -101,8 +102,10 @@ export async function listSyncedExpenses() {
   return [...records.map((record) => {
     const settlement = linked.get(record.id);
     const { settlementSaleId: _sale, settlementNumber: _number, settlementExpenseKind: _kind, ...regular } = record;
-    return { ...normalizeRecord(regular, regular),
-      ...(settlement ? { settlementSaleId: settlement.saleId, settlementNumber: settlement.settlementNumber,
+    const normalized=normalizeRecord(regular,regular);
+    const settlementRevision=settlement?new Date(Math.max(Date.parse(normalized.cloudUpdatedAt!)+1,Date.parse(validRevision(settlement.createdAt)))).toISOString():undefined;
+    return { ...normalized,
+      ...(settlement ? { cloudUpdatedAt:settlementRevision,settlementSaleId: settlement.saleId, settlementNumber: settlement.settlementNumber,
         ...(settlement.schemaVersion === 1 ? { settlementExpenseKind: 'linked' as const } : {}) } : {}),
     };
   }), ...settlementExpenses]
