@@ -9,7 +9,7 @@ export type AnalysisOffspring = {
   shippingDate: string; shippingAge: number | null; saleDate: string;
   price: number | null; weight: number | null; saleConflict: boolean;
   /** Actual birth weight and completed sale attributes, never estimated from age. */
-  birthWeight?: number | null; marketName?: string; saleSex?: string; saleRecordId?: string;
+  birthWeight?: number | null; marketName?: string; saleSex?: string; saleRecordId?: string; recordedSaleMother?: string;
 };
 export type CalvingInterval = { date: string; previous: string; days: number | null; source: string };
 export type MotherAnalysis = {
@@ -292,11 +292,27 @@ export function buildMaternalAnalysis(
     }
     const sale = completed[0] || records[0];
     const saleDate = pastDate(sale.saleDate), shippingDate = pastDate(sale.shippingDate);
-    if (saleDate && child.birthday && saleDate < child.birthday || shippingDate && child.birthday && shippingDate < child.birthday) {
+    // A uniquely matched child may have a missing birth date in its own ledger.
+    // Only use the recorded sale birthday, never the sale or planned shipment date as a substitute.
+    const raw = rawCalf.get(child.key);
+    const saleBirthday = pastDate(sale.birthday);
+    const birthday = child.birthday || (!first(raw?.birthday, raw?.birthDate) ? saleBirthday : '');
+    if (saleDate && birthday && saleDate < birthday || shippingDate && birthday && shippingDate < birthday) {
       child.price = null; child.saleConflict = true;
       issues.add('生年月日より前の出荷・販売日があります。該当する販売成績を集計から除外しています。'); continue;
     }
+    child.birthday ||= birthday;
     child.number ||= text(sale.targetNumber); child.sex ||= text(sale.sex);
+    child.recordedSaleMother = text(sale.motherName);
+    // The sale record can supply a missing birth-mother link for a uniquely matched non-ET calf.
+    // Never override explicit maternal references, ambiguous names, calving links, or a possible imported twin/duplicate.
+    if (raw && !child.birthMother && !child.geneticMother && !child.et &&
+        !first(raw.motherCowId, raw.motherCowName, raw.motherName, raw.recipientCowId, raw.recipientCowName,
+          raw.geneticMotherCowId, raw.geneticMotherCowName, raw.calvingId) && !child.sources.includes('分娩記録')) {
+      const mother = resolveCow(sale.motherCowId, sale.motherName);
+      if (mother && child.birthday && !children.some(other => other !== child && other.birthday === child.birthday &&
+        (other.birthMother === mother || other.geneticMother === mother))) child.birthMother = mother;
+    }
     child.sources = unique([...child.sources, '出荷販売']);
     child.shippingDate = shippingDate; child.shippingAge = analysisDays(child.birthday, shippingDate);
     child.saleDate = sale.status === '販売済み' ? saleDate : '';

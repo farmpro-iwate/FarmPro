@@ -10,6 +10,20 @@ function fixture(extra: Partial<MaternalSnapshot> = {}): MaternalSnapshot {
 const run = (data: MaternalSnapshot, extra = {}) => buildMaternalAnalysis(data, { today: '2026-11-07', ...extra });
 
 describe('maternal analysis from existing records', () => {
+  it('uses a sale birthday and uniquely resolved birth mother when the matched calf has no birth or mother information', () => {
+    const data = fixture({ calves: [calf(10, { birthday: '', motherCowId: '', motherName: '' })], sales: [sale('s', { motherName: '検証母A' })] });
+    const result = run(data);
+    expect(result.mothers[0]).toMatchObject({ shippingCount: 1, averageShippingAge: 273 });
+    expect(result.observations.offspring[0]).toMatchObject({ birthday: '2026-01-01', birthMother: '1', geneticMother: '', recordedSaleMother: '検証母A' });
+    const ambiguous = run({ ...data, cattle: [cow(), cow(2, '0456')] });
+    expect(ambiguous.observations.offspring[0]).toMatchObject({ birthMother: '', shippingAge: 273 });
+    const conflicting = run({ ...data, calves: [calf(10, { motherCowId: 'OTHER', motherName: '別の母牛' })] });
+    expect(conflicting.observations.offspring[0].birthMother).toBe('');
+    const et = run({ ...data, calves: [calf(10, { motherCowId: '', motherName: '', breedingMethod: '受精卵移植' })] });
+    expect(et.observations.offspring[0].birthMother).toBe('');
+    const imported = run({ ...data, cattle: [{ ...cow(), importedOffspringHistory: [{ birthday: '2026-01-01', salePrice: '500000' }] }] });
+    expect(imported.observations.offspring.find(c => c.saleRecordId === 's')?.birthMother).toBe('');
+  });
   it('resolves a uniquely named birth mother for a sale-only calf without a birthday without inventing its genetic mother or age', () => {
     const data = fixture({ sales: [sale('s', { birthday: '', motherName: '検証母A', shippingDate: '' })] });
     const result = run(data);

@@ -265,6 +265,10 @@ export function MaternalAnalysisPage() {
   const displayedMetrics = summarizeOffspringSales(scopedChildren.filter(c => Boolean(c.saleDate || c.shippingDate))
     .map(c => c.saleDate ? c : { ...c, price: null }));
   const historicalMetrics = summarizeOffspringSales(displayedChildren.filter(c => !c.saleDate && c.price !== null));
+  // Show the exact observations contributing to the summary, including unmatched calves.
+  const shippingDetails = scopedChildren.filter(c => !c.saleConflict && c.shippingDate && c.shippingAge !== null)
+    .map(child => ({ child, mother: rows.find(row => row.key === (activeBasis === 'birth' ? child.birthMother : child.geneticMother)) }));
+  const unmatchedShippingCount = shippingDetails.filter(detail => !detail.mother).length;
   const selectedMarket = selectedRow ? marketSummaries.get(selectedRow.key) : undefined;
   const selectedMetrics = selectedRow ? summaries.get(selectedRow.key) : undefined;
   const comparisonMetrics = [
@@ -336,6 +340,27 @@ export function MaternalAnalysisPage() {
           ['平均販売日基準DG', dg(displayedMetrics.averageDg), `${displayedMetrics.dgCount}頭の実測記録`],
         ].map(([label, value, note]) => <Card key={label} variant="outlined"><CardContent><Metric label={label} value={value} note={note} /></CardContent></Card>)}
       </Box>
+      {shippingDetails.length > 0 && <Accordion disableGutters>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}><Box>
+          <Typography fontWeight={700}>出荷日齢の集計明細（{shippingDetails.length}頭）</Typography>
+          <Typography variant="body2" color={unmatchedShippingCount ? 'warning.main' : 'text.secondary'}>
+            母牛別に反映済み {shippingDetails.length - unmatchedShippingCount}頭 ／ 母牛未照合 {unmatchedShippingCount}頭
+          </Typography>
+        </Box></AccordionSummary>
+        <AccordionDetails><Stack spacing={1}>
+          {unmatchedShippingCount > 0 && <Alert severity="warning">出荷日齢を計算できても母牛を一意に特定できない記録は、農場全体に含め、母牛別の成績には加算していません。販売台帳・子牛台帳・母牛台帳を確認してください。</Alert>}
+          <Box sx={{ overflowX: 'auto', maxHeight: 420 }}>
+            <Table size="small" stickyHeader aria-label="出荷日齢の計算に使用した子牛">
+              <TableHead><TableRow><TableCell>産子・耳標</TableCell><TableCell>母牛</TableCell><TableCell>生年月日</TableCell><TableCell>実出荷日</TableCell><TableCell>出荷日齢</TableCell></TableRow></TableHead>
+              <TableBody>{shippingDetails.map(({ child, mother }) => <TableRow key={child.key}>
+                <TableCell>{child.name || '名号未登録'}<Typography variant="caption" display="block">耳標 {child.number.startsWith('TEMP-') ? '未装着' : child.number || '未登録'}</Typography></TableCell>
+                <TableCell>{mother ? motherLabel(mother) : '母牛未照合'}{!mother && child.recordedSaleMother && <Typography variant="caption" display="block">販売記録：{child.recordedSaleMother}</Typography>}</TableCell>
+                <TableCell>{date(child.birthday)}</TableCell><TableCell>{date(child.shippingDate)}</TableCell><TableCell>{days(child.shippingAge)}</TableCell>
+              </TableRow>)}</TableBody>
+            </Table>
+          </Box>
+        </Stack></AccordionDetails>
+      </Accordion>}
       {historicalMetrics.priceCount > 0 && <Typography variant="body2" color="text.secondary">別枠：表示中の母牛の販売日不明の取込価格 {historicalMetrics.priceCount}件（合計 {yen(historicalMetrics.totalPrice)}）。上の台帳実績には含めません。</Typography>}
       {marketError && <Alert severity="warning">市場比較：{marketError}（販売実績の集計は表示できます。）</Alert>}
       {marketSnapshot && <>
