@@ -645,7 +645,8 @@ export async function getAnimalExpenseTotals(
   const rows=animalType==='calf'?calves:cattle;
   const candidates=rows.filter(row=>String(row.id)===String(animalId));
   const animal=candidates.length===1?candidates[0]:undefined;
-  const linked=records.filter(record=>expenseMatchesAnimal(record,animal,animalType,animalEarTag||''));
+  const tag=animalEarTag||String((animal as {calfNumber?:string;earTag?:string}|undefined)?.calfNumber||(animal as {earTag?:string}|undefined)?.earTag||'');
+  const linked=records.filter(record=>expenseMatchesAnimal(record,animal,animalType,tag));
 
   return linked.reduce<AnimalExpenseTotals>((totals, record) => {
     const amount = Number(record.amount);
