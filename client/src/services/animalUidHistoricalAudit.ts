@@ -54,11 +54,12 @@ export function validateHistoricalCloudInspection(value: unknown, farmId: string
   const v = value as HistoricalCloudInspection;
   if (!farmId || !v || v.farmId !== farmId || v.scope !== 'historical-cloud-animal-review-only' ||
       typeof v.unscopedDemoSourcesUnverified !== 'boolean' ||
-      !Number.isFinite(Date.parse(v.capturedAt)) || !Array.isArray(v.sources) ||
+      typeof v.capturedAt !== 'string' || !Number.isFinite(Date.parse(v.capturedAt)) || !Array.isArray(v.sources) ||
       v.sources.length !== historicalSources.length * historicalLedgers.length ||
       v.sources.some(s => !s || !historicalSources.includes(s.source) || !historicalLedgers.includes(s.ledger) ||
         !historicalStatuses.includes(s.status) ||
-        (s.status === 'present' ? !Array.isArray(s.rows) || s.rows.some(row => !row ||
+        (s.exportedAt !== undefined && (typeof s.exportedAt !== 'string' || !Number.isFinite(Date.parse(s.exportedAt)))) ||
+        (s.status === 'present' ? !Array.isArray(s.rows) || s.rows.some((row: MigrationRow) => !row || typeof row !== 'object' ||
           !(typeof row.id === 'string' && row.id.trim() || s.source !== 'current' && typeof row.id === 'number' && Number.isSafeInteger(row.id))) : s.rows !== undefined)) ||
       historicalSources.some(source => historicalLedgers.some(ledger =>
         v.sources.filter(s => s.source === source && s.ledger === ledger).length !== 1))) {
