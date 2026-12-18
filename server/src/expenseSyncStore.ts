@@ -15,6 +15,7 @@ export type SyncedExpenseRecord = {
   paymentMethod?: string;
   target?: string;
   animalType?: 'cattle' | 'calf';
+  animalUid?:string; animalSyncId?:string;
   animalId?: string;
   animalEarTag?: string;
   animalName?: string;
