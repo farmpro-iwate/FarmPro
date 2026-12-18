@@ -37,8 +37,8 @@ test('verified source, immutable link, no duplicate cattle and no source deletio
     await assert.rejects(syncCattleRecord(cow.id,{...edited,sourceCalfSyncId:'manual-calf:wrong'},{ifMatch:JSON.stringify(edited.cloudUpdatedAt)}),/ANIMAL_PROMOTION_CONFLICT/);
     await assert.rejects(syncCattleRecord('idn:other',{...cow,id:'idn:other',sourceCalfSyncId:calf.id},create));
     await assert.rejects(deleteSyncedCalf(calf.id,{ifMatch:JSON.stringify(original.cloudUpdatedAt)}),/ANIMAL_PROMOTION_CONFLICT/);
-    assert.deepEqual(await listSyncedCalves(),[original]);
-    assert.deepEqual(await listSyncedCattleRecords(),[edited]);
+    assert.deepEqual(await listSyncedCalves(),JSON.parse(JSON.stringify([original])));
+    assert.deepEqual(await listSyncedCattleRecords(),JSON.parse(JSON.stringify([edited])));
   });
 });
 test('offline order and farm isolation: source first, then retry target', async () => {
