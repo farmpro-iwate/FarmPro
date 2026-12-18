@@ -989,9 +989,12 @@ async function editCalf(id: string, edit: (existing: StoredCalf) => Promise<Stor
   });
 }
 
-export async function updateCalf(id: string, input: CalfInput) {
+export async function updateCalf(id: string, input: CalfInput, options?: { preserveSoldStatus?: boolean }) {
   return editCalf(id, async existing => {
-    const normalized = normalizeInput(input);
+    if (options?.preserveSoldStatus && existing.managementStatus !== '販売済み') {
+      throw new Error('販売済み状態が変更されています。画面を開き直してください。');
+    }
+    const normalized = normalizeInput(options?.preserveSoldStatus ? { ...input, managementStatus: '販売済み' } : input);
     await validateCalfUniqueness(normalized, existing.id);
     return { ...existing, ...normalized, memo: normalized.note, id: existing.id };
   });

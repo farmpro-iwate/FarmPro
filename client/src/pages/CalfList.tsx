@@ -38,7 +38,7 @@ import type { AnimalLifecycle } from '../types/animalLifecycle';
 import { ageDaysJst } from '../utils/jstCalendarAge';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
-import { isSoldCalfForList } from '../services/soldCalfClassificationGuard';
+import { isSoldCalfForList, uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from '../services/soldCalfClassificationGuard';
 
 type CattleLinkRow = {
   id: number;
@@ -305,6 +305,15 @@ export function CalfList() {
     return keywordOk && sexOk && statusOk && feedingOk && weaningOk;
   }), row => row.birthday || row.createdAt), [activeRows, cattleRows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
 
+  const linkedMenuSale = menuRow && showSoldHistory ? uniqueCompletedCalfSale(menuRow, rows, parentSales) : undefined;
+  const saleOnlyRows = useMemo(() => showSoldHistory ? unlinkedCompletedCalfSales(rows, parentSales)
+    .filter(sale => (!search.trim() || [sale.targetNumber, sale.targetName, sale.motherName]
+      .some(value => String(value || '').toLowerCase().includes(search.trim().toLowerCase()))) &&
+      matchesSexFilter(sale.sex, sexFilter) && statusFilter === 'すべて' &&
+      feedingFilter === 'すべて' && weaningFilter === 'すべて')
+    .sort((a, b) => String(b.saleDate || '').localeCompare(String(a.saleDate || ''))) : [],
+    [showSoldHistory, rows, parentSales, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
+
   const summary = useMemo(() => ({
     nursing: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳前').length,
     weaned: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳済み').length,
@@ -480,7 +489,7 @@ export function CalfList() {
         <MenuItem value="deceased">死亡履歴</MenuItem>
       </TextField>
 
-      {showSoldHistory && <Alert severity="info">販売済みの子牛を表示しています。「子牛カルテ」から個体ストーリーを閲覧できます。販売記録や子牛データは変更しません。</Alert>}
+      {showSoldHistory && <Alert severity="info">販売済み子牛の情報を確認・訂正できます。販売済みの状態は子牛編集では変更できません。販売記録だけの子牛は下の一覧から編集できます。</Alert>}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
         <Chip label={`離乳前 ${summary.nursing}頭`} color="warning" variant="outlined" />
         <Chip label={`離乳済み ${summary.weaned}頭`} color="success" variant="outlined" />
@@ -696,7 +705,7 @@ export function CalfList() {
                       )}
                     </TableCell>
                     <TableCell align="center">
-                      <IconButton aria-label={`${calfDisplayName(row)}の操作`} disabled={showSoldHistory} onClick={(event) => openMenu(event, row)}>
+                      <IconButton aria-label={`${calfDisplayName(row)}の操作`} onClick={(event) => openMenu(event, row)}>
                         <MoreVertIcon />
                       </IconButton>
                     </TableCell>
@@ -809,6 +818,7 @@ export function CalfList() {
                     <Button component={RouterLink} to="/market-shipping-plan" variant="outlined">市場出荷予定</Button>
                   )}
                   {!showSoldHistory && <Button component={RouterLink} to={`/calves/${row.id}/edit`} variant="outlined">編集</Button>}
+                  {showSoldHistory && <Button variant="outlined" onClick={event => openMenu(event, row)}>操作</Button>}
                   {!showSoldHistory && canPromote && <Button color="success" variant="contained" onClick={() => handlePromote(row)}>牛台帳へ移行</Button>}
                   {status === '牛台帳へ移行済み' && resolvePromotedCattle(row, cattleRows) && <Button component={RouterLink} to={`/cattle/${resolvePromotedCattle(row, cattleRows)!.id}`} color="success" variant="outlined">牛情報</Button>}
                   {!showSoldHistory && <Button color="error" variant="text" onClick={() => handleDelete(row.id)}>削除</Button>}
@@ -821,9 +831,26 @@ export function CalfList() {
       </Stack>
       </Box>
 
+      {showSoldHistory && saleOnlyRows.length > 0 && <Card variant="outlined"><CardContent>
+        <Typography variant="h6" fontWeight={700}>販売記録のみの子牛（{saleOnlyRows.length}件）</Typography>
+        <Typography variant="body2" color="text.secondary">子牛台帳との照合ができない販売記録です。販売記録を編集して不足する情報を補えます。</Typography>
+        <Stack spacing={1} sx={{ mt: 1 }}>
+          {saleOnlyRows.map(sale => <Stack key={sale.id} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ borderBottom: '1px solid', borderColor: 'divider', py: 1 }}>
+            <Box sx={{ flex: 1 }}>
+              <Typography fontWeight={700}>{sale.targetName || '名号未登録'} ／ 耳標 {sale.targetNumber && !sale.targetNumber.startsWith('TEMP-') ? sale.targetNumber : '未登録'}</Typography>
+              <Typography variant="body2">母牛：{sale.motherName || '未登録'} ／ 生年月日：{sale.birthday || '未登録'} ／ 販売日：{sale.saleDate || '未登録'}</Typography>
+            </Box>
+            <Button component={RouterLink} to={`/sales/${sale.id}/edit?source=sold-history`} variant="outlined">販売記録を編集</Button>
+          </Stack>)}
+        </Stack>
+      </CardContent></Card>}
+
       <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={closeMenu}>
-        {menuRow && <MenuItem component={RouterLink} to={`/calves/${menuRow.id}/edit`} onClick={closeMenu}>編集</MenuItem>}
-        {menuRow && !isAnimalBreedingInactive(menuRow) && isFemaleSex(menuRow.sex) && (menuRow.managementStatus || '育成中') === '繁殖候補として留保' && (
+        {menuRow && !showSoldHistory && <MenuItem component={RouterLink} to={`/calves/${menuRow.id}/edit`} onClick={closeMenu}>編集</MenuItem>}
+        {menuRow && showSoldHistory && menuRow.managementStatus === '販売済み' && <MenuItem component={RouterLink} to={`/calves/${menuRow.id}/edit?source=sold-history`} onClick={closeMenu}>子牛情報を編集</MenuItem>}
+        {menuRow && showSoldHistory && linkedMenuSale && <MenuItem component={RouterLink} to={`/sales/${linkedMenuSale.id}/edit?source=sold-history`} onClick={closeMenu}>販売記録を編集</MenuItem>}
+        {menuRow && showSoldHistory && !linkedMenuSale && <MenuItem component={RouterLink} to="/sales" onClick={closeMenu}>販売記録一覧を確認</MenuItem>}
+        {!showSoldHistory && menuRow && !isAnimalBreedingInactive(menuRow) && isFemaleSex(menuRow.sex) && (menuRow.managementStatus || '育成中') === '繁殖候補として留保' && (
           <MenuItem
             sx={{ color: 'success.main' }}
             onClick={() => {
@@ -835,10 +862,10 @@ export function CalfList() {
             牛台帳へ移行
           </MenuItem>
         )}
-        {menuRow && displayedCalfStatus(menuRow, cattleRows) === '牛台帳へ移行済み' && resolvePromotedCattle(menuRow, cattleRows) && (
+        {!showSoldHistory && menuRow && displayedCalfStatus(menuRow, cattleRows) === '牛台帳へ移行済み' && resolvePromotedCattle(menuRow, cattleRows) && (
           <MenuItem component={RouterLink} to={`/cattle/${resolvePromotedCattle(menuRow, cattleRows)!.id}`} onClick={closeMenu}>牛情報を開く</MenuItem>
         )}
-        <MenuItem
+        {!showSoldHistory && <MenuItem
           sx={{ color: 'error.main' }}
           onClick={() => {
             const id = menuRow?.id;
@@ -847,7 +874,7 @@ export function CalfList() {
           }}
         >
           削除
-        </MenuItem>
+        </MenuItem>}
       </Menu>
 
       {filteredRows.length === 0 && <Alert severity="info">該当する子牛がありません。</Alert>}

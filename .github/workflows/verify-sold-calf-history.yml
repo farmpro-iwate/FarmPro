@@ -1,0 +1,25 @@
+name: Verify sold calf history editing
+on:
+  pull_request:
+    paths:
+      - 'client/src/pages/CalfList.tsx'
+      - 'client/src/pages/CalfForm*'
+      - 'client/src/pages/SalesEditForm*'
+      - 'client/src/services/calfApi*'
+      - 'client/src/services/salesApi*'
+      - 'client/src/services/soldCalfClassificationGuard*'
+      - '.github/workflows/verify-sold-calf-history.yml'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm test -- src/services/soldCalfClassificationGuard.test.ts src/pages/CalfForm.test.tsx
+      - run: npm run build

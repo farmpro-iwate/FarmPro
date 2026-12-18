@@ -28,12 +28,14 @@ const isTemporary = (num: string) => num.startsWith('TEMP-');
 export function isSoldCalfForList(
   calf: SoldCalfViewRow, sales: readonly SoldCalfViewSale[] | null,
 ): boolean {
-  if (calf.managementStatus === '販売済み') return true;
-  if (!sales) return false;
+  return calf.managementStatus === '販売済み' || Boolean(sales?.some(sale => matchesCompletedCalfSale(calf, sale)));
+}
+
+/** Evidence from identifiers, not the local numeric ID or sold status alone. */
+export function matchesCompletedCalfSale(calf: SoldCalfViewRow, sale: SoldCalfViewSale): boolean {
   const number = clean(calf.calfNumber);
   const birth = isoDay(calf.birthday);
   const calving = clean(calf.calvingId);
-  return sales.some(sale => {
     if (sale.deletedAt || sale.targetType !== '子牛' || sale.status !== '販売済み') return false;
     const target = clean(sale.targetNumber);
     const saleBirth = isoDay(sale.birthday);
@@ -55,5 +57,19 @@ export function isSoldCalfForList(
     // unknown sale target. Require a matching formal ear tag.
     return Boolean(number && target && target === number &&
       (!sale.calvingId || sameCalving));
-  });
+}
+
+export function uniqueCompletedCalfSale<T extends SoldCalfViewSale>(
+  calf: SoldCalfViewRow, calves: readonly SoldCalfViewRow[], sales: readonly T[] | null,
+): T | undefined {
+  const matches = sales?.filter(sale => matchesCompletedCalfSale(calf, sale)) ?? [];
+  return matches.length === 1 && calves.filter(row => matchesCompletedCalfSale(row, matches[0])).length === 1
+    ? matches[0] : undefined;
+}
+
+export function unlinkedCompletedCalfSales<T extends SoldCalfViewSale>(
+  calves: readonly SoldCalfViewRow[], sales: readonly T[] | null,
+): T[] {
+  return (sales ?? []).filter(sale => !sale.deletedAt && sale.targetType === '子牛' &&
+    sale.status === '販売済み' && !calves.some(calf => matchesCompletedCalfSale(calf, sale)));
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isSoldCalfForList } from './soldCalfClassificationGuard';
+import { isSoldCalfForList, uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from './soldCalfClassificationGuard';
 
 describe('safe calf-list sale classification, Issue #947', () => {
   it('keeps unsold 仮-1111 in resident view when a 5755 sale reuses its local numeric ID', () => {
@@ -63,5 +63,22 @@ describe('safe calf-list sale classification, Issue #947', () => {
     expect(isSoldCalfForList({id: 8, calfNumber:'TEMP-1'}, [{
       targetNumber:'TEMP-1',status:'取消',targetType:'子牛',
     },{targetNumber:'TEMP-1',status:'販売済み',targetType:'子牛',deletedAt:'2026-11-20'}])).toBe(false);
+  });
+});
+describe('sold history editing links', () => {
+  const calf = { id: 2, calfNumber: '5755', birthday: '2026-01-16', managementStatus: '販売済み' };
+  const sale = { id: 'sale1', calfId: '14', targetNumber: '5755', birthday: '2026-01-16', targetType: '子牛', status: '販売済み' };
+  it('links the actual sale instead of a recycled numeric calf ID', () => {
+    const other = { id: 14, calfNumber: 'TEMP-14', birthday: '2026-11-11' };
+    expect(uniqueCompletedCalfSale(calf, [calf, other], [sale])).toBe(sale);
+    expect(uniqueCompletedCalfSale(other, [calf, other], [sale])).toBeUndefined();
+    expect(uniqueCompletedCalfSale(calf, [calf, { ...calf, id: 3 }], [sale])).toBeUndefined();
+    expect(uniqueCompletedCalfSale(calf, [calf], [sale, { ...sale, id: 'sale2' }])).toBeUndefined();
+  });
+  it('shows sale-only records once, without adding a synthetic calf', () => {
+    const historical = { ...sale, id: 'legacy', targetNumber: '6034', birthday: '' };
+    expect(unlinkedCompletedCalfSales([calf], [sale, historical, { ...historical, status: '取消' },
+      { ...historical, targetType: '成牛' }, { ...historical, deletedAt: '2026-12-01' }])).toEqual([historical]);
+    expect(unlinkedCompletedCalfSales([calf], null)).toEqual([]);
   });
 });

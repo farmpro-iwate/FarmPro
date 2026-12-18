@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { emptySaleInput, getSale, recordToInput, SaleInput, SaleStatus, TargetType, updateSale } from '../services/salesApi';
 import { getCalfList, markCalfSold, resetCalfSoldStatus } from '../services/calfApi';
@@ -56,6 +56,10 @@ async function resolveCalfId(input: SaleInput) {
 export function SalesEditForm() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const soldHistoryEdit = searchParams.get('source') === 'sold-history';
+  const returnPath = soldHistoryEdit ? '/calves?state=sold' : '/sales';
+  const [loadFailed, setLoadFailed] = useState(false);
   const [form, setForm] = useState<SaleInput>(emptySaleInput);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -70,14 +74,19 @@ export function SalesEditForm() {
 
     getSale(id)
       .then((record) => {
+        if (soldHistoryEdit && (record.status !== '販売済み' || record.targetType !== '子牛')) {
+          throw new Error('販売済み子牛の記録ではありません。販売一覧から確認してください。');
+        }
+        setLoadFailed(false);
         setForm(recordToInput(record));
         setError('');
       })
       .catch((err) => {
+        setLoadFailed(true);
         setError(err instanceof Error ? err.message : '出荷・販売記録を取得できませんでした。');
       })
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [id, soldHistoryEdit]);
 
   function update<K extends keyof SaleInput>(key: K, value: SaleInput[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -85,6 +94,7 @@ export function SalesEditForm() {
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (loadFailed || saving) return;
     setError('');
 
     if (!id) {
@@ -109,7 +119,8 @@ export function SalesEditForm() {
 
     setSaving(true);
     try {
-      const resolvedCalfId = await resolveCalfId(form);
+      // History corrections do not change any calf lifecycle or resolve a stale numeric calf ID.
+      const resolvedCalfId = soldHistoryEdit ? '' : await resolveCalfId(form);
       if (form.targetType === '子牛' && form.status === '取消' && !resolvedCalfId) {
         throw new Error('販売取消の対象子牛を特定できません。対象番号・生年月日などを確認してください。');
       }
@@ -118,7 +129,8 @@ export function SalesEditForm() {
         ? { ...form, calfId: resolvedCalfId }
         : form;
 
-      await updateSale(id, formToSave);
+      if (soldHistoryEdit) await updateSale(id, formToSave, { preserveSoldCalfStatus: true });
+      else await updateSale(id, formToSave);
 
       if (formToSave.status === '販売済み') {
         await refreshSaleProfitFromFixedCost(id);
@@ -133,7 +145,7 @@ export function SalesEditForm() {
           await resetCalfSoldStatus(resolvedCalfId);
         }
       }
-      navigate('/sales');
+      navigate(returnPath);
     } catch (err) {
       setError(err instanceof Error ? err.message : '更新に失敗しました。');
     } finally {
@@ -147,10 +159,11 @@ export function SalesEditForm() {
     <Stack spacing={2}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
         <Typography variant="h5" fontWeight={800} sx={{ flexGrow: 1 }}>出荷・販売 編集</Typography>
-        <Button component={RouterLink} to="/sales" variant="outlined" sx={{ width: { xs: '100%', sm: 'auto' } }}>一覧へ戻る</Button>
+        <Button component={RouterLink} to={returnPath} variant="outlined" sx={{ width: { xs: '100%', sm: 'auto' } }}>一覧へ戻る</Button>
       </Stack>
 
       <Alert severity="info">登録済みの出荷・販売記録を編集できます。更新後は一覧へ戻ります。</Alert>
+      {soldHistoryEdit && <Alert severity="info">販売済みの状態を維持して販売記録を訂正します。子牛台帳の状態は変更しません。</Alert>}
       {error && <Alert severity="error">{error}</Alert>}
 
       <Card>
@@ -159,7 +172,7 @@ export function SalesEditForm() {
             <Typography variant="h6" fontWeight={800}>対象情報</Typography>
             <Grid container spacing={2}>
               <Grid item xs={12} sm={4}>
-                <TextField select label="区分" value={form.targetType} onChange={(e) => update('targetType', e.target.value as TargetType)} fullWidth>
+                <TextField select disabled={soldHistoryEdit} label="区分" value={form.targetType} onChange={(e) => update('targetType', e.target.value as TargetType)} fullWidth>
                   {targetTypes.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}
                 </TextField>
               </Grid>
@@ -179,14 +192,14 @@ export function SalesEditForm() {
               <Grid item xs={12} sm={6}><TextField label="市場名" value={form.marketName} onChange={(e) => update('marketName', e.target.value)} fullWidth /></Grid>
               <Grid item xs={12} sm={4}><TextField label="販売体重 kg" value={form.saleWeight} onChange={(e) => update('saleWeight', e.target.value)} fullWidth /></Grid>
               <Grid item xs={12} sm={4}><TextField label="販売金額 円" value={form.salePrice} onChange={(e) => update('salePrice', e.target.value)} fullWidth /></Grid>
-              <Grid item xs={12} sm={4}><TextField select label="状態" value={form.status} onChange={(e) => update('status', e.target.value as SaleStatus)} fullWidth>{statuses.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
+              <Grid item xs={12} sm={4}><TextField select disabled={soldHistoryEdit} label="状態" value={form.status} onChange={(e) => update('status', e.target.value as SaleStatus)} fullWidth>{statuses.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
               <Grid item xs={12}><TextField label="販売理由" value={form.reason} onChange={(e) => update('reason', e.target.value)} fullWidth /></Grid>
               <Grid item xs={12}><TextField label="メモ" value={form.memo} onChange={(e) => update('memo', e.target.value)} fullWidth multiline minRows={3} /></Grid>
             </Grid>
 
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-              <Button type="submit" variant="contained" disabled={saving} fullWidth>{saving ? '更新中...' : '更新する'}</Button>
-              <Button component={RouterLink} to="/sales" variant="outlined" fullWidth>キャンセル</Button>
+              <Button type="submit" variant="contained" disabled={saving || loadFailed} fullWidth>{saving ? '更新中...' : '更新する'}</Button>
+              <Button component={RouterLink} to={returnPath} variant="outlined" fullWidth>キャンセル</Button>
             </Stack>
           </Stack>
         </CardContent>

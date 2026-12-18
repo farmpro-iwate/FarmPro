@@ -271,3 +271,26 @@ describe('CalfForm', () => {
     }));
   });
 });
+
+describe('sold history edit', () => {
+  afterEach(() => cleanup());
+  it('locks sold status and updates the existing calf without creating another', async () => {
+    const existing = { id: 8, calfNumber: '8101', name: '訂正前', birthday: '2026-01-01',
+      sex: '雌', managementStatus: '販売済み', motherName: '', note: '' };
+    vi.spyOn(calfApi, 'getCalf').mockResolvedValue(existing as any);
+    const update = vi.spyOn(calfApi, 'updateCalf').mockResolvedValue(existing as any);
+    const create = vi.spyOn(calfApi, 'createCalf');
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/calves/8/edit?source=sold-history']}>
+      <Routes><Route path="/calves/:id/edit" element={<CalfForm mode="edit" />} /></Routes>
+    </MemoryRouter>);
+    await screen.findByRole('heading', { name: '子牛を編集' });
+    expect(screen.getByRole('combobox', { name: /飼養区分/ })).toHaveAttribute('aria-disabled', 'true');
+    await user.clear(screen.getByLabelText(/名号/));
+    await user.type(screen.getByLabelText(/名号/), '訂正後');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(update).toHaveBeenCalledWith('8', expect.objectContaining({ name: '訂正後', managementStatus: '販売済み' }),
+      { preserveSoldStatus: true });
+    expect(create).not.toHaveBeenCalled();
+  });
+});
