@@ -183,3 +183,27 @@ describe('子牛台帳からの正式移行の中断・再開（実際の保存A
   });
 
 });
+
+describe('共通ID付き個体の移行', () => {
+  const uid='aaaa1111-1111-4111-8111-111111111111';
+  beforeEach(async () => {
+    vi.unstubAllGlobals(); window.localStorage.clear();
+    setCurrentFarmProPlanId('free');
+    for (const name of ['calves','cattle','treatments'] as const) await clearStore(name);
+  });
+  it('既知の共通IDは子牛から育成牛へそのまま引き継ぐ', async () => {
+    await saveRecord('calves',{...calf,animalUid:uid});
+    const saved=await promoteCalf('33');
+    expect(saved.animalUid).toBe(uid);
+    expect(await getRecordById<Calf>('calves',33)).toMatchObject({animalUid:uid,managementStatus:'牛台帳へ移行済み'});
+    expect(await getAllRecords<Cattle>('cattle')).toHaveLength(1);
+  });
+  it('移行再開で共通IDが矛盾する場合は保存しない', async () => {
+    await saveRecord('calves',{...calf,animalUid:uid});
+    await saveRecord('cattle',{...existing,animalUid:'bbbb2222-2222-4222-8222-222222222222'});
+    const before=await getRecordById('calves',33);
+    await expect(promoteCalf('33')).rejects.toThrow('識別情報を安全に確認できません');
+    expect(await getRecordById('calves',33)).toEqual(before);
+    expect(await getAllRecords<Cattle>('cattle')).toHaveLength(1);
+  });
+});
