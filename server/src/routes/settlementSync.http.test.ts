@@ -249,8 +249,12 @@ test('conditional retries reject a different ID for the same source, including a
   for (const id of ['expense:manual-one', 'expense:manual-two']) {
     assert.equal((await call(expensePath(id), { ...existing, id, sourceType: 'manual' }, 0, 'PUT', retryHeaders)).status, 200);
   }
-  // Old clients keep the existing unconditional behavior even for a repeated source.
-  assert.equal((await call(expensePath(retry.id), retry, 0, 'PUT')).status, 200);
+  // The same source claim is also rejected for an old client without conditional headers.
+  const beforeLegacyRetry = await raw(farmFile('expenses-sync.json'));
+  const legacyRetry = await call(expensePath(retry.id), retry, 0, 'PUT');
+  assert.equal(legacyRetry.status, 412);
+  assert.equal((await legacyRetry.json()).code, 'EXPENSE_SYNC_SOURCE_EXISTS');
+  assert.equal(await raw(farmFile('expenses-sync.json')), beforeLegacyRetry);
 });
 
 test('concurrent conditional expense requests accept only one ID or source claimant', async () => {
