@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isSoldCalfForList, uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from './soldCalfClassificationGuard';
+import { isSoldCalfForList, uniqueCompletedCalfSale, unlinkedCompletedCalfSales, isConfirmedSoldCalf, isUnconfirmedSoldCalf, assertUnconfirmedSoldCorrection, assertUnconfirmedSoldDeletion, soldDeletionStores, type SoldDeletionStore } from './soldCalfClassificationGuard';
 
 describe('safe calf-list sale classification, Issue #947', () => {
   it('keeps unsold 仮-1111 in resident view when a 5755 sale reuses its local numeric ID', () => {
@@ -80,5 +80,41 @@ describe('sold history editing links', () => {
     expect(unlinkedCompletedCalfSales([calf], [sale, historical, { ...historical, status: '取消' },
       { ...historical, targetType: '成牛' }, { ...historical, deletedAt: '2026-12-01' }])).toEqual([historical]);
     expect(unlinkedCompletedCalfSales([calf], null)).toEqual([]);
+  });
+});
+
+describe('unverified sales recovery and deletion', () => {
+  const calf = { id: 13, calfNumber: '0000', birthday: '2026-03-01', name: 'テスト子牛001', managementStatus: '販売済み' };
+  const sale = { calfId: '13', targetNumber: '0000', birthday: '2026-03-01', targetType: '子牛', status: '販売済み' };
+  const empty = () => Object.fromEntries(soldDeletionStores.map(store => [store, []])) as Record<SoldDeletionStore, Record<string, unknown>[]>;
+  it('distinguishes a stored flag from confirmed sale and does not silently restore', () => {
+    expect(isConfirmedSoldCalf(calf, [])).toBe(false);
+    expect(isUnconfirmedSoldCalf(calf, [])).toBe(true);
+    expect(isSoldCalfForList(calf, [])).toBe(true);
+    expect(isConfirmedSoldCalf(calf, [sale])).toBe(true);
+    expect(isUnconfirmedSoldCalf(calf, [sale])).toBe(false);
+    expect(() => assertUnconfirmedSoldCorrection(calf, [])).not.toThrow();
+    expect(() => assertUnconfirmedSoldCorrection(calf, [sale])).toThrow();
+    expect(() => assertUnconfirmedSoldCorrection(calf, null)).toThrow();
+  });
+  it('blocks deletion of linked sales, pending shipments and activity or calving history', () => {
+    for (const [store, row] of [
+      ['sales', sale], ['sales', { ...sale, status: '出荷予定' }],
+      ['activityRecords', { animalKind: 'calf', animalId: '13' }],
+      ['expenses', { animalEarTag: '0000' }],
+      ['calvings', { calfId: '13', actualCalvingDate: '2026-03-01' }],
+    ] as const) {
+      const related = empty(); related[store].push(row);
+      expect(() => assertUnconfirmedSoldDeletion(calf, related)).toThrow();
+    }
+    expect(() => assertUnconfirmedSoldDeletion({ ...calf, calvingId: 'real-calving' }, empty())).toThrow();
+  });
+  it('allows deliberate deletion of an isolated test calf despite a demonstrably unrelated stale calving ID', () => {
+    const related = empty();
+    related.calvings.push({ calfId: '13', calfName: '6613', actualCalvingDate: '2026-04-23' });
+    expect(() => assertUnconfirmedSoldDeletion(calf, related)).not.toThrow();
+    // A live sale matching the same tag blocks regardless of a date disagreement.
+    related.sales.push({ ...sale, birthday: '2026-04-01' });
+    expect(() => assertUnconfirmedSoldDeletion(calf, related)).toThrow();
   });
 });

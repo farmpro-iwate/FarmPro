@@ -2,7 +2,7 @@ name: Verify sold calf history editing
 on:
   pull_request:
     paths:
-      - 'client/src/pages/CalfList.tsx'
+      - 'client/src/pages/CalfList*'
       - 'client/src/pages/CalfForm*'
       - 'client/src/pages/SalesEditForm*'
       - 'client/src/services/calfApi*'
@@ -23,5 +23,5 @@ jobs:
       - run: npm ci
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: server
-      - run: npm test -- src/services/soldCalfClassificationGuard.test.ts src/pages/CalfForm.test.tsx
+      - run: npm test -- src/services/soldCalfClassificationGuard.test.ts src/pages/CalfForm.test.tsx src/pages/CalfList.test.tsx
       - run: npm run build

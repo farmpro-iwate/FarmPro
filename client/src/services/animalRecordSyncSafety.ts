@@ -2,7 +2,7 @@ import { getAuthToken, getStoredAuthUser } from './authClient';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { openFarmProDatabase } from '../storage/db';
-import type { StoredRecord } from '../storage/types';
+import type { StoredRecord, StoreName } from '../storage/types';
 
 export type AnimalSyncStore = 'cattle' | 'calves';
 export type AnimalSyncContext = {
@@ -199,19 +199,23 @@ export async function deleteMatchingUnsharedCalf<T extends StoredRecord & { calv
   context: AnimalSyncContext,
   id: string | number,
   expected: T,
+  relatedGuard?: { stores: readonly StoreName[]; check: (related: Record<string, StoredRecord[]>) => void },
 ): Promise<boolean> {
   assertAnimalSyncContext(context);
   const database = await openFarmProDatabase();
   assertAnimalSyncContext(context);
   return new Promise((resolve, reject) => {
-    const tx = database.transaction('calves', 'readwrite');
+    const tx = database.transaction(['calves', ...(relatedGuard?.stores ?? [])], 'readwrite');
     const store = tx.objectStore('calves');
     const current = store.get(id) as IDBRequest<T | undefined>;
     const all = store.getAll() as IDBRequest<T[]>;
+    const relatedRequests = (relatedGuard?.stores ?? []).map(name =>
+      [name, tx.objectStore(name).getAll() as IDBRequest<StoredRecord[]>] as const);
     let changed = false;
     let failure: unknown;
     const verifyAndDelete = () => {
-      if (current.readyState !== 'done' || all.readyState !== 'done') return;
+      if (current.readyState !== 'done' || all.readyState !== 'done' ||
+        relatedRequests.some(([, request]) => request.readyState !== 'done')) return;
       try {
         assertAnimalSyncContext(context);
         if (!sameAnimalSyncRecord(current.result, expected)) return;
@@ -220,6 +224,7 @@ export async function deleteMatchingUnsharedCalf<T extends StoredRecord & { calv
             String(row.calvingId || '').trim() === calvingId)) {
           throw new Error('同じ分娩記録に紐づく子牛が複数あります。関連履歴の確認が終わるまで削除できません。');
         }
+        relatedGuard?.check(Object.fromEntries(relatedRequests.map(([name, request]) => [name, request.result])));
         store.delete(id);
         changed = true;
       } catch (error) {
@@ -235,6 +240,7 @@ export async function deleteMatchingUnsharedCalf<T extends StoredRecord & { calv
     tx.onabort = () => reject(failure ?? tx.error ?? new Error('子牛の削除を中止しました。'));
     current.onsuccess = verifyAndDelete;
     all.onsuccess = verifyAndDelete;
+    relatedRequests.forEach(([, request]) => { request.onsuccess = verifyAndDelete; });
   });
 }
 

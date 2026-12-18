@@ -24,7 +24,7 @@ import {
 } from '@mui/material';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { CalfCertificateEntry } from '../components/CalfCertificateEntry';
-import { confirmLegacyCalfFirstSync, deleteCalf, diagnosePendingCalfSync, reconcilePendingCalfMotherName, getCalfList, promoteCalf, type CalfPendingDiagnosis, type StoredCalf } from '../services/calfApi';
+import { confirmLegacyCalfFirstSync, deleteCalf, restoreUnconfirmedSoldCalf, diagnosePendingCalfSync, reconcilePendingCalfMotherName, getCalfList, promoteCalf, type CalfPendingDiagnosis, type StoredCalf } from '../services/calfApi';
 import { ANIMAL_SYNC_STATUS_EVENT, assertAnimalSyncContext, getAnimalSyncContext } from '../services/animalRecordSyncSafety';
 import { dismissCalfRecoveryCandidate, getCalfRecoveryCandidates, registerCalvingToCalfLedger, type CalfRecoveryCandidate } from '../services/calvingsApi';
 import { getCattleList } from '../services/api';
@@ -38,7 +38,7 @@ import type { AnimalLifecycle } from '../types/animalLifecycle';
 import { ageDaysJst } from '../utils/jstCalendarAge';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
-import { isSoldCalfForList, uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from '../services/soldCalfClassificationGuard';
+import { isSoldCalfForList, isConfirmedSoldCalf, isUnconfirmedSoldCalf, uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from '../services/soldCalfClassificationGuard';
 
 type CattleLinkRow = {
   id: number;
@@ -201,7 +201,8 @@ export function CalfList() {
   const [searchParams, setSearchParams] = useSearchParams();
   const viewState = searchParams.get('state');
   const showDeceasedHistory = viewState === 'deceased';
-  const showSoldHistory = viewState === 'sold';
+  const showUnconfirmedHistory = viewState === 'unconfirmed-sale';
+  const showSoldHistory = viewState === 'sold' || showUnconfirmedHistory;
   const [rows, setRows] = useState<StoredCalf[]>([]);
   const [cattleRows, setCattleRows] = useState<CattleLinkRow[]>([]);
   const [parentSales, setParentSales] = useState<ParentSaleRow[] | null>(null);
@@ -281,11 +282,12 @@ export function CalfList() {
   const activeRows = useMemo(
     () => rows.filter((row) => {
       if (showDeceasedHistory) return isAnimalDeceased(row);
-      if (showSoldHistory) return isSoldCalfRow(row, parentSales);
+      if (showSoldHistory) return !isAnimalDeceased(row) &&
+        (showUnconfirmedHistory ? isUnconfirmedSoldCalf(row, parentSales) : isConfirmedSoldCalf(row, parentSales));
       return !isAnimalDeceased(row) && !isSoldCalfRow(row, parentSales) &&
         (showPromotedHistory || displayedCalfStatus(row, cattleRows) !== '牛台帳へ移行済み');
     }),
-    [rows, cattleRows, parentSales, showPromotedHistory, showDeceasedHistory, showSoldHistory],
+    [rows, cattleRows, parentSales, showPromotedHistory, showDeceasedHistory, showSoldHistory, showUnconfirmedHistory],
   );
   const residentRows = useMemo(() => rows.filter(row => !isAnimalDeceased(row) &&
     !isSoldCalfRow(row, parentSales) &&
@@ -306,13 +308,15 @@ export function CalfList() {
   }), row => row.birthday || row.createdAt), [activeRows, cattleRows, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
 
   const linkedMenuSale = menuRow && showSoldHistory ? uniqueCompletedCalfSale(menuRow, rows, parentSales) : undefined;
-  const saleOnlyRows = useMemo(() => showSoldHistory ? unlinkedCompletedCalfSales(rows, parentSales)
+  const unconfirmedCount = rows.filter(row => !isAnimalDeceased(row) && isUnconfirmedSoldCalf(row, parentSales)).length;
+  const historyLabel = showUnconfirmedHistory ? '販売記録未確認' : '販売済み';
+  const saleOnlyRows = useMemo(() => showSoldHistory && !showUnconfirmedHistory ? unlinkedCompletedCalfSales(rows, parentSales)
     .filter(sale => (!search.trim() || [sale.targetNumber, sale.targetName, sale.motherName]
       .some(value => String(value || '').toLowerCase().includes(search.trim().toLowerCase()))) &&
       matchesSexFilter(sale.sex, sexFilter) && statusFilter === 'すべて' &&
       feedingFilter === 'すべて' && weaningFilter === 'すべて')
     .sort((a, b) => String(b.saleDate || '').localeCompare(String(a.saleDate || ''))) : [],
-    [showSoldHistory, rows, parentSales, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
+    [showSoldHistory, showUnconfirmedHistory, rows, parentSales, search, sexFilter, statusFilter, feedingFilter, weaningFilter]);
 
   const summary = useMemo(() => ({
     nursing: residentRows.filter((row) => (row.weaningStatus || (row.weaningDate ? '離乳済み' : '離乳前')) === '離乳前').length,
@@ -425,13 +429,26 @@ export function CalfList() {
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm('削除しますか？')) return;
+  const handleDelete = async (id: number, history = false, expected?: Calf) => {
+    if (!confirm(history ? 'この子牛の記録を削除しますか？関連する実績がある場合は削除できません。' : '削除しますか？')) return;
     try {
-      await deleteCalf(id);
+      if (history) await deleteCalf(id, { unconfirmedSoldHistory: true, expected });
+      else await deleteCalf(id);
+      setMessage('子牛の記録を削除しました。');
       await load();
     } catch (error: any) {
       alert(error?.message || '子牛の削除に失敗しました。クラウド同期を確認してください。');
+    }
+  };
+
+  const handleRestoreUnconfirmed = async (row: Calf) => {
+    if (!confirm(`${calfDisplayName(row)}を在籍子牛に戻しますか？販売記録は変更しません。`)) return;
+    try {
+      const restored = await restoreUnconfirmedSoldCalf(String(row.id), row);
+      setMessage(restored.syncWarning ? '在籍に戻しました。クラウド同期は保留中です。' : '在籍子牛に戻しました。');
+      await load();
+    } catch (error: any) {
+      alert(error?.message || '在籍への復帰に失敗しました。');
     }
   };
 
@@ -474,22 +491,26 @@ export function CalfList() {
 
       <Alert severity="info">「登録証明書から入力」で、写真・PDFから子牛の基本情報を入力できます。</Alert>
 
-      <TextField label="表示対象" select value={showDeceasedHistory ? 'deceased' : showSoldHistory ? 'sold' : 'resident'} size="small" sx={{ maxWidth: { sm: 300 } }}
+      <TextField label="表示対象" select value={showDeceasedHistory ? 'deceased' : showUnconfirmedHistory ? 'unconfirmed-sale' : showSoldHistory ? 'sold' : 'resident'} size="small" sx={{ maxWidth: { sm: 300 } }}
         onChange={event => {
           setStatusFilter('すべて');
           setSearchParams(current => {
             const next = new URLSearchParams(current);
-            if (event.target.value === 'deceased' || event.target.value === 'sold') next.set('state', event.target.value);
+            if (event.target.value === 'deceased' || event.target.value === 'sold' || event.target.value === 'unconfirmed-sale') next.set('state', event.target.value);
             else next.delete('state');
             return next;
           });
         }}>
         <MenuItem value="resident">在籍子牛</MenuItem>
         <MenuItem value="sold">販売済み子牛</MenuItem>
+        <MenuItem value="unconfirmed-sale">販売記録未確認（{unconfirmedCount}頭）</MenuItem>
         <MenuItem value="deceased">死亡履歴</MenuItem>
       </TextField>
 
-      {showSoldHistory && <Alert severity="info">販売済み子牛の情報を確認・訂正できます。販売済みの状態は子牛編集では変更できません。販売記録だけの子牛は下の一覧から編集できます。</Alert>}
+      {showSoldHistory && !showUnconfirmedHistory && <Alert severity="info">確認できた販売済み子牛を表示しています。販売記録だけの子牛は下の一覧から編集できます。</Alert>}
+      {showUnconfirmedHistory && <Alert severity="warning">販売済みの状態ですが、販売実績を確認できない子牛です。販売前の牛は「在籍に戻す」、不要な記録は「削除」を選択してください。</Alert>}
+      {!showUnconfirmedHistory && unconfirmedCount > 0 && <Button component={RouterLink} to="/calves?state=unconfirmed-sale" variant="outlined" color="warning" sx={{ alignSelf: 'flex-start' }}>販売記録未確認 {unconfirmedCount}頭を確認</Button>}
+      {showSoldHistory && parentSales === null && <Alert severity="warning">販売記録を読み込めませんでした。確認できるまで販売記録に基づく訂正はできません。</Alert>}
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
         <Chip label={`離乳前 ${summary.nursing}頭`} color="warning" variant="outlined" />
         <Chip label={`離乳済み ${summary.weaned}頭`} color="success" variant="outlined" />
@@ -652,7 +673,7 @@ export function CalfList() {
                     <TableCell>
                       <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                         <Chip label={formatSex(row.sex)} size="small" />
-                        {showSoldHistory ? <Chip label="販売済み" size="small" color="success" /> : status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}
+                        {showSoldHistory ? <Chip label={historyLabel} size="small" color={showUnconfirmedHistory ? 'warning' : 'success'} /> : status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}
                         <Chip label={feedingMethod} size="small" variant="outlined" />
                       </Stack>
                     </TableCell>
@@ -699,7 +720,7 @@ export function CalfList() {
                     </TableCell>
                     <TableCell align="center">
                       {showSoldHistory || status === '販売済み' ? (
-                        <Chip label="販売済み" size="small" color="success" />
+                        <Chip label={historyLabel} size="small" color={showUnconfirmedHistory ? 'warning' : 'success'} />
                       ) : isAnimalDeceased(row) ? <Typography color="text.secondary">在籍終了</Typography> : (
                         <Button component={RouterLink} to="/market-shipping-plan" variant="outlined" size="small">出荷予定を見る</Button>
                       )}
@@ -772,7 +793,7 @@ export function CalfList() {
                       )}
                   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                     <Chip label={formatSex(row.sex)} size="small" />
-                    {showSoldHistory ? <Chip label="販売済み" size="small" color="success" /> : status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}
+                    {showSoldHistory ? <Chip label={historyLabel} size="small" color={showUnconfirmedHistory ? 'warning' : 'success'} /> : status !== '販売済み' && <Chip label={status} size="small" color={statusColor(status as CalfStatus)} />}
                     <Chip label={feedingMethod} size="small" variant="outlined" />
                     <Chip label={weaningStatus} size="small" color={weaningStatus === '離乳済み' ? 'success' : 'warning'} />
                   </Stack>
@@ -813,7 +834,7 @@ export function CalfList() {
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
                   <Button component={RouterLink} to={`/calves/${row.id}`} variant="contained">子牛カルテ</Button>
                   {showSoldHistory || status === '販売済み' ? (
-                    <Chip label="販売済み" color="success" />
+                    <Chip label={historyLabel} color={showUnconfirmedHistory ? 'warning' : 'success'} />
                   ) : isAnimalDeceased(row) ? <Typography color="text.secondary">在籍終了</Typography> : (
                     <Button component={RouterLink} to="/market-shipping-plan" variant="outlined">市場出荷予定</Button>
                   )}
@@ -865,19 +886,23 @@ export function CalfList() {
         {!showSoldHistory && menuRow && displayedCalfStatus(menuRow, cattleRows) === '牛台帳へ移行済み' && resolvePromotedCattle(menuRow, cattleRows) && (
           <MenuItem component={RouterLink} to={`/cattle/${resolvePromotedCattle(menuRow, cattleRows)!.id}`} onClick={closeMenu}>牛情報を開く</MenuItem>
         )}
-        {!showSoldHistory && <MenuItem
+        {menuRow && showUnconfirmedHistory && <MenuItem disabled={parentSales === null} onClick={() => {
+          const row = menuRow; closeMenu(); void handleRestoreUnconfirmed(row);
+        }}>在籍に戻す</MenuItem>}
+        {(!showSoldHistory || showUnconfirmedHistory) && <MenuItem
+          disabled={showUnconfirmedHistory && parentSales === null}
           sx={{ color: 'error.main' }}
           onClick={() => {
-            const id = menuRow?.id;
+            const row = menuRow;
             closeMenu();
-            if (id !== undefined) void handleDelete(id);
+            if (row) void handleDelete(row.id, showUnconfirmedHistory, row);
           }}
         >
           削除
         </MenuItem>}
       </Menu>
 
-      {filteredRows.length === 0 && <Alert severity="info">該当する子牛がありません。</Alert>}
+      {filteredRows.length === 0 && saleOnlyRows.length === 0 && <Alert severity="info">該当する子牛がありません。</Alert>}
     </Stack>
   );
 }

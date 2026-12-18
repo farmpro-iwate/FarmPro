@@ -11,6 +11,8 @@ import {
   getRecordById,
 } from '../storage/repository';
 import type { StoredRecord } from '../storage/types';
+import { getSalesList } from './salesApi';
+import { assertUnconfirmedSoldCorrection, assertUnconfirmedSoldDeletion, assertCalfCorrectionIdentity, soldDeletionStores, type SoldDeletionStore, type SoldCalfViewRow, type SoldCalfViewSale } from './soldCalfClassificationGuard';
 import {
   assertAnimalSyncContext, canRetryAnimalSyncOnPage, changeMatchingAnimal, deleteMatchingUnsharedCalf,
   getAnimalSyncContext, isOwnedAnimalSyncPending, newAnimalSyncOrigin, sameAnimalSyncRecord,
@@ -1068,6 +1070,21 @@ export async function resetCalfSoldStatus(id: string): Promise<Calf> {
     { ...existing, managementStatus: '育成中' });
 }
 
+/** User-confirmed recovery of a legacy sold flag, not a sale cancellation. */
+export async function restoreUnconfirmedSoldCalf(id: string, expected: SoldCalfViewRow) {
+  return editCalf(id, async existing => {
+    assertCalfCorrectionIdentity(existing, expected);
+    if (existing.deletedAt || isAnimalBreedingInactive(existing)) {
+      throw new Error('復帰できる子牛ではありません。最新の台帳を確認してください。');
+    }
+    // Refresh cloud sales when enabled, then check RAW records (no inferred links).
+    await getSalesList({ requireCloudSync: true });
+    const sales = await getAllRecords<StoredRecord & SoldCalfViewSale>('sales');
+    assertUnconfirmedSoldCorrection(existing, sales);
+    return { ...existing, managementStatus: '育成中' };
+  });
+}
+
 export async function registerCalfEarTag(id: string, earTag: string): Promise<Calf> {
   return editCalf(id, async existing => {
     const normalizedEarTag = earTag.trim();
@@ -1142,11 +1159,20 @@ export async function promoteCalf(id: string): Promise<Cattle> {
   });
 }
 
-export async function deleteCalf(id: number) {
+export async function deleteCalf(id: number, options?: { unconfirmedSoldHistory?: boolean; expected?: SoldCalfViewRow }) {
   return withAnimalSync('calves', async context => {
     const existing = await getRecordById<StoredCalf>('calves', id);
     assertAnimalSyncContext(context);
     if (!existing) return;
+    if (options?.unconfirmedSoldHistory) {
+      if (!options.expected) throw new Error('削除対象を選び直してください。');
+      assertCalfCorrectionIdentity(existing, options.expected);
+      if (existing.deletedAt || isAnimalBreedingInactive(existing)) throw new Error('削除対象の状態が変更されています。');
+      await getSalesList({ requireCloudSync: true });
+      const entries = await Promise.all(soldDeletionStores.map(async store => [store, await getAllRecords<StoredRecord>(store)] as const));
+      assertAnimalSyncContext(context);
+      assertUnconfirmedSoldDeletion(existing, Object.fromEntries(entries) as Record<SoldDeletionStore, StoredRecord[]>);
+    }
     // Issue #947: never delete either side of a duplicate calving linkage
     // through ordinary calf-list deletion. The correct original and all
     // indirect references must be reviewed before any separate repair flow.
@@ -1160,7 +1186,10 @@ export async function deleteCalf(id: number) {
       }
     }
     if (context.cloudEnabled) await syncCalfDeletionToCloud(existing, context);
-    if (!await deleteMatchingUnsharedCalf(context, id, existing)) {
+    if (!await deleteMatchingUnsharedCalf(context, id, existing, options?.unconfirmedSoldHistory ? {
+      stores: soldDeletionStores,
+      check: related => assertUnconfirmedSoldDeletion(existing, related as Record<SoldDeletionStore, StoredRecord[]>),
+    } : undefined)) {
       throw new Error('子牛が変更されたため、端末内の記録を保持しています。画面を開き直してください。');
     }
   });
