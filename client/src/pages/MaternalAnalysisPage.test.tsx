@@ -272,6 +272,21 @@ describe('market comparison in mother analysis', () => {
     expect(within(table).getByText('検証母B')).toBeInTheDocument();
     expect(saveMarketBenchmark).not.toHaveBeenCalled();
   });
+  it('separates dated ledger totals from imported history and displays a recorded mother when the birth date is missing', async () => {
+    vi.mocked(getMaternalSnapshot).mockResolvedValue({
+      ...fixture,
+      cattle: [{ ...fixture.cattle[0], importedOffspringHistory: [{ birthday: '2023-01-01', salePrice: '500000' }] }, fixture.cattle[1]],
+      sales: [fixture.sales[0], { ...fixture.sales[0], id: 'legacy', targetNumber: 'LEGACY-2', birthday: '', motherName: '検証母B', marketName: '', shippingDate: '', sex: '雌', salePrice: '765000' }],
+    });
+    open('/analysis?scope=offspring');
+    const panel = await screen.findByRole('region', { name: '市場相場比較' });
+    expect(screen.getByRole('heading', { name: '出荷販売台帳の実績（全期間）' })).toBeInTheDocument();
+    expect(screen.getByText(/別枠：表示中の母牛の販売日不明の取込価格 1件（合計 500,000円）/)).toBeInTheDocument();
+    expect(screen.getByText('1,465,000円')).toBeInTheDocument();
+    const legacy = within(panel).getByRole('article', { name: /検証母B/ });
+    expect(within(legacy).getByText('母牛：検証母B（耳標 0456）')).toBeInTheDocument();
+    expect(within(legacy).getByText(/未比較：市場名・生年月日/)).toBeInTheDocument();
+  });
   it('includes legacy completed calf sales even when the mother is not matched, without inventing comparisons', async () => {
     const data: MaternalSnapshot = {
       ...fixture,
