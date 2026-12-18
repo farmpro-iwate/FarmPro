@@ -373,18 +373,30 @@ test('a separate-payment header without candidates is sufficient only when the c
   assert.equal(await raw(farmFile('expenses-sync.json')), before);
 });
 
-test('legacy manual and treatment writes retain their previous unconditional behavior', async () => {
+test('legacy manual writes and distinct treatment sources remain editable; duplicate generated expenses are rejected', async () => {
   for (const type of ['manual', 'treatment']) {
     for (const id of ['one', 'two']) {
       const record = {
         ...manualExpense('expense:' + type + '-' + id), sourceType: type,
-        sourceId: 'same-legacy-source', sourceDetail: 'same-detail',
+        sourceId: type === 'manual' ? 'same-legacy-source' : 'treatment-' + id,
+        sourceDetail: 'same-detail',
       };
       assert.equal((await call(recordPath(record.id), record, 0, 'PUT')).status, 200);
       assert.equal((await call(recordPath(record.id), { amount: '15000' }, 0, 'PUT')).status, 200);
     }
   }
   assert.equal((await expenses()).length, 6);
+  // The new sync contract rejects duplicate generated records even when an old
+  // client omits conditional headers. Independent sources and manual saves still work.
+  const before = await raw(farmFile('expenses-sync.json'));
+  const duplicate = {
+    ...manualExpense('expense:treatment-duplicate'), sourceType: 'treatment',
+    sourceId: 'treatment-one', sourceDetail: 'same-detail',
+  };
+  const result = await call(recordPath(duplicate.id), duplicate, 0, 'PUT');
+  assert.equal(result.status, 412);
+  assert.equal((await result.json()).code, 'EXPENSE_SYNC_SOURCE_EXISTS');
+  assert.equal(await raw(farmFile('expenses-sync.json')), before);
 });
 
 test('linking rejects invalid requests, missing expenses, unverified users and free plans without ledger writes', async () => {
