@@ -305,9 +305,11 @@ export function CalvingForm() {
       const linkedCalving = await ensureCalvingMotherCattle(createdCalving);
       const createdId = String(linkedCalving.id);
 
+      let cloudPending=Boolean(linkedCalving.calvingPortableSyncPending);
       if (form.calvingResult !== '死産') {
         try {
-          await registerCalvingToCalfLedger(createdId);
+          const registered=await registerCalvingToCalfLedger(createdId);
+          cloudPending=Boolean(registered.calving.calvingPortableSyncPending);
         } catch (err) {
           const calfError = err instanceof Error ? err.message : '子牛台帳へ自動登録できませんでした。';
           setError(calfError);
@@ -324,7 +326,7 @@ export function CalvingForm() {
       }
 
       const calfCreated = form.calvingResult !== '死産';
-      const successMessage = calfCreated
+      const successMessage = cloudPending ? '端末内に保存しました。クラウドへの反映は同期完了後です。' : calfCreated
         ? '分娩記録と子牛台帳への登録が完了しました。'
         : '分娩記録を登録しました。死産のため子牛台帳は作成していません。';
 
