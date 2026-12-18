@@ -534,7 +534,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
     });
 
     calvings.forEach((row) => {
-      const cattleMatch = cattle.find((animal) =>
+      const cattleMatch = hasBreedingAnimalLink(row)?resolveBoundBreedingCow(row,cattle):cattle.find((animal) =>
         (row.cowId || row.cattleId) && String(animal.id) === String(row.cowId || row.cattleId)
       ) || cattle.find((animal) => row.cowEarTag && String(animal.earTag) === String(row.cowEarTag));
       const motherLabel = row.cowEarTag || cattleMatch?.earTag || row.cowName || cattleMatch?.name || '母牛未登録';
