@@ -2,6 +2,7 @@ import { getAuthToken, getStoredAuthUser } from './authClient';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { openFarmProDatabase } from '../storage/db';
+import { assertAnimalUidWrite } from './animalUidIdentity';
 import type { StoredRecord } from '../storage/types';
 
 export type AnimalSyncStore = 'cattle' | 'calves';
@@ -164,18 +165,20 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
     // For every write to calves, validate identity in this same transaction.
     // This covers registration, editing, cloud pull and automatic retries, not
     // just the form's pre-flight duplicate check.
-    const allCalves = storeName === 'calves' && next
-      ? store.getAll() as IDBRequest<CalfIdentity[]> : null;
+    const allRows = next ? store.getAll() as IDBRequest<(CalfIdentity & { animalUid?: unknown })[]> : null;
     const commit = () => {
-      if (request.readyState !== 'done' || (allCalves && allCalves.readyState !== 'done')) return;
+      if (request.readyState !== 'done' || (allRows && allRows.readyState !== 'done')) return;
       try {
         assertAnimalSyncContext(context);
         if (!sameAnimalSyncRecord(request.result, expected)) return;
         if (next) {
           if (next.id !== id) throw new Error('更新対象の牛・子牛が一致しません。');
-          if (allCalves) assertUniqueCalfIdentity(
-            allCalves.result, next as CalfIdentity, request.result as CalfIdentity | undefined,
-          );
+          if (allRows) {
+            assertAnimalUidWrite(allRows.result, next, request.result);
+            if (storeName === 'calves') assertUniqueCalfIdentity(
+              allRows.result, next as CalfIdentity, request.result as CalfIdentity | undefined,
+            );
+          }
           store.put(next);
         } else store.delete(id);
         changed = true;
@@ -185,7 +188,7 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
       }
     };
     request.onsuccess = commit;
-    if (allCalves) allCalves.onsuccess = commit;
+    if (allRows) allRows.onsuccess = commit;
   });
 }
 

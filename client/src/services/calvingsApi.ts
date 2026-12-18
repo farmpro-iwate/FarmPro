@@ -8,6 +8,7 @@ import { openFarmProDatabase } from '../storage/db';
 import { getAuthToken } from './authClient';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
+import { assertAnimalUidWrite } from './animalUidIdentity';
 import type { CalfRecordForSync } from './calfRecordSync';
 import { prepareCalfSyncRecord, syncSavedCalfIfEnabled } from './calfApi';
 import { assertAnimalSyncContext, assertUniqueCalfIdentity, sameAnimalSyncRecord, withAnimalSync } from './animalRecordSyncSafety';
@@ -70,6 +71,7 @@ type StoredBreedingRecord = StoredRecord & {
 
 type StoredCalfRecord = CalfRecordForSync & {
   id: number;
+  animalUid?: string;
   name?: string;
   calfNumber?: string;
   earTag?: string;
@@ -554,6 +556,7 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
 
     const calf = prepareCalfSyncRecord<StoredCalfRecord>({
       id: calfId,
+      animalUid: crypto.randomUUID(),
       // The calving form's calfName field contains the ear tag, not the name.
       name: '',
       calfNumber: calfEarTag || temporaryCalfNumber,
@@ -613,6 +616,7 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
           }
           // Keep manual and calving-based registrations on one identity rule.
           assertUniqueCalfIdentity(currentCalves.result, calf, undefined);
+          assertAnimalUidWrite(currentCalves.result, calf);
           calfStore.put(calf);
           calvingStore.put(updatedCalving);
         } catch (error) {

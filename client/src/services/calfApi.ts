@@ -1,3 +1,4 @@
+import { compatibleAnimalUid, sameAnimalUid, uniqueAnimalUid } from './animalUidIdentity';
 import { effectiveCalfStatus, matchesCompletedCalfSale, uniqueCompletedCalfSale, type SoldCalfViewSale } from './soldCalfClassificationGuard';
 import { getSalesList } from './salesApi';
 import { Calf, CalfInput } from '../types/calf';
@@ -261,6 +262,8 @@ async function sendSavedCalf(
     }
     if (!stableId || matches.length > 1) return false;
     const remote = matches[0];
+    if (!uniqueAnimalUid(records, { id: stableId, animalUid: record.animalUid }) ||
+        (remote && !compatibleAnimalUid(record.animalUid, remote.animalUid))) return false;
     if (remote?.deletedAt) return false;
     if (remote && sameCalfContent(remote, calfRecordForCloud(record), true)) {
       return acknowledgeCalf(record, remote, context, retrying);
@@ -547,6 +550,10 @@ async function syncCalfDeletionToCloud(record: StoredCalf, context: AnimalSyncCo
   const matches = records.filter(remote => remote.id === stableId);
   if (matches.length > 1) throw new Error('同期先の子牛が複数あるため、削除を保留しました。');
   const remote = matches[0];
+  if (!uniqueAnimalUid(records, { id: stableId, animalUid: record.animalUid }) ||
+      (remote && !compatibleAnimalUid(record.animalUid, remote.animalUid))) {
+    throw new Error('個体共通IDが一致しないため削除を保留しました。');
+  }
   if (remote?.deletedAt) return;
   let ifMatch: string | undefined;
   if (remote) {
@@ -582,6 +589,7 @@ function normalizeCloudCalf(record: CloudCalfRecord, id: number, local?: StoredC
 
   return {
     ...record,
+    ...(local?.animalUid !== undefined ? { animalUid: local.animalUid } : {}),
     id,
     syncRecordId: String(record.id || ''),
     calfNumber: String(record.calfNumber || record.earTag || ''),
@@ -665,7 +673,7 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
 
   for (const remote of cloudRecords) {
     assertAnimalSyncContext(context);
-    if (cloudRecords.filter(item => item.id === remote.id).length !== 1) continue;
+    if (cloudRecords.filter(item => item.id === remote.id).length !== 1 || !uniqueAnimalUid(cloudRecords, remote)) continue;
     const exactMatches = localRecords.filter(item => calfSyncId(item) === remote.id);
     if (exactMatches.length > 1) continue;
     let local = exactMatches[0];
@@ -678,6 +686,14 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
       if (legacy.length > 1) continue;
       local = legacy[0];
     }
+    // UID-bearing records must match the original sync ID as well as the UID.
+    // Names, tags and device-local IDs are not sufficient for UID adoption.
+    if (local && (!compatibleAnimalUid(local.animalUid, remote.animalUid) ||
+        (remote.animalUid !== undefined && calfSyncId(local) !== remote.id))) continue;
+    if (localRecords.some(item => item.id !== local?.id &&
+        (sameAnimalUid(item.animalUid, remote.animalUid) ||
+         ((item.animalUid !== undefined || remote.animalUid !== undefined) &&
+          sameStrongCalfIdentity(item, remote))))) continue;
     // A pending record must not be overwritten by a cloud read. It may be
     // acknowledged only when the SAME stable cloud ID carries the exact saved
     // content (including updatedAt), with a valid server revision. This also
@@ -751,7 +767,7 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
       // Another tab may have imported this same cloud animal already.
       // Do not create a second original or adopt an ambiguous identity.
       if (latest.some(item => calfSyncId(item) === remote.id) ||
-          latest.some(item => sameStrongCalfIdentity(item, remote))) break;
+          latest.some(item => sameAnimalUid(item.animalUid, remote.animalUid) || sameStrongCalfIdentity(item, remote))) break;
       nextId = Math.max(nextId, ...latest.map(item => (Number(item.id) || 0) + 1));
     }
   }
@@ -993,6 +1009,7 @@ export async function createCalf(input: CalfInput, submissionId?: string) {
     await validateCalfUniqueness(prepared);
     return saveAndSyncCalf({
       id: nextId, ...prepared, temporaryCalfNumber, syncRecordId: stableSyncId,
+      animalUid: crypto.randomUUID(),
     }, undefined, context);
   });
 }
@@ -1020,7 +1037,7 @@ export async function updateCalf(id: string, input: CalfInput, options?: { prese
     }
     const normalized = normalizeInput(options?.preserveSoldStatus ? { ...input, managementStatus: '販売済み' } : input);
     await validateCalfUniqueness(normalized, existing.id);
-    return { ...existing, ...normalized, memo: normalized.note, id: existing.id };
+    return { ...existing, ...normalized, animalUid: existing.animalUid, memo: normalized.note, id: existing.id };
   });
 }
 
