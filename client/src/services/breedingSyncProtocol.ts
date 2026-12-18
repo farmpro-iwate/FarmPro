@@ -37,6 +37,7 @@ export function toCloudBreeding(record: StoredRecord): CloudBreedingRecord {
   const result: CloudBreedingRecord = { id: String(record.cloudRecordId ?? record.id) };
   for (const [key, fallback] of Object.entries(textDefaults)) result[key] = record[key] ?? fallback;
   for (const key of optionalFields) result[key] = record[key] ?? null;
+  for (const key of ['targetAnimalUid','targetAnimalSyncId','targetAnimalKind']) if (record[key] !== undefined) result[key] = record[key];
   result.estrusSigns = Array.isArray(record.estrusSigns) ? record.estrusSigns : [];
   if (record.createdAt !== undefined) result.createdAt = record.createdAt;
   if (record.updatedAt !== undefined) result.updatedAt = record.updatedAt;
