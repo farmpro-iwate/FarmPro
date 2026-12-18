@@ -6,7 +6,7 @@ export type MarketTaxBasis = '税込' | '税抜';
 export type MarketGroupKey = { market: string; date: string; sex: MarketSex };
 export type MarketBenchmarkInput = MarketGroupKey & {
   /** Same-sex reference; all-market average can be entered separately as context. */
-  averageYen: number | null; overallAverageYen?: number | null; taxBasis: MarketTaxBasis; source: string; confirmedSaleKeys: string[];
+  averageYen: number | null; overallAverageYen?: number | null; taxBasis: MarketTaxBasis; source?: string; confirmedSaleKeys: string[];
 };
 export type MarketBenchmark = MarketBenchmarkInput & {
   id: string; farmId: string; revision: number; createdAt?: string; updatedAt?: string;
@@ -75,7 +75,7 @@ export function validateMarketBenchmarkInput(raw: unknown): raw is MarketBenchma
       (r.overallAverageYen !== undefined && r.overallAverageYen !== null && !positiveYen(r.overallAverageYen)) ||
       (!positiveYen(r.averageYen) && !positiveYen(r.overallAverageYen)) ||
       (r.taxBasis !== '税込' && r.taxBasis !== '税抜') ||
-      typeof r.source !== 'string' || !r.source.trim() || r.source.length > 200 ||
+      (r.source !== undefined && (typeof r.source !== 'string' || r.source.length > 200)) ||
       !Array.isArray(r.confirmedSaleKeys) || r.confirmedSaleKeys.length > 2000 ||
       new Set(r.confirmedSaleKeys).size !== r.confirmedSaleKeys.length) return false;
   return r.confirmedSaleKeys.every(key => {
@@ -100,7 +100,7 @@ export type MarketComparison =
 
 function valueComparison(price: number, average: number, reference: MarketBenchmark): MarketValueComparison {
   return { averageYen: average, difference: price - average, ratio: price / average * 100,
-    source: reference.source, taxBasis: reference.taxBasis };
+    source: reference.source ?? '', taxBasis: reference.taxBasis };
 }
 /** Use only one exact valid group, with explicit confirmation of the current sale and matching tax basis. */
 export function compareMarketSale(child: AnalysisOffspring, references: readonly MarketBenchmark[]): MarketComparison {
