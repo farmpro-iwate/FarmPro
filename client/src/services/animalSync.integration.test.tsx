@@ -671,4 +671,30 @@ it('offline promotion is retried after source arrives; other device never adopts
   cows = await pull(phone,'cattle');
   expect(cows).toHaveLength(1);
   expect(cows[0]).toMatchObject({sourceCalfId:source!.id,sourceCalfSyncId:cow.sourceCalfSyncId});
+  expect(await phone.repository.getRecordById('calves',source!.id)).toMatchObject({promotedCattleId:cows[0].id,managementStatus:'牛台帳へ移行済み'});
+});
+
+it('confirmed promotion interrupted after cow save is completed on another device, without duplicate records', async () => {
+  const pc = await enterBrowser(undefined,users[0]);
+  window.history.replaceState(null,'','/');
+  const calf = await pc.calves.createCalf(calfInput);
+  const cow = await pc.cattle.createCattle({...cattleInput,earTag:calf.calfNumber,
+    identificationNumber:calf.identificationNumber,name:calf.name,birthday:calf.birthday,
+    stage:'育成牛',sourceCalfId:calf.id},calf.animalUid);
+  expect(cow.cloudSyncPending).toBe(false);
+  expect((await cloudRows('calves'))[0].managementStatus).toBe('育成中');
+  const phone = await enterBrowser(undefined,users[1]);
+  await phone.repository.saveRecord('cattle',{id:cow.id,earTag:'OTHER-COW',identificationNumber:'9999999999',name:'unrelated',birthday:'2024-01-01'});
+  const importedCalves = await pull(phone,'calves');
+  const imported = importedCalves.find(row=>row.animalUid===calf.animalUid)!;
+  const importedCows = await pull(phone,'cattle');
+  const target = importedCows.find(row=>row.animalUid===calf.animalUid)!;
+  expect(target.id).not.toBe(cow.id);
+  expect(await retry(phone,'calves')).toBe(1);
+  expect((await cloudRows('calves'))[0].managementStatus).toBe('牛台帳へ移行済み');
+  expect(await phone.repository.getRecordById('calves',imported.id)).toMatchObject({promotedCattleId:target.id,managementStatus:'牛台帳へ移行済み',cloudSyncPending:false});
+  expect(await retry(phone,'calves')).toBe(0);
+  expect(await cloudRows('cattle')).toHaveLength(1);
+  expect(await cloudRows('calves')).toHaveLength(1);
+  await expect(phone.calves.updateCalf(String(imported.id),calfInput)).rejects.toThrow('移行状態');
 });
