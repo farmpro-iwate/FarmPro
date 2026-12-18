@@ -121,13 +121,15 @@ router.put('/record-sync/:id', async (req, res) => {
   }
 
   try {
-    res.json(await syncSale(id, req.body));
+    res.json(await syncSale(id, req.body,{ifMatch:req.get('If-Match'),ifNoneMatch:req.get('If-None-Match')}));
   } catch (error) {
     if (error instanceof Error && error.message === 'SETTLED_SALE_IMMUTABLE') {
       res.status(409).json({ code: error.message, message: '精算確定済みの販売記録は変更できません' });
     } else if (error instanceof Error && error.message === 'SALE_ANIMAL_DUPLICATE') {
       res.status(409).json({ code: error.message, message: '同じ子牛の出荷・販売記録が既にあります。再読み込みして既存の記録を確認してください。' });
-    } else res.status(400).json({ message: '出荷・販売記録の同期に失敗しました' });
+    } else if(error instanceof Error&&error.message==='TREATMENT_ANIMAL_SOURCE_PENDING')res.status(503).json({message:'対象牛の同期が完了していません。'});
+    else if(error instanceof Error&&['SALE_SYNC_CONFLICT','SALE_DELETED','SALE_LINK_CONFLICT','TREATMENT_ANIMAL_LINK_CONFLICT'].includes(error.message))res.status(409).json({message:'販売記録または対象牛の確認結果が変わりました。読み直してください。'});
+    else res.status(400).json({ message: '出荷・販売記録の同期に失敗しました' });
   }
 });
 
@@ -142,11 +144,11 @@ router.delete('/record-sync/:id', async (req, res) => {
     res.json(await syncSale(id, {
       id,
       deletedAt: new Date().toISOString(),
-    }));
+    },{ifMatch:req.get('If-Match'),ifNoneMatch:req.get('If-None-Match')}));
   } catch (error) {
     if (error instanceof Error && error.message === 'SETTLED_SALE_IMMUTABLE') {
       res.status(409).json({ code: error.message, message: '精算確定済みの販売記録は削除できません' });
-    } else res.status(400).json({ message: '出荷・販売記録の削除同期に失敗しました' });
+    } else res.status(error instanceof Error&&error.message==='SALE_SYNC_CONFLICT'?409:400).json({ message: '出荷・販売記録の削除同期に失敗しました' });
   }
 });
 
