@@ -34,6 +34,10 @@ calvesRouter.put('/record-sync/:id', async (req, res) => {
       res.status(412).json({ message: '個体の更新条件が確認できないため保存していません。最新の記録を確認してください' });
       return;
     }
+    if (code === 'ANIMAL_PROMOTION_CONFLICT' || code === 'ANIMAL_PROMOTION_SOURCE_REQUIRED') {
+      res.status(409).json({ message: '移行元の子牛と牛台帳の共通IDを確認できません。端末の記録は保持し、同期を保留してください' });
+      return;
+    }
     if (code === 'ANIMAL_UID_CONFLICT' || code === 'ANIMAL_UID_REVIEW_REQUIRED') {
       res.status(409).json({ message: '個体共通IDを安全に確認できないため保存していません。既存記録を保持します' });
       return;
@@ -69,6 +73,10 @@ calvesRouter.delete('/record-sync/:id', async (req, res) => {
     const code = error instanceof Error ? error.message : '';
     if (code === 'ANIMAL_UID_PRECONDITION_REQUIRED') {
       res.status(412).json({ message: '個体の更新条件が確認できないため保存していません。最新の記録を確認してください' });
+      return;
+    }
+    if (code === 'ANIMAL_PROMOTION_CONFLICT' || code === 'ANIMAL_PROMOTION_SOURCE_REQUIRED') {
+      res.status(409).json({ message: '移行元の子牛と牛台帳の共通IDを確認できません。端末の記録は保持し、同期を保留してください' });
       return;
     }
     if (code === 'ANIMAL_UID_CONFLICT' || code === 'ANIMAL_UID_REVIEW_REQUIRED') {
