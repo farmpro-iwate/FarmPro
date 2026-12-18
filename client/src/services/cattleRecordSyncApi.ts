@@ -11,6 +11,8 @@ type StoredCattle = Cattle & StoredRecord & {
 
 export type SyncedCattleRecord = Omit<StoredCattle, 'id'> & {
   id: string;
+  animalUid?: string;
+  sourceCalfSyncId?: string;
   legacyId?: number;
   cloudUpdatedAt?: string;
   deletedAt?: string;
