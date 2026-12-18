@@ -55,6 +55,7 @@ export async function verifyCattlePromotionIdentity(input: Row, existing?: Row):
   }
   const calf = candidates.length === 1 ? candidates[0] : undefined;
   if (!calf || calf.id !== source || !sameUid(calf,input) || calf.deletedAt) throw new Error('ANIMAL_PROMOTION_SOURCE_REQUIRED');
+  if (!existing && (calf.managementStatus === '販売済み' || calf.managementStatus === '死亡・その他')) throw new Error('ANIMAL_PROMOTION_CONFLICT');
   if (!existing && ((full(calf.identificationNumber) && full(input.identificationNumber) &&
       !sameFull(calf,input)) || (calf.birthday && input.birthday && calf.birthday !== input.birthday))) {
     throw new Error('ANIMAL_PROMOTION_CONFLICT');
@@ -66,6 +67,9 @@ export async function verifyCattlePromotionIdentity(input: Row, existing?: Row):
  * preserve its original calf, even if the cattle later becomes a tombstone. */
 export async function verifyCalfPromotionIdentity(input: Row, existing?: Row, deleting = false): Promise<void> {
   if (input.animalUid === undefined) return; // no inferred migration of legacy records
+  if (existing?.managementStatus === '牛台帳へ移行済み' && (deleting || input.deletedAt || input.managementStatus !== '牛台帳へ移行済み')) {
+    throw new Error('ANIMAL_PROMOTION_CONFLICT');
+  }
   const cattle = await otherRows('cattle-record-sync.json');
   const candidates = cattle.filter(row => sameUid(row,input) || sameFull(row,input) || row.sourceCalfSyncId === input.id);
   if (!candidates.length) return;
