@@ -1,5 +1,6 @@
 import type { Calf } from '../types/calf';
 import type { Cattle } from '../types/cattle';
+import { promotionSourceSyncId } from './animalPromotionIdentity';
 
 const text = (value: unknown) => String(value ?? '').trim();
 
@@ -9,7 +10,7 @@ const text = (value: unknown) => String(value ?? '').trim();
  * never create another cow or merge two existing cows on a name/number guess.
  */
 export function findResumableCalfPromotion(
-  calf: Pick<Calf, 'id' | 'calfNumber' | 'name' | 'birthday' | 'identificationNumber' | 'animalUid'>,
+  calf: Pick<Calf, 'id' | 'calfNumber' | 'name' | 'birthday' | 'identificationNumber' | 'animalUid' | 'calvingId'> & { syncRecordId?: string },
   cattle: readonly Cattle[],
 ): Cattle | null {
   const tag = text(calf.calfNumber);
@@ -22,7 +23,7 @@ export function findResumableCalfPromotion(
   const cow = matches[0];
   if (calf.animalUid !== undefined || cow.animalUid !== undefined) {
     const valid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-    if (!valid(calf.animalUid) || !valid(cow.animalUid) || calf.animalUid.toLowerCase() !== cow.animalUid.toLowerCase() ||
+    if (!promotionSourceSyncId(calf) || cow.sourceCalfSyncId !== promotionSourceSyncId(calf) || !valid(calf.animalUid) || !valid(cow.animalUid) || calf.animalUid.toLowerCase() !== cow.animalUid.toLowerCase() ||
         cattle.some(other => other.id !== cow.id && valid(other.animalUid) && other.animalUid.toLowerCase() === calf.animalUid!.toLowerCase())) return null;
   }
   // Any other living cattle with the same ear tag or identification means
