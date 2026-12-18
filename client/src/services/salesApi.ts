@@ -619,13 +619,18 @@ export async function createSale(
 export async function updateSale(
   id: string,
   input: SaleInput,
+  options?: { preserveSoldCalfStatus?: boolean },
 ): Promise<SaleRecord> {
+  if (options?.preserveSoldCalfStatus) input = { ...input, targetType: '子牛', status: '販売済み' };
   validateSaleInput(input);
 
   const existing = await getRecordById<SyncedSaleRecord>('sales', id);
 
   if (!existing) {
     throw new Error('出荷・販売記録を更新できませんでした。');
+  }
+  if (options?.preserveSoldCalfStatus && (existing.targetType !== '子牛' || existing.status !== '販売済み')) {
+    throw new Error('販売済み状態が変更されています。画面を開き直してください。');
   }
   const marker = await getRecordById<{ id: string }>('metadata', `settlement:sale:${id}`);
   if (marker) throw new Error('精算登録済みの販売記録は変更できません。');

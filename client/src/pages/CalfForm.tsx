@@ -63,6 +63,8 @@ export function CalfForm({ mode }: Props) {
 function CalfFormContent({ mode, id }: Props & { id?: string }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const soldHistoryEdit = mode === 'edit' && searchParams.get('source') === 'sold-history';
+  const returnPath = soldHistoryEdit ? '/calves?state=sold' : '/calves';
   const openedForCertificate = searchParams.get('source') === 'calf-certificate';
   const [formOwner] = useState(certificateOwner);
   const certificateOwnerRef = useRef<CertificateOwner | null>(null);
@@ -184,6 +186,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
 
     getCalf(id).then((d) => {
       if (cancelled) return;
+      if (soldHistoryEdit && d.managementStatus !== '販売済み') throw new Error('販売済み状態を確認できません。販売記録一覧から確認してください。');
       if (getFarmProPlan(getCurrentFarmProPlanId()).multiDeviceSync && d.cloudSyncPending) {
         setSyncWarning('この端末に保存済みですが、クラウド同期を保留しています。');
       }
@@ -245,7 +248,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [mode, id]);
+  }, [mode, id, soldHistoryEdit]);
 
   const setValue = (key: keyof CalfInput, value: string | number) => {
     setCertificateDuplicates([]);
@@ -437,7 +440,9 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
         }
         setSuccessMessage('登録しました。');
       } else if (id || savedLocalId) {
-        const updated = await updateCalf(id || savedLocalId!, form);
+        const updated = soldHistoryEdit
+          ? await updateCalf(id || savedLocalId!, { ...form, managementStatus: '販売済み' }, { preserveSoldStatus: true })
+          : await updateCalf(id || savedLocalId!, form);
         if (!currentSave()) return;
         if (certificateApplied && !updated.syncWarning) certificateSavedRef.current = true;
         aiDraft.assertCurrent();
@@ -448,7 +453,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
           return;
         }
       }
-      setTimeout(() => { if (currentSave()) navigate('/calves'); }, 700);
+      setTimeout(() => { if (currentSave()) navigate(returnPath); }, 700);
     } catch (error) {
       if (!currentSave()) return;
       console.error(error);
@@ -467,7 +472,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
       <Stack spacing={2}>
         <Typography variant="h5" fontWeight={800}>子牛を編集</Typography>
         <Alert severity="error">{errorMessage || '指定された子牛が見つかりません。'}</Alert>
-        <Button component={RouterLink} to="/calves" variant="contained" sx={{ alignSelf: 'flex-start' }}>
+        <Button component={RouterLink} to={returnPath} variant="contained" sx={{ alignSelf: 'flex-start' }}>
           子牛台帳へ戻る
         </Button>
       </Stack>
@@ -481,6 +486,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
     <Stack spacing={2}>
       <Typography variant="h5" fontWeight={800}>{mode === 'create' ? '子牛を新規登録' : '子牛を編集'}</Typography>
       <AiRecordDraftNotice draft={aiDraft.draft} />
+      {soldHistoryEdit && <Alert severity="info">販売済みの状態を維持して子牛情報だけを訂正します。販売記録は別に確認・訂正してください。</Alert>}
       <Typography color="text.secondary">
         基本情報と成長記録を登録します。哺育・離乳は「子牛情報 → 記録 → 哺育・離乳」から入力します。
       </Typography>
@@ -552,6 +558,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
               <Grid item xs={12} sm={6} md={4}>
                 <TextField
                   label="飼養区分"
+                  disabled={soldHistoryEdit}
                   select
                   value={form.managementStatus}
                   onChange={(e) => setValue('managementStatus', e.target.value)}
@@ -832,7 +839,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
       {syncWarning && <Alert severity="warning">{syncWarning}</Alert>}
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
           <Button variant="contained" size="large" onClick={handleSubmit} disabled={saving || certificateSavedRef.current}>{saving ? '保存中...' : '保存'}</Button>
-          <Button component={RouterLink} to="/calves" variant="outlined" size="large" disabled={saving}>戻る</Button>
+          <Button component={RouterLink} to={returnPath} variant="outlined" size="large" disabled={saving}>戻る</Button>
         </Stack>
       </Stack></CardContent></Card>
     </Stack>
