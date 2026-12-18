@@ -6,6 +6,10 @@ export type Treatment = {
   recordType?: string;
   breedingTreatmentType?: '発情誘起処置' | '排卵誘起処置' | '発情・排卵同期化' | '黄体関連処置' | 'その他の繁殖処置' | '';
   targetNumber: string;
+  /** Verified portable link; the recorded target is immutable across devices. */
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetAnimalKind?: 'cattle' | 'calf';
   targetName: string;
   /** Portable verified identity, not a device-local cattle row ID. */
   targetType?: '成牛';
@@ -46,6 +50,10 @@ export type TreatmentInput = {
   recordType?: string;
   breedingTreatmentType?: '発情誘起処置' | '排卵誘起処置' | '発情・排卵同期化' | '黄体関連処置' | 'その他の繁殖処置' | '';
   targetNumber: string;
+  /** Verified portable link; the recorded target is immutable across devices. */
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetAnimalKind?: 'cattle' | 'calf';
   targetName: string;
   /** Portable verified identity, not a device-local cattle row ID. */
   targetType?: '成牛';
