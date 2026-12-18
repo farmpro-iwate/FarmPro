@@ -7,6 +7,7 @@ import { getOrCreateSaleCostSnapshot } from './saleCostSnapshot';
 import { getMonthlyBalance } from './monthlyBalanceApi';
 import { getSalesList, saveSaleCostFields, type SaleRecord } from './salesApi';
 import { settlementProfit } from './settlementSellingFees';
+import { hasPendingSnapshotWrites } from './snapshotPendingGuard';
 
 const plan = vi.hoisted(() => ({ cloud: true }));
 vi.mock('../plans/current-plan', () => ({ getCurrentFarmProPlanId: () => 'standard' }));
@@ -182,8 +183,7 @@ describe('settled expense edit/delete protection', () => {
     expect(await getRecordById('expenses', existing.id)).toBeUndefined();
   });
 
-  // Keep the original downgrade behavior expectation visible until a safe local-deletion design is verified.
-  it('retains existing Free local editing behavior', async () => {
+  it('retains Free local deletion of a previously synced expense and requires explicit cloud confirmation', async () => {
     plan.cloud = false;
     const existing = { ...production, id: 'production' } as unknown as ExpenseRecord;
     await saveRecordPreservingTimestamps('expenses', existing);
@@ -192,5 +192,73 @@ describe('settled expense edit/delete protection', () => {
     expect(fetch).not.toHaveBeenCalled();
     await deleteExpense(existing.id);
     expect(await getRecordById('expenses', existing.id)).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await getAllRecords('metadata')).toEqual([expect.objectContaining({ expenseSyncDeletePending: true })]);
+    expect(hasPendingSnapshotWrites({ metadata: await getAllRecords('metadata') } as any)).toBe(true);
+
+    plan.cloud = true;
+    const pending: ExpenseRecord[] = [];
+    expect(await getExpensesList({ onPendingDeletion: rows => pending.push(...rows) })).toEqual([]);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].id).toBe(existing.id);
+    await expect(getExpensesList({ requireCloudSync: true })).rejects.toThrow('クラウドで未確認');
+    expect(fetch).not.toHaveBeenCalled();
+
+    const requests: Array<{ method: string; revision: string | null }> = [];
+    vi.mocked(fetch).mockImplementation(async (_url, init) => {
+      const method = init?.method ?? 'GET';
+      requests.push({ method, revision: new Headers(init?.headers).get('If-Match') });
+      if (method === 'DELETE') {
+        cloud[0] = { ...cloud[0], deletedAt: '2026-12-01T00:00:00.000Z', cloudUpdatedAt: '2026-12-01T00:00:00.000Z' };
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(cloud);
+    });
+    await expect(deleteExpense(existing.id)).rejects.toThrow('明示的に確認');
+    expect(requests).toEqual([]);
+    await deleteExpense(existing.id, { confirmPendingCloudDeletion: true });
+    expect(requests).toEqual([{ method: 'GET', revision: null }, { method: 'DELETE', revision: JSON.stringify(production.cloudUpdatedAt) }]);
+    expect(await getAllRecords('metadata')).toEqual([]);
+    const rows = await getExpensesList({ requireCloudSync: true });
+    expect(rows.map(row => row.id)).not.toContain(existing.id);
+    expect(rows.map(row => row.id)).not.toContain(production.id);
   });
+
+  it.each(['changed', 'settled'] as const)('holds explicit cloud deletion when the remote expense was %s', async change => {
+    plan.cloud = false;
+    const existing = { ...production, id: 'production', syncRecordId: production.id } as unknown as ExpenseRecord;
+    await saveRecordPreservingTimestamps('expenses', existing);
+    await deleteExpense(existing.id);
+    plan.cloud = true;
+    const markerBefore = await getAllRecords('metadata');
+    cloud[0] = { ...cloud[0], ...(change === 'settled' ? { settlementSaleId: sale.syncRecordId } : { cloudUpdatedAt: '2026-12-02T00:00:00.000Z' }) };
+    await expect(deleteExpense(existing.id, { confirmPendingCloudDeletion: true })).rejects.toThrow('クラウドの経費が変更または精算');
+    expect(await getAllRecords('metadata')).toEqual(markerBefore);
+    expect(await getAllRecords('expenses')).toEqual([]);
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(1);
+    expect(vi.mocked(fetch).mock.calls[0][1]?.method ?? 'GET').toBe('GET');
+  });
+  it('preserves the receipt after a lost deletion acknowledgement and accepts a confirmed tombstone on explicit retry', async () => {
+    plan.cloud = false;
+    const existing = { ...production, id: 'production', syncRecordId: production.id } as unknown as ExpenseRecord;
+    await saveRecordPreservingTimestamps('expenses', existing);
+    await deleteExpense(existing.id);
+    plan.cloud = true;
+    let deletes = 0;
+    vi.mocked(fetch).mockImplementation(async (_input, init) => {
+      if (init?.method === 'DELETE') {
+        deletes += 1;
+        cloud[0] = { ...cloud[0], deletedAt: '2026-12-01T00:00:00.000Z', cloudUpdatedAt: '2026-12-01T00:00:00.000Z' };
+        throw new TypeError('fixture: lost DELETE acknowledgement');
+      }
+      return Response.json(cloud);
+    });
+    await expect(deleteExpense(existing.id, { confirmPendingCloudDeletion: true })).rejects.toThrow('lost DELETE');
+    expect(await getAllRecords('metadata')).toEqual([expect.objectContaining({ expenseSyncDeletePending: true })]);
+    expect(await getAllRecords('expenses')).toEqual([]);
+    await deleteExpense(existing.id, { confirmPendingCloudDeletion: true });
+    expect(deletes).toBe(1);
+    expect(await getAllRecords('metadata')).toEqual([]);
+  });
+
 });

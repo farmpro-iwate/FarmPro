@@ -267,6 +267,104 @@ async function removeLocalExpense(record: SyncedExpenseRecord, context: ExpenseS
   assertExpenseSyncContext(context);
 }
 
+
+type PendingExpenseDeletion = {
+  id: string;
+  expenseSyncDeletePending: true;
+  record: SyncedExpenseRecord;
+  createdAt: string;
+  updatedAt: string;
+};
+
+function freeExpenseDeletionId(record: SyncedExpenseRecord): string {
+  return 'pending-expense-deletion:' + encodeURIComponent(expenseCloudId(record));
+}
+
+async function pendingExpenseDeletions(context: ExpenseSyncContext): Promise<PendingExpenseDeletion[]> {
+  assertExpenseSyncContext(context);
+  const rows = await getAllRecords<PendingExpenseDeletion>('metadata');
+  assertExpenseSyncContext(context);
+  return rows.filter(row => String(row.id).startsWith('pending-expense-deletion:') && row.expenseSyncDeletePending === true);
+}
+
+/** Keep the user's Free local deletion separate from a later explicit, conditional cloud deletion. */
+async function recordFreeExpenseDeletion(record: SyncedExpenseRecord, context: ExpenseSyncContext) {
+  const db = await openFarmProDatabase();
+  assertExpenseSyncContext(context);
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['expenses', 'metadata'], 'readwrite');
+    const expenses = tx.objectStore('expenses'), metadata = tx.objectStore('metadata');
+    const current = expenses.get(record.id);
+    const receipt = metadata.get(freeExpenseDeletionId(record));
+    const queue = metadata.get(supplyExpenseQueueId(record));
+    let error: unknown;
+    const commit = () => {
+      if ([current, receipt, queue].some(request => request.readyState !== 'done')) return;
+      try {
+        assertExpenseSyncContext(context);
+        if (receipt.result || queue.result || !sameAnimalSyncRecord(current.result, record)) throw new Error('経費が変更されています。');
+        const now = new Date().toISOString();
+        metadata.add({ id: freeExpenseDeletionId(record), expenseSyncDeletePending: true, record, createdAt: now, updatedAt: now });
+        if (record.sourceType === 'feed-purchase' && record.sourceId) {
+          const markerId = deletedFeedPurchaseMarkerId(record.sourceId);
+          const marker = metadata.get(markerId);
+          marker.onsuccess = () => {
+            if (!marker.result) metadata.add({ id: markerId, sourceId: record.sourceId, expenseSyncRecordId: expenseCloudId(record),
+              deletedAt: now, createdAt: now, updatedAt: now });
+          };
+        }
+        expenses.delete(record.id);
+      } catch (cause) { error = cause; tx.abort(); }
+    };
+    current.onsuccess = commit; receipt.onsuccess = commit; queue.onsuccess = commit;
+    tx.oncomplete = () => { try { assertExpenseSyncContext(context); resolve(); } catch (cause) { reject(cause); } };
+    tx.onabort = () => reject(error ?? tx.error ?? new Error('端末の削除を保存できませんでした。'));
+  });
+}
+
+async function confirmFreeExpenseDeletion(receipt: PendingExpenseDeletion, context: ExpenseSyncContext) {
+  if (!context.cloudEnabled || !context.token) throw new Error('クラウドの削除確認には同期可能なプランとログインが必要です。');
+  const record = receipt.record;
+  if (!record || receipt.id !== freeExpenseDeletionId(record) || !record.cloudUpdatedAt) throw new Error('削除記録を確認できません。');
+  const cloudRows = await requestExpenseSync<CloudExpenseRecord[]>('/api/expenses/record-sync', {
+    headers: { Authorization: 'Bearer ' + context.token }, cache: 'no-store',
+  });
+  assertExpenseSyncContext(context);
+  if (!Array.isArray(cloudRows)) throw new Error('クラウドの経費記録を確認できません。');
+  const matches = cloudRows.filter(row => row?.id === expenseCloudId(record));
+  if (matches.length !== 1) throw new Error('クラウドの経費を特定できません。削除は保留しました。');
+  const cloud = matches[0];
+  if (!cloud.deletedAt) {
+    if (cloud.settlementSaleId || cloud.cloudUpdatedAt !== record.cloudUpdatedAt || !sameExpenseAnimalLink(record, cloud)) {
+      throw new Error('クラウドの経費が変更または精算されています。削除は保留しました。');
+    }
+    const [latestReceipt, local] = await Promise.all([getRecordById<PendingExpenseDeletion>('metadata', receipt.id), getRecordById('expenses', record.id)]);
+    assertExpenseSyncContext(context);
+    if (local || !sameAnimalSyncRecord(latestReceipt, receipt)) throw new Error('端末の削除記録が変更されています。');
+    await syncExpenseDeletionToCloud(record, context);
+  }
+  assertExpenseSyncContext(context);
+  const db = await openFarmProDatabase();
+  assertExpenseSyncContext(context);
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['expenses','metadata'], 'readwrite');
+    const metadata = tx.objectStore('metadata'), current = metadata.get(receipt.id);
+    const local = tx.objectStore('expenses').get(record.id);
+    let error: unknown;
+    const finish = () => {
+      if (current.readyState !== 'done' || local.readyState !== 'done') return;
+      try {
+        assertExpenseSyncContext(context);
+        if (local.result || !sameAnimalSyncRecord(current.result, receipt)) throw new Error('端末の削除記録が変更されています。');
+        metadata.delete(receipt.id);
+      } catch (cause) { error = cause; tx.abort(); }
+    };
+    current.onsuccess = finish; local.onsuccess = finish;
+    tx.oncomplete = () => { try { assertExpenseSyncContext(context); resolve(); } catch (cause) { reject(cause); } };
+    tx.onabort = () => reject(error ?? tx.error ?? new Error('クラウドの削除確認を保持しました。'));
+  });
+}
+
 function supplyExpenseQueueId(record: SyncedExpenseRecord): string {
   return `supply-linked-sync:expenses:${encodeURIComponent(expenseCloudId(record))}`;
 }
@@ -488,6 +586,9 @@ function normalizeCloudExpense(
 async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
   assertExpenseSyncContext(context);
   if (!context.cloudEnabled || !context.token) return 0;
+  if ((await pendingExpenseDeletions(context)).length) {
+    throw new Error('端末で削除済みの経費がクラウドで未確認です。経費管理で削除を確認してください。');
+  }
 
   const cloudRecords = await requestExpenseSync<CloudExpenseRecord[]>('/api/expenses/record-sync', {
     headers: { Authorization: `Bearer ${context.token}` },
@@ -594,7 +695,7 @@ export function recordToInput(record: ExpenseRecord): ExpenseInput {
   };
 }
 
-export async function getExpensesList(options: { requireCloudSync?: boolean } = {}): Promise<ExpenseRecord[]> {
+export async function getExpensesList(options: { requireCloudSync?: boolean; onPendingDeletion?: (records: ExpenseRecord[]) => void } = {}): Promise<ExpenseRecord[]> {
   return withExpenseSync(async (context) => {
     if (options.requireCloudSync && shouldUseCloudSync() && !getAuthToken()) {
       throw new Error('販売精算の確認にはログインが必要です。');
@@ -609,6 +710,10 @@ export async function getExpensesList(options: { requireCloudSync?: boolean } = 
     assertExpenseSyncContext(context);
     const records = await getAllRecords<ExpenseRecord>('expenses');
     assertExpenseSyncContext(context);
+    if (options.onPendingDeletion) {
+      const pending = context.cloudEnabled ? await pendingExpenseDeletions(context) : [];
+      options.onPendingDeletion(pending.map(row => row.record));
+    }
     const [calves,cattle]=await expenseAnimalRows();
     return records.filter(row=>!(row as SyncedExpenseRecord).deletedAt).map(row=>localizeExpenseAnimal(row,calves,cattle));
   });
@@ -741,6 +846,7 @@ export async function retryUnsentExpenses(): Promise<number> {
     let completed = 0;
     try {
       assertExpenseRetryContext(context);
+      if ((await pendingExpenseDeletions(context)).length) return 0;
       const records = await getAllRecords<SyncedExpenseRecord>('expenses');
       assertExpenseRetryContext(context);
       const pending: SyncedExpenseRecord[] = [];
@@ -935,21 +1041,31 @@ export async function deleteExpenseBySource(
     if(matches.length===1)await deleteExpenseInternal(matches[0].id,context);
   });
 }
-export async function deleteExpense(id:string):Promise<void>{return withExpenseSync(context=>deleteExpenseInternal(id,context));}
-async function deleteExpenseInternal(id:string,context:ExpenseSyncContext):Promise<void>{
+export async function deleteExpense(id:string,options:{confirmPendingCloudDeletion?:boolean}={}):Promise<void>{return withExpenseSync(context=>deleteExpenseInternal(id,context,options.confirmPendingCloudDeletion===true));}
+async function deleteExpenseInternal(id:string,context:ExpenseSyncContext,confirmPendingCloudDeletion=false):Promise<void>{
     const existing = await getRecordById<SyncedExpenseRecord>('expenses', id);
     assertExpenseSyncContext(context);
+    const receipts = (await pendingExpenseDeletions(context)).filter(row => row.record?.id === id);
+    if (receipts.length) {
+      if (existing || receipts.length !== 1) throw new Error('端末の経費削除記録が重複しています。削除を保留しました。');
+      if (context.cloudEnabled) {
+        if (!confirmPendingCloudDeletion) throw new Error('クラウド側の削除を明示的に確認してください。');
+        await confirmFreeExpenseDeletion(receipts[0], context);
+      }
+      return;
+    }
     if (!existing) return;
     if (existing?.settlementSaleId) {
       throw new Error('精算確定済みの経費は削除できません。販売精算の内容を確認してください。');
-    }
-    if (existing.cloudUpdatedAt && !context.cloudEnabled) {
-      throw new Error('クラウドに保存済みの経費です。同期を利用できるプランで登録状況を確認してから削除してください。');
     }
     const syncRecordId = existing?.syncRecordId || `expense:${id}`;
     if (existing && (await hasPendingSupplyLinkedRecord('expenses', syncRecordId) ||
         (existing.sourceSupplyMovementId && existing.cloudSyncPending))) {
       await savePendingSupplyExpense(existing, context, true);
+      return;
+    }
+    if (existing.cloudUpdatedAt && !context.cloudEnabled) {
+      await recordFreeExpenseDeletion(existing, context);
       return;
     }
     // A timed-out initial PUT may already exist remotely. Confirm its tombstone before local removal.
@@ -968,13 +1084,13 @@ async function commitExpense(context:ExpenseSyncContext,expected:SyncedExpenseRe
  assertExpenseSyncContext(context);const db=await openFarmProDatabase();assertExpenseSyncContext(context);
  return new Promise((resolve,reject)=>{
   const tx=db.transaction(['expenses','metadata'],'readwrite'),store=tx.objectStore('expenses');
-  const read=store.get(next.id),queue=tx.objectStore('metadata').get(supplyExpenseQueueId(next));let changed=false;
-  const commit=()=>{if(read.readyState!=='done'||queue.readyState!=='done')return;
-    try{assertExpenseSyncContext(context);if(queue.result||!sameAnimalSyncRecord(read.result,expected))return;
+  const read=store.get(next.id),queue=tx.objectStore('metadata').get(supplyExpenseQueueId(next)),receipt=tx.objectStore('metadata').get(freeExpenseDeletionId(next));let changed=false;
+  const commit=()=>{if(read.readyState!=='done'||queue.readyState!=='done'||receipt.readyState!=='done')return;
+    try{assertExpenseSyncContext(context);if(queue.result||receipt.result||!sameAnimalSyncRecord(read.result,expected))return;
       store.put(next);changed=true;
     }catch{tx.abort();}
   };
-  read.onsuccess=commit;queue.onsuccess=commit;
+  read.onsuccess=commit;queue.onsuccess=commit;receipt.onsuccess=commit;
   tx.oncomplete=()=>{try{assertExpenseSyncContext(context);resolve(changed);}catch(error){reject(error);}};
   tx.onabort=()=>reject(tx.error||new Error('経費の保存を中止しました。'));
  });

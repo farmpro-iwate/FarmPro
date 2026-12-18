@@ -62,7 +62,7 @@ describe('persisted breeding records -> shared cattle plans', () => {
   it('reflects actual save, correction, diagnosis cancellation and deletion after reopening either screen', async () => {
     await comparePersistedPlans([['post-calving-heat', '2026-10-03']]);
     let record = await createBreeding(initial);
-    await comparePersistedPlans([['breeding-choice', '']]);
+    await comparePersistedPlans([['next-heat', '2026-10-08']]);
 
     record = await updateBreeding(record.id, { ...record, breedingMethod: '受精卵移植', breedingStatus: '移植予定', transferPlannedDate: '2026-09-24' });
     await comparePersistedPlans([['transfer', '2026-09-24']]);

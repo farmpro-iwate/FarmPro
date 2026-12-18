@@ -40,16 +40,18 @@ afterEach(() => {
 });
 
 describe('TreatmentList medication entry', () => {
-  it('履歴の投薬入口は投薬区分を指定し、治療の入口も残す', async () => {
+  it('統合した記録入口と既存治療への追加投薬の入口を確認する', async () => {
     const user = userEvent.setup();
     render(<MemoryRouter initialEntries={['/treatments']}><TreatmentList /><LocationProbe /></MemoryRouter>);
     await screen.findByText('表示：2件 / 全2件');
     expect(screen.getByRole('heading', { name: '治療・投薬履歴' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '治療を記録' })).toHaveAttribute('href', '/treatments/new');
-    await user.click(screen.getByRole('link', { name: '投薬を記録' }));
+    expect(screen.getByRole('link', { name: '治療・投薬を記録' })).toHaveAttribute('href', '/treatments/new');
+    await user.click(screen.getAllByRole('link', { name: '追加投薬' })[0]);
     const destination = new URL(screen.getByTestId('location').textContent || '', 'https://fixture.invalid');
     expect(destination.pathname).toBe('/treatments/new');
     expect(destination.searchParams.get('recordType')).toBe('投薬');
+    expect(destination.searchParams.get('sourceTreatmentId')).toBe('1002');
+    expect(destination.searchParams.get('targetNumber')).toBe('0002');
   });
 
   it('投薬日を示し、区分で投薬だけを絞り込んでも旧治療記録を変更しない', async () => {
