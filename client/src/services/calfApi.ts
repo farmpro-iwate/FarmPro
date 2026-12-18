@@ -1152,7 +1152,7 @@ export async function promoteCalf(id: string): Promise<Cattle> {
   assertAnimalSyncContext(captured);
   if (!calf) throw new Error('指定された子牛が見つかりません。');
   if (isAnimalBreedingInactive(calf)) throw new Error('死亡・廃用が登録された子牛は、繁殖用の牛台帳へ移行できません。');
-  if (calf.promotedCattleId) throw new Error('この子牛はすでに牛台帳へ移行済みです。');
+  if (calf.promotedCattleId || calf.managementStatus === '牛台帳へ移行済み') throw new Error('この子牛はすでに牛台帳へ移行済みです。');
   if (!calf.calfNumber || calf.calfNumber.startsWith('TEMP-')) {
     throw new Error('牛台帳へ移行する前に、正式な耳標番号を登録してください。');
   }
@@ -1217,6 +1217,10 @@ export async function deleteCalf(id: number) {
           String(row.calvingId || '').trim() === calvingId)) {
         throw new Error('同じ分娩記録に紐づく子牛が複数あります。関連履歴の確認が終わるまで削除できません。');
       }
+    }
+    if (existing.animalUid !== undefined && (existing.managementStatus === '牛台帳へ移行済み' ||
+        (await getAllRecords<Cattle>('cattle')).some(cow => sameAnimalUid(cow.animalUid, existing.animalUid)))) {
+      throw new Error('牛台帳へ移行した子牛の原本は削除できません。');
     }
     if (context.cloudEnabled) await syncCalfDeletionToCloud(existing, context);
     if (!await deleteMatchingUnsharedCalf(context, id, existing)) {

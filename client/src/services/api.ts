@@ -1,3 +1,4 @@
+import { matchingPromotionSource, promotionSourceSyncId } from './animalPromotionIdentity';
 import { compatibleAnimalUid, sameAnimalUid, uniqueAnimalUid, validAnimalUid } from './animalUidIdentity';
 import { Cattle, CattleInput } from '../types/cattle';
 import type { AnimalLifecycle, AnimalLifecycleChange, AnimalLifecycleIdentity } from '../types/animalLifecycle';
@@ -152,7 +153,7 @@ function validCloudRevision(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value));
 }
 
-function prepareCattleSave(input: CattleInput & { animalUid?: string }, id: number, existing: StoredCattle | undefined, context: AnimalSyncContext): StoredCattle {
+function prepareCattleSave(input: CattleInput & { animalUid?: string; sourceCalfSyncId?: string }, id: number, existing: StoredCattle | undefined, context: AnimalSyncContext): StoredCattle {
   const now = new Date().toISOString();
   const { animalSyncOrigin: _origin, animalSyncBase: _base, animalSyncAttempt: _attempt, syncWarning: _warning, ...before } = existing ?? {};
   const saved: StoredCattle = {
@@ -182,7 +183,7 @@ function matchingCloudCattle(record: StoredCattle, cloud: SyncedCattleRecord[]):
   const matches = cloud.filter(item => item.id === syncId || sameAnimalUid(item.animalUid, record.animalUid) ||
     (identification && String(item.identificationNumber ?? '').trim() === identification) ||
     (earTag && String(item.earTag ?? '').trim() === earTag));
-  if (matches.length > 1 || matches.some(item => item.id !== syncId || !compatibleAnimalUid(record.animalUid, item.animalUid))) {
+  if (matches.length > 1 || matches.some(item => item.id !== syncId || !compatibleAnimalUid(record.animalUid, item.animalUid) || record.sourceCalfSyncId !== item.sourceCalfSyncId)) {
     throw new Error('クラウドに同じ牛の異なる記録があります。端末の記録を保持し、同期を保留しました。');
   }
   return matches[0];
@@ -356,7 +357,16 @@ export async function createCattle(input: CattleInput, inheritedAnimalUid?: stri
     }
     // A legacy calf must not be assigned a different identity during promotion.
     const animalUid = input.sourceCalfId !== undefined ? inheritedAnimalUid : crypto.randomUUID();
-    const prepared = { ...normalized, animalUid };
+    const calves = await getAllRecords<{ id: number; animalUid?: string; syncRecordId?: string; calvingId?: string; deletedAt?: string }>('calves');
+    assertAnimalSyncContext(context);
+    const source = calves.find(c => c.id === input.sourceCalfId);
+    const sourceCalfSyncId = inheritedAnimalUid === undefined || !source ? undefined : promotionSourceSyncId(source);
+    if ((inheritedAnimalUid !== undefined && (!source || !sourceCalfSyncId || !sameAnimalUid(source.animalUid, inheritedAnimalUid) ||
+          matchingPromotionSource(calves, { animalUid: inheritedAnimalUid, sourceCalfSyncId }).conflict)) ||
+        (source?.animalUid !== undefined && inheritedAnimalUid === undefined)) {
+      throw new Error('移行元の子牛の共通IDと記録IDが一致しません。牛台帳を変更していません。');
+    }
+    const prepared = { ...normalized, animalUid, sourceCalfSyncId };
     const saved = prepareCattleSave(prepared, nextId, undefined, context);
     if (!await changeMatchingAnimal('cattle', context, nextId, undefined, saved)) throw new CattleLocalSyncConflictError();
     return syncExistingCattleIfEnabled(saved, context);
@@ -372,7 +382,8 @@ export async function updateCattle(id: string, input: CattleInput) {
     const normalized = normalizeInput(input);
     await validateCattleUniqueness(normalized, numericId);
     assertAnimalSyncContext(context);
-    const saved = prepareCattleSave({ ...normalized, animalUid: existing.animalUid }, numericId, existing, context);
+    const saved = prepareCattleSave({ ...normalized, animalUid: existing.animalUid,
+      sourceCalfSyncId: existing.sourceCalfSyncId, ...(existing.sourceCalfSyncId !== undefined ? { sourceCalfId: existing.sourceCalfId } : {}) }, numericId, existing, context);
     if (!await changeMatchingAnimal('cattle', context, numericId, existing, saved)) throw new CattleLocalSyncConflictError();
     return syncExistingCattleIfEnabled(saved, context);
   });
@@ -522,7 +533,7 @@ export async function pullNewerCattleRecordsFromCloud(): Promise<number> {
   let localRecords = await getAllRecords<StoredCattle>('cattle');
   assertAnimalSyncContext(context);
   const cloudRecords = await fetchSyncedCattleRecords(context);
-  const localCalves = await getAllRecords<{ id: number; identificationNumber?: string; managementStatus?: string; animalUid?: string }>('calves');
+  const localCalves = await getAllRecords<{ id: number; identificationNumber?: string; managementStatus?: string; animalUid?: string; syncRecordId?: string; calvingId?: string; deletedAt?: string }>('calves');
   assertAnimalSyncContext(context);
   let nextId = localRecords.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
   let applied = 0;
@@ -544,7 +555,8 @@ export async function pullNewerCattleRecordsFromCloud(): Promise<number> {
 
     const localRecord = candidates[0];
     if (localRecord && (!compatibleAnimalUid(localRecord.animalUid, cloudRecord.animalUid) ||
-        (cloudRecord.animalUid !== undefined && localRecord.syncId !== cloudRecord.id))) continue;
+        (cloudRecord.animalUid !== undefined && localRecord.syncId !== cloudRecord.id) ||
+        localRecord.sourceCalfSyncId !== cloudRecord.sourceCalfSyncId)) continue;
 
     // A matching label cannot replace a confirmed identity or a different national ID.
     // Corrections to ear/national IDs remain valid when the stable sync ID itself matches.
@@ -567,7 +579,23 @@ export async function pullNewerCattleRecordsFromCloud(): Promise<number> {
       continue;
     }
 
-    if (localRecord && !syncedRecordIsNewer(cloudRecord, localRecord)) continue;
+    const proof = matchingPromotionSource(localCalves, cloudRecord);
+    if (proof.conflict || (cloudRecord.sourceCalfSyncId !== undefined && !validAnimalUid(cloudRecord.animalUid))) continue;
+    if (cloudRecord.sourceCalfSyncId !== undefined && localRecord?.sourceCalfId !== undefined &&
+        localRecord.sourceCalfId !== proof.source?.id) continue;
+    // A cow may arrive before its source calf. On a later pull link the
+    // now-present exact UID/source ID without pretending the cloud row changed.
+    if (localRecord && !syncedRecordIsNewer(cloudRecord, localRecord)) {
+      if (!hasUnconfirmedCattleChanges(localRecord) && cloudRecord.sourceCalfSyncId &&
+          proof.source && localRecord.sourceCalfId === undefined) {
+        const linked = { ...localRecord, sourceCalfId: Number(proof.source.id) };
+        if (await changeMatchingAnimal('cattle', context, localRecord.id, localRecord, linked)) {
+          localRecords = localRecords.map(c => c.id === linked.id ? linked : c);
+          applied += 1;
+        }
+      }
+      continue;
+    }
 
     const localId = localRecord ? Number(localRecord.id) : nextId++;
     // Remote numeric calf IDs are never trusted. Match only an unambiguous,
@@ -576,8 +604,8 @@ export async function pullNewerCattleRecordsFromCloud(): Promise<number> {
       ? localCalves.filter(c => String(c.identificationNumber ?? '').trim() === identificationNumber &&
         compatibleAnimalUid(c.animalUid, cloudRecord.animalUid))
       : [];
-    const localSourceCalfId = matchingCalves.length === 1 &&
-      matchingCalves[0].managementStatus === '牛台帳へ移行済み'
+    const localSourceCalfId = cloudRecord.sourceCalfSyncId !== undefined ? (proof.source ? Number(proof.source.id) : undefined) :
+      cloudRecord.animalUid === undefined && matchingCalves.length === 1 && matchingCalves[0].managementStatus === '牛台帳へ移行済み'
       ? Number(matchingCalves[0].id) : undefined;
     const saved = { ...toLocalCattle(cloudRecord, localId, localRecord),
       ...(localRecord?.sourceCalfId === undefined && localSourceCalfId !== undefined ? { sourceCalfId: localSourceCalfId } : {}) };

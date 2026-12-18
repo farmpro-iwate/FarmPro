@@ -1,5 +1,5 @@
 import { readJson, writeJson } from './jsonStore';
-import { currentFarmId } from './farmContext';
+import { withAnimalLedgerWriteLock, verifyCattlePromotionIdentity } from './animalPromotionIdentity';
 import { isDeepStrictEqual } from 'node:util';
 import { validateAnimalUidWrite } from './animalUidWriteGuard';
 import type { AnimalLifecycle } from './animalLifecycle';
@@ -20,6 +20,7 @@ export type SyncedCattleRecord = {
   blvStatus?: string;
   stage?: '育成牛' | '繁殖牛';
   sourceCalfId?: number;
+  sourceCalfSyncId?: string;
   acquisitionMethod?: 'purchased-calf' | 'purchased-pregnant' | 'retained';
   acquisitionDate?: string;
   acquisitionPrice?: number;
@@ -48,19 +49,6 @@ export type SyncedCattleRecord = {
 
 const fileName = 'cattle-record-sync.json';
 export type CattleRecordSyncConditions = { ifMatch?: string; ifNoneMatch?: string };
-const queues = new Map<string, Promise<void>>();
-async function withFarmSyncLock<T>(action: () => Promise<T>): Promise<T> {
-  const farmId = currentFarmId() || 'farm-demo';
-  const prior = queues.get(farmId) || Promise.resolve();
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const tail = prior.then(() => gate);
-  queues.set(farmId, tail);
-  await prior;
-  try { return await action(); }
-  finally { release(); if (queues.get(farmId) === tail) queues.delete(farmId); }
-}
-
 function withoutLocalSyncState(record: SyncedCattleRecord): SyncedCattleRecord {
   return Object.fromEntries(Object.entries(record).filter(([key]) =>
     key !== 'cloudSyncPending' && key !== 'syncWarning' && !key.startsWith('animalSync'),
@@ -147,7 +135,7 @@ export async function syncCattleRecord(
   input: SyncedCattleRecord,
   conditions: CattleRecordSyncConditions = {},
 ) {
-  return withFarmSyncLock(async () => {
+  return withAnimalLedgerWriteLock(async () => {
   if (!id.trim()) throw new Error('INVALID_CATTLE_RECORD_ID');
 
   const records = await readJson<SyncedCattleRecord[]>(fileName, []);
@@ -161,7 +149,8 @@ export async function syncCattleRecord(
   if (existing?.deletedAt && !input.deletedAt) throw new Error('CATTLE_RECORD_DELETED');
 
   const animalUid = validateAnimalUidWrite(records, { ...input, id }, existing, { expectedRevision: expected, createOnly: conditions.ifNoneMatch === '*' });
-  const synced = normalizeRecord({ ...input, id, ...(animalUid !== undefined ? { animalUid } : {}) }, existing);
+  const sourceCalfSyncId = await verifyCattlePromotionIdentity({ ...input, id, animalUid }, existing);
+  const synced = normalizeRecord({ ...input, id, animalUid, sourceCalfSyncId }, existing);
   // A repeated successful PUT can carry the previous revision after its ACK
   // was lost. Confirm the exact content and timestamp without another write.
   if (existing && sameRecordContent(synced, normalizeRecord(existing, existing))) {
@@ -205,7 +194,7 @@ export async function syncCattleRecord(
 }
 
 export async function deleteSyncedCattleRecord(id: string, conditions: CattleRecordSyncConditions = {}) {
-  return withFarmSyncLock(async () => {
+  return withAnimalLedgerWriteLock(async () => {
     if (!id.trim()) throw new Error('INVALID_CATTLE_RECORD_ID');
     if (conditions.ifNoneMatch !== undefined) throw new Error('INVALID_CATTLE_RECORD_CONDITION');
     const expected = expectedRevision(conditions.ifMatch);
@@ -231,7 +220,7 @@ export async function deleteSyncedCattleRecord(id: string, conditions: CattleRec
 }
 
 export async function createSyncedCattleRecordIfAbsent(id: string, input: SyncedCattleRecord) {
-  return withFarmSyncLock(async () => {
+  return withAnimalLedgerWriteLock(async () => {
     if (!id.trim() || !input.earTag?.trim() || !input.name?.trim() || !input.birthday?.trim())
       throw new Error('INVALID_CATTLE_RECORD_ID');
     const identificationNumber = String(input.identificationNumber ?? '').trim();
@@ -243,7 +232,8 @@ export async function createSyncedCattleRecordIfAbsent(id: string, input: Synced
       String(r.identificationNumber ?? '').trim() === identificationNumber)
     ))) throw new Error('CATTLE_RECORD_ALREADY_EXISTS');
     const animalUid = validateAnimalUidWrite(records, { ...input, id }, undefined, { createOnly: true });
-    const created = normalizeRecord({ ...input, id, ...(animalUid !== undefined ? { animalUid } : {}) });
+    const sourceCalfSyncId = await verifyCattlePromotionIdentity({ ...input, id, animalUid });
+    const created = normalizeRecord({ ...input, id, animalUid, sourceCalfSyncId });
     records.push(created);
     await writeJson(fileName, records);
     return created;
