@@ -1,4 +1,5 @@
-import { getRecordById, saveRecordPreservingTimestamps } from '../storage/repository';
+import {hasSaleAnimalLink,localizeSaleAnimal} from './saleAnimalLink';
+import { getRecordById, getAllRecords } from '../storage/repository';
 import {
   getCalfProductionCost,
   getCalfProductionCostBreakdown,
@@ -9,7 +10,7 @@ import {
   getCattleSaleProductionCostBreakdown,
   type CattleSaleProductionCostBreakdown,
 } from './cattleSaleProductionCost';
-import { recordToInput, updateSale, type SaleRecord } from './salesApi';
+import { saveSaleCostFields, type SaleRecord } from './salesApi';
 
 export type SaleProductionCostBreakdown = (CattleSaleProductionCostBreakdown | CalfProductionCostBreakdown) & {
   adjustment?: number;
@@ -38,6 +39,7 @@ function mergeResolvedAnimalLink(
   current: SaleRecordWithCostSnapshot,
   resolved: SaleRecordWithCostSnapshot,
 ): SaleRecordWithCostSnapshot {
+  if(hasSaleAnimalLink(current))return current;
   return {
     ...current,
     calfId: current.calfId || resolved.calfId,
@@ -100,6 +102,7 @@ function breakdownNeedsReconciliation(
 
 async function calculateCurrentCost(record: SaleRecordWithCostSnapshot): Promise<SaleCostSnapshot | null> {
   if (record.status !== '販売済み') return null;
+  if(hasSaleAnimalLink(record))record=localizeSaleAnimal(record,await getAllRecords('calves'),await getAllRecords('cattle'));
 
   const animalId = record.targetType === '子牛' ? record.calfId : record.targetType === '成牛' ? record.cattleId : '';
   if (!animalId) return null;
@@ -138,8 +141,7 @@ async function persistSnapshot(
   snapshot: SaleCostSnapshot,
   keepSnapshotDate: boolean,
 ) {
-  const saved = await saveRecordPreservingTimestamps<SaleRecordWithCostSnapshot>('sales', {
-    ...current,
+  await saveSaleCostFields(current, {
     productionCostSnapshot: snapshot.productionCost,
     profitSnapshot: snapshot.profit,
     productionCostBreakdownSnapshot: snapshot.breakdown ?? current.productionCostBreakdownSnapshot,
@@ -148,8 +150,7 @@ async function persistSnapshot(
       : new Date().toISOString(),
   });
 
-  // updateSale keeps unknown fields from the existing record and performs the normal cloud sync.
-  await updateSale(saved.id, recordToInput(saved));
+
 }
 
 export async function getOrCreateSaleCostSnapshot(record: SaleRecord): Promise<SaleCostSnapshot | null> {
@@ -219,7 +220,8 @@ export async function getOrCreateSaleCostSnapshot(record: SaleRecord): Promise<S
 }
 
 export async function refreshSaleProfitFromFixedCost(saleId: string): Promise<SaleCostSnapshot | null> {
-  const current = await getRecordById<SaleRecordWithCostSnapshot>('sales', saleId);
+  let current = await getRecordById<SaleRecordWithCostSnapshot>('sales', saleId);
+  if(current&&hasSaleAnimalLink(current))current=localizeSaleAnimal(current,await getAllRecords('calves'),await getAllRecords('cattle'));
   if (!current || current.status !== '販売済み') return null;
 
   const salePrice = Number(current.salePrice);
@@ -267,5 +269,5 @@ export async function clearSaleCostSnapshot(saleId: string): Promise<void> {
     costSnapshotAt: undefined,
   });
 
-  await updateSale(saved.id, recordToInput(saved));
+
 }
