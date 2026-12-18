@@ -143,7 +143,7 @@ it('recovers one formal ET fee through real reconnect UI and authenticated HTTP,
   ]);
   expect(JSON.parse(await raw(farmFile('expenses-sync.json')))).toEqual([]);
   expect(requests.filter(row => row.method === 'PUT')).toEqual([
-    { stage: 'pc', method: 'PUT', pathname: uploadPath, condition: null, status: undefined },
+    { stage: 'pc', method: 'PUT', pathname: uploadPath, condition: '*', status: undefined },
   ]);
 
   const page = render(<MemoryRouter initialEntries={['/expenses']}>
@@ -161,13 +161,12 @@ it('recovers one formal ET fee through real reconnect UI and authenticated HTTP,
   const serverRows = JSON.parse(await raw(farmFile('expenses-sync.json')));
   expect(serverRows).toHaveLength(1);
   expect(serverRows[0]).toMatchObject({ ...content, id: cloudId });
-  const cloudAfterSave = await raw(farmFile('expenses-sync.json'));
 
   fireEvent(window, new Event('online'));
   fireEvent(window, new Event('focus'));
   await retryUnsentExpenses(); // Join the real event-triggered batch before closing the browser.
   expect(requests.filter(row => row.method === 'PUT')).toEqual([
-    { stage: 'pc', method: 'PUT', pathname: uploadPath, condition: null, status: undefined },
+    { stage: 'pc', method: 'PUT', pathname: uploadPath, condition: '*', status: undefined },
     { stage: 'pc', method: 'PUT', pathname: uploadPath, condition: '*', status: 200 },
   ]);
   page.unmount();
@@ -207,12 +206,40 @@ it('recovers one formal ET fee through real reconnect UI and authenticated HTTP,
   expect(requests.filter(row => row.stage === 'pc-reload').every(row => row.method === 'GET')).toBe(true);
   opened.push(await (await import('../storage/db')).openFarmProDatabase());
 
+  const phoneUpdated=await phoneExpenses.updateExpense(phoneRows[0].id,{...phoneExpenses.recordToInput(phoneRows[0]),amount:'12000'});
+  expect(phoneUpdated.amount).toBe('12000');
+  const afterPhone=await raw(farmFile('expenses-sync.json'));
+  opened[2].close();vi.resetModules();stage='pc-stale';vi.stubGlobal('indexedDB',pcFactory);signIn(users[0]);
+  const stale=await import('./expensesApi');const staleRepo=await import('../storage/repository');
+  await expect(stale.updateExpense(saved.id,{...stale.recordToInput(afterReload[0]),amount:'9000'})).rejects.toThrow();
+  expect(await staleRepo.getRecordById('expenses',saved.id)).toMatchObject({amount:'10000'});
+  expect(await raw(farmFile('expenses-sync.json'))).toBe(afterPhone);
+  opened.push(await (await import('../storage/db')).openFarmProDatabase());
   stage = 'other-farm';
   const otherResponse = await fetch(`${origin}/api/expenses/record-sync`, {
     headers: { Authorization: `Bearer ${createToken(authUser(users[2]))}` },
   });
   expect(otherResponse.status).toBe(200);
   expect((await otherResponse.json()).map((row: { id: string }) => row.id)).toEqual(['expense:other-farm']);
-  expect(await raw(farmFile('expenses-sync.json'))).toBe(cloudAfterSave);
+  expect(await raw(farmFile('expenses-sync.json'))).toBe(afterPhone);
   expect(await Promise.all(protectedFiles.map(raw))).toEqual(beforeProtected);
+
+  // New linked expense uses the common calf identity; the phone's reused
+  // numeric ID must not receive its cost.
+  stage='pc-animal';
+  const uid='11111111-1111-4111-8111-111111111111';
+  const calf={id:12,animalUid:uid,syncRecordId:'manual-calf:expense-fixture',calfNumber:'6408',name:'Fixture calf'};
+  await put(farmFile('calves-sync.json'),[{...calf,id:calf.syncRecordId}]);
+  await staleRepo.saveRecord('calves',calf);
+  const bound=await stale.createExpense({...fee,sourceType:'manual',sourceId:undefined,sourceDetail:undefined,category:'診療費',amount:'4321',animalType:'calf',animalId:'12',animalEarTag:'6408',animalName:'Fixture calf'});
+  expect(bound.animalUid).toBe(uid);
+  const cloudBound=JSON.parse(await raw(farmFile('expenses-sync.json'))).find((row:ExpenseRecord)=>row.id===bound.syncRecordId);
+  expect(cloudBound.animalUid).toBe(uid);expect(cloudBound).not.toHaveProperty('animalId');
+  opened[3].close();vi.resetModules();stage='phone-animal';vi.stubGlobal('indexedDB',new IDBFactory());signIn(users[1]);
+  const repo=await import('../storage/repository');const expenses=await import('./expensesApi');
+  opened.push(await (await import('../storage/db')).openFarmProDatabase());
+  await repo.saveRecord('calves',{...calf,id:12,animalUid:'22222222-2222-4222-8222-222222222222',syncRecordId:'manual-calf:other',calfNumber:'OTHER'});
+  await repo.saveRecord('calves',{...calf,id:99});
+  expect((await expenses.getAnimalExpenseTotals('calf','12','OTHER')).medical).toBe(0);
+  expect((await expenses.getAnimalExpenseTotals('calf','99','6408')).medical).toBe(4321);
 }, 20000);

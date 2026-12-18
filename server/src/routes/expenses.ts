@@ -265,6 +265,7 @@ router.put('/record-sync/:id', async (req, res) => {
     const { feedPurchaseConfirmedSimilarExpenses, ...record } = req.body ?? {};
     res.json(await syncExpense(id, { ...record, id }, {
       createOnly: ifNoneMatch !== undefined,
+      ifMatch:req.get('If-Match'),
       allowSeparateFeedPayment: req.get('X-FarmPro-Allow-Separate-Feed-Payment') === 'true',
       confirmedSimilarExpenses: feedPurchaseConfirmedSimilarExpenses,
     }));
@@ -283,7 +284,9 @@ router.put('/record-sync/:id', async (req, res) => {
     } else if (error instanceof Error &&
         (error.message === 'EXPENSE_SYNC_ALREADY_EXISTS' || error.message === 'EXPENSE_SYNC_SOURCE_EXISTS')) {
       res.status(412).json({ code: error.message, message: 'この経費または同じ元記録の経費は既に登録されています' });
-    } else res.status(400).json({ message: '経費記録の同期に失敗しました' });
+    } else if(error instanceof Error&&['EXPENSE_SYNC_CONFLICT','EXPENSE_SYNC_DELETED','TREATMENT_ANIMAL_LINK_CONFLICT'].includes(error.message))res.status(409).json({code:error.message,message:'経費または対象牛が変更されています。再読み込みして確認してください。'});
+    else if(error instanceof Error&&error.message==='TREATMENT_ANIMAL_SOURCE_PENDING')res.status(503).json({message:'対象牛の同期が完了していません。'});
+    else res.status(400).json({ message: '経費記録の同期に失敗しました' });
   }
 });
 
@@ -298,11 +301,12 @@ router.delete('/record-sync/:id', async (req, res) => {
     res.json(await syncExpense(id, {
       id,
       deletedAt: new Date().toISOString(),
-    }));
+    },{ifMatch:req.get('If-Match'),createOnly:req.get('If-None-Match')==='*'}));
   } catch (error) {
     if (error instanceof Error && error.message === 'SETTLEMENT_EXPENSE_IMMUTABLE') {
       res.status(409).json({ code: error.message, message: '精算確定済みの経費は削除できません' });
-    } else res.status(400).json({ message: '経費記録の削除同期に失敗しました' });
+    } else if(error instanceof Error&&['EXPENSE_SYNC_CONFLICT','EXPENSE_SYNC_ALREADY_EXISTS','EXPENSE_SYNC_DELETED'].includes(error.message))res.status(409).json({code:error.message,message:'経費が変更されています。再読み込みして確認してください。'});
+    else res.status(400).json({ message: '経費記録の削除同期に失敗しました' });
   }
 });
 

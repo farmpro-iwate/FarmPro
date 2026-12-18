@@ -1,3 +1,5 @@
+import {isDeepStrictEqual} from 'node:util';
+import {validateTreatmentAnimalLink} from './treatmentAnimalLink';
 import { readJson, writeJson } from './jsonStore';
 import type { CloudSettlementBundle } from './settlementSyncStore';
 import { currentFarmId } from './farmContext';
@@ -35,13 +37,12 @@ export type SyncedExpenseRecord = {
 };
 
 const fileName = 'expenses-sync.json';
+const validRevision=(...values:(string|undefined)[])=>values.find(value=>!!value&&Number.isFinite(Date.parse(value)))??'1970-01-01T00:00:00.000Z';
 
 function normalizeRecord(
   input: SyncedExpenseRecord,
   existing?: SyncedExpenseRecord,
 ): SyncedExpenseRecord {
-  const now = new Date().toISOString();
-
   return {
     ...existing,
     ...input,
@@ -61,10 +62,10 @@ function normalizeRecord(
     animalEarTag: input.animalEarTag ?? existing?.animalEarTag,
     animalName: input.animalName ?? existing?.animalName,
     memo: input.memo ?? existing?.memo ?? '',
-    createdAt: input.createdAt ?? existing?.createdAt ?? now,
-    updatedAt: input.updatedAt ?? existing?.updatedAt ?? now,
+    createdAt: input.createdAt ?? existing?.createdAt ?? '',
+    updatedAt: input.updatedAt ?? existing?.updatedAt ?? '',
     deletedAt: input.deletedAt ?? existing?.deletedAt,
-    cloudUpdatedAt: now,
+    cloudUpdatedAt: validRevision(input.cloudUpdatedAt,existing?.cloudUpdatedAt,input.updatedAt,existing?.updatedAt,input.createdAt,existing?.createdAt),
   };
 }
 
@@ -101,8 +102,10 @@ export async function listSyncedExpenses() {
   return [...records.map((record) => {
     const settlement = linked.get(record.id);
     const { settlementSaleId: _sale, settlementNumber: _number, settlementExpenseKind: _kind, ...regular } = record;
-    return { ...normalizeRecord(regular, regular),
-      ...(settlement ? { settlementSaleId: settlement.saleId, settlementNumber: settlement.settlementNumber,
+    const normalized=normalizeRecord(regular,regular);
+    const settlementRevision=settlement?new Date(Math.max(Date.parse(normalized.cloudUpdatedAt!)+1,Date.parse(validRevision(settlement.createdAt)))).toISOString():undefined;
+    return { ...normalized,
+      ...(settlement ? { cloudUpdatedAt:settlementRevision,settlementSaleId: settlement.saleId, settlementNumber: settlement.settlementNumber,
         ...(settlement.schemaVersion === 1 ? { settlementExpenseKind: 'linked' as const } : {}) } : {}),
     };
   }), ...settlementExpenses]
@@ -134,13 +137,13 @@ function hasSourceConflict(
 ): boolean {
   const identity = expenseSourceIdentity(input);
   return Boolean(identity && records.some(record =>
-    String(record.id) !== id && expenseSourceIdentity(record) === identity));
+    String(record.id) !== id && (!record.deletedAt || isFeedPurchase(input)) && expenseSourceIdentity(record) === identity));
 }
 
 export async function syncExpense(
   id: string,
   input: SyncedExpenseRecord,
-  options: { createOnly?: boolean; allowSeparateFeedPayment?: boolean; confirmedSimilarExpenses?: unknown } = {},
+  options: { createOnly?: boolean; ifMatch?: string; allowSeparateFeedPayment?: boolean; confirmedSimilarExpenses?: unknown } = {},
 ) {
   if (!id.trim()) throw new Error('INVALID_EXPENSE_ID');
   const farmId = currentFarmId();
@@ -153,6 +156,11 @@ export async function syncExpense(
     const records = await readJson<SyncedExpenseRecord[]>(fileName, []);
     const index = records.findIndex((record) => String(record.id) === id);
     const existing = index >= 0 ? records[index] : undefined;
+    if(records.filter(record=>String(record.id)===id).length>1)throw new Error('EXPENSE_SYNC_CONFLICT');
+    if(existing?.deletedAt&&!input.deletedAt)throw new Error('EXPENSE_SYNC_DELETED');
+    const revision=existing?normalizeRecord(existing,existing).cloudUpdatedAt:undefined;
+    if(options.ifMatch!==undefined&&(!revision||options.ifMatch!==JSON.stringify(revision)))throw new Error('EXPENSE_SYNC_CONFLICT');
+    if(existing?.animalUid&&!options.ifMatch)throw new Error('EXPENSE_SYNC_CONFLICT');
     const settledRecords: SyncedExpenseRecord[] = bundles.flatMap(({ expenses, linkedExpenseSnapshots }) =>
       [...expenses, ...(linkedExpenseSnapshots ?? [])]);
     if (options.createOnly) {
@@ -171,9 +179,20 @@ export async function syncExpense(
       // Linking an existing expense must compare the reviewed business fields.
       throw new Error('FEED_PURCHASE_LINK_REQUIRED');
     }
+    // Validate the farm-scoped pair. Do not bind existing historical expenses automatically.
+    const toLink=(row:SyncedExpenseRecord)=>({targetAnimalUid:row.animalUid,targetAnimalSyncId:row.animalSyncId,targetAnimalKind:row.animalUid!==undefined||row.animalSyncId!==undefined?row.animalType:undefined,targetNumber:row.animalEarTag,targetName:row.animalName});
+    await validateTreatmentAnimalLink(toLink(input),existing?toLink(existing):undefined);
+    if(existing?.animalUid&&input.animalType!==undefined&&input.animalType!==existing.animalType)throw new Error('TREATMENT_ANIMAL_LINK_CONFLICT');
+    if(input.animalUid&&!existing&&!options.createOnly)throw new Error('EXPENSE_SYNC_CONFLICT');
     // Settlement association is derived from the ledger, never client-supplied.
     const { settlementSaleId: _sale, settlementNumber: _number, settlementExpenseKind: _kind, ...regular } = input;
     const synced = normalizeRecord({ ...regular, id }, existing);
+    if(synced.animalUid)delete synced.animalId;
+    const now=new Date().toISOString();
+    if(!existing){synced.createdAt=input.createdAt??now;synced.updatedAt=input.updatedAt??now;}
+    const business=(row:SyncedExpenseRecord)=>{const {cloudUpdatedAt:_rev,...fields}=row;return JSON.parse(JSON.stringify(fields));};
+    if(existing&&isDeepStrictEqual(business(normalizeRecord(existing,existing)),business(synced)))return normalizeRecord(existing,existing);
+    synced.cloudUpdatedAt=new Date(Math.max(Date.now(),(Date.parse(revision||'')||0)+1)).toISOString();
     if (isFeedPurchase(existing)) {
       synced.sourceType = existing!.sourceType;
       synced.sourceId = existing!.sourceId;
@@ -186,7 +205,9 @@ export async function syncExpense(
       synced.sourceType = 'feed-purchase';
       synced.sourceId = synced.sourceId.trim();
     }
-    if ((options.createOnly || isFeedPurchase(synced)) &&
+    // Reject new source claims regardless of old clients' conditional headers.
+    // Preserve existing historical duplicates; ordinary edits do not rewrite source identity.
+    if ((options.createOnly || isFeedPurchase(synced) || !existing || expenseSourceIdentity(existing)!==expenseSourceIdentity(synced)) &&
         hasSourceConflict(id, synced, [...records, ...settledRecords])) {
       throw new Error('EXPENSE_SYNC_SOURCE_EXISTS');
     }
@@ -240,7 +261,8 @@ function comparableExpense(record: Partial<SyncedExpenseRecord>, omitFeedReferen
     paymentMethod: String(record.paymentMethod ?? ''),
     target: String(record.target || ''),
     animalType: record.animalType ?? null,
-    animalId: record.animalId ? String(record.animalId) : null,
+    animalUid:record.animalUid??null,animalSyncId:record.animalSyncId??null,
+    animalId: record.animalUid?null:record.animalId ? String(record.animalId) : null,
     animalEarTag: record.animalEarTag ? String(record.animalEarTag) : null,
     animalName: record.animalName ? String(record.animalName) : null,
     ...(!omitFeedReference ? {
@@ -316,7 +338,7 @@ export async function linkExpenseToFeedPurchase(id: string, sourceId: unknown, e
     if (alreadyLinked) return existing;
 
     // Keep all stored fields, including unknown extensions and original timestamps.
-    const saved = { ...linked, cloudUpdatedAt: new Date().toISOString() };
+    const saved = { ...linked, cloudUpdatedAt: new Date(Math.max(Date.now(),(Date.parse(normalizeRecord(existing,existing).cloudUpdatedAt||'')||0)+1)).toISOString() };
     records[records.indexOf(existing)] = saved;
     await writeJson(fileName, records);
     return saved;

@@ -25,7 +25,7 @@ vi.mock('./authClient', () => ({
 }));
 
 type SourceStore = 'treatments' | 'breedings' | 'expenses';
-const stores = ['metadata', 'supplyInventory', 'treatments', 'breedings', 'expenses'];
+const stores = ['metadata', 'supplyInventory', 'treatments', 'breedings', 'expenses','calves','cattle'];
 const queueKey = (store: SourceStore, cloudId: string) => `supply-linked-sync:${store}:${encodeURIComponent(cloudId)}`;
 
 function stock(id = 'stock-1'): SupplyMovement {
@@ -759,11 +759,11 @@ describe('initial stock-purchase expense delivery', () => {
     },
   );
 
-  it.each(['acknowledged update', 'deletion'] as const)('preserves the existing %s path without adding an initial-expense GET', async kind => {
+  it.each(['acknowledged update', 'deletion'] as const)('uses a safe condition for the %s without an initial-expense GET', async kind => {
     await readyStock();
     const row = purchaseExpense({ ...(kind === 'acknowledged update' ? { cloudUpdatedAt: '2026-11-01T00:01:30.000Z' } : {}) });
     await saveQueued('expenses', row, ['stock-1'], kind === 'deletion');
-    vi.mocked(fetch).mockImplementation(async () => success(cloudId('expenses', row)));
+    vi.mocked(fetch).mockImplementation(async () => Response.json(cloudExpense(row)));
 
     expect(await retrySupplyLinkedRecords()).toBe(true);
 
@@ -771,7 +771,9 @@ describe('initial stock-purchase expense delivery', () => {
     const [url, options] = vi.mocked(fetch).mock.calls[0];
     expect(url).toBe(`/api/expenses/record-sync/${encodeURIComponent(cloudId('expenses', row))}`);
     expect(options?.method).toBe(kind === 'deletion' ? 'DELETE' : 'PUT');
-    expect(new Headers(options?.headers).has('If-None-Match')).toBe(false);
+    const headers=new Headers(options?.headers);
+    if(kind==='deletion')expect(headers.get('If-None-Match')).toBe('*');
+    else expect(headers.get('If-Match')).toBe(JSON.stringify(row.cloudUpdatedAt));
   });
 });
 

@@ -1,3 +1,4 @@
+import {hasSaleAnimalLink,matchesSaleAnimalLink} from './saleAnimalLink';
 import type { Calf } from '../types/calf';
 import { getAnimalLifecycleState } from '../utils/animalLifecycle';
 import { getAllRecords } from '../storage/repository';
@@ -44,7 +45,7 @@ function inclusiveDays(start: Date, end: Date) {
 }
 
 function isFarmWideExpense(record: ExpenseRecord) {
-  if (record.animalType) return false;
+  if (record.animalType||record.animalUid||record.settlementExpenseKind==='created') return false;
   if (record.category === '飼料費') return false;
   const amount = Number(record.amount);
   return Number.isFinite(amount) && amount > 0;
@@ -53,6 +54,9 @@ function isFarmWideExpense(record: ExpenseRecord) {
 function saleMatchesCalf(sale: SaleRecord, calf: Calf) {
   if (sale.targetType !== '子牛' || sale.status !== '販売済み' || !sale.saleDate) return false;
 
+  if(hasSaleAnimalLink(sale))return matchesSaleAnimalLink(sale,calf,'calf');
+  if(sale.targetNumber&&calf.calfNumber&&sale.targetNumber!==calf.calfNumber&&sale.targetNumber!==calf.identificationNumber)return false;
+  if(sale.birthday&&calf.birthday&&sale.birthday.slice(0,10)!==calf.birthday.slice(0,10))return false;
   const saleCalfId = String(sale.calfId || '').trim();
   if (saleCalfId && saleCalfId === String(calf.id)) return true;
 
