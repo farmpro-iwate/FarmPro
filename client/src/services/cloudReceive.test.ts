@@ -231,3 +231,22 @@ describe('confirmed receive', () => {
     expect(receiver.exactBackupStores(a)).not.toBe(receiver.exactBackupStores(b));
   });
 });
+
+describe('confirmed snapshot protects record-sync state', () => {
+  it.each(['calf','inventory'])('never overwrites unacknowledged %s work', async kind => {
+    if (kind === 'calf') local.stores.calves[0].cloudSyncPending = true;
+    else local.stores.metadata.push({id:'supply-inventory-sync-v1', pending:[{operationId:'test-operation'}]});
+    await seed(local);
+    await expect(receiver.receiveConfirmedCloudBackup(cloud,35,true)).rejects.toThrow('未送信');
+    expect(backupKeys()).toHaveLength(0);
+    await unchanged();
+  });
+  it('blocks pending metadata added during the cloud recheck', async () => {
+    mocks.download.mockImplementationOnce(async () => response()).mockImplementationOnce(async () => {
+      local.stores.metadata.push({id:'supply-inventory-sync-v1', pending:[{operationId:'late-op'}]});
+      await seed(local); return response();
+    });
+    await expect(receiver.receiveConfirmedCloudBackup(cloud,35,true)).rejects.toThrow('未送信');
+    await unchanged();
+  });
+});
