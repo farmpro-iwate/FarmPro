@@ -9,6 +9,8 @@ on:
       - 'server/src/routes/cattle.ts'
       - 'client/src/services/calfPromotionRecovery*'
       - 'client/src/services/animalUidIdentity*'
+      - 'client/src/services/animalUidMigrationPlan*'
+      - 'client/src/services/animalUidReadinessAudit*'
       - 'client/src/services/animalRecordSyncSafety.ts'
       - 'client/src/services/animalSync.integration.test.tsx'
       - 'client/src/services/calvingsApi.ts'
@@ -33,5 +35,5 @@ jobs:
         run: npx tsx --test src/animalUidWriteGuard.test.ts src/cattleCalfRecordSync.conflict.test.ts src/routes/cattleRecordSync.createOnly.test.ts src/salesSyncStore.identity.test.ts
       - run: npm --prefix server run build
       - run: npm ci --prefix client
-      - run: npm --prefix client test -- src/services/animalUidIdentity.test.ts src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/services/animalSync.integration.test.tsx
+      - run: npm --prefix client test -- src/services/animalUidIdentity.test.ts src/services/animalUidMigrationPlan.test.ts src/services/animalUidReadinessAudit.test.ts src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/services/animalSync.integration.test.tsx
       - run: npm --prefix client run build
