@@ -4,6 +4,16 @@ on:
     paths:
       - 'server/src/animalUidWriteGuard*'
       - 'server/src/animalPromotionIdentity*'
+      - 'server/src/treatmentAnimalLink*'
+      - 'server/src/treatmentSyncStore.ts'
+      - 'server/src/routes/treatments.ts'
+      - 'client/src/services/treatmentAnimalLink*'
+      - 'client/src/services/treatmentCattleIdentity*'
+      - 'client/src/services/treatmentApi.ts'
+      - 'client/src/pages/TreatmentForm.tsx'
+      - 'client/src/components/TreatmentHistory.tsx'
+      - 'client/src/utils/animalLifecycleAlerts.ts'
+      - 'client/src/types/treatment.ts'
       - 'client/src/services/animalPromotionIdentity.ts'
       - 'server/src/animalUidHistoricalInspection.ts'
       - 'client/src/services/animalUidHistoricalAudit*'
@@ -43,8 +53,8 @@ jobs:
           node-version: '22'
       - run: npm ci --prefix server
       - working-directory: server
-        run: npx tsx --test src/animalUidWriteGuard.test.ts src/animalPromotionIdentity.test.ts src/cattleCalfRecordSync.conflict.test.ts src/routes/cattleRecordSync.createOnly.test.ts src/salesSyncStore.identity.test.ts
+        run: npx tsx --test src/animalUidWriteGuard.test.ts src/animalPromotionIdentity.test.ts src/treatmentAnimalLink.test.ts src/cattleCalfRecordSync.conflict.test.ts src/routes/cattleRecordSync.createOnly.test.ts src/salesSyncStore.identity.test.ts
       - run: npm --prefix server run build
       - run: npm ci --prefix client
-      - run: npm --prefix client test -- src/services/animalUidIdentity.test.ts src/services/animalUidMigrationPlan.test.ts src/services/animalUidHistoricalAudit.test.ts src/services/animalUidReadinessAudit.test.ts src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/services/animalSync.integration.test.tsx
+      - run: npm --prefix client test -- src/services/treatmentAnimalLink.test.ts src/services/animalUidIdentity.test.ts src/services/animalUidMigrationPlan.test.ts src/services/animalUidHistoricalAudit.test.ts src/services/animalUidReadinessAudit.test.ts src/services/calfPromotionRecovery.test.ts src/services/calfPromotionRecovery.indexeddb.test.ts src/services/heiferPromotionTreatmentHistory.integration.test.ts src/services/animalSync.integration.test.tsx
       - run: npm --prefix client run build
