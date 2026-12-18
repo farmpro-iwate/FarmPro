@@ -642,3 +642,33 @@ it('historical cloud inspection never copies a legacy snapshot and distinguishes
   expect(await fs.readFile(scoped,'utf8')).toBe('broken-json');
   expect(await fs.readFile(legacy,'utf8')).toBe(foreignBytes);
 });
+
+it('offline promotion is retried after source arrives; other device never adopts a numeric calf ID', async () => {
+  const pc = await enterBrowser(undefined, users[0]);
+  window.history.replaceState(null, '', '/');
+  online = false;
+  const calf = await pc.calves.createCalf(calfInput);
+  const cow = await pc.calves.promoteCalf(String(calf.id));
+  expect(cow.animalUid).toBe(calf.animalUid);
+  expect(cow.sourceCalfSyncId).toBe((calf as Animal).syncRecordId);
+  online = true;
+  expect(await retry(pc,'cattle')).toBe(0);
+  expect(await cloudRows('cattle')).toHaveLength(0);
+  expect(await retry(pc,'calves')).toBe(1);
+  expect(await retry(pc,'cattle')).toBe(1);
+  expect(await cloudRows('cattle')).toHaveLength(1);
+  expect(await cloudRows('calves')).toHaveLength(1);
+  const phone = await enterBrowser(undefined,users[1]);
+  await phone.repository.saveRecord('calves',{id:calf.id,calfNumber:'OTHER',name:'unrelated',
+    identificationNumber:'9999999999',birthday:'2026-01-01'});
+  let cows = await pull(phone,'cattle');
+  expect(cows).toHaveLength(1);
+  expect(cows[0]).not.toHaveProperty('sourceCalfId');
+  const calves = await pull(phone,'calves');
+  const source = calves.find(row=>row.animalUid===calf.animalUid);
+  expect(source).toBeDefined();
+  expect(source!.id).not.toBe(calf.id);
+  cows = await pull(phone,'cattle');
+  expect(cows).toHaveLength(1);
+  expect(cows[0]).toMatchObject({sourceCalfId:source!.id,sourceCalfSyncId:cow.sourceCalfSyncId});
+});
