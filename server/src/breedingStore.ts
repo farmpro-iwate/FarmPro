@@ -1,9 +1,13 @@
+import { validateTreatmentAnimalLink } from './treatmentAnimalLink';
 import { isDeepStrictEqual } from 'node:util';
 import { dataPath, readJson, writeJson } from './jsonStore';
 
 export type Breeding = {
   id: string | number;
   cowEarTag: string;
+  targetAnimalUid?:string;
+  targetAnimalSyncId?:string;
+  targetAnimalKind?:'cattle';
   cowName: string;
   heatDate: string;
   estrusType?: '自然発情' | '繁殖治療による発情' | '';
@@ -84,6 +88,9 @@ async function withFarmBreedingLock<T>(action: () => Promise<T>): Promise<T> {
 function normalize(input: Partial<BreedingInput>): BreedingInput {
   return {
     cowEarTag: input.cowEarTag ?? '',
+    ...(input.targetAnimalUid !== undefined ? {targetAnimalUid:input.targetAnimalUid} : {}),
+    ...(input.targetAnimalSyncId !== undefined ? {targetAnimalSyncId:input.targetAnimalSyncId} : {}),
+    ...(input.targetAnimalKind !== undefined ? {targetAnimalKind:input.targetAnimalKind} : {}),
     cowName: input.cowName ?? '',
     heatDate: input.heatDate ?? '',
     estrusType: input.estrusType ?? '',
@@ -245,6 +252,12 @@ export async function findBreeding(id: string | number) {
   return item?.deletedAt ? undefined : item;
 }
 
+async function validateBreedingAnimalLink(input:BreedingSyncInput,existing?:Breeding) {
+  if (input.targetAnimalKind!==undefined && input.targetAnimalKind!=='cattle') throw new Error('TREATMENT_ANIMAL_LINK_CONFLICT');
+  await validateTreatmentAnimalLink({...input,targetNumber:input.cowEarTag,targetName:input.cowName},
+    existing ? {...existing,targetNumber:existing.cowEarTag,targetName:existing.cowName}:undefined);
+}
+
 export async function createBreeding(input: BreedingInput) {
   assertMutationInput(input);
   return withFarmBreedingLock(async () => {
@@ -253,6 +266,7 @@ export async function createBreeding(input: BreedingInput) {
     // Deleted numeric IDs must not be allocated to a different animal.
     const numericIds = data.map(x => Number(x.id)).filter(Number.isFinite);
     const id = numericIds.length === 0 ? 1 : Math.max(...numericIds) + 1;
+    await validateBreedingAnimalLink(input);
     const item = recordFromInput(id, { ...input, createdAt: now, updatedAt: now });
     data.push(item);
     await writeJson(fileName, data);
@@ -271,6 +285,7 @@ export async function updateBreeding(id: string | number, input: BreedingInput, 
     if (existing?.deletedAt) throw new Error('BREEDING_RECORD_DELETED');
     assertConditions(existing, expected, conditions);
     if (!existing) return null;
+    await validateBreedingAnimalLink(input,existing);
     const saved = recordFromInput(existing.id, { ...input, createdAt: existing.createdAt }, existing);
     data[index] = saved;
     await writeJson(fileName, data);
@@ -288,6 +303,7 @@ export async function syncBreeding(id: string | number, input: BreedingSyncInput
     const existing = index >= 0 ? data[index] : undefined;
     if (conditions.ifNoneMatch !== undefined && existing) throw new Error('BREEDING_SYNC_PRECONDITION_FAILED');
     if (existing?.deletedAt) throw new Error('BREEDING_RECORD_DELETED');
+    await validateBreedingAnimalLink(input,existing);
     const item = recordFromInput(id, input, existing);
     // An exact lost-ACK replay is already committed, even if its If-Match is old.
     if (existing && sameRecordContent(item, existing)) return normalizeStored(existing);
