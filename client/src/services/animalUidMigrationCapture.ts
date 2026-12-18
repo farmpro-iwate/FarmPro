@@ -1,6 +1,7 @@
 import { getAuthToken, readStoredAuthUserRaw } from './authClient';
 import { resolveFarmDatabaseName } from '../storage/db';
 import { withAnimalSyncRequest } from './animalRecordSyncSafety';
+import { validateHistoricalCloudInspection, type HistoricalCloudInspection } from './animalUidHistoricalAudit';
 import type { MigrationRow, MigrationSnapshot } from './animalUidMigrationPlan';
 
 const fields = ['animalUid', 'identificationNumber', 'syncRecordId', 'syncId', 'calfNumber', 'earTag',
@@ -112,5 +113,26 @@ export async function captureCloudAnimalMigrationSnapshot(expectedFarmId: string
     }
     return { source: 'cloud', farmId: before.farmId, capturedAt: value.capturedAt, complete: true,
       calves: project(value.calves, true), cattle: project(value.cattle, true) };
+  });
+}
+
+/** Existing legacy ledgers and both snapshot filenames, without invoking migration-capable readers. */
+export async function captureHistoricalCloudAnimalInspection(expectedFarmId: string): Promise<HistoricalCloudInspection> {
+  const before = context(expectedFarmId);
+  if (!['standard','pro'].includes(before.plan)) throw new Error('クラウド同期契約を確認できません。');
+  return withAnimalSyncRequest(async signal => {
+    const response = await fetch('/api/animal-uid-migration/history', {
+      headers: { Authorization: `Bearer ${before.token}` }, cache: 'no-store', signal,
+    });
+    if (!response.ok) throw new Error('過去のクラウド記録を安全に読み取れません。');
+    const value: unknown = await response.json();
+    assertContext(before);
+    validateHistoricalCloudInspection(value, before.farmId);
+    return { farmId: value.farmId, capturedAt: value.capturedAt, scope: value.scope,
+      unscopedDemoSourcesUnverified: value.unscopedDemoSourcesUnverified, sources: value.sources.map(s => ({
+      source: s.source, ledger: s.ledger, status: s.status,
+      ...(s.exportedAt ? { exportedAt: s.exportedAt } : {}),
+      ...(s.status === 'present' ? { rows: project(s.rows, s.source === 'current') } : {}),
+    })) };
   });
 }
