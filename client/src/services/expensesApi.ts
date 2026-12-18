@@ -1058,14 +1058,14 @@ async function deleteExpenseInternal(id:string,context:ExpenseSyncContext,confir
     if (existing?.settlementSaleId) {
       throw new Error('精算確定済みの経費は削除できません。販売精算の内容を確認してください。');
     }
+    if (existing.cloudUpdatedAt && !context.cloudEnabled) {
+      await recordFreeExpenseDeletion(existing, context);
+      return;
+    }
     const syncRecordId = existing?.syncRecordId || `expense:${id}`;
     if (existing && (await hasPendingSupplyLinkedRecord('expenses', syncRecordId) ||
         (existing.sourceSupplyMovementId && existing.cloudSyncPending))) {
       await savePendingSupplyExpense(existing, context, true);
-      return;
-    }
-    if (existing.cloudUpdatedAt && !context.cloudEnabled) {
-      await recordFreeExpenseDeletion(existing, context);
       return;
     }
     // A timed-out initial PUT may already exist remotely. Confirm its tombstone before local removal.
