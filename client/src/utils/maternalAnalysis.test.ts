@@ -10,6 +10,15 @@ function fixture(extra: Partial<MaternalSnapshot> = {}): MaternalSnapshot {
 const run = (data: MaternalSnapshot, extra = {}) => buildMaternalAnalysis(data, { today: '2026-11-07', ...extra });
 
 describe('maternal analysis from existing records', () => {
+  it('resolves a uniquely named birth mother for a sale-only calf without a birthday without inventing its genetic mother or age', () => {
+    const data = fixture({ sales: [sale('s', { birthday: '', motherName: '検証母A', shippingDate: '' })] });
+    const result = run(data);
+    expect(result.mothers[0].offspring).toHaveLength(1);
+    expect(result.observations.offspring[0]).toMatchObject({ birthMother: '1', geneticMother: '', birthday: '', shippingAge: null, price: 700000 });
+    const duplicate = run({ ...data, cattle: [cow(), cow(2, '0456')] });
+    expect(duplicate.observations.offspring[0].birthMother).toBe('');
+    expect(duplicate.mothers.every(m => m.offspring.length === 0)).toBe(true);
+  });
   it('calculates calendar days across leap years and rejects impossible dates', () => {
     expect(analysisDays('2024-02-28', '2024-03-01')).toBe(2);
     expect(analysisDays('2026-01-01', '2026-01-01')).toBe(0);

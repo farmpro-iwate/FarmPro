@@ -273,10 +273,12 @@ export function buildMaternalAnalysis(
       }
     }
     if (!candidates.length && !knownLink && number && !children.some(c => c.number === number)) {
-      // An identifiable calf sale still belongs to the farm when its mother is not in the ledger.
+      // A sale-only legacy record can identify its birth mother independently of the calf's birth date.
+      // Never merge it into an imported calf without a matching birthday, or infer its genetic mother.
+      const mother = !birthday ? resolveCow(sale.motherCowId, sale.motherName) : '';
       candidates = [addChild({ ...emptyChild(`sale:${sale.id}`), number, name: text(sale.targetName), birthday,
-        sex: text(sale.sex), sources: ['出荷販売'] })];
-      issues.add('母牛や産子台帳を照合できない子牛販売があります。農場全体には含め、母牛別には割り当てていません。');
+        sex: text(sale.sex), birthMother: mother, sources: ['出荷販売'] })];
+      if (!mother) issues.add('母牛や産子台帳を照合できない子牛販売があります。農場全体には含め、母牛別には割り当てていません。');
     }
     if (candidates.length !== 1) { issues.add('産子を一意に照合できない出荷販売記録があります。販売成績へ重ねて加算していません。'); continue; }
     const child = candidates[0];

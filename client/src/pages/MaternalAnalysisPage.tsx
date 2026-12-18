@@ -91,12 +91,12 @@ function MarketComparisonPanel({ mothers, allMothers, observations, rawSales, ba
       const price = /^\d+(\.\d+)?$/.test(rawPrice) && Number.isFinite(Number(rawPrice)) ? Number(rawPrice) : null;
       const child: AnalysisOffspring = observed || {
         key: 'unmatched-sale:' + id, number: field(sale.targetNumber), name: field(sale.targetName),
-        birthday: '', sex: '', sire: '', birthMother: '', geneticMother: '', et: false, sources: ['出荷販売'],
+        birthday: analysisDate(sale.birthday), sex: '', sire: '', birthMother: '', geneticMother: '', et: false, sources: ['出荷販売'],
         shippingDate: '', shippingAge: null, saleDate, price, weight: null, saleConflict: false,
         marketName: field(sale.marketName), saleSex: field(sale.sex),
       };
       if (sex && offspringComparisonSex(child) !== sex) return [];
-      return [{ id, mother: mom, child: { ...child, saleDate, price, marketName: field(sale.marketName) },
+      return [{ id, mother: mom, recordedMother: field(sale.motherName), child: { ...child, saleDate, price, marketName: field(sale.marketName) },
         comparable: Boolean(observed && eligible.has(observed.key)) }];
     }).sort((a, b) => b.child.saleDate.localeCompare(a.child.saleDate) || (a.mother?.earTag || '').localeCompare(b.mother?.earTag || '', 'ja', { numeric: true }) || a.child.number.localeCompare(b.child.number));
   }, [rawSales, observations, allMothers, mothers, basis, eligible, asOf, sex, query]);
@@ -144,13 +144,13 @@ function MarketComparisonPanel({ mothers, allMothers, observations, rawSales, ba
     </Box>
     <Typography component="h3" fontWeight={800}>販売明細（{filtered.length}頭・件）</Typography>
     {!filtered.length && <Typography color="text.secondary">選択した条件に販売記録がありません。</Typography>}
-    {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(({ id, mother, child, comparable }) => {
+    {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(({ id, mother, recordedMother, child, comparable }) => {
       const comparison: MarketComparison = comparable ? compareMarketSale(child, references) : { status: 'missing-sale' };
       const value = comparison.status === 'compared' ? comparison.sameSex : undefined;
       const overall = comparison.status === 'compared' || comparison.status === 'overall-only' ? comparison.overall : undefined;
       return <Box key={id} component="article" aria-label={(mother ? motherLabel(mother) : '母牛未照合') + 'の産子 ' + name(child)} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
         <Typography fontWeight={800}>市場開催日：{date(child.saleDate)} ／ 市場：{child.marketName || '未登録'}</Typography>
-        <Typography variant="body2">母牛：{mother ? motherLabel(mother) : '未照合（母牛を特定できません）'}</Typography>
+        <Typography variant="body2">母牛：{mother ? motherLabel(mother) : recordedMother ? `${recordedMother}（販売記録の記載名・台帳未照合）` : '未照合（母牛を特定できません）'}</Typography>
         <Typography variant="body2">産子：{name(child)}（耳標 {child.number.startsWith('TEMP-') ? '未装着' : child.number || '未登録'}） ／ 性別：{offspringComparisonSex(child)}</Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(4,minmax(0,1fr))' }, gap: 1, mt: 1 }}>
           <Metric label="実販売価格" value={yen(child.price)} note={value?.taxBasis || overall?.taxBasis || '税区分未確認'} />
@@ -158,7 +158,12 @@ function MarketComparisonPanel({ mothers, allMothers, observations, rawSales, ba
           <Box><Typography variant="body2" color="text.secondary">市場平均との差額</Typography><Typography fontWeight={800} color={differenceColor(value?.difference ?? null)}>{value ? signedYen(value.difference) : '未比較'}</Typography></Box>
           <Metric label="市場平均比" value={value ? percent(value.ratio) : '未比較'} />
         </Box>
-        {!value && <MarketSaleDetail comparison={comparison} />}
+        {!value && (comparable ? <MarketSaleDetail comparison={comparison} /> : <Typography variant="caption" color="text.secondary">
+          {(() => {
+            const missing = [!child.saleDate && '販売日', !child.marketName && '市場名', !child.birthday && '生年月日', !child.number && '耳標番号', offspringComparisonSex(child) === '不明' && '販売時の性別', child.price === null && '販売価格'].filter(Boolean);
+            return missing.length ? `未比較：${missing.join('・')}の記録を確認してください。` : '未比較：販売記録の照合状況・重複・矛盾を確認してください。';
+          })()}
+        </Typography>)}
         {value && overall && <Typography variant="caption" color="text.secondary">全体平均（参考）：{yen(overall.averageYen)} ／ 差 {signedYen(overall.difference)}（{overall.taxBasis}）／ {percent(overall.ratio)}</Typography>}
         {value && comparison.status === 'compared' && comparison.overallConflict && <Typography variant="caption" color="warning.main">市場全体平均は登録金額に矛盾があるため比較対象外です。</Typography>}
       </Box>;
@@ -252,8 +257,14 @@ export function MaternalAnalysisPage() {
   }, [selected]);
   const allIntervals = rows.flatMap(r => r.intervals);
   const allPrices = rows.flatMap(r => r.offspring.flatMap(c => c.price !== null && !c.saleConflict ? [c.price] : []));
-  const allAges = rows.flatMap(r => r.offspring.flatMap(c => c.shippingAge !== null && !c.saleConflict ? [c.shippingAge] : []));
-  const displayedMetrics = summarizeOffspringSales(rows.flatMap(r => r.offspring));
+  const displayedChildren = rows.flatMap(r => r.offspring);
+  // Keep the dated sales/shipping totals on the same observations as farm performance.
+  // With no mother search, include unmatched sales as well. Imported undated prices are separate references.
+  const scopedChildren = query.trim() ? displayedChildren : (analysis?.observations.offspring || [])
+    .filter(c => !activeSex || offspringComparisonSex(c) === activeSex);
+  const displayedMetrics = summarizeOffspringSales(scopedChildren.filter(c => Boolean(c.saleDate || c.shippingDate))
+    .map(c => c.saleDate ? c : { ...c, price: null }));
+  const historicalMetrics = summarizeOffspringSales(displayedChildren.filter(c => !c.saleDate && c.price !== null));
   const selectedMarket = selectedRow ? marketSummaries.get(selectedRow.key) : undefined;
   const selectedMetrics = selectedRow ? summaries.get(selectedRow.key) : undefined;
   const comparisonMetrics = [
@@ -313,17 +324,19 @@ export function MaternalAnalysisPage() {
           <MenuItem value="">すべて</MenuItem><MenuItem value="雄">雄</MenuItem><MenuItem value="去勢">去勢</MenuItem><MenuItem value="雌">雌</MenuItem><MenuItem value="不明">不明</MenuItem>
         </TextField>
       </Stack>
-      <Typography variant="body2" color="text.secondary">{date(asOf)}時点 ／ 全期間・表示中 {rows.length}頭。平均は記録のある実績のみで計算し、性別は販売時の記録を優先します。</Typography>
+      <Typography component="h2" variant="h6" fontWeight={800}>出荷販売台帳の実績（全期間）</Typography>
+      <Typography variant="body2" color="text.secondary">{date(asOf)}時点 ／ {query.trim() ? '検索した母牛のみ' : '農場全体（母牛未照合の販売も含む）'}。実販売日・実出荷日のある記録で集計します。</Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
         {[
           ['販売実績', `${displayedMetrics.saleCount}頭・件`, sexText(displayedMetrics) || '販売記録なし'],
           ['販売金額合計（記録分）', yen(displayedMetrics.totalPrice), `${displayedMetrics.priceCount}頭・件の価格記録`],
           ['平均販売価格', yen(displayedMetrics.averagePrice), `${displayedMetrics.priceCount}頭・件の価格記録`],
           ['平均出荷・販売体重', kg(displayedMetrics.averageWeight), `${displayedMetrics.weightCount}頭の体重記録`],
-          ['平均出荷日齢', days(analysisMean(allAges)), `${allAges.length}頭の出荷実績`],
+          ['平均出荷日齢', days(displayedMetrics.averageShippingAge), `${displayedMetrics.shippingCount}頭の出荷実績`],
           ['平均販売日基準DG', dg(displayedMetrics.averageDg), `${displayedMetrics.dgCount}頭の実測記録`],
         ].map(([label, value, note]) => <Card key={label} variant="outlined"><CardContent><Metric label={label} value={value} note={note} /></CardContent></Card>)}
       </Box>
+      {historicalMetrics.priceCount > 0 && <Typography variant="body2" color="text.secondary">別枠：表示中の母牛の販売日不明の取込価格 {historicalMetrics.priceCount}件（合計 {yen(historicalMetrics.totalPrice)}）。上の台帳実績には含めません。</Typography>}
       {marketError && <Alert severity="warning">市場比較：{marketError}（販売実績の集計は表示できます。）</Alert>}
       {marketSnapshot && <>
         {marketSnapshot.invalidCount > 0 && <Alert severity="warning">市場平均に確認が必要な記録が{marketSnapshot.invalidCount}件あります。比較から除外しています。</Alert>}
@@ -332,7 +345,8 @@ export function MaternalAnalysisPage() {
       </>}
       {rows.length === 0 && <Alert severity="info">{query ? '検索条件に合う母牛がいません。' : '母牛の台帳記録がまだありません。牛台帳に登録されている母牛が分析の対象です。'}</Alert>}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
-        <Typography component="h2" variant="h6" fontWeight={800}>母牛ごとの産子・販売成績</Typography>
+        <Box><Typography component="h2" variant="h6" fontWeight={800}>母牛ごとの産子・販売成績</Typography>
+          <Typography variant="body2" color="text.secondary">母牛に照合できた台帳記録と過去の取込履歴を含む参考成績です。販売日不明の取込履歴は台帳記録と照合できない場合があります。</Typography></Box>
         <ToggleButtonGroup exclusive value={presentation} onChange={(_, v) => v && setPresentation(v)} aria-label="母牛比較の表示方法" sx={{ '& .MuiToggleButton-root': { minHeight: 44, px: 3 } }}>
           <ToggleButton value="table">一覧表</ToggleButton><ToggleButton value="chart">グラフ</ToggleButton>
         </ToggleButtonGroup>
@@ -451,7 +465,7 @@ export function MaternalAnalysisPage() {
       </Stack></CardContent></Card>}
       {scope === 'offspring' && <Accordion disableGutters><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={700}>産子・販売の集計方法</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
         <Typography variant="body2">出荷日齢＝実出荷日−生年月日（生まれた日は0日）。販売日や出荷予定日では代用しません。価格は販売済みの販売額と取込産子履歴の記載額を使用し、同じ産子の販売記録があれば販売記録を優先します。未入力は0円にしません。</Typography>
-        <Typography variant="body2">販売実績は実販売日または取込販売価格を確認できる産子です。販売金額合計は金額の記録がある分だけを合計します。出荷・販売体重の記録を平均し、DGは実販売日までの日数と記録された出生体重・販売体重から計算します。必要な記録がない場合は推測しません。性別は販売時の記録を優先し、雌と雄・去勢が矛盾する場合は不明に分類します。</Typography>
+        <Typography variant="body2">上部の台帳実績は実販売日のある記録、母牛ごとの参考成績は実販売日または取込販売価格を確認できる産子です。販売金額合計は金額の記録がある分だけを合計します。出荷・販売体重の記録を平均し、DGは実販売日までの日数と記録された出生体重・販売体重から計算します。必要な記録がない場合は推測しません。性別は販売時の記録を優先し、雌と雄・去勢が矛盾する場合は不明に分類します。</Typography>
         <Typography variant="body2">価格は記録された金額の単純比較です。税込・税抜、市場、販売時期、性別などの条件を揃えて確認してください。経費控除後の利益とは異なります。</Typography>
       </Stack></AccordionDetails></Accordion>}
       {scope !== 'farm' && analysis.issues.length > 0 && <Accordion disableGutters><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={700}>確認が必要な記録（{analysis.issues.length}項目）</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
