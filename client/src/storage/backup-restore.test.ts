@@ -1,13 +1,15 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FARM_PRO_DB_VERSION, FARM_PRO_STORE_NAMES, openFarmProDatabase } from './db';
 import type { FarmProBackup } from './backup';
 import { restoreFarmProBackup } from './backup-restore';
 import { getAllRecords, saveRecordPreservingTimestamps } from './repository';
 
+const auth = vi.hoisted(() => ({ plan: 'free' }));
 vi.mock('../services/authClient', () => ({
-  getStoredAuthUser: () => ({ id: 'test-user', farmId: 'atomic-restore-test-farm', active: true }),
+  getStoredAuthUser: () => ({ id: 'test-user', farmId: 'atomic-restore-test-farm', active: true, plan: auth.plan }),
 }));
+afterEach(() => { auth.plan = 'free'; });
 
 function backup(): FarmProBackup {
   const stores = Object.fromEntries(
@@ -151,6 +153,39 @@ describe('atomic backup restore', () => {
     });
     expect(restored).not.toHaveProperty('animalSyncOrigin');
     expect(input.stores.calves[0]).toEqual(original);
+  });
+
+  it.each([
+    ['cattle', 'animalSyncOrigin'],
+    ['calvings', 'calvingPortableSyncOwner'],
+    ['expenses', 'expenseRetryOrigin'],
+    ['metadata', 'ownerId'],
+  ] as const)('retains restored %s records without adopting retry ownership', async (store, ownerKey) => {
+    await seedExistingData();
+    const input = backup();
+    const record = { id: store === 'metadata' ? 'supply-linked-sync:expense-1' : 'pending-record',
+      [ownerKey]: 'original-device', cloudSyncPending: true, amount: 12000,
+      createdAt: '2026-11-11T00:00:00.000Z', updatedAt: '2026-11-11T01:00:00.000Z' };
+    input.stores[store] = [record];
+    await restoreFarmProBackup(input);
+    const { [ownerKey]: _owner, ...expected } = record;
+    expect(await getAllRecords(store)).toEqual([expected]);
+    expect(input.stores[store]).toEqual([record]);
+  });
+
+  it.each(['sales', 'expenses', 'metadata'] as const)('paid restore protects existing %s outbox and every ledger', async store => {
+    await seedExistingData();
+    auth.plan = 'standard';
+    const record = { id: store === 'metadata' ? 'supply-linked-sync:expense-1' : 'pending-record',
+      ...(store !== 'metadata' ? { cloudSyncPending: true } : {}), amount: 12000 };
+    await saveRecordPreservingTimestamps(store, record);
+    const before = await getAllRecords(store);
+    const cattle = await getAllRecords('cattle');
+    const inventory = await getAllRecords('supplyInventory');
+    await expect(restoreFarmProBackup(backup())).rejects.toThrow('未送信');
+    expect(await getAllRecords(store)).toEqual(before);
+    expect(await getAllRecords('cattle')).toEqual(cattle);
+    expect(await getAllRecords('supplyInventory')).toEqual(inventory);
   });
 
   it('rolls back every store if a later store fails to write', async () => {
