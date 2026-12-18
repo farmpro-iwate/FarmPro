@@ -12,6 +12,7 @@ import { createPasswordHash, createToken, type AuthUser, type FarmProUser } from
 import { requireAuth } from '../../../server/src/authMiddleware';
 import { animalUidMigrationRouter } from '../../../server/src/routes/animalUidMigration';
 import { cattleRouter } from '../../../server/src/routes/cattle';
+import { treatmentsRouter } from '../../../server/src/routes/treatments';
 import { calvesRouter } from '../../../server/src/routes/calves';
 import type { CattleInput } from '../types/cattle';
 import type { CalfInput } from '../types/calf';
@@ -80,8 +81,9 @@ async function enterBrowser(state: BrowserState | undefined, user: FarmProUser) 
   const repository = await import('../storage/repository');
   const cattle = await import('./api');
   const calves = await import('./calfApi');
+  const treatments = await import('./treatmentApi');
   opened.push(await (await import('../storage/db')).openFarmProDatabase());
-  return { factory, repository, cattle, calves };
+  return { factory, repository, cattle, calves, treatments };
 }
 type Device = Awaited<ReturnType<typeof enterBrowser>>;
 const file = (kind: Kind) => `farms/${farmId}/${kind === 'cattle' ? 'cattle-record-sync.json' : 'calves-sync.json'}`;
@@ -152,6 +154,7 @@ beforeEach(async () => {
   app.use('/api', requireAuth);
   app.use('/api/cattle', cattleRouter);
   app.use('/api/calves', calvesRouter);
+  app.use('/api/treatments', treatmentsRouter);
   // Unchanged secondary readers used by the actual list UI get empty fixture histories.
   app.get('/api/operator/access', (_request: unknown, response: any) => response.json({ operator: false }));
   for (const resource of ['masters', 'breedings', 'calvings', 'sales', 'expenses']) {
@@ -697,4 +700,35 @@ it('confirmed promotion interrupted after cow save is completed on another devic
   expect(await cloudRows('cattle')).toHaveLength(1);
   expect(await cloudRows('calves')).toHaveLength(1);
   await expect(phone.calves.updateCalf(String(imported.id),calfInput)).rejects.toThrow('移行状態');
+});
+
+it('calf treatment keeps a portable link across devices and promotion, not a reused local ID or tag', async () => {
+  const pc = await enterBrowser(undefined,users[0]);
+  window.history.replaceState(null,'','/calves');
+  const calf = await pc.calves.createCalf(calfInput);
+  const input = {recordType:'投薬',targetNumber:calf.calfNumber,targetName:calf.name,
+    targetCalfId:String(calf.id),targetCalfNumber:calf.calfNumber,
+    symptom:'',diagnosis:'',treatmentDate:'2026-10-01',medicine:'fixture',dosage:'1',
+    withdrawalEndDate:'',veterinarian:'',progress:'',note:'original history'};
+  const treatment = await pc.treatments.createTreatment(input);
+  expect(treatment).toMatchObject({targetAnimalUid:calf.animalUid,targetAnimalKind:'calf',cloudSyncPending:false});
+  const cloudFile = `farms/${farmId}/treatments-sync.json`;
+  const before = await raw(cloudFile);
+  expect(JSON.parse(before)[0]).not.toHaveProperty('targetCalfId');
+  expect(JSON.parse(before)[0].targetAnimalSyncId).toBe((calf as Animal).syncRecordId);
+  const cow = await pc.calves.promoteCalf(String(calf.id));
+  const phone = await enterBrowser(undefined,users[1]);
+  await phone.repository.saveRecord('calves',{id:calf.id,calfNumber:'OTHER',name:'unrelated',birthday:'2026-01-01'});
+  const history = await phone.treatments.getTreatmentList();
+  expect(history).toHaveLength(1);
+  const {resolveTreatmentAnimal}=await import('../components/TreatmentHistory');
+  expect(resolveTreatmentAnimal(history[0],{cattle:[],calves:await phone.repository.getAllRecords('calves')})).toBeNull();
+  const calves = await pull(phone,'calves');
+  const cows = await pull(phone,'cattle');
+  const target = cows.find(row=>row.animalUid===cow.animalUid)!;
+  expect(resolveTreatmentAnimal(history[0],{cattle:cows,calves})).toMatchObject({kind:'cattle',animal:{id:target.id,animalUid:cow.animalUid}});
+  expect(calves.find(row=>row.animalUid===calf.animalUid)!.id).not.toBe(calf.id);
+  expect(await raw(cloudFile)).toBe(before);
+  await expect(phone.treatments.updateTreatment(history[0].id,{...input,targetNumber:'OTHER',targetName:'unrelated'})).rejects.toThrow('対象牛');
+  expect(await raw(cloudFile)).toBe(before);
 });

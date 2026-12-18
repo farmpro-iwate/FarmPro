@@ -1,3 +1,4 @@
+import { hasTreatmentAnimalLink, resolveTreatmentAnimalLink } from '../services/treatmentAnimalLink';
 import { isAnimalBreedingInactive, isAnimalDeceased } from './animalLifecycle';
 
 type Row = Readonly<Record<string, any>>;
@@ -16,6 +17,10 @@ const stableId = (value: string) => !/^(?:legacy|local-calf|ear):/.test(value) &
 /** Resolve against both complete ledgers. A name, a display-only temporary
  * number, or an identifier shared by multiple animals cannot hide an alert. */
 export function findLifecycleAlertAnimal(row: Row, ledger: LifecycleAnimalLedger, requestedKind?: LifecycleAnimalKind): Row | undefined {
+  if (hasTreatmentAnimalLink(row)) {
+    const found = resolveTreatmentAnimalLink(row,ledger);
+    return found && (!requestedKind || requestedKind===found.kind) ? found.animal : undefined;
+  }
   const kinds = new Set<LifecycleAnimalKind>(requestedKind ? [requestedKind] : []);
   const targetType = text(row.targetType || row.animalKind);
   if (['成牛', '繁殖牛', '育成牛', 'cattle'].includes(targetType)) kinds.add('cattle');
