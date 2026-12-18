@@ -278,7 +278,7 @@ export function ExpenseList() {
         <Typography variant="body2" sx={{ flexGrow: 1 }}>{row.paymentDate} {row.description || row.category} {yen(row.amount)}</Typography>
         <Button size="small" color="error" variant="outlined" disabled={Boolean(deletingId)} onClick={() => handleDelete(row, true)}>クラウド側も削除</Button>
       </Stack>)}
-    </Alert>
+    </Alert>}
     {pendingSyncCount > 0 && <Alert severity="warning" className="no-print">同期確認待ちの経費が{pendingSyncCount}件あります。記録はこの端末に保存されています。</Alert>}
     {!loading && !error && !loadError && filteredRows.length === 0 && <Alert severity="success">条件に合う経費記録はありません。</Alert>}
 
