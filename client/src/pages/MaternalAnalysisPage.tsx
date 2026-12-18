@@ -285,6 +285,11 @@ export function MaternalAnalysisPage() {
       : comparisonMetric.key === 'shipping' ? globalMetrics.averageShippingAge
       : comparisonMetric.key === 'weight' ? globalMetrics.averageWeight
       : comparisonMetric.key === 'dg' ? globalMetrics.averageDg : comparisonMetric.key === 'market' ? 100 : null;
+  // A historical sale does not require an active mother ledger entry, and names are not unique.
+  // Keep internal diagnostics for safe matching, but do not present these normal cases as warnings.
+  const warningIssues = (analysis?.issues || []).filter(issue =>
+    issue !== '母牛を一意に照合できない子牛があります。照合できた母牛の集計だけに含めています。' &&
+    issue !== '母牛や産子台帳を照合できない子牛販売があります。農場全体には含め、母牛別には割り当てていません。');
   const fieldSx = { minWidth: 0, flex: 1, '& .MuiInputBase-root': { minHeight: 48 } };
   return <Stack spacing={2} sx={{ maxWidth: 1200, mx: 'auto', width: '100%', minWidth: 0 }}>
     <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} alignItems={{ sm: 'center' }}>
@@ -300,7 +305,7 @@ export function MaternalAnalysisPage() {
     {error && <Alert severity="error">{error}</Alert>}
     {analysis && <>
       {scope === 'farm' && <FarmPerformancePanel analysis={analysis} asOf={asOf} />}
-      {scope !== 'farm' && analysis.issues.length > 0 && <Alert severity="warning">照合できない記録や集計から除外した記録があります。画面下の「確認が必要な記録」で内容を確認できます。</Alert>}
+      {scope !== 'farm' && warningIssues.length > 0 && <Alert severity="warning">照合できない記録や集計から除外した記録があります。画面下の「確認が必要な記録」で内容を確認できます。</Alert>}
       {scope === 'efficiency' && <ReproductiveEfficiencyPanel analysis={analysis} asOf={asOf}
         year={reproductionYear} onYearChange={value => { setReproductionYear(value); setSelected(''); }}
         query={query} onQueryChange={value => { setQuery(value); setSelected(''); }}
@@ -465,11 +470,11 @@ export function MaternalAnalysisPage() {
       </Stack></CardContent></Card>}
       {scope === 'offspring' && <Accordion disableGutters><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={700}>産子・販売の集計方法</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
         <Typography variant="body2">出荷・販売日齢＝実出荷日−生年月日（生まれた日は0日）。実出荷日が未入力の販売済み子牛のみ、販売日−生年月日で計算します。出荷予定日や不正な実出荷日は使用せず、実出荷日の記録は変更しません。価格は販売済みの販売額と取込産子履歴の記載額を使用し、同じ産子の販売記録があれば販売記録を優先します。未入力は0円にしません。</Typography>
-        <Typography variant="body2">上部の台帳実績は実販売日のある記録、母牛ごとの参考成績は実販売日または取込販売価格を確認できる産子です。販売金額合計は金額の記録がある分だけを合計します。出荷・販売体重の記録を平均し、DGは実販売日までの日数と記録された出生体重・販売体重から計算します。必要な記録がない場合は推測しません。性別は販売時の記録を優先し、雌と雄・去勢が矛盾する場合は不明に分類します。</Typography>
+        <Typography variant="body2">上部の台帳実績は実販売日のある記録、母牛ごとの参考成績は実販売日または取込販売価格を確認できる産子です。母牛が照合できない販売記録は農場全体の成績に含め、母牛別には割り当てません。販売金額合計は金額の記録がある分だけを合計します。出荷・販売体重の記録を平均し、DGは実販売日までの日数と記録された出生体重・販売体重から計算します。必要な記録がない場合は推測しません。性別は販売時の記録を優先し、雌と雄・去勢が矛盾する場合は不明に分類します。</Typography>
         <Typography variant="body2">価格は記録された金額の単純比較です。税込・税抜、市場、販売時期、性別などの条件を揃えて確認してください。経費控除後の利益とは異なります。</Typography>
       </Stack></AccordionDetails></Accordion>}
-      {scope !== 'farm' && analysis.issues.length > 0 && <Accordion disableGutters><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={700}>確認が必要な記録（{analysis.issues.length}項目）</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
-        {analysis.issues.map(issue => <Alert key={issue} severity="warning">{issue}</Alert>)}
+      {scope !== 'farm' && warningIssues.length > 0 && <Accordion disableGutters><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={700}>確認が必要な記録（{warningIssues.length}項目）</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
+        {warningIssues.map(issue => <Alert key={issue} severity="warning">{issue}</Alert>)}
       </Stack></AccordionDetails></Accordion>}
     </>}
   </Stack>;
