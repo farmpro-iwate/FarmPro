@@ -12,6 +12,7 @@ export type CloudSettlementSaveInput = {
     saleDate: string;
     calfId?: string;
     cattleId?: string;
+    targetAnimalUid?:string;targetAnimalSyncId?:string;targetAnimalKind?:'calf'|'cattle';cloudUpdatedAt?:string;
   };
   grossYen: number;
   adjustmentYen: number;
