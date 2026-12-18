@@ -5,6 +5,8 @@ export type FeedingMethod = '人工哺育' | '母乳哺育' | '混合哺育';
 export type WeaningStatus = '離乳前' | '離乳済み';
 
 export type Calf = {
+  /** Internal immutable identity; legacy rows may not have one. */
+  animalUid?: string;
   lifecycle?: AnimalLifecycle;
   id: number;
   calfNumber: string;
