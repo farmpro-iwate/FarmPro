@@ -1,3 +1,4 @@
+import {bindNewSaleAnimal} from '../services/saleAnimalLink';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -271,14 +272,12 @@ export function SalesForm() {
         ? await getSalesList({ requireCloudSync: true }) : [];
       assertCurrentInput();
 
+      const confirmedInput={...form,...(form.targetType==='子牛'?bindNewSaleAnimal(form,calves,[]):{})};
       // A previously completed sale always takes priority over any still-active plan.
       if (statementDraft) {
         const soldMatches = existingSales.filter(row => {
           if (row.status !== '販売済み' || row.targetType !== form.targetType) return false;
-          const knownId = form.targetType === '子牛' ? form.calfId : form.cattleId;
-          const otherId = row.targetType === '子牛' ? row.calfId : row.cattleId;
-          if (knownId && otherId) return String(knownId) === String(otherId);
-          return Boolean(form.targetNumber.trim() && row.targetNumber.trim() === form.targetNumber.trim());
+          return isSameSaleAnimal(row,confirmedInput);
         });
         if (soldMatches.length) {
           setExistingStatementSales(soldMatches);
@@ -287,9 +286,9 @@ export function SalesForm() {
         }
       }
 
-      const plannedMatches = findMatchingPlannedSales(existingSales, form);
+      const plannedMatches = findMatchingPlannedSales(existingSales, confirmedInput);
       const looseMatches = existingSales.filter(row =>
-        row.status === '出荷予定' && isSameSaleAnimal(row, form));
+        row.status === '出荷予定' && isSameSaleAnimal(row, confirmedInput));
       if (looseMatches.length > 1 || plannedMatches.length > 1) {
         setError('同じ子牛の出荷予定が複数あります。誤更新を避けるため、自動登録せず出荷・販売管理で確認してください。');
         return;
@@ -308,19 +307,17 @@ export function SalesForm() {
       // Statement registration reuses the same record ID when a single plan matches.
       // A completed sale can never be overwritten by this path.
       const created = plannedMatches.length === 1 && statementDraft
-        ? await updateSale(plannedMatches[0].id, promotePlannedSaleInput(plannedMatches[0], form))
-        : await createSale(form);
-      if (statementDraft) {
-        createdStatementSaleId = created.id;
-        setSavedStatementSaleId(created.id);
-      }
+        ? await updateSale(plannedMatches[0].id, promotePlannedSaleInput(plannedMatches[0], confirmedInput))
+        : await createSale(confirmedInput);
+      createdStatementSaleId = created.id;
+      setSavedStatementSaleId(created.id);
       if (form.status === '販売済み') {
         assertCurrentInput();
         await getOrCreateSaleCostSnapshot(created);
       }
       if (form.targetType === '子牛' && form.calfId && form.status === '販売済み') {
         assertCurrentInput();
-        await markCalfSold(form.calfId);
+        await markCalfSold(created.calfId || form.calfId);
       }
       assertCurrentInput();
       if (statementDraft) {

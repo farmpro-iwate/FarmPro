@@ -1,6 +1,7 @@
+import {hasSaleAnimalLink,sameSaleAnimalLink,type SaleAnimalLink} from '../services/saleAnimalLink';
 import type { SaleRecord } from '../services/salesApi';
 
-type SaleAnimalIdentity = Pick<SaleRecord, 'targetType' | 'targetNumber' | 'birthday' | 'calfId' | 'cattleId'>;
+type SaleAnimalIdentity = SaleAnimalLink & Pick<SaleRecord, 'targetType' | 'targetNumber' | 'birthday' | 'calfId' | 'cattleId'>;
 
 function clean(value: unknown) {
   return String(value ?? '').trim();
@@ -9,10 +10,7 @@ function clean(value: unknown) {
 /** A cautious comparison: never match solely on a display name. */
 export function isSameSaleAnimal(a: SaleAnimalIdentity, b: SaleAnimalIdentity) {
   if (a.targetType !== b.targetType) return false;
-  const idKey = a.targetType === '子牛' ? 'calfId' : a.targetType === '成牛' ? 'cattleId' : null;
-  const idA = idKey ? clean(a[idKey]) : '';
-  const idB = idKey ? clean(b[idKey]) : '';
-  if (idA && idB) return idA === idB;
+  if(hasSaleAnimalLink(a)&&hasSaleAnimalLink(b))return sameSaleAnimalLink(a,b);
 
   const numberA = clean(a.targetNumber);
   const numberB = clean(b.targetNumber);

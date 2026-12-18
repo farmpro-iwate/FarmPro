@@ -60,6 +60,7 @@ export type ExpenseRecord = {
   paymentMethod: string;
   target: string;
   animalType?: ExpenseAnimalType;
+  animalUid?:string;animalSyncId?:string;
   animalId?: string;
   animalEarTag?: string;
   animalName?: string;
@@ -456,6 +457,7 @@ function normalizeCloudExpense(
     target: String(record.target || ''),
     animalType: record.animalType,
     animalId: record.animalId ? String(record.animalId) : undefined,
+    animalUid:record.animalUid,animalSyncId:record.animalSyncId,
     animalEarTag: record.animalEarTag ? String(record.animalEarTag) : undefined,
     animalName: record.animalName ? String(record.animalName) : undefined,
     sourceType: record.sourceType,
@@ -571,6 +573,7 @@ export function recordToInput(record: ExpenseRecord): ExpenseInput {
     target: record.target || '',
     animalType: record.animalType,
     animalId: record.animalId,
+    animalUid:record.animalUid,animalSyncId:record.animalSyncId,
     animalEarTag: record.animalEarTag,
     animalName: record.animalName,
     sourceType: record.sourceType,

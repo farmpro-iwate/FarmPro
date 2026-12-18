@@ -138,6 +138,7 @@ export function ManualSettlementReview() {
   function canLinkExpense(expense: ExpenseRecord): boolean {
     const numbers = [expense.animalEarTag, expense.target].map(n => String(n || '').trim()).filter(Boolean);
     if (!sale?.targetNumber || numbers.length === 0 || numbers.some(n => n !== sale.targetNumber.trim())) return false;
+    if(sale.targetAnimalUid)return expense.animalUid===sale.targetAnimalUid&&expense.animalSyncId===sale.targetAnimalSyncId&&expense.animalType===sale.targetAnimalKind&&expense.category!=='飼料費'&&!expense.cloudSyncPending&&!expense.settlementSaleId;
     if (!isMultiDevicePlan) return true;
     const animalType = sale.targetType === '子牛' ? 'calf' : sale.targetType === '成牛' ? 'cattle' : undefined;
     const animalId = animalType === 'calf' ? sale.calfId : animalType === 'cattle' ? sale.cattleId : undefined;
@@ -279,7 +280,8 @@ export function ManualSettlementReview() {
         expectedSale: {
           targetType: sale.targetType, targetNumber: sale.targetNumber, targetName: sale.targetName,
           birthday: sale.birthday || '', saleDate: sale.saleDate,
-          calfId: sale.calfId || '', cattleId: sale.cattleId || '',
+          calfId: sale.targetAnimalUid?'':sale.calfId || '', cattleId: sale.targetAnimalUid?'':sale.cattleId || '',
+          ...(sale.targetAnimalUid?{targetAnimalUid:sale.targetAnimalUid,targetAnimalSyncId:sale.targetAnimalSyncId,targetAnimalKind:sale.targetAnimalKind,cloudUpdatedAt:sale.cloudUpdatedAt}:{}) 
         },
         grossYen: asYen(sale.salePrice), adjustmentYen: asYen(adjustment),
         deductions: rows.map(row => ({ label: row.label.trim(), amountYen: asYen(row.amount),

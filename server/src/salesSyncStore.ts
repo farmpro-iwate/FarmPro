@@ -1,3 +1,5 @@
+import {isDeepStrictEqual} from 'node:util';
+import {validateTreatmentAnimalLink} from './treatmentAnimalLink';
 import { readJson, writeJson } from './jsonStore';
 import { currentFarmId } from './farmContext';
 import { withFarmRequest } from './farmRequestGate';
@@ -12,6 +14,9 @@ export type SyncedSaleRecord = {
   birthday?: string;
   motherName?: string;
   calfId?: string;
+  targetAnimalUid?:string;
+  targetAnimalSyncId?:string;
+  targetAnimalKind?:'calf'|'cattle';
   cattleId?: string;
   calvingId?: string;
   motherCowId?: string;
@@ -25,6 +30,7 @@ export type SyncedSaleRecord = {
   productionCostSnapshot?: number;
   profitSnapshot?: number;
   costSnapshotAt?: string;
+  productionCostBreakdownSnapshot?:Record<string,unknown>;
   status?: '出荷予定' | '出荷済み' | '販売済み' | '取消';
   reason?: string;
   memo?: string;
@@ -52,10 +58,10 @@ function normalizeRecord(
     sex: input.sex ?? existing?.sex ?? '',
     birthday: input.birthday ?? existing?.birthday ?? '',
     motherName: input.motherName ?? existing?.motherName ?? '',
-    calfId: input.calfId ?? existing?.calfId ?? '',
-    cattleId: input.cattleId ?? existing?.cattleId ?? '',
+    calfId: (input.targetAnimalUid??existing?.targetAnimalUid)?'':input.calfId ?? existing?.calfId ?? '',
+    cattleId: (input.targetAnimalUid??existing?.targetAnimalUid)?'':input.cattleId ?? existing?.cattleId ?? '',
     calvingId: input.calvingId ?? existing?.calvingId ?? '',
-    motherCowId: input.motherCowId ?? existing?.motherCowId ?? '',
+    motherCowId: (input.targetAnimalUid??existing?.targetAnimalUid)?'':input.motherCowId ?? existing?.motherCowId ?? '',
     shippingPlanDate: input.shippingPlanDate ?? existing?.shippingPlanDate ?? '',
     shippingDate: input.shippingDate ?? existing?.shippingDate ?? '',
     saleDate: input.saleDate ?? existing?.saleDate ?? '',
@@ -63,9 +69,9 @@ function normalizeRecord(
     marketName: input.marketName ?? existing?.marketName ?? '',
     saleWeight: input.saleWeight ?? existing?.saleWeight ?? '',
     salePrice: input.salePrice ?? existing?.salePrice ?? '',
-    productionCostSnapshot: input.productionCostSnapshot ?? existing?.productionCostSnapshot,
-    profitSnapshot: input.profitSnapshot ?? existing?.profitSnapshot,
-    costSnapshotAt: input.costSnapshotAt ?? existing?.costSnapshotAt,
+    productionCostSnapshot: input.productionCostSnapshot===undefined?existing?.productionCostSnapshot:input.productionCostSnapshot,
+    profitSnapshot: input.profitSnapshot===undefined?existing?.profitSnapshot:input.profitSnapshot,
+    costSnapshotAt: input.costSnapshotAt===undefined?existing?.costSnapshotAt:input.costSnapshotAt,
     status: input.status ?? existing?.status ?? '出荷予定',
     reason: input.reason ?? existing?.reason ?? '',
     memo: input.memo ?? existing?.memo ?? '',
@@ -82,6 +88,9 @@ function normalizeRecord(
  * This only detects duplicate sales; it never rewrites either record.
  */
 export function sameSaleAnimal(a: SyncedSaleRecord, b: SyncedSaleRecord): boolean {
+  if (a.targetType!==b.targetType) return false;
+  // A shared portable identifier is a collision even if another field disagrees.
+  if(hasLink(a)&&hasLink(b))return a.targetAnimalKind===b.targetAnimalKind&&Boolean(a.targetAnimalUid&&a.targetAnimalUid===b.targetAnimalUid||a.targetAnimalSyncId&&a.targetAnimalSyncId===b.targetAnimalSyncId);
   if (a.targetType !== '子牛' || b.targetType !== '子牛') return false;
   const numberA = String(a.targetNumber || '').trim();
   const numberB = String(b.targetNumber || '').trim();
@@ -122,7 +131,7 @@ function conflictsWithExistingSale(
   incoming: SyncedSaleRecord,
   previous?: SyncedSaleRecord,
 ): boolean {
-  if (!isActiveSale(incoming) || incoming.targetType !== '子牛') return false;
+  if (!isActiveSale(incoming) || incoming.targetType !== '子牛'&&!hasLink(incoming)) return false;
   // Preserve legacy duplicate records: harmless edits to an unchanged record
   // must not become impossible just because an older duplicate exists.
   if (previous && !identityOrStatusChanged(previous, incoming)) return false;
@@ -139,7 +148,9 @@ export async function listSyncedSales() {
   );
 }
 
-export async function syncSale(id: string, input: SyncedSaleRecord) {
+const hasLink=(row:SyncedSaleRecord|undefined)=>!!row&&['targetAnimalUid','targetAnimalSyncId','targetAnimalKind'].some(k=>(row as any)[k]!==undefined);
+const content=(row:SyncedSaleRecord)=>{const {cloudUpdatedAt:_rev,...fields}=row;return JSON.parse(JSON.stringify(fields));};
+export async function syncSale(id: string, input: SyncedSaleRecord,conditions:{ifMatch?:string;ifNoneMatch?:string}={}) {
   if (!id.trim()) throw new Error('INVALID_SALE_ID');
 
   const farmId = currentFarmId();
@@ -148,10 +159,18 @@ export async function syncSale(id: string, input: SyncedSaleRecord) {
     const records = await readJson<SyncedSaleRecord[]>(fileName, []);
     const index = records.findIndex((record) => String(record.id) === id);
     const existing = index >= 0 ? records[index] : undefined;
+    if(existing?.deletedAt&&!input.deletedAt)throw new Error('SALE_DELETED');
+    if(input.targetAnimalKind!==undefined&&input.targetAnimalKind!==(input.targetType==='子牛'?'calf':input.targetType==='成牛'?'cattle':undefined))throw new Error('SALE_LINK_CONFLICT');
+    if(existing&&hasLink(existing)&&['targetType','birthday','calvingId'].some(k=>(input as any)[k]!==undefined&&(input as any)[k]!==(existing as any)[k]))throw new Error('SALE_LINK_CONFLICT');
+    await validateTreatmentAnimalLink(input,existing);
     const synced = normalizeRecord({ ...input, id }, existing);
+    if(existing&&isDeepStrictEqual(content(normalizeRecord(existing,existing)),content(synced)))return existing;
+    const revision=existing?.cloudUpdatedAt;
+    if(conditions.ifNoneMatch!==undefined&&existing||conditions.ifMatch!==undefined&&(!revision||JSON.stringify(revision)!==conditions.ifMatch)||hasLink(existing)&&!conditions.ifMatch||hasLink(input)&&!existing&&!conditions.ifNoneMatch)throw new Error('SALE_SYNC_CONFLICT');
+    synced.cloudUpdatedAt=new Date(Math.max(Date.now(),(Date.parse(revision||'')||0)+1)).toISOString();
     if (await getCloudSettlement(id)) {
-      const locked = ['targetType', 'targetNumber', 'targetName', 'birthday', 'saleDate', 'calfId', 'cattleId', 'salePrice', 'status', 'deletedAt'] as const;
-      if (!existing || locked.some(key => (existing[key] ?? '') !== (synced[key] ?? ''))) {
+      const locked = ['targetType', 'targetNumber', 'targetName', 'birthday', 'saleDate', 'calfId', 'cattleId', 'salePrice', 'status', 'deletedAt','targetAnimalUid','targetAnimalSyncId','targetAnimalKind','saleWeight','productionCostSnapshot','profitSnapshot','costSnapshotAt','productionCostBreakdownSnapshot'] as const;
+      if (!existing || locked.some(key => !isDeepStrictEqual(existing[key] ?? '',synced[key] ?? ''))) {
         throw new Error('SETTLED_SALE_IMMUTABLE');
       }
     }
