@@ -3,6 +3,13 @@ on:
   pull_request:
     paths:
       - 'server/src/animalUidWriteGuard*'
+      - 'server/src/routes/animalUidMigration.ts'
+      - 'server/src/authStore.ts'
+      - 'server/src/authMiddleware.ts'
+      - 'server/src/app.ts'
+      - 'client/src/services/animalUidMigrationCapture.ts'
+      - 'client/src/services/authClient.ts'
+      - 'client/src/storage/db.ts'
       - 'server/src/calfSyncStore.ts'
       - 'server/src/cattleRecordSyncStore.ts'
       - 'server/src/routes/calves.ts'
