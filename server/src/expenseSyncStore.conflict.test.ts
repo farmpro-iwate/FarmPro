@@ -39,3 +39,13 @@ test('legacy read is stable and does not change file bytes',async()=>runWithFarm
  const file=path.join(dir,'farms','expense-legacy-fixture','expenses-sync.json');
  const bytes=await fs.readFile(file,'utf8');assert.deepEqual(await listSyncedExpenses(),await listSyncedExpenses());assert.equal(await fs.readFile(file,'utf8'),bytes);
 }));
+
+test('linking an existing expense to a confirmed settlement advances the read revision once',async()=>runWithFarm('expense-settlement-projection-fixture',async()=>{
+ const first=await syncExpense(input.id,input,{createOnly:true});
+ await writeJson('settlement-sync.json',[{settlement:{saleId:'sale:fixture',settlementNumber:'1',schemaVersion:1,expenseIds:[],linkedExpenseIds:[input.id],createdAt:first.cloudUpdatedAt},expenses:[]}]);
+ const [linked]=await listSyncedExpenses();
+ assert.equal(linked.settlementExpenseKind,'linked');
+ assert.ok(Date.parse(linked.cloudUpdatedAt!)>Date.parse(first.cloudUpdatedAt!));
+ assert.deepEqual(await listSyncedExpenses(),[linked]);
+ await assert.rejects(syncExpense(input.id,{...input,amount:'1'},{ifMatch:JSON.stringify(linked.cloudUpdatedAt)}),/SETTLEMENT_EXPENSE_IMMUTABLE/);
+}));
