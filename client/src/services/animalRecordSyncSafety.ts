@@ -2,6 +2,7 @@ import { getAuthToken, getStoredAuthUser } from './authClient';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { openFarmProDatabase } from '../storage/db';
+import { matchingPromotionSource } from './animalPromotionIdentity';
 import { assertAnimalUidWrite } from './animalUidIdentity';
 import type { StoredRecord } from '../storage/types';
 
@@ -151,7 +152,7 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
   const database = await openFarmProDatabase();
   assertAnimalSyncContext(context);
   return new Promise((resolve, reject) => {
-    const transaction = database.transaction(storeName, 'readwrite');
+    const transaction = database.transaction(storeName === 'cattle' && next ? ['cattle','calves'] : [storeName], 'readwrite');
     const store = transaction.objectStore(storeName);
     let changed = false;
     let failure: unknown;
@@ -166,8 +167,10 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
     // This covers registration, editing, cloud pull and automatic retries, not
     // just the form's pre-flight duplicate check.
     const allRows = next ? store.getAll() as IDBRequest<(CalfIdentity & { animalUid?: unknown })[]> : null;
+    const calves = storeName === 'cattle' && next ? transaction.objectStore('calves').getAll() : null;
     const commit = () => {
-      if (request.readyState !== 'done' || (allRows && allRows.readyState !== 'done')) return;
+      if (request.readyState !== 'done' || (allRows && allRows.readyState !== 'done') ||
+          (calves && calves.readyState !== 'done')) return;
       try {
         assertAnimalSyncContext(context);
         if (!sameAnimalSyncRecord(request.result, expected)) return;
@@ -179,6 +182,15 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
               allRows.result, next as CalfIdentity, request.result as CalfIdentity | undefined,
             );
           }
+          if (calves) {
+            const cow = next as T & { animalUid?: string; sourceCalfSyncId?: string; sourceCalfId?: number };
+            const prior = request.result as typeof cow | undefined;
+            const proof = matchingPromotionSource(calves.result, cow);
+            if (proof.conflict || (prior && prior.sourceCalfSyncId !== cow.sourceCalfSyncId) ||
+                (cow.sourceCalfSyncId !== undefined && cow.sourceCalfId !== undefined && cow.sourceCalfId !== proof.source?.id)) {
+              throw new Error('移行元の子牛を安全に確認できません。端末の記録を保持しています。');
+            }
+          }
           store.put(next);
         } else store.delete(id);
         changed = true;
@@ -189,6 +201,7 @@ export async function changeMatchingAnimal<T extends StoredRecord>(
     };
     request.onsuccess = commit;
     if (allRows) allRows.onsuccess = commit;
+    if (calves) calves.onsuccess = commit;
   });
 }
 
