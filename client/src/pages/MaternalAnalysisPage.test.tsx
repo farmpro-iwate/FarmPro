@@ -3,9 +3,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MaternalAnalysisPage } from './MaternalAnalysisPage';
 import { getMaternalSnapshot } from '../services/maternalAnalysisApi';
-import type { MaternalSnapshot } from '../utils/maternalAnalysis';
+import { buildMaternalAnalysis, type MaternalSnapshot } from '../utils/maternalAnalysis';
 import { getMarketBenchmarkSnapshot, saveMarketBenchmark } from '../services/marketBenchmarkApi';
-import { marketGroupId, type MarketBenchmark } from '../utils/marketComparison';
+import { buildMarketGroups, marketGroupId, type MarketBenchmark } from '../utils/marketComparison';
 vi.mock('../services/marketBenchmarkApi', () => ({ getMarketBenchmarkSnapshot: vi.fn(), saveMarketBenchmark: vi.fn() }));
 const marketContext = { farmId: 'test-farm', userId: 'test-user', token: 'token', cloudEnabled: false, planId: 'free' };
 vi.mock('../services/maternalAnalysisApi', () => ({ getMaternalSnapshot: vi.fn() }));
@@ -181,6 +181,10 @@ describe('market comparison in mother analysis', () => {
       confirmedSaleKeys: [expect.any(String)], taxBasis: '税込' }), null, marketContext);
     expect(vi.mocked(saveMarketBenchmark).mock.calls[0][0]).not.toHaveProperty('source');
     expect(await screen.findByText('市場平均を保存しました。比較結果を更新しました。')).toBeVisible();
+    const panel = screen.getByRole('region', { name: '市場相場比較' });
+    const sale = within(panel).getByRole('article', { name: /検証母A.*検証子A/ });
+    expect(within(sale).getByText('+50,000円')).toBeInTheDocument();
+    expect(within(sale).getByText(/市場開催日：2025\/10\/02/)).toBeInTheDocument();
     fireEvent.click(within(table).getByRole('button', { name: '検証母A（耳標 0123）の詳細' }));
     expect(screen.getByText(/同性別市場平均：650,000円/)).toBeInTheDocument();
     expect(screen.getByText(/市場全体平均（参考）：600,000円/)).toBeInTheDocument();
@@ -219,5 +223,53 @@ describe('market comparison in mother analysis', () => {
     expect(await screen.findByText('市場平均を保存しました。比較結果を更新しました。')).toBeVisible();
     expect(within(table).getByText('+50,000円（税込）')).toBeInTheDocument();
     expect(screen.queryByText(/市場平均を保存できませんでした/)).not.toBeInTheDocument();
+  });
+
+  it('shows actual sale day and mother per sale and independently filters the market panel', async () => {
+    const data: MaternalSnapshot = {
+      ...fixture,
+      calves: [
+        fixture.calves[0],
+        { ...fixture.calves[0], id: 11, name: '検証子B', calfNumber: 'TEST-11', motherCowId: '0456', motherName: '検証母B' },
+        { ...fixture.calves[0], id: 12, name: '検証子C', calfNumber: 'TEST-12', motherCowId: '0123', motherName: '検証母A' },
+      ],
+      sales: [
+        { ...fixture.sales[0], sex: '去勢', marketName: '検証市場' },
+        { ...fixture.sales[0], id: 's2', targetNumber: 'TEST-11', sex: '去勢', marketName: '検証市場', salePrice: '600000' },
+        { ...fixture.sales[0], id: 's3', targetNumber: 'TEST-12', sex: '去勢', marketName: '別市場', saleDate: '2025-10-03', salePrice: '800000' },
+      ],
+    };
+    vi.mocked(getMaternalSnapshot).mockResolvedValue(data);
+    const groups = buildMarketGroups(buildMaternalAnalysis(data, { today: '2026-11-09' }).observations.offspring);
+    expect(groups).toHaveLength(2);
+    const references: MarketBenchmark[] = groups.map(group => ({
+      id: group.id, date: group.date, market: group.market, sex: group.sex, farmId: marketContext.farmId,
+      revision: 1, averageYen: 650000, overallAverageYen: 600000, taxBasis: '税込',
+      confirmedSaleKeys: group.sales.map(s => s.fingerprint),
+    }));
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({ context: marketContext, references, invalidCount: 0 });
+    open('/analysis?scope=offspring');
+    const panel = await screen.findByRole('region', { name: '市場相場比較' });
+    const table = screen.getByRole('table', { name: '母牛別の産子販売成績' });
+    expect(within(panel).getAllByRole('article')).toHaveLength(3);
+    const a = within(panel).getByRole('article', { name: /検証母A.*検証子A/ });
+    expect(within(a).getByText(/市場開催日：2025\/10\/02.*検証市場/)).toBeInTheDocument();
+    expect(within(a).getByText(/母牛：検証母A（耳標 0123）/)).toBeInTheDocument();
+    expect(within(a).getByText('700,000円')).toBeInTheDocument();
+    expect(within(a).getByText('650,000円')).toBeInTheDocument();
+    expect(within(a).getByText('+50,000円')).toBeInTheDocument();
+    fireEvent.mouseDown(within(panel).getByRole('combobox', { name: '市場開催日' }));
+    fireEvent.click(screen.getByRole('option', { name: '2025/10/02' }));
+    expect(within(panel).getAllByRole('article')).toHaveLength(2);
+    expect(within(panel).queryByRole('article', { name: /検証子C/ })).not.toBeInTheDocument();
+    expect(within(panel).getAllByText('0円（税込）').length).toBeGreaterThan(0); // same-sex average difference
+    fireEvent.mouseDown(within(panel).getByRole('combobox', { name: '比較する母牛' }));
+    fireEvent.click(screen.getByRole('option', { name: '検証母B（耳標 0456）' }));
+    expect(within(panel).getAllByRole('article')).toHaveLength(1);
+    expect(within(panel).getByRole('article', { name: /検証母B.*検証子B/ })).toBeInTheDocument();
+    expect(within(panel).getByText('−50,000円（税込）')).toBeInTheDocument();
+    expect(within(table).getByText('検証母A')).toBeInTheDocument();
+    expect(within(table).getByText('検証母B')).toBeInTheDocument();
+    expect(saveMarketBenchmark).not.toHaveBeenCalled();
   });
 });
