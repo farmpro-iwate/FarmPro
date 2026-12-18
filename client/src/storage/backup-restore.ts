@@ -1,5 +1,6 @@
 import { FARM_PRO_STORE_NAMES, openFarmProDatabase } from './db';
 import { getStoredAuthUser } from '../services/authClient';
+import { assertNoPendingSnapshotWrites } from '../services/snapshotPendingGuard';
 import type { FarmProBackup } from './backup';
 import type { StoredRecord } from './types';
 
@@ -75,7 +76,14 @@ export async function restoreFarmProBackup(backup: FarmProBackup, assertCurrentS
             const restored = { ...record };
             // A restored row is not a new formal save by this browser, even
             // when the backup came from this same browser and farm.
-            if (storeName === 'calves') delete restored.animalSyncOrigin;
+            if (storeName === 'calves' || storeName === 'cattle') delete restored.animalSyncOrigin;
+            if (storeName === 'expenses') delete restored.expenseRetryOrigin;
+            if (storeName === 'calvings') delete restored.calvingPortableSyncOwner;
+            // Restored inventory outboxes must not inherit the original device's send authorization.
+            if (storeName === 'metadata' && (String(record.id).startsWith('supply-linked-sync:') ||
+                (record.id === 'supply-inventory-sync-v1' && (!Array.isArray(record.pending) || record.pending.length > 0)))) {
+              delete restored.ownerId;
+            }
             if (storeName === 'treatments') delete restored.treatmentSyncOrigin;
             if (storeName === 'breedings') delete restored.breedingSyncOrigin;
             if (storeName === 'blvTests') delete restored.blvSyncOrigin;
@@ -122,7 +130,8 @@ export async function restoreFarmProBackup(backup: FarmProBackup, assertCurrentS
       checkInventoryThenReplace();
     }
     };
-    if (!assertCurrentStores) { checkVersionThenReplace(); return; }
+    const protectPending = currentUser.plan === 'standard' || currentUser.plan === 'pro';
+    if (!assertCurrentStores && !protectPending) { checkVersionThenReplace(); return; }
     const current = {} as FarmProBackup['stores'];
     let remaining = FARM_PRO_STORE_NAMES.length;
     for (const name of FARM_PRO_STORE_NAMES) {
@@ -130,7 +139,12 @@ export async function restoreFarmProBackup(backup: FarmProBackup, assertCurrentS
       request.onsuccess = () => {
         current[name] = request.result as StoredRecord[];
         if (--remaining !== 0) return;
-        try { verifyOwner(); assertCurrentStores(current); checkVersionThenReplace(); }
+        try {
+          verifyOwner();
+          if (protectPending) assertNoPendingSnapshotWrites(current);
+          assertCurrentStores?.(current);
+          checkVersionThenReplace();
+        }
         catch (error) { fail(error instanceof Error ? error.message : String(error)); }
       };
     }
