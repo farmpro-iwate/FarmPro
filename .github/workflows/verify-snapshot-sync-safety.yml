@@ -1,0 +1,24 @@
+name: Verify snapshot sync safety
+on:
+  pull_request:
+    paths:
+      - 'client/src/services/snapshotPendingGuard.ts'
+      - 'client/src/services/deviceSync*'
+      - 'client/src/services/cloudReceive*'
+      - 'client/src/storage/backup-restore*'
+      - '.github/workflows/verify-snapshot-sync-safety.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix client
+      - run: npm ci --prefix server
+      - run: npm --prefix client test -- src/services/deviceSync.activity-compatibility.test.ts src/services/cloudReceive.test.ts src/storage/backup-restore.test.ts src/services/animalSync.integration.test.tsx
+      - run: npm --prefix client run build
