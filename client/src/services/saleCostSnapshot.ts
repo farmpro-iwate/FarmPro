@@ -261,8 +261,7 @@ export async function clearSaleCostSnapshot(saleId: string): Promise<void> {
   const current = await getRecordById<SaleRecordWithCostSnapshot>('sales', saleId);
   if (!current) return;
 
-  const saved = await saveRecordPreservingTimestamps<SaleRecordWithCostSnapshot>('sales', {
-    ...current,
+  await saveSaleCostFields(current, {
     productionCostSnapshot: undefined,
     profitSnapshot: undefined,
     productionCostBreakdownSnapshot: undefined,
