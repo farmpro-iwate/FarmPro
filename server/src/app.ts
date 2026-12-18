@@ -46,6 +46,7 @@ import { withdrawalRequestsRouter } from './routes/withdrawalRequests';
 import { accountWithdrawalsRouter } from './routes/accountWithdrawals';
 import { resumeAccountWithdrawals } from './accountWithdrawalStore';
 import { requireAuth } from './authMiddleware';
+import { animalUidMigrationRouter } from './routes/animalUidMigration';
 import { requireOperator } from './operatorAccess';
 import { normalizeLegacyReportFields } from './normalizeLegacyData';
 import { stripeWebhookHandler, getActiveSubscriptionSummary } from './stripeWebhook';
@@ -138,6 +139,8 @@ app.use('/api/auth', authRouter);
 app.use('/api/cattle-document-ai', cattleDocumentAiRouter);
 
 app.use('/api/account-withdrawals', accountWithdrawalsRouter);
+// This inspection route authenticates without creating missing data stores.
+app.use('/api/animal-uid-migration', animalUidMigrationRouter);
 app.use('/api', requireAuth);
 app.use('/api/sale-statement-document-ai', saleStatementDocumentAiRouter);
 app.use('/api/feed-document-ai', feedDocumentAiRouter);
