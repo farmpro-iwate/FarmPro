@@ -287,6 +287,21 @@ describe('market comparison in mother analysis', () => {
     expect(within(legacy).getByText('母牛：検証母B（耳標 0456）')).toBeInTheDocument();
     expect(within(legacy).getByText(/未比較：市場名・生年月日/)).toBeInTheDocument();
   });
+  it('shows which calves contribute to shipping age, including unmatched mothers', async () => {
+    vi.mocked(getMaternalSnapshot).mockResolvedValue({
+      ...fixture,
+      sales: [fixture.sales[0], { ...fixture.sales[0], id: 'unmatched-shipping', targetNumber: 'AGE-271', motherName: '未登録の母牛', shippingDate: '2025-09-29' }],
+    });
+    open('/analysis?scope=offspring');
+    const details = await screen.findByText('出荷日齢の集計明細（2頭）');
+    expect(screen.getByText('母牛別に反映済み 1頭 ／ 母牛未照合 1頭')).toBeInTheDocument();
+    fireEvent.click(details);
+    const table = screen.getByRole('table', { name: '出荷日齢の計算に使用した子牛' });
+    const unmatched = within(table).getByText('耳標 AGE-271').closest('tr')!;
+    expect(within(unmatched).getByText('271日')).toBeInTheDocument();
+    expect(within(unmatched).getByText('母牛未照合')).toBeInTheDocument();
+    expect(within(unmatched).getByText('販売記録：未登録の母牛')).toBeInTheDocument();
+  });
   it('includes legacy completed calf sales even when the mother is not matched, without inventing comparisons', async () => {
     const data: MaternalSnapshot = {
       ...fixture,
