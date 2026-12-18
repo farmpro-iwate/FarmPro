@@ -287,17 +287,35 @@ describe('market comparison in mother analysis', () => {
     expect(within(legacy).getByText('母牛：検証母B（耳標 0456）')).toBeInTheDocument();
     expect(within(legacy).getByText(/未比較：市場名・生年月日/)).toBeInTheDocument();
   });
-  it('keeps unmatched mothers in the farm summary without the redundant diagnostic accordion', async () => {
-    vi.mocked(getMaternalSnapshot).mockResolvedValue({
+  it('keeps unmatched mothers in the farm summary without unnecessary warnings or diagnostic accordion', async () => {
+    const data: MaternalSnapshot = {
       ...fixture,
+      cattle: [...fixture.cattle, { id: 3, name: '検証母A', earTag: '0789', sex: '雌' }],
+      calves: [...fixture.calves, { ...fixture.calves[0], id: 11, calfNumber: 'TEST-11', motherCowId: '', motherName: '検証母A' }],
       sales: [fixture.sales[0], { ...fixture.sales[0], id: 'unmatched-shipping', targetNumber: 'AGE-271', motherName: '未登録の母牛', shippingDate: '2025-09-29' }],
-    });
+    };
+    const diagnostics = buildMaternalAnalysis(data, { today: '2026-11-09' }).issues;
+    expect(diagnostics.some(issue => issue.includes('母牛を一意に照合できない子牛'))).toBe(true);
+    expect(diagnostics.some(issue => issue.includes('母牛や産子台帳を照合できない子牛販売'))).toBe(true);
+    vi.mocked(getMaternalSnapshot).mockResolvedValue(data);
     open('/analysis?scope=offspring');
     const mothers = await screen.findByRole('table', { name: '母牛別の産子販売成績' });
     expect(screen.getByText('2頭（出荷日 2頭・販売日 0頭）')).toBeInTheDocument();
     expect(screen.getByText('272日')).toBeInTheDocument();
     expect(within(mothers).getByText('273日')).toBeInTheDocument();
     expect(screen.queryByText(/出荷・販売日齢の集計明細/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/確認が必要な記録/)).not.toBeInTheDocument();
+  });
+  it('retains warnings for duplicate completed sales', async () => {
+    vi.mocked(getMaternalSnapshot).mockResolvedValue({
+      ...fixture,
+      sales: [fixture.sales[0], { ...fixture.sales[0], id: 'duplicate-sale' }],
+    });
+    open('/analysis?scope=offspring');
+    await screen.findByRole('table', { name: '母牛別の産子販売成績' });
+    const summary = screen.getByText('確認が必要な記録（1項目）');
+    fireEvent.click(summary);
+    expect(screen.getByText(/同じ産子に複数の完了済み出荷販売記録/)).toBeInTheDocument();
   });
   it('calculates 285 days from the sale when shipping is blank in the summary and mother table', async () => {
     vi.setSystemTime(new Date('2026-12-18T03:00:00Z'));
