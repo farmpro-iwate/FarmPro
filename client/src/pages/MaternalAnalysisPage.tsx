@@ -15,7 +15,7 @@ import { FarmPerformancePanel } from './FarmPerformancePanel';
 import { ReproductiveEfficiencyPanel } from './ReproductiveEfficiencyPanel';
 import { buildReproductiveEfficiency } from '../utils/reproductiveEfficiency';
 import {
-  analysisDate, analysisMean, buildMaternalAnalysis, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales,
+  analysisDate, analysisMean, buildMaternalAnalysis, filterMaternalOffspringPeriod, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales,
   type MaternalSnapshot, type MotherAnalysis, type MotherBasis, type AnalysisOffspring, type AnalysisRecord,
 } from '../utils/maternalAnalysis';
 
@@ -137,7 +137,7 @@ function MarketComparisonPanel({ mothers, allMothers, observations, rawSales, ba
         {hasUnmatched && <MenuItem value="__unmatched__">母牛未照合</MenuItem>}
       </TextField>
     </Stack>
-    <Typography variant="body2" color="text.secondary">販売記録の実販売日を市場開催日として表示します。{basis === 'birth' ? '分娩母' : '血統上の母牛'}で集計。同性別・同税区分の確認済み販売のみ比較します。母牛未照合の販売も表示します。</Typography>
+    <Typography variant="body2" color="text.secondary">販売記録の実販売日を市場開催日として表示します。{basis === 'birth' ? '分娩母' : '血統上の母牛'}で集計。同性別・同税区分の確認済み販売のみ比較します。母牛未照合の販売も全期間・年別集計に表示します。</Typography>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2,minmax(0,1fr))' }, gap: 1.5 }}>
       {mean(summary, '同性別の市場平均との比較')}
       {mean(summary.overall, '市場全体平均との比較（参考）')}
@@ -193,6 +193,7 @@ export function MaternalAnalysisPage() {
   const [chartMetric, setChartMetric] = useState('price');
   const [selected, setSelected] = useState('');
   const [asOf, setAsOf] = useState(today);
+  const [offspringPeriod, setOffspringPeriod] = useState('all');
   const [reproductionYear, setReproductionYear] = useState(() => today().slice(0, 4));
   const request = useRef(0);
   const detailHeading = useRef<HTMLHeadingElement>(null);
@@ -223,9 +224,25 @@ export function MaternalAnalysisPage() {
   };
   const activeBasis = scope === 'offspring' ? basis : 'birth';
   const activeSex = scope === 'offspring' ? sex : '';
-  const analysis = useMemo(() => snapshot ? buildMaternalAnalysis(snapshot, { today: asOf, basis: activeBasis, sex: activeSex }) : null, [snapshot, asOf, activeBasis, activeSex]);
+  const fullAnalysis = useMemo(() => snapshot ? buildMaternalAnalysis(snapshot, { today: asOf, basis: activeBasis, sex: activeSex }) : null, [snapshot, asOf, activeBasis, activeSex]);
+  const activePeriod = scope === 'offspring' ? offspringPeriod : 'all';
+  const analysis = useMemo(() => fullAnalysis ? filterMaternalOffspringPeriod(fullAnalysis, activePeriod, activeBasis) : null, [fullAnalysis, activePeriod, activeBasis]);
+  const offspringYears = useMemo(() => [...new Set([asOf.slice(0, 4), ...(snapshot?.sales || [])
+    .filter(s => !s.deletedAt && s.targetType === '子牛' && ['販売済み', '出荷済み'].includes(String(s.status)))
+    .map(s => analysisDate(s.status === '販売済み' ? s.saleDate : s.shippingDate))
+    .filter(d => d && d <= asOf).map(d => d.slice(0, 4))])].sort().reverse(), [snapshot, asOf]);
+  const periodLabel = activePeriod === 'all' ? '全期間' : activePeriod === 'recent3' ? '直近3産' : activePeriod + '年';
+  const scopedRawSales = useMemo(() => {
+    const sales = snapshot?.sales || [];
+    if (activePeriod === 'all') return sales;
+    if (activePeriod === 'recent3') {
+      const ids = new Set((analysis?.observations.offspring || []).map(c => c.saleRecordId).filter(Boolean));
+      return sales.filter(s => ids.has(String(s.id)));
+    }
+    return sales.filter(s => analysisDate(s.status === '販売済み' ? s.saleDate : s.shippingDate).startsWith(activePeriod + '-'));
+  }, [snapshot, activePeriod, analysis]);
   const summaries = useMemo(() => new Map((analysis?.mothers || []).map(row => [row.key, summarizeOffspringSales(row.offspring)])), [analysis]);
-  const marketGroups = useMemo(() => buildMarketGroups(analysis?.observations.offspring || []), [analysis]);
+  const marketGroups = useMemo(() => buildMarketGroups(fullAnalysis?.observations.offspring || []), [fullAnalysis]);
   const marketEligible = useMemo(() => new Set(marketGroups.flatMap(group => group.sales.map(s => s.child.key))), [marketGroups]);
   const marketSummaries = useMemo(() => new Map((analysis?.mothers || []).map(row => [row.key, summarizeMarketComparison(row.offspring.filter(c => marketEligible.has(c.key)), marketSnapshot?.references || [])])), [analysis, marketSnapshot, marketEligible]);
   const rows = useMemo(() => {
@@ -322,15 +339,21 @@ export function MaternalAnalysisPage() {
         </TextField>
       </Stack>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <TextField select label="産子をまとめる母牛" value={basis} onChange={e => setBasis(e.target.value as MotherBasis)} sx={fieldSx}>
+        <TextField select label="産子をまとめる母牛" value={basis} onChange={e => { const next = e.target.value as MotherBasis; setBasis(next); if (next === 'genetic' && offspringPeriod === 'recent3') setOffspringPeriod('all'); setSelected(''); }} sx={fieldSx}>
           <MenuItem value="birth">分娩した母牛（代理母を含む）</MenuItem><MenuItem value="genetic">血統上の母牛（ET供卵母）</MenuItem>
         </TextField>
         <TextField select label="産子の性別" value={sex} onChange={e => setSex(e.target.value)} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }} sx={fieldSx}>
           <MenuItem value="">すべて</MenuItem><MenuItem value="雄">雄</MenuItem><MenuItem value="去勢">去勢</MenuItem><MenuItem value="雌">雌</MenuItem><MenuItem value="不明">不明</MenuItem>
         </TextField>
       </Stack>
-      <Typography component="h2" variant="h6" fontWeight={800}>出荷販売台帳の実績（全期間）</Typography>
-      <Typography variant="body2" color="text.secondary">{date(asOf)}時点 ／ {query.trim() ? '検索した母牛のみ' : '農場全体（母牛未照合の販売も含む）'}。実販売日・実出荷日のある記録で集計します。</Typography>
+      <TextField select label="集計期間" value={offspringPeriod} onChange={e => { setOffspringPeriod(e.target.value); setSelected(''); }} fullWidth
+        helperText={offspringPeriod === 'recent3' ? '分娩日が確認できた直近3回の産子（双子は1産）。' : offspringPeriod === 'all' ? (basis === 'genetic' ? '直近3産は分娩母基準のみ選択できます。' : undefined) : '販売済みは販売年、出荷のみは実出荷年（1〜12月）。販売日不明の取込価格は含めません。'}>
+        <MenuItem value="all">生涯成績（全期間）</MenuItem>
+        <MenuItem value="recent3" disabled={basis !== 'birth'}>直近3産</MenuItem>
+        {offspringYears.map(year => <MenuItem key={year} value={year}>{year}年</MenuItem>)}
+      </TextField>
+      <Typography component="h2" variant="h6" fontWeight={800}>出荷販売台帳の実績（{periodLabel}）</Typography>
+      <Typography variant="body2" color="text.secondary">{date(asOf)}時点 ／ {query.trim() ? '検索した母牛のみ' : activePeriod === 'recent3' ? '母牛ごとの直近3産（分娩記録で確認できる産子）' : '農場全体（母牛未照合の販売も含む）'}。実販売日・実出荷日のある記録で集計します。</Typography>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
         {[
           ['販売実績', `${displayedMetrics.saleCount}頭・件`, sexText(displayedMetrics) || '販売記録なし'],
@@ -346,7 +369,7 @@ export function MaternalAnalysisPage() {
       {marketSnapshot && <>
         {marketSnapshot.invalidCount > 0 && <Alert severity="warning">市場平均に確認が必要な記録が{marketSnapshot.invalidCount}件あります。比較から除外しています。</Alert>}
         <MarketBenchmarkEditor groups={marketGroups} references={marketSnapshot.references} onSave={saveReference} />
-        <MarketComparisonPanel mothers={rows} allMothers={analysis.mothers} observations={analysis.observations.offspring} rawSales={snapshot?.sales || []} basis={activeBasis} eligible={marketEligible} references={marketSnapshot.references} asOf={asOf} sex={activeSex} query={query} />
+        <MarketComparisonPanel mothers={rows} allMothers={analysis.mothers} observations={analysis.observations.offspring} rawSales={scopedRawSales} basis={activeBasis} eligible={marketEligible} references={marketSnapshot.references} asOf={asOf} sex={activeSex} query={query} />
       </>}
       {rows.length === 0 && <Alert severity="info">{query ? '検索条件に合う母牛がいません。' : '母牛の台帳記録がまだありません。牛台帳に登録されている母牛が分析の対象です。'}</Alert>}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
@@ -401,7 +424,7 @@ export function MaternalAnalysisPage() {
         <Typography ref={detailHeading} tabIndex={-1} component="h2" variant="h6" fontWeight={900} sx={{ scrollMarginTop: 90 }}>{motherLabel(selectedRow)}の記録</Typography>
         <Button component={RouterLink} to={`/cattle/${encodeURIComponent(selectedRow.key)}`} variant="outlined" sx={{ alignSelf: 'flex-start', minHeight: 44 }}>牛台帳を見る</Button>
         <Box sx={{ bgcolor: 'action.hover', p: 2, borderRadius: 2 }}>
-          <Typography fontWeight={800}>全期間の記録から分かる特徴</Typography>
+          <Typography fontWeight={800}>{scope === 'offspring' && activePeriod !== 'all' ? periodLabel + 'の産子・販売成績（分娩間隔は全期間）' : '全期間の記録から分かる特徴'}</Typography>
           <Typography>{selectedRow.intervals.length ? `分娩間隔は平均${days(selectedRow.averageInterval)}、最短${days(Math.min(...selectedRow.intervals))}〜最長${days(Math.max(...selectedRow.intervals))}（${selectedRow.intervals.length}間隔）。` : '分娩間隔を比較できる記録が不足しています。'}</Typography>
           <Typography>{selectedRow.priceCount ? `産子の平均販売価格は${yen(selectedRow.averagePrice)}（${selectedRow.priceCount}頭・件）。` : '比較できる産子の販売価格がまだありません。'}</Typography>
           <Typography>{selectedRow.shippingCount ? `平均出荷・販売日齢は${days(selectedRow.averageShippingAge)}（${selectedRow.shippingCount}頭）。` : '生年月日と実出荷日、または販売済みの販売日が揃った記録がまだありません。'}</Typography>
