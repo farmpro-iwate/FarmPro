@@ -214,6 +214,7 @@ export async function deleteSyncedCattleRecord(id: string, conditions: CattleRec
     const existing = index >= 0 ? records[index] : undefined;
     // Retrying a confirmed deletion must not advance its revision or revive it.
     if (existing?.deletedAt) return withoutLocalSyncState(existing);
+    if (existing?.animalUid !== undefined) validateAnimalUidWrite(records, existing, existing, { expectedRevision: expected, createOnly: false });
     if (expected !== undefined && (!existing || existing.cloudUpdatedAt !== expected)) {
       throw new Error('CATTLE_RECORD_SYNC_PRECONDITION_FAILED');
     }
