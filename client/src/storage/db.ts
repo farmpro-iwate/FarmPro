@@ -39,9 +39,9 @@ function safeDatabasePart(value: string) {
   return encodeURIComponent(value.trim());
 }
 
-function resolveDatabaseName(): string {
-  const authUser = getStoredAuthUser();
-  const farmId = String(authUser?.farmId || '').trim();
+/** Resolve only the selected farm's existing database name; no store is opened. */
+export function resolveFarmDatabaseName(farmIdInput: string): string {
+  const farmId = farmIdInput.trim();
 
   if (farmId && window.localStorage.getItem(`farmpro.withdrawnFarm.${encodeURIComponent(farmId)}`)) throw new Error('この農場は退会済みです。');
 
@@ -56,6 +56,10 @@ function resolveDatabaseName(): string {
   // 旧DBは明示的に現在の農場へ引き継いだ場合だけ使用する。
   // それ以外は必ずfarmId専用DBへ分離し、別農場のデータを見せない。
   return `${SCOPED_DB_PREFIX}${safeDatabasePart(farmId)}`;
+}
+
+function resolveDatabaseName(): string {
+  return resolveFarmDatabaseName(String(getStoredAuthUser()?.farmId || ''));
 }
 
 function resetOpenDatabase() {
