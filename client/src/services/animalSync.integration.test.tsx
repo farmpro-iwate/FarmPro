@@ -1,3 +1,4 @@
+import salesRouter from '../../../server/src/routes/sales';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -142,7 +143,7 @@ beforeEach(async () => {
   await put(file('calves'), []);
   await put(`farms/${farmId}/cattle.json`, [{ id: 91, name: '旧経路の保護記録' }]);
   await put(`farms/${farmId}/expenses-sync.json`, [{ id: 'protected-expense', amount: '12345' }]);
-  await put(`farms/${farmId}/settlement-sync.json`, [{ id: 'protected-settlement' }]);
+  await put(`farms/${farmId}/settlement-sync.json`, [{ settlement: { saleId: 'protected-settlement' }, expenses: [] }]);
   await put(`farms/${otherFarmId}/cattle-record-sync.json`, [{ id: 'idn:9999999999', name: '別農場の牛' }]);
   await put(`farms/${otherFarmId}/calves-sync.json`, [{ id: 'manual-calf:other', name: '別農場の子牛' }]);
   protectedFiles = ['users.json', 'stripeSubscriptions.json', 'bank-transfer-applications.json',
@@ -159,9 +160,10 @@ beforeEach(async () => {
   app.use('/api/treatments', treatmentsRouter);
   app.use('/api/breedings', breedingsRouter);
   app.use('/api/calvings',calvingsRouter);
+  app.use('/api/sales',salesRouter);
   // Unchanged secondary readers used by the actual list UI get empty fixture histories.
   app.get('/api/operator/access', (_request: unknown, response: any) => response.json({ operator: false }));
-  for (const resource of ['masters', 'sales', 'expenses']) {
+  for (const resource of ['masters', 'expenses']) {
     app.get(`/api/${resource}/record-sync`, (_request: unknown, response: any) => response.json([]));
   }
   server = app.listen(0, '127.0.0.1') as Server;
@@ -785,4 +787,31 @@ it('calving and calf registration use portable links across device-local ID coll
   expect(resolveCalvingChild(row,calves)?.animalUid).toBe(registered.calf.animalUid);
   expect(row.cattleId).not.toBe(String(cow.id));expect(row.calfId).not.toBe(String(registered.calf.id));
   await expect(phoneApi.registerCalvingToCalfLedger(birth.id!)).rejects.toThrow('登録済み');
+});
+
+it('sale sync across PC and phone remaps the calf and rejects stale writes',async()=>{
+ const pc=await enterBrowser(undefined,users[0]);
+ const calf=await pc.calves.createCalf(calfInput);
+ const api=await import('./salesApi');
+ const sale=await api.createSale({...api.emptySaleInput,targetType:'子牛',targetNumber:calf.calfNumber,targetName:calf.name,birthday:calf.birthday,calfId:String(calf.id),status:'販売済み',saleDate:'2026-12-18',salePrice:'850000'});
+ const fileName=`farms/${farmId}/sales-sync.json`;
+ expect(JSON.parse(await raw(fileName))[0]).toMatchObject({targetAnimalUid:calf.animalUid,calfId:'',cattleId:''});
+ const savedPC=browserState(pc.factory);
+ const phone=await enterBrowser(undefined,users[1]);
+ await phone.repository.saveRecord('calves',{id:calf.id,calfNumber:'UNRELATED',name:'別子牛',birthday:'2026-01-01'});
+ const calves=await pull(phone,'calves');
+ const actual=calves.find(row=>row.animalUid===calf.animalUid)!;
+ expect(actual.id).not.toBe(calf.id);
+ const phoneApi=await import('./salesApi');
+ const [phoneSale]=await phoneApi.getSalesList();
+ expect(phoneSale.calfId).toBe(String(actual.id));
+ const {matchesCompletedCalfSale}=await import('./soldCalfClassificationGuard');
+ expect(matchesCompletedCalfSale(actual,phoneSale)).toBe(true);
+ expect(matchesCompletedCalfSale(calves.find(row=>row.id===calf.id)!,phoneSale)).toBe(false);
+ await phoneApi.updateSale(phoneSale.id,{...phoneApi.recordToInput(phoneSale),memo:'phone edit'});
+ const reopened=await enterBrowser(savedPC,users[0]);
+ const staleApi=await import('./salesApi');
+ await expect(staleApi.updateSale(sale.id,{...staleApi.recordToInput(sale),memo:'PC stale'})).rejects.toThrow();
+ expect(await reopened.repository.getRecordById('sales',sale.id)).toMatchObject({memo:''});
+ expect(JSON.parse(await raw(fileName))[0].memo).toBe('phone edit');
 });
