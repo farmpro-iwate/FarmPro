@@ -18,7 +18,7 @@ export function retainCalvingLinks(current:Row,input:Row) {
       (hasCalvingChildLink(current) && (input.registeredToCalfLedger===false || input.calfId && input.calfId!==current.calfId))) {
     throw new Error('分娩記録と産子の共通IDは変更できません。');
   }
-  return mother;
+  return mother.targetAnimalUid!==undefined?{...mother,targetAnimalKind:'cattle' as const}:{};
 }
 export function comparableCalvingLinks(local:Row,remote:Row) {
   if (!sameBreedingAnimalLink(local,remote)) return false;
