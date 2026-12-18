@@ -249,10 +249,11 @@ calvingsRouter.put('/record-sync/:id', async (req, res) => {
   }
 
   try {
-    res.json(await syncCalving(id, { ...req.body, id }));
+    res.json(await syncCalving(id, { ...req.body, id },{ifMatch:req.get('If-Match'),ifNoneMatch:req.get('If-None-Match')}));
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
-    if (code === 'CALVING_SYNC_CONFLICT') {
+    if(code==='TREATMENT_ANIMAL_SOURCE_PENDING'){res.status(503).json({message:'対象牛または子牛の同期が完了していません。'});return;}
+    if (['CALVING_SYNC_CONFLICT','CALVING_RECORD_DELETED','CALVING_LINK_CONFLICT','TREATMENT_ANIMAL_LINK_CONFLICT'].includes(code)) {
       res.status(409).json({ message: '別の端末に新しい分娩記録の変更があります' });
       return;
     }
@@ -273,9 +274,9 @@ calvingsRouter.delete('/record-sync/:id', async (req, res) => {
       id,
       deletedAt: now,
       updatedAt: now,
-    }));
-  } catch {
-    res.status(400).json({ message: '分娩記録の削除同期に失敗しました' });
+    },{ifMatch:req.get('If-Match')}));
+  } catch (error) {
+    res.status(error instanceof Error&&error.message==='CALVING_SYNC_CONFLICT'?409:400).json({ message: '分娩記録の削除同期に失敗しました' });
   }
 });
 

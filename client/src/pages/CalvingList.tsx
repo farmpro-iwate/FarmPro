@@ -1,3 +1,4 @@
+import {resolveCalvingChild} from '../services/calvingAnimalLink';
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
@@ -229,9 +230,7 @@ export function CalvingList() {
             if (!mutatingRef.current && mutationVersion.current === version) {
               const calfRecords = Array.isArray(calves) ? calves : [];
               const linkedRecords = (Array.isArray(data) ? data : []).map(record => {
-                const linkedCalf = calfRecords.find(calf =>
-                  String(calf.calvingId || '').trim() === String(record.id || '').trim()
-                ) || calfRecords.find(calf => Boolean(record.calfId) && String(calf.id) === String(record.calfId));
+                const linkedCalf = resolveCalvingChild(record,calfRecords);
                 return {
                   ...record, linkedCalfExists: Boolean(linkedCalf),
                   linkedCalfNumber: linkedCalf ? String(linkedCalf.calfNumber || linkedCalf.earTag || '') : '',

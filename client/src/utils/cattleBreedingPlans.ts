@@ -100,6 +100,7 @@ export function planAnimalMatch(row: PlanRow, animal: PlanAnimal): 'match' | 'ot
 }
 
 function planCalvingAnimalMatch(row: PlanRow, animal: PlanAnimal): 'match' | 'other' | 'uncertain' {
+  if(hasBreedingAnimalLink(row))return boundBreedingMatch(row,animal);
   const cowId = text(row.cowId);
   const tag = text(animal.earTag);
   if (cowId && tag && cowId === tag) {

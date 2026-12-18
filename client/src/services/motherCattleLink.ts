@@ -1,3 +1,4 @@
+import {hasCalvingMotherLink} from './calvingAnimalLink';
 import { createCattle, getCattleList } from './api';
 import { updateCalving, type CalvingRecord } from './calvingsApi';
 
@@ -8,14 +9,16 @@ type LinkedCalvingRecord = CalvingRecord & {
 export async function ensureCalvingMotherCattle(
   record: LinkedCalvingRecord,
 ): Promise<LinkedCalvingRecord> {
-  if (!record.id || record.cattleId) return record;
+  if (!record.id || record.cattleId || hasCalvingMotherLink(record)) return record;
 
   const earTag = String(record.cowId || '').trim();
   const cowName = String(record.cowName || '').trim();
   if (!earTag || !cowName) return record;
 
   const cattle = await getCattleList();
-  let mother = cattle.find((item) => String(item.earTag || '').trim() === earTag);
+  const matches=cattle.filter(item=>String(item.earTag||'').trim()===earTag);
+  if(matches.length>1||matches.length===1&&matches[0].name!==cowName)throw new Error('母牛台帳の耳標番号と名号を確認してください。自動紐付けはしていません。');
+  let mother=matches[0];
 
   if (!mother) {
     mother = await createCattle({
