@@ -63,6 +63,9 @@ type StoredCalvingRecord = CalvingRecord & { id: string; deletedAt?: string };
 type StoredBreedingRecord = StoredRecord & {
   id: string | number;
   recordKind?: string;
+  targetAnimalUid?:string;
+  targetAnimalSyncId?:string;
+  targetAnimalKind?:'cattle';
   cowEarTag?: string;
   cowId?: string;
   cowName?: string;
