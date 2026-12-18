@@ -486,7 +486,7 @@ function CalfFormContent({ mode, id }: Props & { id?: string }) {
     <Stack spacing={2}>
       <Typography variant="h5" fontWeight={800}>{mode === 'create' ? '子牛を新規登録' : '子牛を編集'}</Typography>
       <AiRecordDraftNotice draft={aiDraft.draft} />
-      {soldHistoryEdit && <Alert severity="info">販売済みの状態を維持して子牛情報だけを訂正します。販売記録は別に確認・訂正してください。</Alert>
+      {soldHistoryEdit && <Alert severity="info">販売済みの状態を維持して子牛情報だけを訂正します。販売記録は別に確認・訂正してください。</Alert>}
       <Typography color="text.secondary">
         基本情報と成長記録を登録します。哺育・離乳は「子牛情報 → 記録 → 哺育・離乳」から入力します。
       </Typography>
