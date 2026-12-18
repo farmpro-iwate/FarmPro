@@ -86,7 +86,7 @@ describe('sold history editing links', () => {
 describe('unverified sales recovery and deletion', () => {
   const calf = { id: 13, calfNumber: '0000', birthday: '2026-03-01', name: 'テスト子牛001', managementStatus: '販売済み' };
   const sale = { calfId: '13', targetNumber: '0000', birthday: '2026-03-01', targetType: '子牛', status: '販売済み' };
-  const empty = () => Object.fromEntries(soldDeletionStores.map(store => [store, []])) as Record<SoldDeletionStore, Record<string, unknown>[]>;
+  const empty = () => Object.fromEntries(soldDeletionStores.map(store => [store, [] as Record<string, unknown>[]])) as Record<SoldDeletionStore, Record<string, unknown>[]>;
   it('distinguishes a stored flag from confirmed sale and does not silently restore', () => {
     expect(isConfirmedSoldCalf(calf, [])).toBe(false);
     expect(isUnconfirmedSoldCalf(calf, [])).toBe(true);
