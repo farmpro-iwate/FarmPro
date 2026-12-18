@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, getAllRecords, saveRecord, saveRecordPreservingTimestamps } from '../storage/repository';
-import { createCalf, deleteCalf, getCalf, getCalfList, registerCalfEarTag, updateCalf, updateCalfFeedingWeaning } from './calfApi';
+import { createCalf, deleteCalf, getCalf, getCalfList, markCalfSold, resetCalfSoldStatus, registerCalfEarTag, updateCalf, updateCalfFeedingWeaning } from './calfApi';
 import type { CalfInput } from '../types/calf';
 
 function setFixtureUser(farmId = 'farm-calf-api-fixture') {
@@ -753,5 +753,39 @@ describe('Issue #947 cloud pull must not overwrite another tab local calf ID', (
     expect(stored.find(item => item.id === 1)).toEqual(concurrent);
     const cloud = stored.find(item => item.syncRecordId === 'manual-calf:cloud-animal-947');
     expect(cloud).toMatchObject({ id: 2, calfNumber: 'CLOUD-947' });
+  });
+});
+
+describe('sale ledger is the source of calf status', () => {
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    setFixtureUser();
+    await clearStore('calves');
+    await clearStore('sales');
+  });
+  it('shows legacy status-only calves as resident and prevents a reused ID from marking another calf sold', async () => {
+    const wrong = await createCalf({...etCalfInput(),calfNumber:'TEMP-a',birthday:'2026-08-29'});
+    const right = await createCalf({...etCalfInput(),calfNumber:'6408',birthday:'2026-02-06'});
+    await saveRecord('calves', {...wrong,managementStatus:'販売済み'});
+    await saveRecord('sales', {id:'sale-1',targetType:'子牛', targetNumber:'6408',birthday:'2026-02-06',
+      calfId:String(wrong.id),status:'販売済み'});
+    expect((await getCalf(String(wrong.id))).managementStatus).toBe('育成中');
+    const rows = await getCalfList();
+    expect(rows.find(c => c.id === wrong.id)?.managementStatus).toBe('育成中');
+    expect(rows.find(c => c.id === right.id)?.managementStatus).toBe('販売済み');
+    expect((await getAllRecords<typeof wrong>('calves')).find(c=>c.id===wrong.id)?.managementStatus).toBe('販売済み');
+    await saveRecord('calves', {...wrong,managementStatus:'育成中'});
+    await markCalfSold(String(wrong.id));
+    expect((await getAllRecords<typeof wrong>('calves')).find(c=>c.id===wrong.id)?.managementStatus).toBe('育成中');
+    await markCalfSold(String(right.id));
+    await resetCalfSoldStatus(String(right.id));
+    expect((await getCalf(String(right.id))).managementStatus).toBe('販売済み');
+    await expect(deleteCalf(right.id)).rejects.toThrow('販売記録がある');
+    await deleteCalf(wrong.id);
+    expect((await getCalfList()).length).toBe(1);
+  });
+  it('cannot create a sold calf without a sale record', async () => {
+    await expect(createCalf({...etCalfInput(),managementStatus:'販売済み'})).rejects.toThrow('出荷・販売記録');
   });
 });

@@ -38,7 +38,7 @@ import type { AnimalLifecycle } from '../types/animalLifecycle';
 import { ageDaysJst } from '../utils/jstCalendarAge';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
-import { isSoldCalfForList, uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from '../services/soldCalfClassificationGuard';
+import { uniqueCompletedCalfSale, unlinkedCompletedCalfSales } from '../services/soldCalfClassificationGuard';
 
 type CattleLinkRow = {
   id: number;
@@ -175,9 +175,10 @@ function parentDisplayName(name: string, cattleId: number | null, cattleRows: Ca
   );
 }
 
-function isSoldCalfRow(row: Calf, sales: ParentSaleRow[] | null): boolean {
+function isSoldCalfRow(row: Calf): boolean {
   if (isAnimalDeceased(row)) return false;
-  return isSoldCalfForList(row, sales);
+  // getCalfList derives the effective status from the sale ledger.
+  return row.managementStatus === '販売済み';
 }
 
 function salesNavigationLink(row: Calf) {
@@ -234,10 +235,10 @@ export function CalfList() {
       do {
         reloadRequested.current = false;
         const context = getAnimalSyncContext();
-        const [calfRows, cattle, candidates, sales] = await Promise.all([
+        const [calfRows, cattle, candidates] = await Promise.all([
           getCalfList(), getCattleList().catch(() => []), getCalfRecoveryCandidates().catch(() => []),
-          getAllRecords<ParentSaleRow>('sales').catch(() => null),
         ]);
+        const sales = await getAllRecords<ParentSaleRow>('sales').catch(() => null);
         assertAnimalSyncContext(context);
         if (!mounted.current) return;
         setRows(calfRows);
@@ -281,14 +282,14 @@ export function CalfList() {
   const activeRows = useMemo(
     () => rows.filter((row) => {
       if (showDeceasedHistory) return isAnimalDeceased(row);
-      if (showSoldHistory) return isSoldCalfRow(row, parentSales);
-      return !isAnimalDeceased(row) && !isSoldCalfRow(row, parentSales) &&
+      if (showSoldHistory) return isSoldCalfRow(row);
+      return !isAnimalDeceased(row) && !isSoldCalfRow(row) &&
         (showPromotedHistory || displayedCalfStatus(row, cattleRows) !== '牛台帳へ移行済み');
     }),
     [rows, cattleRows, parentSales, showPromotedHistory, showDeceasedHistory, showSoldHistory],
   );
   const residentRows = useMemo(() => rows.filter(row => !isAnimalDeceased(row) &&
-    !isSoldCalfRow(row, parentSales) &&
+    !isSoldCalfRow(row) &&
     displayedCalfStatus(row, cattleRows) !== '牛台帳へ移行済み'), [rows, cattleRows, parentSales]);
 
   const filteredRows = useMemo(() => sortChronologically(activeRows.filter((row) => {
