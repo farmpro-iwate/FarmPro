@@ -193,3 +193,20 @@ describe('atomic backup restore', () => {
     expect((await getAllRecords('supplyInventory')).map(row => row.id)).toEqual(['old-medicine']);
   });
 });
+
+describe('snapshot preflight inside the replacement transaction', () => {
+  it('reads the live local records before writes and aborts all stores on rejection', async () => {
+    await seedExistingData();
+    await saveRecordPreservingTimestamps('calves', { id:'late-calf', name:'受信前に保存', cloudSyncPending:true });
+    const before = await getAllRecords('calves');
+    const beforeCattle = await getAllRecords('cattle');
+    const beforeInventory = await getAllRecords('supplyInventory');
+    await expect(restoreFarmProBackup(backup(), current => {
+      expect(current.calves).toEqual(before);
+      throw new Error('未送信を保護');
+    })).rejects.toThrow('未送信を保護');
+    expect(await getAllRecords('calves')).toEqual(before);
+    expect(await getAllRecords('cattle')).toEqual(beforeCattle);
+    expect(await getAllRecords('supplyInventory')).toEqual(beforeInventory);
+  });
+});
