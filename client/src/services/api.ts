@@ -338,7 +338,7 @@ export async function getCattle(id: string) {
   });
 }
 
-export async function createCattle(input: CattleInput) {
+export async function createCattle(input: CattleInput, inheritedAnimalUid?: string) {
   return withAnimalSync('cattle', async context => {
     const normalized = normalizeInput(input);
     await validateCattleUniqueness(normalized);
@@ -348,7 +348,12 @@ export async function createCattle(input: CattleInput) {
     const cattle = await getAllRecords<StoredCattle>('cattle');
     assertAnimalSyncContext(context);
     const nextId = cattle.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
-    const saved = prepareCattleSave(normalized, nextId, undefined, context);
+    if (inheritedAnimalUid !== undefined && (!input.sourceCalfId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(inheritedAnimalUid) ||
+      cattle.some(row => typeof row.animalUid === 'string' && row.animalUid.toLowerCase() === inheritedAnimalUid.toLowerCase()))) {
+      throw new Error('移行元の個体共通IDを安全に確認できません。牛台帳を変更していません。');
+    }
+    const prepared = inheritedAnimalUid === undefined ? normalized : { ...normalized, animalUid: inheritedAnimalUid };
+    const saved = prepareCattleSave(prepared, nextId, undefined, context);
     if (!await changeMatchingAnimal('cattle', context, nextId, undefined, saved)) throw new CattleLocalSyncConflictError();
     return syncExistingCattleIfEnabled(saved, context);
   });
