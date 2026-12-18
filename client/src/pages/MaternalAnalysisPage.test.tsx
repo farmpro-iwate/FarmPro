@@ -1,11 +1,11 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MaternalAnalysisPage } from './MaternalAnalysisPage';
 import { getMaternalSnapshot } from '../services/maternalAnalysisApi';
 import type { MaternalSnapshot } from '../utils/maternalAnalysis';
 import { getMarketBenchmarkSnapshot, saveMarketBenchmark } from '../services/marketBenchmarkApi';
-import { marketGroupId } from '../utils/marketComparison';
+import { marketGroupId, type MarketBenchmark } from '../utils/marketComparison';
 vi.mock('../services/marketBenchmarkApi', () => ({ getMarketBenchmarkSnapshot: vi.fn(), saveMarketBenchmark: vi.fn() }));
 const marketContext = { farmId: 'test-farm', userId: 'test-user', token: 'token', cloudEnabled: false, planId: 'free' };
 vi.mock('../services/maternalAnalysisApi', () => ({ getMaternalSnapshot: vi.fn() }));
@@ -160,7 +160,7 @@ describe('mother analysis page', () => {
 });
 
 describe('market comparison in mother analysis', () => {
-  it('only compares after explicit confirmation, displays separate same-sex and overall references and sources', async () => {
+  it('only compares after explicit confirmation, displays separate same-sex and overall references without requiring a source', async () => {
     vi.mocked(getMaternalSnapshot).mockResolvedValue({ ...fixture, sales: [{ ...fixture.sales[0], sex: '去勢', marketName: '検証市場' }] });
     open('/analysis?scope=offspring');
     const table = await screen.findByRole('table', { name: '母牛別の産子販売成績' });
@@ -169,7 +169,7 @@ describe('market comparison in mother analysis', () => {
     fireEvent.change(screen.getByLabelText('市場全体の平均価格（円）'), { target: { value: '600000' } });
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '平均価格の税区分' }));
     fireEvent.click(screen.getByRole('option', { name: '税込' }));
-    fireEvent.change(screen.getByLabelText('出典（資料名など）'), { target: { value: '検証用市場資料' } });
+    expect(screen.queryByLabelText('出典（資料名など）')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: /検証子A/ }));
     expect(screen.getByRole('button', { name: '市場平均を保存' })).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /同じ税区分であることを確認しました/ }));
@@ -178,10 +178,46 @@ describe('market comparison in mother analysis', () => {
     expect(within(table).getByText(/同性別平均比 107.7%/)).toBeInTheDocument();
     expect(within(table).getByText(/全体参考 \+100,000円/)).toBeInTheDocument();
     expect(saveMarketBenchmark).toHaveBeenCalledWith(expect.objectContaining({ averageYen: 650000, overallAverageYen: 600000,
-      confirmedSaleKeys: [expect.any(String)], taxBasis: '税込', source: '検証用市場資料' }), null, marketContext);
+      confirmedSaleKeys: [expect.any(String)], taxBasis: '税込' }), null, marketContext);
+    expect(vi.mocked(saveMarketBenchmark).mock.calls[0][0]).not.toHaveProperty('source');
+    expect(await screen.findByText('市場平均を保存しました。比較結果を更新しました。')).toBeVisible();
     fireEvent.click(within(table).getByRole('button', { name: '検証母A（耳標 0123）の詳細' }));
     expect(screen.getByText(/同性別市場平均：650,000円/)).toBeInTheDocument();
     expect(screen.getByText(/市場全体平均（参考）：600,000円/)).toBeInTheDocument();
-    expect(screen.getAllByText('出典：検証用市場資料')).toHaveLength(2);
+    expect(screen.queryByText(/出典：/)).not.toBeInTheDocument();
+  });
+  it('shows the reason on failure, allows retry, and prevents repeated saves while pending', async () => {
+    vi.mocked(getMaternalSnapshot).mockResolvedValue({ ...fixture, sales: [{ ...fixture.sales[0], sex: '去勢', marketName: '検証市場' }] });
+    vi.mocked(saveMarketBenchmark).mockRejectedValueOnce(new Error('端末への保存が中断されました。'));
+    open('/analysis?scope=offspring');
+    const table = await screen.findByRole('table', { name: '母牛別の産子販売成績' });
+    fireEvent.click(await screen.findByText('市場平均価格を登録・修正'));
+    const button = screen.getByRole('button', { name: '市場平均を保存' });
+    expect(button).toBeDisabled();
+    expect(screen.getByText('平均価格を少なくとも一方入力してください。')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('去勢の平均価格（円）'), { target: { value: '650000' } });
+    expect(screen.getByText('平均価格の税区分を選択してください。')).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '平均価格の税区分' }));
+    fireEvent.click(screen.getByRole('option', { name: '税込' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /検証子A/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /同じ税区分であることを確認しました/ }));
+    fireEvent.click(button);
+    expect(await screen.findByText('市場平均を保存できませんでした。端末への保存が中断されました。')).toBeVisible();
+    expect(screen.queryByText('市場平均を保存しました。比較結果を更新しました。')).not.toBeInTheDocument();
+    expect(within(table).queryByText('+50,000円（税込）')).not.toBeInTheDocument();
+    let finish!: () => void;
+    vi.mocked(saveMarketBenchmark).mockImplementationOnce(input => new Promise<MarketBenchmark>(resolve => {
+      finish = () => resolve({ ...input, id: marketGroupId(input), farmId: marketContext.farmId, revision: 1 });
+    }));
+    fireEvent.click(button);
+    const pending = screen.getByRole('button', { name: '保存中…' });
+    expect(pending).toBeDisabled();
+    fireEvent.click(pending);
+    expect(saveMarketBenchmark).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('市場平均を保存しました。比較結果を更新しました。')).not.toBeInTheDocument();
+    await act(async () => finish());
+    expect(await screen.findByText('市場平均を保存しました。比較結果を更新しました。')).toBeVisible();
+    expect(within(table).getByText('+50,000円（税込）')).toBeInTheDocument();
+    expect(screen.queryByText(/市場平均を保存できませんでした/)).not.toBeInTheDocument();
   });
 });

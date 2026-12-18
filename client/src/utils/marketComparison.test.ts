@@ -68,7 +68,11 @@ describe('same-day market comparison', () => {
     const ref = reference(a, 750000, '税込', 700000), conflicting = reference(b, 650000, '税込', 710000);
     expect(validateMarketBenchmarkInput({ ...ref, averageYen: 0 })).toBe(false);
     expect(validateMarketBenchmarkInput({ ...ref, averageYen: null, overallAverageYen: null })).toBe(false);
-    expect(validateMarketBenchmarkInput({ ...ref, source: '' })).toBe(false);
+    expect(validateMarketBenchmarkInput({ ...ref, source: '' })).toBe(true);
+    const { source: _source, ...withoutSource } = ref;
+    expect(validateMarketBenchmarkInput(withoutSource)).toBe(true);
+    expect(compareMarketSale(a, [withoutSource]).status).toBe('compared');
+    expect(validateMarketBenchmarkInput({ ...ref, source: 123 })).toBe(false);
     expect(validateMarketBenchmarkInput({ ...ref, confirmedSaleKeys: conflicting.confirmedSaleKeys })).toBe(false);
     expect(compareMarketSale(a, [ref, ref]).status).toBe('conflicting-reference');
     expect(compareMarketSale(a, [ref, conflicting])).toMatchObject({ status: 'compared', overallConflict: true });

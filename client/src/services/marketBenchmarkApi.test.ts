@@ -45,6 +45,26 @@ describe('farm-local market reference storage', () => {
       expect(fetch).not.toHaveBeenCalled();
     } finally { fetch.mockRestore(); }
   });
+  it('saves without a source and retains existing source metadata when edited', async () => {
+    const { source, ...withoutSource } = input;
+    const one = await saveMarketBenchmark(withoutSource, null, context);
+    expect(one.source).toBe('');
+    expect(await getMarketBenchmarkSnapshot()).toMatchObject({ references: [one], invalidCount: 0 });
+    const legacy = await saveMarketBenchmark(input, 1, context);
+    const revised = await saveMarketBenchmark({ ...withoutSource, averageYen: 710000 }, 2, context);
+    expect(revised).toMatchObject({ id: legacy.id, revision: 3, source, averageYen: 710000 });
+    expect((await getMarketBenchmarkSnapshot()).references).toEqual([revised]);
+  });
+  it('does not create two records from concurrent first saves', async () => {
+    const results = await Promise.allSettled([
+      saveMarketBenchmark(input, null, context), saveMarketBenchmark(input, null, context),
+    ]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter(r => r.status === 'rejected')).toHaveLength(1);
+    const snapshot = await getMarketBenchmarkSnapshot();
+    expect(snapshot.references).toHaveLength(1);
+    expect(snapshot.references[0].revision).toBe(1);
+  });
   it('rejects stale revisions and preserves the newer data', async () => {
     const saved = await saveMarketBenchmark(input, null, context);
     await expect(saveMarketBenchmark({ ...input, averageYen: 1 }, null, context)).rejects.toThrow('別の画面');

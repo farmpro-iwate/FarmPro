@@ -40,7 +40,7 @@ function MarketSummaryText({ summary, count }: { summary: MarketSummary; count: 
 }
 function MarketValue({ label, value }: { label: string; value: MarketValueComparison }) {
   return <Box><Typography fontWeight={700} variant="body2">{label}：{yen(value.averageYen)} ／ 差 {signedYen(value.difference)}（{value.taxBasis}）／ {percent(value.ratio)}</Typography>
-    <Typography variant="caption" color="text.secondary">出典：{value.source}</Typography></Box>;
+    {value.source && <Typography variant="caption" color="text.secondary">出典：{value.source}</Typography>}</Box>;
 }
 function MarketSaleDetail({ comparison }: { comparison: MarketComparison }) {
   if (comparison.status === 'compared' || comparison.status === 'overall-only') return <Stack spacing={0.5}>
@@ -71,7 +71,6 @@ export function MaternalAnalysisPage() {
   const [error, setError] = useState('');
   const [marketSnapshot, setMarketSnapshot] = useState<MarketBenchmarkSnapshot | null>(null);
   const [marketError, setMarketError] = useState('');
-  const [marketSaved, setMarketSaved] = useState(false);
   const [basis, setBasis] = useState<MotherBasis>('birth');
   const [sex, setSex] = useState('');
   const [query, setQuery] = useState('');
@@ -95,7 +94,7 @@ export function MaternalAnalysisPage() {
   };
   useEffect(() => { void load(); return () => { request.current++; }; }, []);
   useEffect(() => {
-    setMarketSnapshot(null); setMarketError(''); setMarketSaved(false);
+    setMarketSnapshot(null); setMarketError('');
     if (scope !== 'offspring' || !snapshot) return;
     let active = true;
     void getMarketBenchmarkSnapshot().then(data => { if (active) setMarketSnapshot(data); })
@@ -107,7 +106,6 @@ export function MaternalAnalysisPage() {
     const context = marketSnapshot.context;
     const saved = await saveMarketBenchmark(input, revision, context);
     setMarketSnapshot(old => old?.context === context ? { ...old, references: [...old.references.filter(r => r.id !== saved.id), saved] } : old);
-    setMarketSaved(true);
   };
   const activeBasis = scope === 'offspring' ? basis : 'birth';
   const activeSex = scope === 'offspring' ? sex : '';
@@ -221,7 +219,6 @@ export function MaternalAnalysisPage() {
       {marketError && <Alert severity="warning">市場比較：{marketError}（販売実績の集計は表示できます。）</Alert>}
       {marketSnapshot && <>
         {marketSnapshot.invalidCount > 0 && <Alert severity="warning">市場平均に確認が必要な記録が{marketSnapshot.invalidCount}件あります。比較から除外しています。</Alert>}
-        {marketSaved && <Alert severity="success" onClose={() => setMarketSaved(false)}>市場平均を保存し、比較結果を更新しました。</Alert>}
         <MarketBenchmarkEditor groups={marketGroups} references={marketSnapshot.references} onSave={saveReference} />
         <Card variant="outlined"><CardContent><Stack spacing={1}>
           <Typography component="h2" fontWeight={800}>販売日当日の市場相場との比較</Typography>
