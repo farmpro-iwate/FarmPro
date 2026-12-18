@@ -541,6 +541,7 @@ async function syncBreedingExpenses(
     animalType: 'cattle' as const,
     animalEarTag: record.cowEarTag,
     animalName: record.cowName,
+    ...(record.targetAnimalUid&&record.targetAnimalSyncId&&record.targetAnimalKind==='cattle'?{animalUid:record.targetAnimalUid,animalSyncId:record.targetAnimalSyncId}:{}),
     sourceType: 'breeding' as const,
     sourceId,
     memo: `繁殖記録から自動作成（繁殖記録ID: ${sourceId}）`,
