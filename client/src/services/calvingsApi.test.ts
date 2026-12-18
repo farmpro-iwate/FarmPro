@@ -20,6 +20,7 @@ describe('calvingsApi registration, edit, calf linkage and delete', () => {
     await clearStore('calvings');
     await clearStore('calves');
     await clearStore('breedings');
+    await clearStore('cattle');
   });
 
 
@@ -260,4 +261,17 @@ describe('calvingsApi registration, edit, calf linkage and delete', () => {
     expect(remainingCalf).toBeTruthy();
     expect(remainingCalf.calvingId).toBe(String(created.id));
   });
+});
+
+it('ET parentage is preserved when the local breeding row is unavailable',async()=>{
+  window.localStorage.clear();window.localStorage.setItem('farmpro.plan','free');
+  await clearStore('calvings');await clearStore('calves');await clearStore('breedings');await clearStore('cattle');
+  const uid='aaaa1111-1111-4111-8111-111111111111';
+  await saveRecord('cattle',{id:22,earTag:'RECIPIENT',name:'代理母',animalUid:uid,syncId:'idn:1234567890'});
+  await saveRecord('breedings',{id:'et-breeding',recordKind:'standard',cowEarTag:'RECIPIENT',cowName:'代理母',targetAnimalUid:uid,targetAnimalSyncId:'idn:1234567890',targetAnimalKind:'cattle',breedingMethod:'受精卵移植',donorCowEarTag:'DONOR',donorCowName:'遺伝的母牛',embryoSireName:'父牛'});
+  const birth=await createCalving({breedingId:'et-breeding',cattleId:'22',cowId:'RECIPIENT',cowName:'代理母',actualCalvingDate:'2026-12-18',calfName:'ET-FIXTURE'});
+  await clearStore('breedings');
+  const result=await registerCalvingToCalfLedger(birth.id!);
+  expect(result.calf).toMatchObject({recipientCowId:'RECIPIENT',recipientCowName:'代理母',recipientAnimalUid:uid,geneticMotherCowId:'DONOR',geneticMotherCowName:'遺伝的母牛',sireName:'父牛',breedingMethod:'受精卵移植'});
+  expect(result.calving).toMatchObject({targetAnimalUid:uid,calfAnimalUid:result.calf.animalUid});
 });
