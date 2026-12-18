@@ -1,3 +1,4 @@
+import { shouldBlockQaBillingRequest } from './qaPaymentGuard';
 import { stripePortalRouter } from './routes/stripePortal';
 import { lineSessionRouter } from './routes/lineSession';
 import { linePreviewSignupRouter } from './routes/linePreviewSignup';
@@ -60,6 +61,7 @@ import {
 const app = express();
 const port = Number(process.env.PORT || 4000);
 const isProduction = process.env.NODE_ENV === 'production';
+const qaMode = process.env.FARMPRO_QA_PREVIEW === 'true';
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const clientDistDir = path.resolve(currentDir, '../../client/dist');
 const HOURLY_CHECK_INTERVAL_MS = 60 * 60 * 1000;
@@ -89,6 +91,14 @@ if (isProduction) {
 
 normalizeLegacyReportFields();
 
+// QA guard: server-side protection in addition to disabled payment buttons.
+app.use((req, res, next) => {
+  if (shouldBlockQaBillingRequest(qaMode, req.path, req.method)) {
+    res.status(403).json({ message: '検証用環境では決済・銀行振込申込を受け付けません。' });
+    return;
+  }
+  next();
+});
 app.use(cors({ origin: allowedOrigin }));
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);
 app.use(express.json({ limit: '20mb' }));
@@ -221,8 +231,14 @@ async function runAutomaticPushCheckSafely() {
   }
 }
 
-app.listen(port, () => {
+// Local QA binds only loopback; never expose fake accounts or QA endpoints.
+const listenHost = qaMode && !isProduction ? '127.0.0.1' : undefined;
+app.listen(port, listenHost, () => {
   console.log(`FarmPro server running at http://localhost:${port}`);
+  if (qaMode) {
+    console.log('Local QA: periodic payment, push, and withdrawal jobs disabled');
+    return;
+  }
   void resumeAccountWithdrawals();
   void runBankTransferExpiryCheck();
   void runAutomaticPushCheckSafely();

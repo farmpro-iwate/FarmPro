@@ -1,0 +1,30 @@
+# PR #1128 — isolated Render QA service reference (NOT the root render.yaml).
+# This file is NOT deployed by GitHub Actions or Render automatically.
+# Create a NEW Render service only after verifying independent resources.
+# Never link this file to existing production or farmpro-trial services.
+services:
+  - type: web
+    name: farmpro-pr1128-qa-isolated
+    runtime: node
+    plan: starter
+    region: singapore
+    branch: feat/free-cattle-limit-standard-inline-20261215
+    autoDeployTrigger: off
+    buildCommand: npm --prefix client ci && VITE_FARMPRO_QA_PREVIEW=true npm --prefix client run build && npm --prefix server ci && npm --prefix server run build
+    startCommand: npm --prefix server start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FARMPRO_AUTH_SECRET
+        generateValue: true
+      - key: FARMPRO_DATA_DIR
+        value: /var/data/pr1128-qa-isolated
+      - key: FARMPRO_QA_PREVIEW
+        value: 'true'
+      # Do not set production Stripe, LINE, push, OAuth or mail secrets.
+      # RENDER_EXTERNAL_URL is provided by Render for allowed-origin selection.
+    disk:
+      name: pr1128-qa-isolated-data
+      mountPath: /var/data
+      sizeGB: 1

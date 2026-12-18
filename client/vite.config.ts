@@ -13,11 +13,11 @@ export default defineConfig({
     setupFiles: './src/test/setup.ts',
   },
   server: {
-    host: true,
+    host: process.env.VITE_FARMPRO_QA_PREVIEW === 'true' ? '127.0.0.1' : true,
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:4000',
+        target: 'http://127.0.0.1:4000',
         changeOrigin: true,
       },
     },

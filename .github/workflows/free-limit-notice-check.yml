@@ -1,0 +1,63 @@
+name: Verify Free 10-head Standard notice
+
+on:
+  push:
+    branches:
+      - feat/free-cattle-limit-standard-inline-20261215
+  pull_request:
+    branches:
+      - release/updates-only-from-live-20261215
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-free-limit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact PR candidate
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+      - name: Install server dependencies required by shared TypeScript imports
+        working-directory: server
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify 9 vs 10 notice and test-only data preservation
+        working-directory: client
+        env:
+          VITE_FARMPRO_QA_PREVIEW: 'true'
+        run: npm test -- src/utils/freeBreedingFemaleLimitNotice.test.ts src/plans/freeUpgradeDataPreservation.test.ts src/plans/freeCattleActualRegistration.test.ts src/components/FreeBreedingFemaleLimitNotice.test.tsx src/pages/CattleList.freeLimitNotice.test.tsx src/pages/PaidPlanApplicationPage.qaPreview.test.tsx
+      - name: Parse Windows QA launcher without executing it
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path '.github/qa/start-local-qa.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+      - name: Exercise isolated localhost FarmPro frontend and backend
+        run: node .github/qa/local-smoke.mjs
+      - name: Build client
+        working-directory: client
+        env:
+          VITE_FARMPRO_QA_PREVIEW: 'true'
+        run: npm run build
+      # Download-only QA bundle. Do not deploy to Pages or Render from this job.
+      # This is a frontend artifact, not an isolated API or payment sandbox.
+      - name: Archive exact candidate frontend for isolated QA
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr1128-free-standard-frontend-${{ github.sha }}
+          path: client/dist/
+          if-no-files-found: error
+          retention-days: 7
