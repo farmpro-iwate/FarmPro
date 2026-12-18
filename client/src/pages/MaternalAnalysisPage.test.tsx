@@ -361,3 +361,41 @@ describe('market comparison in mother analysis', () => {
     expect(saveMarketBenchmark).not.toHaveBeenCalled();
   });
 });
+
+describe('offspring performance period selector', () => {
+  it('switches the summary, mother table and market details together without changing the registered market data', async () => {
+    const data: MaternalSnapshot = {
+      ...fixture,
+      calves: [
+        {...fixture.calves[0], birthday:'2022-01-01'},
+        {...fixture.calves[0], id:11, calfNumber:'PERIOD-11', birthday:'2023-01-01'},
+        {...fixture.calves[0], id:12, calfNumber:'PERIOD-12', birthday:'2024-01-01'},
+        {...fixture.calves[0], id:13, calfNumber:'PERIOD-13', birthday:'2025-01-01'},
+      ],
+      calvings: [],
+      sales: [2022,2023,2024,2025].map((year,index) => ({...fixture.sales[0], id:'period-'+year,
+        targetNumber:index === 0 ? 'TEST-10' : 'PERIOD-'+(10+index), birthday:year+'-01-01',
+        shippingDate:year+'-10-01',saleDate:year+'-10-02',salePrice:String((index+1)*100000)})),
+    };
+    vi.mocked(getMaternalSnapshot).mockResolvedValue(data);
+    open('/analysis?scope=offspring');
+    const market = await screen.findByRole('region', {name:'市場相場比較'});
+    const mothers = screen.getByRole('table', {name:'母牛別の産子販売成績'});
+    expect(within(mothers).getByText('250,000円')).toBeInTheDocument();
+    expect(within(market).getAllByRole('article')).toHaveLength(4);
+    fireEvent.mouseDown(screen.getByRole('combobox', {name:'集計期間'}));
+    fireEvent.click(screen.getByRole('option', {name:'直近3産'}));
+    expect(screen.getByRole('heading', {name:'出荷販売台帳の実績（直近3産）'})).toBeInTheDocument();
+    expect(within(mothers).getByText('300,000円')).toBeInTheDocument();
+    expect(within(market).getAllByRole('article')).toHaveLength(3);
+    fireEvent.mouseDown(screen.getByRole('combobox', {name:'集計期間'}));
+    fireEvent.click(screen.getByRole('option', {name:'2024年'}));
+    expect(screen.getByRole('heading', {name:'出荷販売台帳の実績（2024年）'})).toBeInTheDocument();
+    expect(within(market).getAllByRole('article')).toHaveLength(1);
+    expect(within(market).getByText(/PERIOD-12/)).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', {name:'集計期間'}));
+    fireEvent.click(screen.getByRole('option', {name:'生涯成績（全期間）'}));
+    expect(within(market).getAllByRole('article')).toHaveLength(4);
+    expect(saveMarketBenchmark).not.toHaveBeenCalled();
+  });
+});
