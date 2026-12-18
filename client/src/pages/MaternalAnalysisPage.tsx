@@ -15,8 +15,8 @@ import { FarmPerformancePanel } from './FarmPerformancePanel';
 import { ReproductiveEfficiencyPanel } from './ReproductiveEfficiencyPanel';
 import { buildReproductiveEfficiency } from '../utils/reproductiveEfficiency';
 import {
-  analysisMean, buildMaternalAnalysis, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales,
-  type MaternalSnapshot, type MotherAnalysis, type MotherBasis, type AnalysisOffspring,
+  analysisDate, analysisMean, buildMaternalAnalysis, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales,
+  type MaternalSnapshot, type MotherAnalysis, type MotherBasis, type AnalysisOffspring, type AnalysisRecord,
 } from '../utils/maternalAnalysis';
 
 const number = (n: number | null, unit = '') => n === null ? '記録不足' : `${Math.round(n).toLocaleString('ja-JP')}${unit}`;
@@ -63,24 +63,52 @@ function Metric({ label, value, note }: { label: string; value: string; note?: s
 }
 
 /** Presentation-only filters: never change registration groups or the all-period mother analysis. */
-function MarketComparisonPanel({ mothers, basis, eligible, references }: {
-  mothers: MotherAnalysis[]; basis: MotherBasis; eligible: ReadonlySet<string>; references: MarketBenchmark[];
+function MarketComparisonPanel({ mothers, allMothers, observations, rawSales, basis, eligible, references, asOf, sex, query }: {
+  mothers: MotherAnalysis[]; allMothers: MotherAnalysis[]; observations: AnalysisOffspring[]; rawSales: AnalysisRecord[];
+  basis: MotherBasis; eligible: ReadonlySet<string>; references: MarketBenchmark[]; asOf: string; sex: string; query: string;
 }) {
   const [dayFilter, setDayFilter] = useState('');
   const [motherFilter, setMotherFilter] = useState('');
   const [page, setPage] = useState(0);
-  const sales = useMemo(() => mothers.flatMap(mother => mother.offspring
-    .filter(child => !child.saleConflict && (Boolean(child.saleDate) || child.price !== null))
-    .map(child => ({ mother, child })))
-    .sort((a, b) => b.child.saleDate.localeCompare(a.child.saleDate) || a.mother.earTag.localeCompare(b.mother.earTag, 'ja', { numeric: true }) || a.child.number.localeCompare(b.child.number)), [mothers]);
+  // The sales ledger owns the real sale dates, including records whose mother cannot be resolved.
+  // Only a unique, previously verified observation is allowed to contribute to comparison arithmetic.
+  const sales = useMemo(() => {
+    const bySale = new Map<string, AnalysisOffspring[]>();
+    for (const child of observations) {
+      if (child.saleRecordId) bySale.set(child.saleRecordId, [...(bySale.get(child.saleRecordId) || []), child]);
+    }
+    const byMother = new Map(allMothers.map(m => [m.key, m]));
+    const visible = new Set(mothers.map(m => m.key));
+    const field = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
+    return rawSales.filter(sale => !sale.deletedAt && sale.status === '販売済み' && sale.targetType === '子牛').flatMap(sale => {
+      const id = field(sale.id), matches = bySale.get(id) || [];
+      const observed = matches.length === 1 ? matches[0] : undefined;
+      const mom = observed ? byMother.get(basis === 'birth' ? observed.birthMother : observed.geneticMother) : undefined;
+      if (query.trim() && (!mom || !visible.has(mom.key))) return [];
+      const rawDate = analysisDate(sale.saleDate);
+      const saleDate = rawDate && rawDate <= asOf ? rawDate : '';
+      const rawPrice = field(sale.salePrice).replace(/,/g, '');
+      const price = /^\d+(\.\d+)?$/.test(rawPrice) && Number.isFinite(Number(rawPrice)) ? Number(rawPrice) : null;
+      const child: AnalysisOffspring = observed || {
+        key: 'unmatched-sale:' + id, number: field(sale.targetNumber), name: field(sale.targetName),
+        birthday: '', sex: '', sire: '', birthMother: '', geneticMother: '', et: false, sources: ['出荷販売'],
+        shippingDate: '', shippingAge: null, saleDate, price, weight: null, saleConflict: false,
+        marketName: field(sale.marketName), saleSex: field(sale.sex),
+      };
+      if (sex && offspringComparisonSex(child) !== sex) return [];
+      return [{ id, mother: mom, child: { ...child, saleDate, price, marketName: field(sale.marketName) },
+        comparable: Boolean(observed && eligible.has(observed.key)) }];
+    }).sort((a, b) => b.child.saleDate.localeCompare(a.child.saleDate) || (a.mother?.earTag || '').localeCompare(b.mother?.earTag || '', 'ja', { numeric: true }) || a.child.number.localeCompare(b.child.number));
+  }, [rawSales, observations, allMothers, mothers, basis, eligible, asOf, sex, query]);
   const dates = [...new Set(sales.map(({ child }) => child.saleDate).filter(Boolean))];
-  const saleMotherKeys = new Set(sales.map(sale => sale.mother.key));
+  const saleMotherKeys = new Set(sales.map(sale => sale.mother?.key).filter(Boolean));
   const saleMothers = mothers.filter(mother => saleMotherKeys.has(mother.key));
+  const hasUnmatched = sales.some(s => !s.mother);
   const day = dates.includes(dayFilter) ? dayFilter : '';
-  const motherKey = saleMothers.some(m => m.key === motherFilter) ? motherFilter : '';
+  const motherKey = saleMothers.some(m => m.key === motherFilter) || (hasUnmatched && motherFilter === '__unmatched__') ? motherFilter : '';
   useEffect(() => { if (day !== dayFilter) setDayFilter(day); if (motherKey !== motherFilter) setMotherFilter(motherKey); }, [day, dayFilter, motherKey, motherFilter]);
-  const filtered = sales.filter(s => (!day || s.child.saleDate === day) && (!motherKey || s.mother.key === motherKey));
-  const summary = summarizeMarketComparison(filtered.map(s => s.child).filter(c => eligible.has(c.key)), references);
+  const filtered = sales.filter(s => (!day || s.child.saleDate === day) && (!motherKey || (s.mother?.key || '__unmatched__') === motherKey));
+  const summary = summarizeMarketComparison(filtered.filter(s => s.comparable).map(s => s.child), references);
   const pageSize = 10, pageCount = Math.max(1, Math.ceil(filtered.length / pageSize)), currentPage = Math.min(page, pageCount - 1);
   const differenceColor = (n: number | null) => n === null || n === 0 ? 'text.primary' : n > 0 ? 'success.main' : 'error.main';
   const mean = (value: MarketSummary | MarketSummary['overall'], label: string) => <Box sx={{ p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 2, minWidth: 0 }}>
@@ -106,22 +134,23 @@ function MarketComparisonPanel({ mothers, basis, eligible, references }: {
       <TextField select fullWidth label="比較する母牛" value={motherKey} onChange={e => { setMotherFilter(e.target.value); setPage(0); }} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
         <MenuItem value="">すべての母牛</MenuItem>
         {saleMothers.map(m => <MenuItem key={m.key} value={m.key}>{motherLabel(m)}</MenuItem>)}
+        {hasUnmatched && <MenuItem value="__unmatched__">母牛未照合</MenuItem>}
       </TextField>
     </Stack>
-    <Typography variant="body2" color="text.secondary">販売記録の実販売日を市場開催日として表示します。{basis === 'birth' ? '分娩母' : '血統上の母牛'}で集計。同性別・同税区分の確認済み販売のみ比較します。</Typography>
+    <Typography variant="body2" color="text.secondary">販売記録の実販売日を市場開催日として表示します。{basis === 'birth' ? '分娩母' : '血統上の母牛'}で集計。同性別・同税区分の確認済み販売のみ比較します。母牛未照合の販売も表示します。</Typography>
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2,minmax(0,1fr))' }, gap: 1.5 }}>
       {mean(summary, '同性別の市場平均との比較')}
       {mean(summary.overall, '市場全体平均との比較（参考）')}
     </Box>
     <Typography component="h3" fontWeight={800}>販売明細（{filtered.length}頭・件）</Typography>
     {!filtered.length && <Typography color="text.secondary">選択した条件に販売記録がありません。</Typography>}
-    {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(({ mother, child }) => {
-      const comparison: MarketComparison = eligible.has(child.key) ? compareMarketSale(child, references) : { status: 'missing-sale' };
+    {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(({ id, mother, child, comparable }) => {
+      const comparison: MarketComparison = comparable ? compareMarketSale(child, references) : { status: 'missing-sale' };
       const value = comparison.status === 'compared' ? comparison.sameSex : undefined;
       const overall = comparison.status === 'compared' || comparison.status === 'overall-only' ? comparison.overall : undefined;
-      return <Box key={mother.key + ':' + child.key} component="article" aria-label={motherLabel(mother) + 'の産子 ' + name(child)} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
+      return <Box key={id} component="article" aria-label={(mother ? motherLabel(mother) : '母牛未照合') + 'の産子 ' + name(child)} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
         <Typography fontWeight={800}>市場開催日：{date(child.saleDate)} ／ 市場：{child.marketName || '未登録'}</Typography>
-        <Typography variant="body2">母牛：{motherLabel(mother)}</Typography>
+        <Typography variant="body2">母牛：{mother ? motherLabel(mother) : '未照合（母牛を特定できません）'}</Typography>
         <Typography variant="body2">産子：{name(child)}（耳標 {child.number.startsWith('TEMP-') ? '未装着' : child.number || '未登録'}） ／ 性別：{offspringComparisonSex(child)}</Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(4,minmax(0,1fr))' }, gap: 1, mt: 1 }}>
           <Metric label="実販売価格" value={yen(child.price)} note={value?.taxBasis || overall?.taxBasis || '税区分未確認'} />
@@ -299,7 +328,7 @@ export function MaternalAnalysisPage() {
       {marketSnapshot && <>
         {marketSnapshot.invalidCount > 0 && <Alert severity="warning">市場平均に確認が必要な記録が{marketSnapshot.invalidCount}件あります。比較から除外しています。</Alert>}
         <MarketBenchmarkEditor groups={marketGroups} references={marketSnapshot.references} onSave={saveReference} />
-        <MarketComparisonPanel mothers={rows} basis={activeBasis} eligible={marketEligible} references={marketSnapshot.references} />
+        <MarketComparisonPanel mothers={rows} allMothers={analysis.mothers} observations={analysis.observations.offspring} rawSales={snapshot?.sales || []} basis={activeBasis} eligible={marketEligible} references={marketSnapshot.references} asOf={asOf} sex={activeSex} query={query} />
       </>}
       {rows.length === 0 && <Alert severity="info">{query ? '検索条件に合う母牛がいません。' : '母牛の台帳記録がまだありません。牛台帳に登録されている母牛が分析の対象です。'}</Alert>}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
