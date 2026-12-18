@@ -300,7 +300,7 @@ export function CattleDetail() {
         if (row.recordType !== '投薬' && row.recordType !== '経過観察') return sameCow(row, selected);
         return matchesSelected(row);
       }));
-      setCalvings(calvingData.filter((row) => sameCow(row, selected)));
+      setCalvings(calvingData.filter((row) => hasBreedingAnimalLink(row)?String(resolveBoundBreedingCow(row,cattleLedger)?.id??'')===String(selected.id):sameCow(row, selected)));
       setCalves((calfData as AnyRow[]).filter((row) => isChildOf(row, selected)));
       setSales(salesData.filter((row) => sameCow(row, selected)));
       setLoading(false);
