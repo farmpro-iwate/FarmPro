@@ -15,6 +15,7 @@ after(async () => {
   else process.env.FARMPRO_DATA_DIR = previousDir;
   if (dir) await fs.rm(dir,{recursive:true,force:true});
 });
+const persisted = <T>(row:T):T => JSON.parse(JSON.stringify(row)) as T;
 const uid = 'aaaa1111-1111-4111-8111-111111111111';
 const otherUid = 'bbbb2222-2222-4222-8222-222222222222';
 const calf = (id:string, tag='1001') => ({id,calfNumber:tag,name:'試験子牛',birthday:'2026-01-01',updatedAt:'2026-12-03T00:00:00.000Z'});
@@ -31,7 +32,7 @@ test('calf: UUID stays immutable through ear-tag change and old-client omission;
     assert.equal(edited.animalUid,uid);
     assert.equal(edited.calfNumber,'1002');
     await assert.rejects(syncCalf('a',{...calf('a'),name:'stale'},{ifMatch:first.cloudUpdatedAt}),/CALF_SYNC_PRECONDITION_FAILED/);
-    assert.deepEqual(await listSyncedCalves(),[edited]);
+    assert.deepEqual(await listSyncedCalves(),[persisted(edited)]);
   });
 });
 
@@ -43,7 +44,7 @@ test('calf: UID collision including case variant and tombstone is refused', asyn
     const deleted = await deleteSyncedCalf('a',{ifMatch:first.cloudUpdatedAt});
     assert.equal(deleted.animalUid,uid);
     await assert.rejects(syncCalf('b',{...calf('b','1002'),animalUid:uid},{ifNoneMatch:'*'}),/ANIMAL_UID_CONFLICT/);
-    assert.deepEqual(await listSyncedCalves(),[deleted]);
+    assert.deepEqual(await listSyncedCalves(),[persisted(deleted)]);
   });
 });
 
@@ -57,7 +58,7 @@ test('cattle: UUID retained through tag change, no unversioned updates or delete
     assert.equal(edited.animalUid,uid);
     assert.equal(edited.earTag,'2002');
     await assert.rejects(syncCattleRecord('b',{...cow('b','2003'),animalUid:uid.toUpperCase()},{ifNoneMatch:'*'}),/ANIMAL_UID_CONFLICT/);
-    assert.deepEqual(await listSyncedCattleRecords(),[edited]);
+    assert.deepEqual(await listSyncedCattleRecords(),[persisted(edited)]);
   });
 });
 
@@ -67,8 +68,8 @@ test('legacy records need reviewed migration, even if revision matches; normal o
     const b=await syncCattleRecord('b',cow('b'));
     await assert.rejects(syncCalf('a',{...a,animalUid:uid},{ifMatch:a.cloudUpdatedAt}),/ANIMAL_UID_REVIEW_REQUIRED/);
     await assert.rejects(syncCattleRecord('b',{...b,animalUid:uid},{ifMatch:b.cloudUpdatedAt}),/ANIMAL_UID_REVIEW_REQUIRED/);
-    assert.deepEqual(await listSyncedCalves(),[a]);
-    assert.deepEqual(await listSyncedCattleRecords(),[b]);
+    assert.deepEqual(await listSyncedCalves(),[persisted(a)]);
+    assert.deepEqual(await listSyncedCattleRecords(),[persisted(b)]);
     assert.equal((await syncCalf('a',{...a,name:'旧端末の編集'})).name,'旧端末の編集');
     assert.equal((await syncCattleRecord('b',{...b,name:'旧端末の編集'})).name,'旧端末の編集');
   });
@@ -83,7 +84,7 @@ test('new UID requires explicit create-only and a valid UUID; create-only cattle
     assert.deepEqual(await listSyncedCattleRecords(),[]);
     const first=await createSyncedCattleRecordIfAbsent('idn:1234567890',{...cow('idn:1234567890'),identificationNumber:'1234567890',animalUid:uid});
     await assert.rejects(createSyncedCattleRecordIfAbsent('idn:1234567891',{...cow('idn:1234567891','2002'),identificationNumber:'1234567891',animalUid:uid}),/ANIMAL_UID_CONFLICT/);
-    assert.deepEqual(await listSyncedCattleRecords(),[first]);
+    assert.deepEqual(await listSyncedCattleRecords(),[persisted(first)]);
   });
 });
 
