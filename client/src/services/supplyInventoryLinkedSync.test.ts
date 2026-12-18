@@ -25,7 +25,7 @@ vi.mock('./authClient', () => ({
 }));
 
 type SourceStore = 'treatments' | 'breedings' | 'expenses';
-const stores = ['metadata', 'supplyInventory', 'treatments', 'breedings', 'expenses'];
+const stores = ['metadata', 'supplyInventory', 'treatments', 'breedings', 'expenses','calves','cattle'];
 const queueKey = (store: SourceStore, cloudId: string) => `supply-linked-sync:${store}:${encodeURIComponent(cloudId)}`;
 
 function stock(id = 'stock-1'): SupplyMovement {
