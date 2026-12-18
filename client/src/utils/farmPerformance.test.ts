@@ -32,6 +32,15 @@ describe('farm performance periods and denominators', () => {
     expect(october.soldCount).toBe(0); expect(october.averageShippingAge).toBe(273);
     expect(november.soldCount).toBe(1); expect(november.saleTotal).toBe(700000); expect(november.averageShippingAge).toBeNull();
   });
+  it('groups sale-date based age in the sale month, actual shipping-based age in the shipping month, without duplicate counting', () => {
+    const data = base({ calves: [calf(10, '2026-01-01'), calf(11, '2026-01-01')], sales: [
+      sale('s1', 'FIX-10', '700000'), sale('s2', 'FIX-11', '800000', '2026-11-01', ''),
+    ] });
+    const result = calc(data, '2026');
+    expect(result.periods.find(p => p.period === '2026-10')).toMatchObject({ shippingCount: 1, saleDateAgeCount: 0, averageShippingAge: 273 });
+    expect(result.periods.find(p => p.period === '2026-11')).toMatchObject({ shippingCount: 1, saleDateAgeCount: 1, averageShippingAge: 304 });
+    expect(result.total).toMatchObject({ shippingCount: 2, saleDateAgeCount: 1, averageShippingAge: 288.5 });
+  });
   it('counts a January check separately from a December service and includes unlinked mothers', () => {
     const farm = calc(base({ breedings: [{ id: 'b', cowEarTag: 'OUTSIDE', cowName: '台帳外の母', breedingMethod: '種付', inseminationDate: '2025-12-01', pregnancyCheckDate: '2026-01-01', pregnancyResult: '受胎' }] }), '2026');
     expect(farm.total.serviceCount).toBe(0); expect(farm.total.checkedCount).toBe(1); expect(farm.total.pregnancyRate).toBe(100);

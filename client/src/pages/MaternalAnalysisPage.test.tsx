@@ -293,14 +293,31 @@ describe('market comparison in mother analysis', () => {
       sales: [fixture.sales[0], { ...fixture.sales[0], id: 'unmatched-shipping', targetNumber: 'AGE-271', motherName: '未登録の母牛', shippingDate: '2025-09-29' }],
     });
     open('/analysis?scope=offspring');
-    const details = await screen.findByText('出荷日齢の集計明細（2頭）');
+    const details = await screen.findByText('出荷・販売日齢の集計明細（2頭）');
     expect(screen.getByText('母牛別に反映済み 1頭 ／ 母牛未照合 1頭')).toBeInTheDocument();
     fireEvent.click(details);
-    const table = screen.getByRole('table', { name: '出荷日齢の計算に使用した子牛' });
+    const table = screen.getByRole('table', { name: '出荷・販売日齢の計算に使用した子牛' });
     const unmatched = within(table).getByText('耳標 AGE-271').closest('tr')!;
     expect(within(unmatched).getByText('271日')).toBeInTheDocument();
     expect(within(unmatched).getByText('母牛未照合')).toBeInTheDocument();
     expect(within(unmatched).getByText('販売記録：未登録の母牛')).toBeInTheDocument();
+  });
+  it('calculates 285 days from the sale when shipping is blank and labels the source in the age detail and mother table', async () => {
+    vi.setSystemTime(new Date('2026-12-18T03:00:00Z'));
+    vi.mocked(getMaternalSnapshot).mockResolvedValue({
+      ...fixture, calves: [{ ...fixture.calves[0], birthday: '2026-02-06' }],
+      sales: [{ ...fixture.sales[0], birthday: '2026-02-06', shippingDate: '', saleDate: '2026-11-18' }],
+    });
+    open('/analysis?scope=offspring');
+    const details = await screen.findByText('出荷・販売日齢の集計明細（1頭）');
+    expect(screen.getByText('1頭（出荷日 0頭・販売日 1頭）')).toBeInTheDocument();
+    fireEvent.click(details);
+    const table = screen.getByRole('table', { name: '出荷・販売日齢の計算に使用した子牛' });
+    expect(within(table).getByText('285日')).toBeInTheDocument();
+    expect(within(table).getByText('販売日（出荷日未入力）')).toBeInTheDocument();
+    expect(within(table).getByText('2026/11/18')).toBeInTheDocument();
+    const mothers = screen.getByRole('table', { name: '母牛別の産子販売成績' });
+    expect(within(mothers).getByText('285日')).toBeInTheDocument();
   });
   it('includes legacy completed calf sales even when the mother is not matched, without inventing comparisons', async () => {
     const data: MaternalSnapshot = {

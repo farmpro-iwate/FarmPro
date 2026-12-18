@@ -15,7 +15,7 @@ import { FarmPerformancePanel } from './FarmPerformancePanel';
 import { ReproductiveEfficiencyPanel } from './ReproductiveEfficiencyPanel';
 import { buildReproductiveEfficiency } from '../utils/reproductiveEfficiency';
 import {
-  analysisDate, analysisMean, buildMaternalAnalysis, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales,
+  analysisDate, analysisMean, buildMaternalAnalysis, offspringAgeDate, offspringComparisonSex, offspringSaleDg, summarizeOffspringSales,
   type MaternalSnapshot, type MotherAnalysis, type MotherBasis, type AnalysisOffspring, type AnalysisRecord,
 } from '../utils/maternalAnalysis';
 
@@ -266,14 +266,14 @@ export function MaternalAnalysisPage() {
     .map(c => c.saleDate ? c : { ...c, price: null }));
   const historicalMetrics = summarizeOffspringSales(displayedChildren.filter(c => !c.saleDate && c.price !== null));
   // Show the exact observations contributing to the summary, including unmatched calves.
-  const shippingDetails = scopedChildren.filter(c => !c.saleConflict && c.shippingDate && c.shippingAge !== null)
+  const shippingDetails = scopedChildren.filter(c => Boolean(offspringAgeDate(c)))
     .map(child => ({ child, mother: rows.find(row => row.key === (activeBasis === 'birth' ? child.birthMother : child.geneticMother)) }));
   const unmatchedShippingCount = shippingDetails.filter(detail => !detail.mother).length;
   const selectedMarket = selectedRow ? marketSummaries.get(selectedRow.key) : undefined;
   const selectedMetrics = selectedRow ? summaries.get(selectedRow.key) : undefined;
   const comparisonMetrics = [
     { key: 'price', label: '平均販売価格', unit: '円', get: (r: MotherAnalysis) => r.averagePrice, sample: (r: MotherAnalysis) => `${r.priceCount}頭・件` },
-    { key: 'shipping', label: '平均出荷日齢', unit: '日', get: (r: MotherAnalysis) => r.averageShippingAge, sample: (r: MotherAnalysis) => `${r.shippingCount}頭` },
+    { key: 'shipping', label: '平均出荷・販売日齢', unit: '日', get: (r: MotherAnalysis) => r.averageShippingAge, sample: (r: MotherAnalysis) => `${r.shippingCount}頭` },
     { key: 'weight', label: '平均出荷・販売体重', unit: 'kg', get: (r: MotherAnalysis) => summaries.get(r.key)?.averageWeight ?? null, sample: (r: MotherAnalysis) => `${summaries.get(r.key)?.weightCount ?? 0}頭` },
     { key: 'dg', label: '平均販売日基準DG', unit: 'kg/日', get: (r: MotherAnalysis) => summaries.get(r.key)?.averageDg ?? null, sample: (r: MotherAnalysis) => `${summaries.get(r.key)?.dgCount ?? 0}頭` },
     { key: 'total', label: '販売金額合計', unit: '円', get: (r: MotherAnalysis) => summaries.get(r.key)?.totalPrice ?? null, sample: (r: MotherAnalysis) => `${r.priceCount}頭・件の価格記録` },
@@ -315,7 +315,7 @@ export function MaternalAnalysisPage() {
         <TextField select label="並び順" value={sort} onChange={e => setSort(e.target.value)} sx={fieldSx}>
           <MenuItem value="name">耳標番号順</MenuItem>
           <MenuItem value="price-desc">平均販売価格が高い順</MenuItem><MenuItem value="price-asc">平均販売価格が低い順</MenuItem>
-          <MenuItem value="age-asc">出荷日齢が若い順</MenuItem><MenuItem value="age-desc">出荷日齢が高い順</MenuItem>
+          <MenuItem value="age-asc">出荷・販売日齢が若い順</MenuItem><MenuItem value="age-desc">出荷・販売日齢が高い順</MenuItem>
           <MenuItem value="weight-desc">平均体重が大きい順</MenuItem><MenuItem value="dg-desc">平均DGが高い順</MenuItem>
           <MenuItem value="market-desc">同性別市場平均比が高い順</MenuItem><MenuItem value="total-desc">販売金額合計が多い順</MenuItem><MenuItem value="sold-desc">販売実績数が多い順</MenuItem>
         </TextField>
@@ -336,26 +336,26 @@ export function MaternalAnalysisPage() {
           ['販売金額合計（記録分）', yen(displayedMetrics.totalPrice), `${displayedMetrics.priceCount}頭・件の価格記録`],
           ['平均販売価格', yen(displayedMetrics.averagePrice), `${displayedMetrics.priceCount}頭・件の価格記録`],
           ['平均出荷・販売体重', kg(displayedMetrics.averageWeight), `${displayedMetrics.weightCount}頭の体重記録`],
-          ['平均出荷日齢', days(displayedMetrics.averageShippingAge), `${displayedMetrics.shippingCount}頭の出荷実績`],
+          ['平均出荷・販売日齢', days(displayedMetrics.averageShippingAge), `${displayedMetrics.shippingCount}頭（出荷日 ${displayedMetrics.shippingCount - displayedMetrics.saleDateAgeCount}頭・販売日 ${displayedMetrics.saleDateAgeCount}頭）`],
           ['平均販売日基準DG', dg(displayedMetrics.averageDg), `${displayedMetrics.dgCount}頭の実測記録`],
         ].map(([label, value, note]) => <Card key={label} variant="outlined"><CardContent><Metric label={label} value={value} note={note} /></CardContent></Card>)}
       </Box>
       {shippingDetails.length > 0 && <Accordion disableGutters>
         <AccordionSummary expandIcon={<ExpandMoreIcon />}><Box>
-          <Typography fontWeight={700}>出荷日齢の集計明細（{shippingDetails.length}頭）</Typography>
+          <Typography fontWeight={700}>出荷・販売日齢の集計明細（{shippingDetails.length}頭）</Typography>
           <Typography variant="body2" color={unmatchedShippingCount ? 'warning.main' : 'text.secondary'}>
             母牛別に反映済み {shippingDetails.length - unmatchedShippingCount}頭 ／ 母牛未照合 {unmatchedShippingCount}頭
           </Typography>
         </Box></AccordionSummary>
         <AccordionDetails><Stack spacing={1}>
-          {unmatchedShippingCount > 0 && <Alert severity="warning">出荷日齢を計算できても母牛を一意に特定できない記録は、農場全体に含め、母牛別の成績には加算していません。販売台帳・子牛台帳・母牛台帳を確認してください。</Alert>}
+          {unmatchedShippingCount > 0 && <Alert severity="warning">出荷・販売日齢を計算できても母牛を一意に特定できない記録は、農場全体に含め、母牛別の成績には加算していません。販売台帳・子牛台帳・母牛台帳を確認してください。</Alert>}
           <Box sx={{ overflowX: 'auto', maxHeight: 420 }}>
-            <Table size="small" stickyHeader aria-label="出荷日齢の計算に使用した子牛">
-              <TableHead><TableRow><TableCell>産子・耳標</TableCell><TableCell>母牛</TableCell><TableCell>生年月日</TableCell><TableCell>実出荷日</TableCell><TableCell>出荷日齢</TableCell></TableRow></TableHead>
+            <Table size="small" stickyHeader aria-label="出荷・販売日齢の計算に使用した子牛">
+              <TableHead><TableRow><TableCell>産子・耳標</TableCell><TableCell>母牛</TableCell><TableCell>生年月日</TableCell><TableCell>計算基準日</TableCell><TableCell>出荷・販売日齢</TableCell></TableRow></TableHead>
               <TableBody>{shippingDetails.map(({ child, mother }) => <TableRow key={child.key}>
                 <TableCell>{child.name || '名号未登録'}<Typography variant="caption" display="block">耳標 {child.number.startsWith('TEMP-') ? '未装着' : child.number || '未登録'}</Typography></TableCell>
                 <TableCell>{mother ? motherLabel(mother) : '母牛未照合'}{!mother && child.recordedSaleMother && <Typography variant="caption" display="block">販売記録：{child.recordedSaleMother}</Typography>}</TableCell>
-                <TableCell>{date(child.birthday)}</TableCell><TableCell>{date(child.shippingDate)}</TableCell><TableCell>{days(child.shippingAge)}</TableCell>
+                <TableCell>{date(child.birthday)}</TableCell><TableCell>{date(offspringAgeDate(child))}<Typography variant="caption" display="block">{child.shippingAgeBasis === 'sale' ? '販売日（出荷日未入力）' : '実出荷日'}</Typography></TableCell><TableCell>{days(child.shippingAge)}</TableCell>
               </TableRow>)}</TableBody>
             </Table>
           </Box>
@@ -388,7 +388,7 @@ export function MaternalAnalysisPage() {
         <Box sx={{ display: { xs: 'none', md: 'block' }, border: '1px solid', borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
           <Table size="small" aria-label="母牛別の産子販売成績" sx={{ tableLayout: 'fixed', '& th, & td': { overflowWrap: 'anywhere', px: 1, py: 1.5 } }}>
             <TableHead><TableRow><TableCell sx={{ width: '18%' }}>母牛</TableCell>
-              <TableCell sx={{ width: '16%' }}>販売実績</TableCell><TableCell>平均販売価格</TableCell><TableCell>平均体重</TableCell><TableCell>平均出荷日齢</TableCell><TableCell>平均DG（販売日）</TableCell><TableCell>市場相場対比</TableCell>
+              <TableCell sx={{ width: '16%' }}>販売実績</TableCell><TableCell>平均販売価格</TableCell><TableCell>平均体重</TableCell><TableCell>平均出荷・販売日齢</TableCell><TableCell>平均DG（販売日）</TableCell><TableCell>市場相場対比</TableCell>
               <TableCell sx={{ width: 64 }}>履歴</TableCell></TableRow></TableHead>
             <TableBody>{rows.map(row => {
               const metrics = summaries.get(row.key)!;
@@ -409,7 +409,7 @@ export function MaternalAnalysisPage() {
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 1.5, my: 2 }}>
             <Metric label="販売実績" value={`${metrics.saleCount}頭・件`} note={sexText(metrics) || '販売記録なし'} /><Metric label="産子記録" value={`${row.offspring.length}頭・件`} />
             <Metric label="平均販売価格" value={yen(row.averagePrice)} note={`${row.priceCount}頭・件`} /><Metric label="販売金額合計（記録分）" value={yen(metrics.totalPrice)} note={`${metrics.priceCount}頭・件`} />
-            <Metric label="平均出荷・販売体重" value={kg(metrics.averageWeight)} note={`${metrics.weightCount}頭`} /><Metric label="平均出荷日齢" value={days(row.averageShippingAge)} note={`${row.shippingCount}頭`} />
+            <Metric label="平均出荷・販売体重" value={kg(metrics.averageWeight)} note={`${metrics.weightCount}頭`} /><Metric label="平均出荷・販売日齢" value={days(row.averageShippingAge)} note={`${row.shippingCount}頭`} />
             <Metric label="平均販売日基準DG" value={dg(metrics.averageDg)} note={`${metrics.dgCount}頭`} />
             <Box><Typography variant="body2" color="text.secondary">市場相場対比</Typography><MarketSummaryText summary={marketSummaries.get(row.key)!} count={metrics.saleCount} /></Box>
           </Box><Button variant="outlined" fullWidth onClick={() => setSelected(row.key)} sx={{ minHeight: 44 }}>{motherLabel(row)}の詳細</Button>
@@ -424,7 +424,7 @@ export function MaternalAnalysisPage() {
           <Typography fontWeight={800}>全期間の記録から分かる特徴</Typography>
           <Typography>{selectedRow.intervals.length ? `分娩間隔は平均${days(selectedRow.averageInterval)}、最短${days(Math.min(...selectedRow.intervals))}〜最長${days(Math.max(...selectedRow.intervals))}（${selectedRow.intervals.length}間隔）。` : '分娩間隔を比較できる記録が不足しています。'}</Typography>
           <Typography>{selectedRow.priceCount ? `産子の平均販売価格は${yen(selectedRow.averagePrice)}（${selectedRow.priceCount}頭・件）。` : '比較できる産子の販売価格がまだありません。'}</Typography>
-          <Typography>{selectedRow.shippingCount ? `平均出荷日齢は${days(selectedRow.averageShippingAge)}（${selectedRow.shippingCount}頭）。` : '生年月日と実出荷日が揃った記録がまだありません。'}</Typography>
+          <Typography>{selectedRow.shippingCount ? `平均出荷・販売日齢は${days(selectedRow.averageShippingAge)}（${selectedRow.shippingCount}頭）。` : '生年月日と実出荷日、または販売済みの販売日が揃った記録がまだありません。'}</Typography>
           <Typography variant="body2" color="text.secondary">表示中の母牛全体：分娩間隔 {days(analysisMean(allIntervals))} ／ 販売価格 {yen(analysisMean(allPrices))}。価格は市場・販売年・性別・父牛などでも変わります。母牛の優劣を自動判定するものではありません。</Typography>
         </Box>
         {selectedEfficiency && <>
@@ -463,7 +463,7 @@ export function MaternalAnalysisPage() {
                 <Metric label="平均販売価格" value={yen(m.averagePrice)} note={`${m.priceCount}頭・件`} />
                 <Metric label="販売金額合計（記録分）" value={yen(m.totalPrice)} note={`${m.priceCount}頭・件`} />
                 <Metric label="平均体重" value={kg(m.averageWeight)} note={`${m.weightCount}頭`} />
-                <Metric label="平均出荷日齢" value={days(m.averageShippingAge)} note={`${m.shippingCount}頭`} />
+                <Metric label="平均出荷・販売日齢" value={days(m.averageShippingAge)} note={`${m.shippingCount}頭`} />
                 <Metric label="平均販売日基準DG" value={dg(m.averageDg)} note={`${m.dgCount}頭`} />
               </Box>
             </Box>;
@@ -478,7 +478,7 @@ export function MaternalAnalysisPage() {
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>耳標 {child.number.startsWith('TEMP-') ? '未装着' : child.number || '記録なし'} ／ {child.sources.join('・')}</Typography>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2,minmax(0,1fr))', sm: 'repeat(3,minmax(0,1fr))' }, gap: 1.5, mt: 1.5 }}>
             <Metric label="生年月日" value={date(child.birthday)} /><Metric label="性別" value={child.sex || '記録なし'} /><Metric label="父牛" value={child.sire || '記録なし'} />
-            <Metric label="出荷日" value={date(child.shippingDate)} /><Metric label="出荷日齢" value={days(child.shippingAge)} /><Metric label="販売日" value={date(child.saleDate)} />
+            <Metric label="出荷日" value={date(child.shippingDate)} /><Metric label="出荷・販売日齢" value={days(child.shippingAge)} note={child.shippingAge === null ? undefined : child.shippingAgeBasis === 'sale' ? '販売日基準（出荷日未入力）' : '実出荷日基準'} /><Metric label="販売日" value={date(child.saleDate)} />
             <Metric label="販売価格" value={child.saleConflict ? '要確認・集計除外' : yen(child.price)} /><Metric label="出荷・販売体重" value={kg(child.weight)} />
             {scope === 'offspring' && <><Metric label="市場名" value={child.marketName || '記録なし'} /><Metric label="販売時の性別" value={child.saleSex || '記録なし'} /><Metric label="出生体重" value={kg(child.birthWeight ?? null)} /><Metric label="販売日基準DG" value={dg(offspringSaleDg(child))} /></>}
           </Box>
@@ -489,7 +489,7 @@ export function MaternalAnalysisPage() {
         </Box>)}
       </Stack></CardContent></Card>}
       {scope === 'offspring' && <Accordion disableGutters><AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography fontWeight={700}>産子・販売の集計方法</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>
-        <Typography variant="body2">出荷日齢＝実出荷日−生年月日（生まれた日は0日）。販売日や出荷予定日では代用しません。価格は販売済みの販売額と取込産子履歴の記載額を使用し、同じ産子の販売記録があれば販売記録を優先します。未入力は0円にしません。</Typography>
+        <Typography variant="body2">出荷・販売日齢＝実出荷日−生年月日（生まれた日は0日）。実出荷日が未入力の販売済み子牛のみ、販売日−生年月日で計算します。出荷予定日や不正な実出荷日は使用せず、実出荷日の記録は変更しません。価格は販売済みの販売額と取込産子履歴の記載額を使用し、同じ産子の販売記録があれば販売記録を優先します。未入力は0円にしません。</Typography>
         <Typography variant="body2">上部の台帳実績は実販売日のある記録、母牛ごとの参考成績は実販売日または取込販売価格を確認できる産子です。販売金額合計は金額の記録がある分だけを合計します。出荷・販売体重の記録を平均し、DGは実販売日までの日数と記録された出生体重・販売体重から計算します。必要な記録がない場合は推測しません。性別は販売時の記録を優先し、雌と雄・去勢が矛盾する場合は不明に分類します。</Typography>
         <Typography variant="body2">価格は記録された金額の単純比較です。税込・税抜、市場、販売時期、性別などの条件を揃えて確認してください。経費控除後の利益とは異なります。</Typography>
       </Stack></AccordionDetails></Accordion>}
