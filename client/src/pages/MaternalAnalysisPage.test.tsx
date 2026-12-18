@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildMotherRenewalSupport } from '../utils/motherRenewalSupport';
 import { MaternalAnalysisPage } from './MaternalAnalysisPage';
 import { getMaternalSnapshot } from '../services/maternalAnalysisApi';
 import { buildMaternalAnalysis, type MaternalSnapshot } from '../utils/maternalAnalysis';
@@ -31,7 +32,7 @@ describe('mother analysis page', () => {
     open(`/analysis?scope=${scope}`);
     expect(await screen.findByRole('table', { name: '母牛別の繁殖成績' })).toBeInTheDocument();
     const tabs = within(screen.getByRole('tablist', { name: '分析の対象' }));
-    expect(tabs.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['農場全体', '繁殖成績', '産子・販売成績']);
+    expect(tabs.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['農場全体', '繁殖成績', '産子・販売成績', '母牛更新・後継牛']);
     expect(screen.getByRole('tab', { name: '繁殖成績' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('tab', { name: '母牛の繁殖成績' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('table', { name: '母牛別の繁殖成績' })).toHaveLength(1);
@@ -396,6 +397,66 @@ describe('offspring performance period selector', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', {name:'集計期間'}));
     fireEvent.click(screen.getByRole('option', {name:'生涯成績（全期間）'}));
     expect(within(market).getAllByRole('article')).toHaveLength(4);
+    expect(saveMarketBenchmark).not.toHaveBeenCalled();
+  });
+});
+
+const renewalFixture: MaternalSnapshot = {
+  ...fixture,
+  cattle: [
+    {...fixture.cattle[0], stage: '繁殖牛'},
+    {...fixture.cattle[1], stage: '繁殖牛'},
+    {id: 3, name:'販売牛', earTag:'0555', sex:'雌', stage:'繁殖牛'},
+    {id: 4, name:'検証育成', earTag:'0666', sex:'雌', stage:'育成牛', birthday:'2026-01-01'},
+    {id: 5, name:'死亡牛', earTag:'0777', sex:'雌', managementStatus:'死亡・その他'},
+  ],
+  calves: [
+    ...fixture.calves,
+    {id: 11, name:'候補雌', calfNumber:'C11', sex:'雌', birthday:'2026-01-01', motherCowId:'0123', motherName:'検証母A', currentWeight:220, managementStatus:'繁殖候補として留保'},
+    {id: 12, name:'販売子牛', calfNumber:'C12', sex:'雌', birthday:'2026-01-01'},
+    {id: 13, name:'雄子牛', calfNumber:'C13', sex:'雄', birthday:'2026-01-01'},
+    {id: 14, name:'旧状態のみ販売', calfNumber:'C14', sex:'雌', birthday:'2026-01-01', managementStatus:'販売済み'},
+    {id: 15, name:'移行子牛', calfNumber:'0666', sex:'雌', birthday:'2026-01-01'},
+    {id: 16, name:'ET雌', calfNumber:'C16', sex:'雌', birthday:'2026-02-01', breedingMethod:'受精卵移植', geneticMotherCowId:'0123', geneticMotherCowName:'検証母A', recipientCowId:'0456', recipientCowName:'検証母B'},
+  ],
+  sales: [...fixture.sales,
+    {id:'s2', targetType:'子牛', targetNumber:'C12', calfId:11, status:'販売済み', saleDate:'2026-09-01', birthday:'2026-01-01'},
+    {id:'s3', targetType:'成牛', targetNumber:'0555', status:'販売済み', saleDate:'2026-05-01'},
+  ],
+};
+describe('renewal decision support (read only)', () => {
+  it('keeps resident females, excludes confirmed sales and inactive cattle, and separates ET ancestry without editing data', () => {
+    const before = JSON.stringify(renewalFixture);
+    const today = '2026-11-09';
+    const analysis = buildMaternalAnalysis(renewalFixture, {today, basis:'birth'});
+    const result = buildMotherRenewalSupport(renewalFixture, analysis, today);
+    expect(result.mothers.map(m=>m.id)).toEqual(['1','2']);
+    expect(result.candidates.map(c=>c.key).sort()).toEqual(['calf:11','calf:14','calf:16','cattle:4']);
+    const calf = result.candidates.find(c=>c.key==='calf:11')!;
+    expect(calf.weight).toBe(220);
+    expect(calf.geneticDam).toBe('検証母A（耳標 0123）');
+    expect(calf.geneticDamSales?.averagePrice).toBe(700000);
+    expect(result.candidates.find(c=>c.key==='calf:14')?.status).toBe('育成中');
+    const et = result.candidates.find(c=>c.key==='calf:16')!;
+    expect(et.geneticDam).toBe('検証母A（耳標 0123）');
+    expect(et.birthDam).toBe('検証母B（耳標 0456）');
+    expect(JSON.stringify(renewalFixture)).toBe(before);
+  });
+  it('opens the renewal tab and switches to candidate evidence without saving', async () => {
+    vi.mocked(getMaternalSnapshot).mockResolvedValue(renewalFixture);
+    open('/analysis?scope=renewal');
+    const region = await screen.findByRole('region', {name:'母牛更新・後継牛選定'});
+    expect(screen.getByRole('tab', {name:'母牛更新・後継牛'})).toHaveAttribute('aria-selected','true');
+    expect(within(region).getByText('検証母A（耳標 0123）')).toBeInTheDocument();
+    expect(within(region).queryByText(/販売牛（/)).not.toBeInTheDocument();
+    fireEvent.click(within(region).getByRole('button',{name:'後継牛の検討（4頭）'}));
+    expect(within(region).getByText('候補雌（耳標 C11）')).toBeInTheDocument();
+    expect(within(region).getByText('220kg')).toBeInTheDocument();
+    expect(within(region).getByText('分娩母：検証母B（耳標 0456）')).toBeInTheDocument();
+    expect(within(region).queryByText(/販売子牛（/)).not.toBeInTheDocument();
+    fireEvent.change(within(region).getByLabelText('名号・耳標番号で検索'), {target:{value:'C11'}});
+    expect(within(region).getAllByRole('link')).toHaveLength(1);
+    expect(within(region).getByRole('link',{name:'子牛カルテ'})).toHaveAttribute('href','/calves/11');
     expect(saveMarketBenchmark).not.toHaveBeenCalled();
   });
 });
