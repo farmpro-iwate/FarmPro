@@ -272,4 +272,35 @@ describe('market comparison in mother analysis', () => {
     expect(within(table).getByText('検証母B')).toBeInTheDocument();
     expect(saveMarketBenchmark).not.toHaveBeenCalled();
   });
+  it('includes legacy completed calf sales even when the mother is not matched, without inventing comparisons', async () => {
+    const data: MaternalSnapshot = {
+      ...fixture,
+      sales: [
+        { ...fixture.sales[0], sex: '去勢', marketName: '検証市場' },
+        { ...fixture.sales[0], id: 'legacy', targetNumber: 'LEGACY-1', targetName: '', birthday: '', motherName: '', saleDate: '2025-09-17', salePrice: '765000', sex: '', marketName: '' },
+        { ...fixture.sales[0], id: 'adult', targetType: '成牛', targetNumber: 'ADULT-1', saleDate: '2025-08-20' },
+        { ...fixture.sales[0], id: 'planned', status: '出荷予定', targetNumber: 'PLAN-1', saleDate: '2025-07-16' },
+      ],
+    };
+    vi.mocked(getMaternalSnapshot).mockResolvedValue(data);
+    open('/analysis?scope=offspring');
+    const panel = await screen.findByRole('region', { name: '市場相場比較' });
+    expect(within(panel).getAllByRole('article')).toHaveLength(2);
+    fireEvent.mouseDown(within(panel).getByRole('combobox', { name: '市場開催日' }));
+    expect(screen.getByRole('option', { name: '2025/10/02' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '2025/08/20' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: '2025/07/16' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: '2025/09/17' }));
+    const legacy = within(panel).getByRole('article', { name: /母牛未照合/ });
+    expect(within(legacy).getByText(/母牛：未照合/)).toBeInTheDocument();
+    expect(within(legacy).getByText(/LEGACY-1/)).toBeInTheDocument();
+    expect(within(legacy).getByText('765,000円')).toBeInTheDocument();
+    expect(within(legacy).getAllByText('未比較')).toHaveLength(3);
+    expect(within(panel).getAllByText('比較済み 0頭 / 1頭')).toHaveLength(2);
+    fireEvent.mouseDown(within(panel).getByRole('combobox', { name: '比較する母牛' }));
+    expect(screen.getByRole('option', { name: '母牛未照合' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: '母牛未照合' }));
+    expect(within(panel).getAllByRole('article')).toHaveLength(1);
+    expect(saveMarketBenchmark).not.toHaveBeenCalled();
+  });
 });
