@@ -5,6 +5,8 @@ import { requireReadOnlyAuth } from '../authMiddleware';
 import { currentFarmId } from '../farmContext';
 import { lifecycleLock, safeId, strictRead, withdrawalCompletions } from '../accountLifecycle';
 
+import { inspectHistoricalCloudAnimalSources } from '../animalUidHistoricalInspection';
+
 export const animalUidMigrationRouter = Router();
 const fields = ['animalUid', 'identificationNumber', 'syncRecordId', 'syncId', 'calfNumber', 'earTag',
   'birthday', 'birthDate', 'calvingId', 'deletedAt'] as const;
@@ -24,6 +26,18 @@ function project(value: unknown) {
   });
 }
 
+async function assertFarmDirectory(root: string, farmId: string) {
+  // Reject redirected farm directories instead of inspecting another farm.
+  for (const part of ['farms', `farms/${farmId}`]) {
+    try {
+      const stat = await fs.lstat(path.join(root, part));
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('MIGRATION_FARM_PATH_INVALID');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+}
+
 animalUidMigrationRouter.get('/snapshot', requireReadOnlyAuth, async (_req, res) => {
   res.set('Cache-Control', 'no-store');
   const user = res.locals.authUser;
@@ -39,15 +53,7 @@ animalUidMigrationRouter.get('/snapshot', requireReadOnlyAuth, async (_req, res)
     const result = await lifecycleLock(async root => {
       const closed = await withdrawalCompletions(root);
       if (closed.some(row => row.farmId === farmId)) throw new Error('FARM_WITHDRAWN');
-      // Reject redirected farm directories instead of inspecting another farm.
-      for (const part of ['farms', `farms/${farmId}`]) {
-        try {
-          const stat = await fs.lstat(path.join(root, part));
-          if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('MIGRATION_FARM_PATH_INVALID');
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        }
-      }
+      await assertFarmDirectory(root, farmId);
       const calves = await strictRead(root, `farms/${farmId}/calves-sync.json`, true);
       const cattle = await strictRead(root, `farms/${farmId}/cattle-record-sync.json`, true);
       const missing = [...(calves === undefined ? ['calves'] : []), ...(cattle === undefined ? ['cattle'] : [])];
@@ -63,5 +69,26 @@ animalUidMigrationRouter.get('/snapshot', requireReadOnlyAuth, async (_req, res)
     res.json(result.snapshot);
   } catch {
     res.status(503).json({ code: 'MIGRATION_SOURCE_UNAVAILABLE', message: 'クラウドの元記録を安全に読み取れません。照合を中止しました。' });
+  }
+});
+
+animalUidMigrationRouter.get('/history', requireReadOnlyAuth, async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const user = res.locals.authUser;
+  const farmId = currentFarmId();
+  if (!user || user.role !== 'owner' || !safeId(farmId) || user.farmId !== farmId ||
+      !['standard', 'pro'].includes(user.plan)) {
+    res.status(403).json({ message: '農場管理者のクラウド同期契約を確認できません。' });
+    return;
+  }
+  try {
+    const review = await lifecycleLock(async root => {
+      if ((await withdrawalCompletions(root)).some(row => row.farmId === farmId)) throw new Error('FARM_WITHDRAWN');
+      await assertFarmDirectory(root, farmId);
+      return inspectHistoricalCloudAnimalSources(root, farmId);
+    });
+    res.json(review);
+  } catch {
+    res.status(503).json({ code: 'MIGRATION_SOURCE_UNAVAILABLE', message: '過去のクラウド記録を安全に確認できません。' });
   }
 });
