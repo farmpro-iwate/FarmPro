@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import type { Server } from 'node:http';
 import { createPasswordHash, createToken, type AuthUser, type FarmProUser } from '../../../server/src/authStore';
 import { requireAuth } from '../../../server/src/authMiddleware';
+import { animalUidMigrationRouter } from '../../../server/src/routes/animalUidMigration';
 import { cattleRouter } from '../../../server/src/routes/cattle';
 import { calvesRouter } from '../../../server/src/routes/calves';
 import type { CattleInput } from '../types/cattle';
@@ -147,6 +148,7 @@ beforeEach(async () => {
 
   const app = express();
   app.use(express.json());
+  app.use('/api/animal-uid-migration', animalUidMigrationRouter);
   app.use('/api', requireAuth);
   app.use('/api/cattle', cattleRouter);
   app.use('/api/calves', calvesRouter);
@@ -475,4 +477,101 @@ it.each(['cattle', 'calves'] as const)('%s: remote UID mismatch, omission and du
     await pull(pc, kind);
     expect(await pc.repository.getAllRecords(kind)).toEqual([original]);
   }
+});
+
+it('migration inspection reads independent PC/phone/cloud ledgers without changing any originals', async () => {
+  const pc = await enterBrowser(undefined, users[0]);
+  const savedCow = await create(pc, 'cattle');
+  const savedCalf = await create(pc, 'calves');
+  const { captureDeviceAnimalMigrationSnapshot: pcCapture, captureCloudAnimalMigrationSnapshot: cloudCapture } = await import('./animalUidMigrationCapture');
+  const pcBefore = [await pc.repository.getAllRecords('cattle'), await pc.repository.getAllRecords('calves')];
+  const beforeCloud = await Promise.all([raw(file('cattle')), raw(file('calves'))]);
+  // Include a pending source row and a tombstone without exporting unrelated private content.
+  await pc.repository.saveRecord('calves', { id: 99, calfNumber: 'TEMP-OLD', cloudSyncPending: true,
+    animalSyncOrigin: { ownerId: 'private-queue-owner' }, note: 'private note' });
+  const pcAll = await pc.repository.getAllRecords('calves');
+  const pcSnapshot = await pcCapture('pc', farmId);
+  expect(pcSnapshot.calves).toHaveLength(2);
+  expect(pcSnapshot.calves.find(row => row.id === 99)).toMatchObject({ animalSyncOrigin: true, cloudSyncPending: true });
+  expect(JSON.stringify(pcSnapshot)).not.toContain('private');
+  expect(await pc.repository.getAllRecords('cattle')).toEqual(pcBefore[0]);
+  expect(await pc.repository.getAllRecords('calves')).toEqual(pcAll);
+  const cloudSnapshot = await cloudCapture(farmId);
+  expect(cloudSnapshot.cattle[0].animalUid).toBe(savedCow.animalUid);
+  expect(cloudSnapshot.calves[0].animalUid).toBe(savedCalf.animalUid);
+  expect(await Promise.all([raw(file('cattle')), raw(file('calves'))])).toEqual(beforeCloud);
+  const phone = await enterBrowser(undefined, users[1]);
+  await pull(phone, 'cattle');
+  await pull(phone, 'calves');
+  const { captureDeviceAnimalMigrationSnapshot: phoneCapture } = await import('./animalUidMigrationCapture');
+  const phoneSnapshot = await phoneCapture('phone', farmId);
+  const { planAnimalUidMigration } = await import('./animalUidMigrationPlan');
+  const report = planAnimalUidMigration(farmId, [pcSnapshot, phoneSnapshot, cloudSnapshot]);
+  expect(report.groups.filter(g => g.status === 'consistent-uid')).toHaveLength(2);
+  expect(report.groups.filter(g => g.reasons.includes('pending-or-unconfirmed'))).toHaveLength(1);
+  expect(report.canWrite).toBe(false);
+  expect(await Promise.all([raw(file('cattle')), raw(file('calves'))])).toEqual(beforeCloud);
+}, 20000);
+
+it('migration inspection rejects missing cloud file without creating it, but preserves an explicit empty ledger', async () => {
+  await enterBrowser(undefined, users[0]);
+  const { captureCloudAnimalMigrationSnapshot } = await import('./animalUidMigrationCapture');
+  const original = await captureCloudAnimalMigrationSnapshot(farmId);
+  expect(original).toMatchObject({ complete: true, calves: [], cattle: [] });
+  await fs.unlink(path.join(root, file('calves')));
+  await expect(captureCloudAnimalMigrationSnapshot(farmId)).rejects.toThrow('未作成');
+  await expect(fs.stat(path.join(root, file('calves')))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await raw(file('cattle'))).toBe('[]');
+  await fs.writeFile(path.join(root, file('calves')), 'broken-json');
+  await expect(captureCloudAnimalMigrationSnapshot(farmId)).rejects.toThrow('安全に読み取れません');
+  expect(await raw(file('calves'))).toBe('broken-json');
+});
+
+it('migration inspection reads only authenticated farm and preserves cloud tombstones, rejects wrong local farm and Free cloud capture', async () => {
+  await enterBrowser(undefined, users[0]);
+  const { captureCloudAnimalMigrationSnapshot, captureDeviceAnimalMigrationSnapshot } = await import('./animalUidMigrationCapture');
+  await fs.writeFile(path.join(root, file('calves')), JSON.stringify([
+    { id: 'deleted-one', deletedAt: '2026-01-01', animalUid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', note: 'private' },
+  ]));
+  const result = await captureCloudAnimalMigrationSnapshot(farmId);
+  expect(result.calves).toEqual([{ id: 'deleted-one', deletedAt: '2026-01-01', animalUid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }]);
+  await expect(captureCloudAnimalMigrationSnapshot(otherFarmId)).rejects.toThrow('農場管理者');
+  await expect(captureDeviceAnimalMigrationSnapshot('pc', otherFarmId)).rejects.toThrow('農場管理者');
+  const other = await nativeFetch(origin + '/api/animal-uid-migration/snapshot', { headers: { Authorization: 'Bearer ' + createToken(authUser(users[2])) } });
+  expect(other.status).toBe(200);
+  expect(await other.json()).toMatchObject({ farmId: otherFarmId, calves: [{ id: 'manual-calf:other' }] });
+  const free = await nativeFetch(origin + '/api/animal-uid-migration/snapshot', { headers: { Authorization: 'Bearer ' + createToken(authUser(users[3])) } });
+  expect(free.status).toBe(403);
+  const unauthenticated = await nativeFetch(origin + '/api/animal-uid-migration/snapshot');
+  expect(unauthenticated.status).toBe(401);
+});
+
+it('migration authentication does not initialize an absent users file', async () => {
+  const original = await raw('users.json');
+  await fs.unlink(path.join(root, 'users.json'));
+  try {
+    const response = await nativeFetch(origin + '/api/animal-uid-migration/snapshot', { headers: { Authorization: 'Bearer ' + createToken(authUser(users[0])) } });
+    expect(response.status).toBe(401);
+    await expect(fs.stat(path.join(root, 'users.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally { await fs.writeFile(path.join(root, 'users.json'), original); }
+});
+
+it('migration device inspection does not create a missing IndexedDB or upgrade an older database', async () => {
+  vi.resetModules();
+  const factory = new IDBFactory();
+  vi.stubGlobal('indexedDB', factory);
+  signIn(users[0]);
+  const { captureDeviceAnimalMigrationSnapshot } = await import('./animalUidMigrationCapture');
+  const name = 'farmpro-local-farm-' + encodeURIComponent(farmId);
+  await expect(captureDeviceAnimalMigrationSnapshot('pc', farmId)).rejects.toThrow('未作成');
+  expect(await factory.databases()).toEqual([]);
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = factory.open(name, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('cattle', { keyPath: 'id' });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  db.close();
+  await expect(captureDeviceAnimalMigrationSnapshot('pc', farmId)).rejects.toThrow('揃っていません');
+  expect(await factory.databases()).toEqual([{ name, version: 1 }]);
 });
