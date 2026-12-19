@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chromium, webkit, devices } from 'playwright';
+import { pathToFileURL } from 'node:url';
+const { chromium, webkit, devices } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE).href);
 const farmId = 'browser-fixture-farm';
 const origin = 'http://localhost:5173';
 const browserUrl = origin + '/fixture-947-browser.html';
