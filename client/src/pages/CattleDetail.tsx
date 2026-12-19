@@ -2,6 +2,7 @@ import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breed
 import { resolveHistoryCalvingCow, resolveHistorySaleCow } from '../services/legacyHistoryAnimal';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { AnimalActivityRecords } from '../components/AnimalActivityRecords';
+import { QrAnimalLabelButton } from '../components/QrAnimalLabelButton';
 import { medicationHistoryDetail, resolveTreatmentAnimal, TreatmentHistoryPanel, treatmentHistoryEditPath } from '../components/TreatmentHistory';
 import { AnimalLifecycleCard } from '../components/AnimalLifecycleCard';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
@@ -720,10 +721,11 @@ export function CattleDetail() {
 
   return (
     <Stack spacing={1.5}>
-      <Stack direction="row" spacing={1} className="no-print">
+      <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" className="no-print">
         <Button component={RouterLink} to={isSold ? '/cattle/sold' : isDeceased ? `${cattleListPath}?state=deceased` : cattleListPath} variant="outlined">{isSold ? '販売済み牛一覧へ戻る' : isDeceased ? '死亡履歴へ戻る' : '個体一覧へ戻る'}</Button>
         <Button component={RouterLink} to={`/cattle/${cattle.id}/edit`} variant="outlined">編集</Button>
         <Button variant="contained" onClick={() => window.print()}>印刷する</Button>
+        {canRegisterActivity && <QrAnimalLabelButton kind="cattle" animal={cattle} />}
       </Stack>
       <Card className="print-card"><CardContent sx={{ p: { xs: 1.5, sm: 2 }, '&:last-child': { pb: { xs: 1.5, sm: 2 } } }}><Stack spacing={1.25}>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} alignItems={{ sm: 'center' }}>

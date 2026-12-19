@@ -127,7 +127,10 @@ export function QrPenManagementPage() {
           <Box sx={{ minWidth: 0 }}><Typography fontWeight={800} sx={{ overflowWrap: 'anywhere' }}>{p.name}</Typography>
             <Typography variant="body2" color="text.secondary">配置記録 {p.placementCount}件</Typography>
             {p.unverifiedCount > 0 && <Typography color="warning.dark" variant="body2">照合できない配置 {p.unverifiedCount}件（自動で変更しません）</Typography>}</Box>
-          <Button component={RouterLink} to={'/qr-management/pens/' + encodeURIComponent(p.id)} variant="outlined" sx={{ minHeight: 44 }}>個体一覧を開く</Button>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <Button component={RouterLink} to={'/qr-management/pens/' + encodeURIComponent(p.id)} variant="outlined" sx={{ minHeight: 44 }}>個体一覧を開く</Button>
+            {activeOwner && <Button component={RouterLink} to="/qr-management/labels" state={{ qrLabelTarget: { kind: 'pen', id: p.id, name: p.name } }} variant="outlined" sx={{ minHeight: 44 }}>QR発行・印刷</Button>}
+          </Stack>
         </Stack>
       </CardContent></Card>)}</Stack>
       {activeOwner && snapshot.pens.length > 0 && <Card variant="outlined"><CardContent><Stack spacing={1.5}>

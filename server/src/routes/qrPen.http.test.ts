@@ -109,10 +109,19 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
   assert.equal(detail.animals[0].syncId,'ear:9001');
   const issue=(kind:string,recordId:string)=>request('owner-a','/labels/rotate','POST',{kind,recordId});
   assert.equal((await issue('cattle','11')).status,400);
-  const penLabel=await issue('pen',penId);assert.equal(penLabel.status,201);
+  const status=(kind:string,recordId:string,actor='owner-a')=>request(actor,'/labels/status','POST',{kind,recordId});
+  const firstIssue=(kind:string,recordId:string)=>request('owner-a','/labels/issue','POST',{kind,recordId});
+  assert.equal((await status('pen',penId,'owner-b')).status,403);
+  assert.deepEqual(await (await status('pen',penId)).json(),{issued:false});
+  // Merely opening the print screen does not create a token ledger.
+  await assert.rejects(fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8'), {code:'ENOENT'});
+  const parallel=await Promise.all([firstIssue('pen',penId),firstIssue('pen',penId)]);
+  assert.deepEqual(parallel.map(r=>r.status).sort(),[201,409]);
+  const penLabel=parallel.find(r=>r.status===201)!;
+  assert.deepEqual(await (await status('pen',penId)).json(),{issued:true});
   const penToken=(await penLabel.json() as {token:string}).token;
   assert.deepEqual(await (await request('owner-a','/resolve','POST',{token:penToken})).json(),{kind:'pen',penId});
-  const label=await issue('cattle',cow.id);assert.equal(label.status,201);
+  const label=await firstIssue('cattle',cow.id);assert.equal(label.status,201);
   const token=(await label.json() as {token:string}).token;
   const resolve=(t:string,actor='owner-a')=>request(actor,'/resolve','POST',{token:t});
   assert.equal((await resolve(token,'owner-b')).status,403);
@@ -121,6 +130,10 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
   assert.equal(resultBody.animal.syncId,'ear:9001');
   assert.equal(resultBody.animal.name,'さくら');
   const stored=await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8');
+  assert.deepEqual(await (await status('cattle',cow.id)).json(),{issued:true});
+  assert.equal((await firstIssue('cattle',cow.id)).status,409);
+  assert.equal((await resolve(token)).status,200);
+  assert.equal(await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8'),stored);
   assert.ok(!stored.includes(token));assert.ok(stored.includes(digestQrToken(token)));
   const second=await issue('cattle',cow.id);assert.equal(second.status,201);
   const next=(await second.json() as {token:string}).token;
@@ -134,6 +147,7 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
   finally {await putFixture(farmA,'cattle-record-sync.json',original);}
   assert.equal((await request('owner-a','/labels/revoke','POST',{kind:'cattle',recordId:cow.id})).status,200);
   assert.equal((await resolve(next)).status,404);
+  assert.deepEqual(await (await status('cattle',cow.id)).json(),{issued:false});
   process.env.FARMPRO_QR_PILOT_UNTIL='2020-01-01T00:00:00Z';
   assert.equal((await resolve(penToken)).status,403);
 });
