@@ -1,0 +1,42 @@
+name: Verify market sync in isolated desktop and mobile browsers
+on:
+  push:
+    branches:
+      - test/947-market-sync-browser-20261219
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix client
+      - run: npm ci --prefix server
+      - run: npm --prefix client test -- src/services/marketBenchmarkSync.test.ts src/services/marketBenchmarkSync.integration.test.ts
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium webkit
+      - name: Run exact candidate market sync with temporary JSON store and independent browser databases
+        shell: bash
+        run: |
+          set -euo pipefail
+          export FARMPRO_DATA_DIR="$(mktemp -d)"
+          (cd server && node --import tsx src/marketSyncBrowserFixture.ts) > "$RUNNER_TEMP/market-server.log" 2>&1 &
+          SERVER=$!
+          (cd client && ./node_modules/.bin/vite --config vite.market-sync-fixture.config.ts) > "$RUNNER_TEMP/market-vite.log" 2>&1 &
+          VITE=$!
+          trap 'kill "$SERVER" "$VITE" 2>/dev/null || true; rm -rf "$FARMPRO_DATA_DIR"' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:18182/market-sync-fixture.html >/dev/null &&
+               curl -fsS -H 'Authorization: Bearer test-a' http://127.0.0.1:18181/api/market-benchmarks/record-sync >/dev/null; then break; fi
+            sleep 1
+          done
+          python scripts/market-sync-browser-test.py
