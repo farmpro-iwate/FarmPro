@@ -45,3 +45,22 @@ export function expenseSourceKey(row:Row):string|undefined{
  if(!type||type==='manual'||!id)return undefined;
  return JSON.stringify(type==='feed-purchase'?[type,id]:[type,id,String(row.category??'').trim(),String(row.sourceDetail??'').trim()]);
 }
+
+/** A legacy expense's animalId belongs to the originating device. Preserve a
+ * verified existing local selection; never use an incoming numeric key to
+ * select an animal or assign a shared UID. The historical tag, name and all
+ * financial/source fields remain unchanged when the selection is uncertain. */
+export function localizeReceivedExpenseAnimal<T extends Row>(row:T,original:Row|undefined,calves:readonly Row[],cattle:readonly Row[]):T{
+ if(hasExpenseAnimalLink(row))return localizeExpenseAnimal(row,calves,cattle);
+ const kind=row.animalType;
+ if(kind!=='calf'&&kind!=='cattle')return row;
+ if(row.animalId===undefined&&original?.animalId===undefined)return row;
+ const text=(v:unknown)=>String(v??'').trim();
+ const tag=text(row.animalEarTag);
+ const ledger=kind==='calf'?calves:cattle;
+ const candidates=ledger.filter(animal=>tag&&text(kind==='calf'?(animal.calfNumber||animal.earTag):animal.earTag)===tag);
+ const animal=candidates.length===1?candidates[0]:undefined;
+ const confirmed=Boolean(animal&&!animal.deletedAt&&original&&original.animalType===kind&&
+  text(original.animalEarTag)===tag&&text(original.animalId)&&text(original.animalId)===text(animal.id));
+ return {...row,animalId:confirmed?text(animal?.id):undefined};
+}

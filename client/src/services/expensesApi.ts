@@ -1,4 +1,4 @@
-import {bindExpenseAnimal,retainExpenseAnimal,localizeExpenseAnimal,hasExpenseAnimalLink,sameExpenseAnimalLink,expenseMatchesAnimal,expenseWire,expenseSourceKey} from './expenseAnimalLink';
+import {bindExpenseAnimal,retainExpenseAnimal,localizeExpenseAnimal,localizeReceivedExpenseAnimal,hasExpenseAnimalLink,sameExpenseAnimalLink,expenseMatchesAnimal,expenseWire,expenseSourceKey} from './expenseAnimalLink';
 import {sameAnimalSyncRecord} from './animalRecordSyncSafety';
 ﻿import {
   deleteRecord,
@@ -646,7 +646,7 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
       }
       if (!cloudRecordIsNewer(cloud, local)) continue;
 
-      const saved=localizeExpenseAnimal(normalizeCloudExpense(cloud,local.id),calves,cattle);
+      const saved=localizeReceivedExpenseAnimal(normalizeCloudExpense(cloud,local.id),local,calves,cattle);
       if(!await commitExpense(context,local,saved))continue;
       localBySyncId.set(syncId, saved);
       applied += 1;
@@ -661,7 +661,7 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
 
     const source=expenseSourceKey(cloud);
     if(source&&localRecords.some(row=>row.cloudSyncPending&&expenseSourceKey(row)===source&&expenseCloudId(row)!==syncId))throw new Error('同じ元記録の経費に未同期の変更があります。二重計上を避けるため確認してください。');
-    const saved=localizeExpenseAnimal(normalizeCloudExpense(cloud,localId),calves,cattle);
+    const saved=localizeReceivedExpenseAnimal(normalizeCloudExpense(cloud,localId),undefined,calves,cattle);
     if(!await commitExpense(context,undefined,saved))continue;
     localBySyncId.set(syncId, saved);
     localById.set(localId, saved);

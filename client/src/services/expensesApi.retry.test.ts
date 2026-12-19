@@ -538,3 +538,24 @@ describe('retry races keep the current local record', () => {
     expect(cloud.size).toBe(1);
   });
 });
+
+it('keeps a verified local expense animal when an update contains another browser key',async()=>{
+ const fixture={...transferFee,id:'legacy-expense-fixture',syncRecordId:'expense:legacy-expense-fixture',
+   animalId:'5',createdAt:'2026-10-01T09:00:00.000Z',updatedAt:'2026-10-01T09:00:00.000Z',
+   cloudUpdatedAt:'2026-10-01T09:00:00.000Z',cloudSyncPending:false};
+ await repository.saveRecordPreservingTimestamps('cattle',{id:5,earTag:'FIXTURE-COW',name:'試験牛'});
+ await repository.saveRecordPreservingTimestamps('cattle',{id:99,earTag:'OTHER-FIXTURE-COW',name:'別の試験牛'});
+ try{
+  await repository.saveRecordPreservingTimestamps('expenses',fixture);
+  cloud.set(cloudId(fixture),cloudCopy(fixture,{animalId:'99',amount:'12345'}));
+  online=true;
+  const records=await getExpensesList({requireCloudSync:true});
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({animalId:'5',animalEarTag:'FIXTURE-COW',amount:'12345',sourceId:'fixture-et-record'});
+  expect(await read(fixture.id)).toMatchObject({animalId:'5',amount:'12345'});
+  expect(putRequests()).toHaveLength(0);
+ }finally{
+  await repository.deleteRecord('cattle',5);
+  await repository.deleteRecord('cattle',99);
+ }
+});
