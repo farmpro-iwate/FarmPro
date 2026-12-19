@@ -59,7 +59,9 @@ export async function saveMarketBenchmark(input: MarketBenchmarkInput, expectedR
         if ((previous?.revision ?? null) !== expectedRevision) throw new Error('別の画面で市場平均が更新されました。再集計してから編集してください。');
         const now = new Date().toISOString();
         saved = { id, market: input.market, date: input.date, sex: input.sex, averageYen: input.averageYen,
-          overallAverageYen: input.overallAverageYen ?? null, taxBasis: input.taxBasis, source: input.source?.trim() || previous?.source || '',
+          overallAverageYen: input.overallAverageYen ?? null,
+          averageWeightKg: input.averageWeightKg === undefined ? previous?.averageWeightKg ?? null : input.averageWeightKg,
+          overallAverageWeightKg: input.overallAverageWeightKg === undefined ? previous?.overallAverageWeightKg ?? null : input.overallAverageWeightKg, taxBasis: input.taxBasis, source: input.source?.trim() || previous?.source || '',
           confirmedSaleKeys: [...input.confirmedSaleKeys].sort(), farmId,
           revision: (previous?.revision ?? 0) + 1, createdAt: previous?.createdAt || now, updatedAt: now };
         store.put(saved);

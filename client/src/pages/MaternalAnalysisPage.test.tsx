@@ -172,11 +172,31 @@ describe('mother analysis page', () => {
 });
 
 describe('market comparison in mother analysis', () => {
+  it('registers weight alone without tax confirmation and immediately displays the market weight difference', async () => {
+    vi.mocked(getMaternalSnapshot).mockResolvedValue({ ...fixture, sales: [{ ...fixture.sales[0], sex: '去勢', marketName: '検証市場', saleWeight: '315' }] });
+    open('/analysis?scope=offspring');
+    fireEvent.click(await screen.findByText('市場平均価格・体重を登録・修正'));
+    fireEvent.change(screen.getByLabelText('去勢の平均体重（kg）'), { target: { value: '300.5' } });
+    fireEvent.change(screen.getByLabelText('市場全体の平均体重（kg）'), { target: { value: '310' } });
+    expect(screen.queryByRole('combobox', { name: '平均価格の税区分' })).not.toBeInTheDocument();
+    const button = screen.getByRole('button', { name: '市場平均を保存' });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(await screen.findByText('市場平均を保存しました。比較結果を更新しました。')).toBeVisible();
+    expect(saveMarketBenchmark).toHaveBeenCalledWith(expect.objectContaining({ averageWeightKg: 300.5, overallAverageWeightKg: 310, taxBasis: null, confirmedSaleKeys: [] }), null, marketContext);
+    const panel = screen.getByRole('region', { name: '市場相場比較' });
+    const sale = within(panel).getByRole('article', { name: /検証母A.*検証子A/ });
+    expect(within(sale).getByText('315kg')).toBeInTheDocument();
+    expect(within(sale).getByText('300.5kg')).toBeInTheDocument();
+    expect(within(sale).getByText('+14.5kg')).toBeInTheDocument();
+    expect(within(sale).getByText(/市場全体平均体重（参考）：310kg ／ 差 \+5kg/)).toBeInTheDocument();
+  });
+
   it('only compares after explicit confirmation, displays separate same-sex and overall references without requiring a source', async () => {
     vi.mocked(getMaternalSnapshot).mockResolvedValue({ ...fixture, sales: [{ ...fixture.sales[0], sex: '去勢', marketName: '検証市場' }] });
     open('/analysis?scope=offspring');
     const table = await screen.findByRole('table', { name: '母牛別の産子販売成績' });
-    fireEvent.click(await screen.findByText('市場平均価格を登録・修正'));
+    fireEvent.click(await screen.findByText('市場平均価格・体重を登録・修正'));
     fireEvent.change(screen.getByLabelText('去勢の平均価格（円）'), { target: { value: '650000' } });
     fireEvent.change(screen.getByLabelText('市場全体の平均価格（円）'), { target: { value: '600000' } });
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '平均価格の税区分' }));
@@ -209,10 +229,10 @@ describe('market comparison in mother analysis', () => {
     vi.mocked(saveMarketBenchmark).mockRejectedValueOnce(new Error('端末への保存が中断されました。'));
     open('/analysis?scope=offspring');
     const table = await screen.findByRole('table', { name: '母牛別の産子販売成績' });
-    fireEvent.click(await screen.findByText('市場平均価格を登録・修正'));
+    fireEvent.click(await screen.findByText('市場平均価格・体重を登録・修正'));
     const button = screen.getByRole('button', { name: '市場平均を保存' });
     expect(button).toBeDisabled();
-    expect(screen.getByText('平均価格を少なくとも一方入力してください。')).toBeInTheDocument();
+    expect(screen.getByText('平均価格または平均体重を少なくとも一つ入力してください。')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('去勢の平均価格（円）'), { target: { value: '650000' } });
     expect(screen.getByText('平均価格の税区分を選択してください。')).toBeInTheDocument();
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '平均価格の税区分' }));
