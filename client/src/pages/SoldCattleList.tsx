@@ -19,6 +19,14 @@ import { getCattleList } from '../services/api';
 import { getCalfList } from '../services/calfApi';
 import { deleteSale, getSalesList, type SaleRecord } from '../services/salesApi';
 
+import { getExpensesList, type ExpenseRecord } from '../services/expensesApi';
+import { getCloudSettlementDetails } from '../services/cloudSettlementStatus';
+import { getSavedSettlement } from '../services/manualSettlementSave';
+import { getFarmProPlan } from '../plans/policy';
+import { getCurrentFarmProPlanId } from '../plans/current-plan';
+import { readSaleCostSnapshotForList } from '../services/saleCostSnapshot';
+import { settlementProfit } from '../services/settlementSellingFees';
+
 type CattleRow = {
   id: number | string;
   earTag?: string;
@@ -45,8 +53,58 @@ type SoldCattleRow = {
   salePrice: number | null;
   productionCost: number | null;
   profit: number | null;
+  profitNeedsReview: boolean;
+  statement: StatementSummary;
   breakdown?: SaleRecord['productionCostBreakdownSnapshot'];
 };
+
+type StatementSummary = {
+  status: 'none' | 'confirmed' | 'unavailable';
+  deductions: number | null;
+  net: number | null;
+  hasAdjustment: boolean;
+};
+type StatementAmounts = {
+  saleId: string;
+  grossYen?: number;
+  expectedNetYen?: number;
+  adjustmentYen?: number;
+  deductions?: { amountYen: number }[];
+};
+
+const noStatement: StatementSummary = { status: 'none', deductions: null, net: null, hasAdjustment: false };
+const unavailableStatement: StatementSummary = { ...noStatement, status: 'unavailable' };
+const isYen = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/** Use the registered statement, not an estimate from gross revenue or today's costs. */
+function statementSummary(sale: SaleRecord, expectedId: string, record: StatementAmounts | null): StatementSummary {
+  if (!record) return noStatement;
+  const gross = numericValue(sale.salePrice);
+  if (record.saleId !== expectedId || !isYen(gross) || !isYen(record.expectedNetYen) ||
+      (record.grossYen !== undefined && record.grossYen !== gross)) return unavailableStatement;
+  const deductions = Array.isArray(record.deductions) && record.deductions.every(row => row && isYen(row.amountYen))
+    ? record.deductions.reduce((total, row) => total + row.amountYen, 0) : null;
+  if (deductions !== null && !isYen(deductions)) return unavailableStatement;
+  if (record.adjustmentYen !== undefined && !Number.isSafeInteger(record.adjustmentYen)) return unavailableStatement;
+  if (deductions !== null && record.adjustmentYen !== undefined &&
+      gross - deductions + record.adjustmentYen !== record.expectedNetYen) return unavailableStatement;
+  return { status: 'confirmed', deductions, net: record.expectedNetYen,
+    hasAdjustment: deductions === null || gross - deductions !== record.expectedNetYen };
+}
+
+async function loadStatement(sale: SaleRecord, paid: boolean): Promise<StatementSummary> {
+  try {
+    if (paid) {
+      const key = sale.syncRecordId || `sale:${sale.id}`;
+      const details = await getCloudSettlementDetails(key);
+      return statementSummary(sale, key, details?.settlement ?? null);
+    }
+    return statementSummary(sale, sale.id, await getSavedSettlement(sale.id));
+  } catch {
+    return unavailableStatement;
+  }
+}
 
 function numericValue(value: unknown): number | null {
   const normalized = String(value ?? '').replace(/[^0-9.-]/g, '');
@@ -116,6 +174,9 @@ export function SoldCattleList() {
   const [sales, setSales] = useState<SaleRecord[]>([]);
   const [cattle, setCattle] = useState<CattleRow[]>([]);
   const [calves, setCalves] = useState<CalfRow[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [expensesUnavailable, setExpensesUnavailable] = useState(false);
+  const [statements, setStatements] = useState<Record<string, StatementSummary>>({});
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState('');
   const [error, setError] = useState('');
@@ -130,6 +191,18 @@ export function SoldCattleList() {
         getCalfList().catch(() => []),
       ]);
       if (!active) return;
+      const sold = salesData.filter(sale => sale.status === '販売済み' &&
+        (sale.targetType === '子牛' || sale.targetType === '成牛'));
+      const paid = getFarmProPlan(getCurrentFarmProPlanId()).multiDeviceSync;
+      const [expenseResult, statementEntries] = await Promise.all([
+        getExpensesList({ requireCloudSync: true }).then(rows => ({ rows, unavailable: false }))
+          .catch(() => ({ rows: [] as ExpenseRecord[], unavailable: true })),
+        Promise.all(sold.map(async sale => [sale.id, await loadStatement(sale, paid)] as const)),
+      ]);
+      if (!active) return;
+      setExpenses(expenseResult.rows);
+      setExpensesUnavailable(expenseResult.unavailable);
+      setStatements(Object.fromEntries(statementEntries));
       setSales(salesData as SaleRecord[]);
       setCattle(cattleData as CattleRow[]);
       setCalves(calfData as CalfRow[]);
@@ -151,6 +224,16 @@ export function SoldCattleList() {
         const matchedCalf =
           sale.targetType === '\u5b50\u725b' ? resolveCalf(sale, calves) : null;
         const matched = matchedCattle ?? matchedCalf;
+        const statement = statements[sale.id] ?? unavailableStatement;
+        const snapshot = readSaleCostSnapshotForList(sale);
+        const calculation = settlementProfit(sale, expenses, snapshot ?? undefined);
+        // Never use a frozen pre-settlement profit when the receipt or deductions
+        // could not be verified. A payout is not production profit.
+        const profitNeedsReview = expensesUnavailable || statement.status === 'unavailable' ||
+          calculation.requiresReview ||
+          (statement.status === 'confirmed' && (statement.deductions === null ||
+            statement.deductions !== calculation.sellingFees || statement.hasAdjustment)) ||
+          (statement.status === 'none' && calculation.sellingFees > 0);
         return {
           saleId: sale.id,
           targetType: sale.targetType,
@@ -161,13 +244,20 @@ export function SoldCattleList() {
           earTag: String(matched?.earTag || sale.targetNumber || '-'),
           salePrice: numericValue(sale.salePrice),
           productionCost: sale.productionCostSnapshot === undefined ? null : Number(sale.productionCostSnapshot),
-          profit: sale.profitSnapshot === undefined ? null : Number(sale.profitSnapshot),
+          profit: profitNeedsReview ? null : calculation.profit ?? null,
+          profitNeedsReview,
+          statement,
           breakdown: sale.productionCostBreakdownSnapshot,
         };
       })
       .sort((left, right) => right.saleDate.localeCompare(left.saleDate));
-  }, [calves, cattle, sales]);
+  }, [calves, cattle, sales, expenses, expensesUnavailable, statements]);
 
+
+  const statementYen = (row: SoldCattleRow, field: 'deductions' | 'net') =>
+    row.statement.status === 'unavailable' ? '要確認' : yen(row.statement[field]);
+  const profitYen = (row: SoldCattleRow) => row.profitNeedsReview ? '要確認'
+    : row.profit === null && row.statement.status === 'confirmed' ? '未確定' : yen(row.profit);
 
   async function handleDelete(row: SoldCattleRow) {
     const label = row.name || row.earTag || 'この販売記録';
@@ -193,7 +283,7 @@ export function SoldCattleList() {
       <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }} spacing={1}>
         <Stack spacing={0.25}>
           <Typography variant="h5" fontWeight={900}>販売済み牛一覧</Typography>
-          <Typography color="text.secondary">販売済みの牛を、販売時の確定値で表示します。</Typography>
+          <Typography color="text.secondary">販売時の生産費と登録済み精算書を表示します。差引精算額と利益は別の金額です。</Typography>
         </Stack>
         <Button component={RouterLink} to="/sales" variant="outlined">出荷・販売一覧へ戻る</Button>
       </Stack>
@@ -205,6 +295,7 @@ export function SoldCattleList() {
       </Card>
 
       {error && <Alert severity="error">{error}</Alert>}
+      {rows.some(row => row.profitNeedsReview) && <Alert severity="warning">精算明細や生産費との二重控除を確認できない記録は、利益を要確認と表示しています。</Alert>}
 
       {rows.length === 0 ? (
         <Alert severity="info">販売済みの牛はありません。</Alert>
@@ -218,6 +309,8 @@ export function SoldCattleList() {
                     <TableCell>販売日</TableCell>
                     <TableCell>名号・耳標番号</TableCell>
                     <TableCell align="right">販売額</TableCell>
+                    <TableCell align="right">精算控除額</TableCell>
+                    <TableCell align="right">差引精算額</TableCell>
                     <TableCell align="right">生産費</TableCell>
                     <TableCell align="right">農場共通経費</TableCell>
                     <TableCell align="right">利益</TableCell>
@@ -233,9 +326,11 @@ export function SoldCattleList() {
                         <Typography variant="body2" color="text.secondary">耳標 {row.earTag}</Typography>
                       </TableCell>
                       <TableCell align="right">{yen(row.salePrice)}</TableCell>
+                      <TableCell align="right">{statementYen(row, 'deductions')}</TableCell>
+                      <TableCell align="right">{statementYen(row, 'net')}</TableCell>
                       <TableCell align="right">{yen(row.productionCost)}</TableCell>
                       <TableCell align="right">{yen(row.breakdown?.farmCommon === undefined ? null : Number(row.breakdown.farmCommon))}</TableCell>
-                      <TableCell align="right"><Typography fontWeight={900}>{yen(row.profit)}</Typography></TableCell>
+                      <TableCell align="right"><Typography fontWeight={900}>{profitYen(row)}</Typography></TableCell>
                       <TableCell align="center">
                         <Stack direction="row" spacing={0.75} justifyContent="center" flexWrap="wrap" useFlexGap>
                           <Button component={RouterLink} to={`/sales/${row.saleId}/edit`} variant="outlined" size="small">編集</Button>
@@ -274,6 +369,8 @@ export function SoldCattleList() {
                       </Stack>
                       <Typography color="text.secondary">耳標 {row.earTag}</Typography>
                       <Stack direction="row" justifyContent="space-between"><Typography>販売額</Typography><Typography fontWeight={800}>{yen(row.salePrice)}</Typography></Stack>
+                      <Stack direction="row" justifyContent="space-between"><Typography>精算控除額</Typography><Typography fontWeight={800}>{statementYen(row, 'deductions')}</Typography></Stack>
+                      <Stack direction="row" justifyContent="space-between"><Typography>差引精算額</Typography><Typography fontWeight={800}>{statementYen(row, 'net')}</Typography></Stack>
                       <Stack direction="row" justifyContent="space-between"><Typography>生産費</Typography><Typography fontWeight={800}>{yen(row.productionCost)}</Typography></Stack>
                       <Stack direction="row" justifyContent="space-between">
                         <Typography>農場共通経費</Typography>
@@ -281,7 +378,7 @@ export function SoldCattleList() {
                           {yen(row.breakdown?.farmCommon === undefined ? null : Number(row.breakdown.farmCommon))}
                         </Typography>
                       </Stack>
-                      <Stack direction="row" justifyContent="space-between"><Typography>利益</Typography><Typography fontWeight={900}>{yen(row.profit)}</Typography></Stack>
+                      <Stack direction="row" justifyContent="space-between"><Typography>利益</Typography><Typography fontWeight={900}>{profitYen(row)}</Typography></Stack>
                       <Stack direction="row" spacing={0.75}>
                         <Button component={RouterLink} to={`/sales/${row.saleId}/edit`} variant="outlined" fullWidth>編集</Button>
                         <Button

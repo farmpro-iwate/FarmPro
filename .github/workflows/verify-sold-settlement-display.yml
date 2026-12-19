@@ -1,0 +1,26 @@
+name: Verify sold cattle settlement display
+on:
+  pull_request:
+    paths:
+      - 'client/src/pages/SoldCattleList*'
+      - 'client/src/services/settlementSellingFees*'
+      - 'client/src/services/cloudSettlementStatus*'
+      - '.github/workflows/verify-sold-settlement-display.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+        working-directory: client
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: server
+      - name: Verify settled sales, preserved costs and two-device settlement flow
+        run: npm --prefix client test -- src/pages/SoldCattleList.test.tsx src/pages/SalesList.settlement.test.tsx src/services/settlementSellingFees.test.ts src/services/settlementFlow.integration.test.tsx
+      - name: Build production client
+        run: npm --prefix client run build
