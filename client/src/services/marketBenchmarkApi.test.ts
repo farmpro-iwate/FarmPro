@@ -55,6 +55,14 @@ describe('farm-local market reference storage', () => {
     expect(revised).toMatchObject({ id: legacy.id, revision: 3, source, averageYen: 710000 });
     expect((await getMarketBenchmarkSnapshot()).references).toEqual([revised]);
   });
+  it('adds weight to a price reference without losing price or source and preserves weight on legacy price edits', async () => {
+    const original = await saveMarketBenchmark(input, null, context);
+    const revised = await saveMarketBenchmark({ ...input, averageWeightKg: 310.5, overallAverageWeightKg: 300 }, original.revision, context);
+    expect(revised).toMatchObject({ averageYen: input.averageYen, source: input.source, averageWeightKg: 310.5, overallAverageWeightKg: 300 });
+    const legacy = await saveMarketBenchmark({ ...input, averageYen: 720000 }, revised.revision, context);
+    expect(legacy).toMatchObject({ averageYen: 720000, averageWeightKg: 310.5, overallAverageWeightKg: 300 });
+    expect((await getMarketBenchmarkSnapshot()).references).toEqual([legacy]);
+  });
   it('does not create two records from concurrent first saves', async () => {
     const results = await Promise.allSettled([
       saveMarketBenchmark(input, null, context), saveMarketBenchmark(input, null, context),
