@@ -3,14 +3,17 @@ import { Alert, Button, CircularProgress, Stack, Typography } from '@mui/materia
 import { Link as RouterLink, useParams } from 'react-router-dom';
 import { QrPenAnimalSelector, type QrPenAnimal } from '../components/QrPenAnimalSelector';
 import { getAuthToken, getStoredAuthUser } from '../services/authClient';
-import { getCattleList } from '../services/api';
-import { getCalfList } from '../services/calfApi';
+import { getAllRecords } from '../storage/repository';
+import type { StoredRecord } from '../storage/types';
+import type { Cattle } from '../types/cattle';
+import type { Calf } from '../types/calf';
 import { resolveQrPenAnimalsForDevice, type QrServerAnimal } from '../utils/qrPenIdentity';
 
 type PenResponse = {
   pen: { id: string; name: string };
   animals: QrServerAnimal[];
   revision: number;
+  unavailableCount?: number;
 };
 
 /**
@@ -48,15 +51,18 @@ export function QrPenPage() {
       if (!result || !result.pen || result.pen.id !== penId || !Array.isArray(result.animals)) {
         throw new Error('牛房情報の確認結果が一致しません。');
       }
-      const [cattle, calves] = await Promise.all([getCattleList(), getCalfList()]);
+      const [cattle, calves] = await Promise.all([
+        getAllRecords<Cattle & StoredRecord>('cattle'), getAllRecords<Calf & StoredRecord>('calves'),
+      ]);
       if (cancelled) return;
       // A logout or account/farm switch during the request must not show stale animals.
       const current = getStoredAuthUser();
       if (getAuthToken() !== token || current?.id !== actor.id || current?.farmId !== actor.farmId) {
         throw new Error('ログイン先の農場が変わりました。画面を開き直してください。');
       }
-      const matched = resolveQrPenAnimalsForDevice(result.animals, cattle, calves);
-      setData({ name: result.pen.name, ...matched });
+      const matched = resolveQrPenAnimalsForDevice(result.animals, cattle.filter(row => !row.deletedAt), calves.filter(row => !row.deletedAt));
+      const serverUnavailable = Number.isSafeInteger(result.unavailableCount) && (result.unavailableCount ?? 0) > 0 ? result.unavailableCount! : 0;
+      setData({ name: result.pen.name, animals: matched.animals, unavailableCount: matched.unavailableCount + serverUnavailable });
     }
 
     void load().catch(cause => {
@@ -74,13 +80,14 @@ export function QrPenPage() {
         <>
           {data.unavailableCount > 0 && (
             <Alert severity="warning">
-              {data.unavailableCount}頭は、この端末の台帳との照合ができないため表示していません。
+              {data.unavailableCount}件は個体の照合または管理状態を確認できないため表示していません。
               異なる牛のカルテを開くことを防ぐため、個体情報と同期状態をご確認ください。
             </Alert>
           )}
           <QrPenAnimalSelector penName={data.name} animals={data.animals} />
         </>
       )}
+      <Button component={RouterLink} to="/qr-management" variant="outlined">牛房管理へ戻る</Button>
       <Button component={RouterLink} to="/" variant="outlined">ホームへ戻る</Button>
     </Stack>
   );

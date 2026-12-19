@@ -262,6 +262,7 @@ export function AppLayout({ children }: Props) {
       label: '牛・繁殖',
       items: [
         { label: '育成牛台帳', path: '/cattle/growing' },
+        ...(authUser?.plan === 'standard' || authUser?.plan === 'pro' ? [{ label: 'QR牛房管理', path: '/qr-management' }] : []),
         { label: '分娩記録', path: '/calvings' },
         { label: '活動記録', path: '/activities' },
       ],

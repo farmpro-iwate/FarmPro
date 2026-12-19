@@ -1,6 +1,6 @@
 import { readJson, writeJson } from './jsonStore';
 import { currentFarmId } from './farmContext';
-import { createPen, movePenAnimal, assertPenRoster, EMPTY_PEN_ROSTER, type PenRoster, type PenAnimalRef } from './qrPenRoster';
+import { createPen, movePenAnimal, assertPenRoster, EMPTY_PEN_ROSTER, type PenRoster, type PenAnimalRef, type PenAnimalIdentity } from './qrPenRoster';
 
 /** The farm request gate serializes authenticated HTTP work for a farm. */
 const FILE = 'qr-pen-roster.json';
@@ -25,6 +25,7 @@ export async function moveQrPenAnimal(input: {
   toPenId: string | null;
   expectedRevision: number;
   actorUserId: string;
+  identity?: PenAnimalIdentity;
 }): Promise<PenRoster> {
   const roster = await readQrPenRoster();
   const next = movePenAnimal(roster, input);

@@ -109,6 +109,7 @@ export function QrScanPage() {
       </Button>
       {busy && <Stack direction="row" spacing={1} alignItems="center"><CircularProgress size={20} /><Typography>安全性を確認しています</Typography></Stack>}
       {error && <Alert severity="warning">{error}</Alert>}
+      <Button component={RouterLink} to="/qr-management" variant="outlined">牛房管理へ戻る</Button>
       <Button component={RouterLink} to="/" variant="outlined">ホームへ戻る</Button>
     </Stack>
   );
