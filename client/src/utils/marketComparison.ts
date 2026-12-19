@@ -6,7 +6,8 @@ export type MarketTaxBasis = '税込' | '税抜';
 export type MarketGroupKey = { market: string; date: string; sex: MarketSex };
 export type MarketBenchmarkInput = MarketGroupKey & {
   /** Same-sex reference; all-market average can be entered separately as context. */
-  averageYen: number | null; overallAverageYen?: number | null; taxBasis: MarketTaxBasis; source?: string; confirmedSaleKeys: string[];
+  averageYen: number | null; overallAverageYen?: number | null; taxBasis: MarketTaxBasis | null; source?: string; confirmedSaleKeys: string[];
+  averageWeightKg?: number | null; overallAverageWeightKg?: number | null;
 };
 export type MarketBenchmark = MarketBenchmarkInput & {
   id: string; farmId: string; revision: number; createdAt?: string; updatedAt?: string;
@@ -16,6 +17,7 @@ export type MarketGroup = MarketGroupKey & { id: string; sales: MarketSale[] };
 
 const isSex = (value: unknown): value is MarketSex => value === '雄' || value === '去勢' || value === '雌';
 const positiveYen = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+const positiveKg = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const saleYen = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 export function normalizeMarketName(value: unknown): string {
   return typeof value === 'string' ? value.normalize('NFKC').trim().replace(/\s+/g, ' ') : '';
@@ -73,11 +75,15 @@ export function validateMarketBenchmarkInput(raw: unknown): raw is MarketBenchma
       typeof r.date !== 'string' || !r.date || analysisDate(r.date) !== r.date ||
       !isSex(r.sex) || (r.averageYen !== null && !positiveYen(r.averageYen)) ||
       (r.overallAverageYen !== undefined && r.overallAverageYen !== null && !positiveYen(r.overallAverageYen)) ||
-      (!positiveYen(r.averageYen) && !positiveYen(r.overallAverageYen)) ||
-      (r.taxBasis !== '税込' && r.taxBasis !== '税抜') ||
+      (r.averageWeightKg != null && !positiveKg(r.averageWeightKg)) ||
+      (r.overallAverageWeightKg != null && !positiveKg(r.overallAverageWeightKg)) ||
+      (!positiveYen(r.averageYen) && !positiveYen(r.overallAverageYen) && !positiveKg(r.averageWeightKg) && !positiveKg(r.overallAverageWeightKg)) ||
+      (r.taxBasis !== '税込' && r.taxBasis !== '税抜' && r.taxBasis !== null) ||
+      ((positiveYen(r.averageYen) || positiveYen(r.overallAverageYen)) && r.taxBasis === null) ||
       (r.source !== undefined && (typeof r.source !== 'string' || r.source.length > 200)) ||
       !Array.isArray(r.confirmedSaleKeys) || r.confirmedSaleKeys.length > 2000 ||
       new Set(r.confirmedSaleKeys).size !== r.confirmedSaleKeys.length) return false;
+  if (r.taxBasis === null && r.confirmedSaleKeys.length) return false;
   return r.confirmedSaleKeys.every(key => {
     if (typeof key !== 'string' || key.length > 1600) return false;
     const group = confirmedSaleGroup(key);
@@ -98,9 +104,9 @@ export type MarketComparison =
   | { status: 'overall-only'; overall?: MarketValueComparison; overallConflict: boolean }
   | { status: 'missing-sale' | 'missing-reference' | 'unconfirmed' | 'conflicting-reference' };
 
-function valueComparison(price: number, average: number, reference: MarketBenchmark): MarketValueComparison {
+function valueComparison(price: number, average: number, reference: MarketBenchmark, taxBasis: MarketTaxBasis): MarketValueComparison {
   return { averageYen: average, difference: price - average, ratio: price / average * 100,
-    source: reference.source ?? '', taxBasis: reference.taxBasis };
+    source: reference.source ?? '', taxBasis };
 }
 /** Use only one exact valid group, with explicit confirmation of the current sale and matching tax basis. */
 export function compareMarketSale(child: AnalysisOffspring, references: readonly MarketBenchmark[]): MarketComparison {
@@ -110,6 +116,7 @@ export function compareMarketSale(child: AnalysisOffspring, references: readonly
   if (!matches.length) return { status: 'missing-reference' };
   if (matches.length !== 1 || !validateMarketBenchmark(matches[0])) return { status: 'conflicting-reference' };
   const reference = matches[0];
+  if (!reference.taxBasis) return { status: 'missing-reference' };
   if (!reference.confirmedSaleKeys.includes(eligible.sale.fingerprint)) return { status: 'unconfirmed' };
   // The all-market average is context, never a substitute for the sex-specific reference.
   // If another sex group reports a contradictory overall average in the same tax basis,
@@ -120,9 +127,9 @@ export function compareMarketSale(child: AnalysisOffspring, references: readonly
   const values = new Set(overallCandidates.map(r => r.overallAverageYen));
   const overallConflict = values.size > 1;
   const candidate = values.size === 1 ? (overallCandidates.find(r => r.id === reference.id) || overallCandidates[0]) : undefined;
-  const overall = candidate && positiveYen(candidate.overallAverageYen) ? valueComparison(eligible.sale.price, candidate.overallAverageYen, candidate) : undefined;
+  const overall = candidate && positiveYen(candidate.overallAverageYen) ? valueComparison(eligible.sale.price, candidate.overallAverageYen, candidate, reference.taxBasis) : undefined;
   return positiveYen(reference.averageYen)
-    ? { status: 'compared', sameSex: valueComparison(eligible.sale.price, reference.averageYen, reference), overall, overallConflict }
+    ? { status: 'compared', sameSex: valueComparison(eligible.sale.price, reference.averageYen, reference, reference.taxBasis), overall, overallConflict }
     : { status: 'overall-only', overall, overallConflict };
 }
 function summarizePairs(pairs: MarketValueComparison[]) {
@@ -146,4 +153,36 @@ export function summarizeMarketComparison(children: readonly AnalysisOffspring[]
   const sameSex = results.flatMap(r => r.status === 'compared' ? [r.sameSex] : []);
   const overall = results.flatMap(r => (r.status === 'compared' || r.status === 'overall-only') && r.overall ? [r.overall] : []);
   return { ...summarizePairs(sameSex), overall: summarizePairs(overall) };
+}
+
+export type MarketWeightValue = { averageKg: number; difference: number | null; ratio: number | null };
+/** Weight comparisons use the same verified sale identity, not a price confirmation or tax basis. */
+export function compareMarketWeight(child: AnalysisOffspring, references: readonly MarketBenchmark[]): {
+  sameSex?: MarketWeightValue; overall?: MarketWeightValue; overallConflict?: boolean
+} {
+  const eligible = getMarketSale(child);
+  if (!eligible) return {};
+  const matches = references.filter(r => r.id === marketGroupId(eligible.group));
+  if (matches.length !== 1 || !validateMarketBenchmark(matches[0])) return {};
+  const reference = matches[0];
+  const pair = (average: number): MarketWeightValue => ({
+    averageKg: average, difference: positiveKg(child.weight) ? child.weight - average : null,
+    ratio: positiveKg(child.weight) ? child.weight / average * 100 : null
+  });
+  const overall = new Set(references.filter(r => validateMarketBenchmark(r) &&
+    r.farmId === reference.farmId && r.date === reference.date && r.market === reference.market &&
+    positiveKg(r.overallAverageWeightKg)).map(r => r.overallAverageWeightKg as number));
+  return {
+    sameSex: positiveKg(reference.averageWeightKg) ? pair(reference.averageWeightKg) : undefined,
+    overall: overall.size === 1 ? pair([...overall][0]) : undefined,
+    overallConflict: overall.size > 1
+  };
+}
+export function summarizeMarketWeight(children: readonly AnalysisOffspring[], references: readonly MarketBenchmark[]) {
+  const rows = buildMarketGroups(children).flatMap(group => group.sales.map(({ child }) => compareMarketWeight(child, references)));
+  const summarize = (values: (MarketWeightValue | undefined)[]) => {
+    const pairs = values.filter((v): v is MarketWeightValue & { difference: number; ratio: number } => v?.difference != null && v.ratio != null);
+    return { count: pairs.length, averageDifference: pairs.length ? pairs.reduce((sum, p) => sum + p.difference, 0) / pairs.length : null };
+  };
+  return { sameSex: summarize(rows.map(r => r.sameSex)), overall: summarize(rows.map(r => r.overall)) };
 }

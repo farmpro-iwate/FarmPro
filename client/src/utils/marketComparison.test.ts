@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalysisOffspring } from './maternalAnalysis';
-import { buildMarketGroups, compareMarketSale, getMarketSale, marketGroupId, summarizeMarketComparison,
+import { buildMarketGroups, compareMarketSale, compareMarketWeight, summarizeMarketWeight, getMarketSale, marketGroupId, summarizeMarketComparison,
   validateMarketBenchmarkInput, type MarketBenchmark, type MarketTaxBasis } from './marketComparison';
 
 function child(extra: Partial<AnalysisOffspring> = {}): AnalysisOffspring {
@@ -78,5 +78,23 @@ describe('same-day market comparison', () => {
     expect(compareMarketSale(a, [ref, conflicting])).toMatchObject({ status: 'compared', overallConflict: true });
     expect(summarizeMarketComparison([a, b], [ref, conflicting]).overall.count).toBe(0);
     expect(compareMarketSale({ ...a, price: 0 }, [reference({ ...a, price: 0 })])).toMatchObject({ status: 'compared', sameSex: { difference: -750000, ratio: 0 } });
+  });
+});
+
+describe('market weight comparison', () => {
+  it('accepts weight without price or tax and excludes invalid weights, dates and conflicting records', () => {
+    const sale = child();
+    const ref = { ...reference(sale), averageYen: null, taxBasis: null, confirmedSaleKeys: [], averageWeightKg: 285.5, overallAverageWeightKg: 290 };
+    expect(validateMarketBenchmarkInput(ref)).toBe(true);
+    expect(compareMarketWeight(sale, [ref])).toMatchObject({ sameSex: { averageKg: 285.5, difference: 14.5 }, overall: { difference: 10 } });
+    expect(compareMarketSale(sale, [ref]).status).toBe('missing-reference');
+    expect(compareMarketWeight({ ...sale, weight: null }, [ref]).sameSex?.difference).toBeNull();
+    expect(compareMarketWeight({ ...sale, saleDate: '2025-10-02' }, [ref])).toEqual({});
+    expect(compareMarketWeight({ ...sale, saleConflict: true }, [ref])).toEqual({});
+    expect(summarizeMarketWeight([sale, { ...sale, key: 'duplicate' }], [ref]).sameSex.count).toBe(0);
+    expect(summarizeMarketWeight([sale], [ref]).sameSex).toEqual({ count: 1, averageDifference: 14.5 });
+    for (const averageWeightKg of [0, -1, NaN, Infinity]) expect(validateMarketBenchmarkInput({ ...ref, averageWeightKg })).toBe(false);
+    const other = { ...reference(child({ sex: '雌', saleSex: '雌' })), overallAverageWeightKg: 291 };
+    expect(compareMarketWeight(sale, [ref, other])).toMatchObject({ overallConflict: true, overall: undefined });
   });
 });
