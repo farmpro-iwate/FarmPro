@@ -7,7 +7,9 @@ import {
 import { buildFeedCostingSnapshot } from './feedCostingSnapshot';
 import { getAnimalFeedCostTotal } from './feedInventoryApi';
 import { getCalfProductionCostBreakdown } from './calfProductionCost';
-import { getOrCreateSaleCostSnapshot } from './saleCostSnapshot';
+import { getOrCreateSaleCostSnapshot, refreshSaleProfitFromFixedCost } from './saleCostSnapshot';
+import { FeedIdentityUnconfirmedError } from './feedAllocationIdentity';
+import { getRetainedCalfProductionCost } from './cattleAcquisitionCost';
 import { getMonthlyBalance } from './monthlyBalanceApi';
 import { getFeedAllocationTargets } from './feedAllocationTargets';
 import { getSalesList, recordToInput, saveSaleCostFields, updateSale } from './salesApi';
@@ -129,6 +131,56 @@ describe('飼料原価から販売利益・月別収支までの連動', () => {
     vi.mocked(updateSale).mockImplementation(async (id: any) => {
       return stores.sales.find((item) => String(item.id) === String(id)) as any;
     });
+  });
+
+  it('保留原価は販売値を保持し、原価・利益を0円で確定しない', async () => {
+    stores.calves.push({ id: 1, calfNumber: '1001', name: 'テスト子牛', birthday: '2026-01-01' });
+    stores.feedInventory.push({
+      id: 'shared-feed', cloudUpdatedAt: '2026-09-10T00:00:00Z', transactionType: '出庫',
+      transactionDate: '2026-09-10', feedName: 'テスト飼料',
+      costing: { targetType: 'individual', allocationMethod: 'individual', allocations: [
+        { animalType: 'calf', animalId: '9', earTag: '1001', animalName: '別名の記録', allocatedCost: 1000 },
+      ] },
+    });
+    const sale = { id: 'unconfirmed-sale', targetType: '子牛', targetNumber: '1001',
+      calfId: '1', salePrice: '100000', saleDate: '2026-09-20', status: '販売済み' } as any;
+    stores.sales.push(sale);
+    vi.mocked(saveSaleCostFields).mockClear();
+    const before = JSON.stringify(stores);
+
+    await expect(getCalfProductionCostBreakdown('1', '1001')).rejects.toBeInstanceOf(FeedIdentityUnconfirmedError);
+    await expect(getRetainedCalfProductionCost(1)).rejects.toBeInstanceOf(FeedIdentityUnconfirmedError);
+    expect(await getOrCreateSaleCostSnapshot(sale)).toBeNull();
+    expect(await refreshSaleProfitFromFixedCost(sale.id)).toBeNull();
+    expect(saveSaleCostFields).not.toHaveBeenCalled();
+    expect(JSON.stringify(stores)).toBe(before);
+
+    const monthly = await getMonthlyBalance();
+    expect(monthly.rows[0].salesTotalAmount).toBe(100000);
+    expect(monthly.rows[0].salesProductionCostNeedsReview).toBe(true);
+    expect(monthly.rows[0].salesProfitNeedsReview).toBe(true);
+    expect(monthly.totals.salesProductionCostNeedsReview).toBe(true);
+  });
+
+  it('旧確定原価があり内訳だけ未確認の場合も、原価を維持して販売価格訂正後の利益を更新する', async () => {
+    stores.calves.push({ id: 1, calfNumber: '1001', name: 'テスト子牛', birthday: '2026-01-01' });
+    stores.feedInventory.push({
+      id: 'shared-feed', cloudUpdatedAt: '2026-09-10T00:00:00Z', transactionType: '出庫',
+      transactionDate: '2026-09-10', feedName: 'テスト飼料',
+      costing: { targetType: 'individual', allocationMethod: 'individual', allocations: [
+        { animalType: 'calf', animalId: '9', earTag: '1001', animalName: '別名の記録', allocatedCost: 1000 },
+      ] },
+    });
+    const sale = { id: 'fixed-sale', targetType: '子牛', targetNumber: '1001', calfId: '1',
+      salePrice: '110000', saleDate: '2026-09-20', status: '販売済み', updatedAt: '2026-09-21T00:00:00Z',
+      productionCostSnapshot: 20000, profitSnapshot: 80000, costSnapshotAt: '2026-09-20T00:00:00Z' } as any;
+    stores.sales.push(sale);
+    vi.mocked(saveSaleCostFields).mockClear();
+    expect(await getOrCreateSaleCostSnapshot(sale)).toMatchObject({ productionCost: 20000, profit: 80000 });
+    expect(saveSaleCostFields).not.toHaveBeenCalled();
+    expect(await refreshSaleProfitFromFixedCost(sale.id)).toMatchObject({ productionCost: 20000, profit: 90000 });
+    expect(stores.sales[0]).toMatchObject({ productionCostSnapshot: 20000, profitSnapshot: 90000, costSnapshotAt: sale.costSnapshotAt });
+    expect(stores.sales[0].productionCostBreakdownSnapshot).toBeUndefined();
   });
 
   it('入庫→出庫按分→個体別生産費→販売スナップショット→月別収支へ同じ原価を引き継ぐ', async () => {

@@ -101,6 +101,17 @@ describe('精算書から新規販売への確認付き入力', () => {
     expect(next.path).toBe('/sales/saved-sale/settlement');
     expect(readSaleStatementHandoff(next.state, owner, created)).toEqual(candidate);
   });
+  it('原価が保留でも販売保存を完了して同じ販売の精算へ進む', async () => {
+    vi.mocked(snapshots.getOrCreateSaleCostSnapshot).mockResolvedValueOnce(null);
+    const user = userEvent.setup(); mount();
+    await user.click(screen.getByRole('button', { name: '読取候補を反映' }));
+    await user.click(screen.getByRole('button', { name: '販売を登録して精算へ' }));
+    const next = JSON.parse((await screen.findByTestId('next-page')).textContent || '{}');
+    expect(sales.createSale).toHaveBeenCalledTimes(1);
+    expect(calves.markCalfSold).toHaveBeenCalledWith('12');
+    expect(next.path).toBe('/sales/saved-sale/settlement');
+    expect(readSaleStatementHandoff(next.state, owner, created)).toEqual(candidate);
+  });
   it('読取後に農場が変わった場合は販売を保存しない', async () => {
     const user = userEvent.setup(); mount();
     await user.click(screen.getByRole('button', { name: '読取候補を反映' }));

@@ -25,6 +25,14 @@ describe('portable feed allocation attribution', () => {
       expect(() => sumPortableFeedCosts(row,[a,b],'cattle','2')).toThrow('個体照合');
     }
   });
+  it('holds costs when a record has a stale ear tag but the same name', () => {
+    expect(() => sumPortableFeedCosts(outbound({earTag:'9999', animalId:'9'}),[a,b],'cattle','2')).toThrow('個体照合');
+  });
+  it('does not count two allocation rows for the same animal twice', () => {
+    const rows = outbound();
+    rows[0].costing.allocations.push({...rows[0].costing.allocations[0], animalId:'9'});
+    expect(() => sumPortableFeedCosts(rows,[a,b],'cattle','2')).toThrow('個体照合');
+  });
   it('rejects a sale ear tag that conflicts with the local selected animal', () => {
     expect(() => sumPortableFeedCosts(outbound(),[a,b],'cattle','3','1001')).toThrow('個体照合');
   });

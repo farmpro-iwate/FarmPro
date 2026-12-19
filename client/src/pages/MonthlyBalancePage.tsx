@@ -157,7 +157,7 @@ function downloadCsv(rows: MonthlyBalanceRow[]) {
   const body = rows.map((row) => [
     row.yearMonth,
     row.salesTotalAmount,
-    row.salesProductionCostAmount,
+    row.salesProductionCostNeedsReview ? '要確認' : row.salesProductionCostAmount,
     row.salesProfitNeedsReview ? '要確認' : row.salesProfitAmount,
     row.expenseTotalAmount,
     row.balanceAmount,
@@ -271,7 +271,7 @@ export function MonthlyBalancePage() {
         <Typography variant="h5" fontWeight={800}>月別収支表</Typography>
         <Typography>印刷日時：{printedAtText()}</Typography>
         <Typography>
-          売上合計：{yen(data.totals.salesTotalAmount)} / 販売時生産費：{yen(data.totals.salesProductionCostAmount)} / 販売利益：{profitYen(data.totals.salesProfitAmount, data.totals.salesProfitNeedsReview)} / 経費合計：{yen(data.totals.expenseTotalAmount)} / 売上－経費：{yen(data.totals.balanceAmount)}
+          売上合計：{yen(data.totals.salesTotalAmount)} / 販売時生産費：{profitYen(data.totals.salesProductionCostAmount, data.totals.salesProductionCostNeedsReview)} / 販売利益：{profitYen(data.totals.salesProfitAmount, data.totals.salesProfitNeedsReview)} / 経費合計：{yen(data.totals.expenseTotalAmount)} / 売上－経費：{yen(data.totals.balanceAmount)}
         </Typography>
       </Stack>
 
@@ -282,7 +282,7 @@ export function MonthlyBalancePage() {
       {data.totals.expenseAmountPendingCount > 0 && <Alert severity="warning">金額未確定の経費が{data.totals.expenseAmountPendingCount}件あります。表示中の収支は暫定値です。</Alert>}
       {loading && <Typography>読み込み中...</Typography>}
       {error && <Alert severity="error">{error}</Alert>}
-      {data.totals.salesProfitNeedsReview && <Alert severity="warning">販売時の生産費が未確定、または既存経費が生産費に含まれるか確認できない記録があります。該当月の販売利益と利益合計は「要確認」です。</Alert>}
+      {data.totals.salesProfitNeedsReview && <Alert severity="warning">販売時の生産費が未確定、または既存経費が生産費に含まれるか確認できない記録があります。未確定の生産費、該当月の販売利益と利益合計は「要確認」です。</Alert>}
 
       {!loading && !error && (
         <>
@@ -292,7 +292,7 @@ export function MonthlyBalancePage() {
 
           <Grid container spacing={2} className="no-print">
             <SummaryCard title="売上合計" value={yen(data.totals.salesTotalAmount)} to="/sales" />
-            <SummaryCard title="販売時生産費" value={yen(data.totals.salesProductionCostAmount)} to="/sales" />
+            <SummaryCard title="販売時生産費" value={profitYen(data.totals.salesProductionCostAmount, data.totals.salesProductionCostNeedsReview)} to="/sales" />
             <SummaryCard title="販売利益" value={profitYen(data.totals.salesProfitAmount, data.totals.salesProfitNeedsReview)} note="生産費・販売精算手数料を控除" to="/sales" />
             <SummaryCard title="経費合計" value={yen(data.totals.expenseTotalAmount)} to="/expenses" />
             <SummaryCard title="売上－経費" value={yen(data.totals.balanceAmount)} note="売上から経費を控除（調整前）" />
@@ -452,7 +452,7 @@ export function MonthlyBalancePage() {
                         </Stack>
                         <Divider />
                         <DetailLine label="売上合計" value={yen(row.salesTotalAmount)} />
-                        <DetailLine label="販売時生産費" value={yen(row.salesProductionCostAmount)} />
+                        <DetailLine label="販売時生産費" value={profitYen(row.salesProductionCostAmount, row.salesProductionCostNeedsReview)} />
                         <DetailLine label="販売利益" value={profitYen(row.salesProfitAmount, row.salesProfitNeedsReview)} />
                         <DetailLine label="経費合計" value={yen(row.expenseTotalAmount)} />
                         <DetailLine label="売上－経費" value={yen(row.balanceAmount)} />
@@ -504,7 +504,7 @@ export function MonthlyBalancePage() {
                             </TableCell>
                             <TableCell sx={{ verticalAlign: 'top' }}>
                               <Typography variant="body2" fontWeight={800}>{yen(row.salesTotalAmount)}</Typography>
-                              <Typography variant="caption" color="text.secondary">生産費 {yen(row.salesProductionCostAmount)}</Typography>
+                              <Typography variant="caption" color="text.secondary">生産費 {profitYen(row.salesProductionCostAmount, row.salesProductionCostNeedsReview)}</Typography>
                             </TableCell>
                             <TableCell sx={{ whiteSpace: 'nowrap', fontWeight: 700, verticalAlign: 'top' }}>{profitYen(row.salesProfitAmount, row.salesProfitNeedsReview)}</TableCell>
                             <TableCell sx={{ whiteSpace: 'nowrap', verticalAlign: 'top' }}>{yen(row.expenseTotalAmount)}</TableCell>

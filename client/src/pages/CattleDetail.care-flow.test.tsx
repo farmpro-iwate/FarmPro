@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CattleDetail } from './CattleDetail';
+import { getAnimalFeedCostTotal } from '../services/feedInventoryApi';
 import { createCalving } from '../services/calvingsApi';
 import { createTreatment } from '../services/treatmentApi';
 import { createVaccine } from '../services/vaccineApi';
@@ -85,6 +86,15 @@ describe('分娩・治療・ワクチン保存から個体カルテ反映まで'
     vi.clearAllMocks();
   });
 
+  it('飼料原価の保留だけを示し、牛カルテを開ける', async () => {
+    vi.mocked(getAnimalFeedCostTotal).mockRejectedValueOnce(new Error('飼料費照合保留'));
+    render(<MemoryRouter initialEntries={['/cattle/cattle-1']}><Routes>
+      <Route path="/cattle/:id" element={<CattleDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: '個体カルテ：はなみつ' })).toBeInTheDocument();
+    expect(screen.getByText('飼料費を確認できないため生産費は要確認です。')).toBeInTheDocument();
+    expect(screen.getAllByText('要確認').length).toBeGreaterThanOrEqual(2);
+  });
   it('保存した分娩・治療・ワクチンを同じ牛の個体カルテへ表示する', async () => {
     // The selected local cattle row must exist before a new calving is bound.
     await saveRecordPreservingTimestamps('cattle', {

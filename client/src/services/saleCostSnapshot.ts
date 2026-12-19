@@ -1,3 +1,4 @@
+import { FeedIdentityUnconfirmedError } from './feedAllocationIdentity';
 import {hasSaleAnimalLink,localizeSaleAnimal} from './saleAnimalLink';
 import { getRecordById, getAllRecords } from '../storage/repository';
 import {
@@ -100,7 +101,7 @@ function breakdownNeedsReconciliation(
       Number((after as SaleProductionCostBreakdown & { adjustment?: number }).adjustment || 0);
 }
 
-async function calculateCurrentCost(record: SaleRecordWithCostSnapshot): Promise<SaleCostSnapshot | null> {
+async function calculateCurrentCostUnchecked(record: SaleRecordWithCostSnapshot): Promise<SaleCostSnapshot | null> {
   if (record.status !== '販売済み') return null;
   if(hasSaleAnimalLink(record))record=localizeSaleAnimal(record,await getAllRecords('calves'),await getAllRecords('cattle'));
 
@@ -134,6 +135,17 @@ async function calculateCurrentCost(record: SaleRecordWithCostSnapshot): Promise
     productionCost: Math.round(productionCost),
     profit: Math.round(salePrice - productionCost),
   };
+}
+
+// Feed identity uncertainty is not a failed sale save. No incomplete cost
+// snapshot is written; callers may continue the already-confirmed sale flow.
+async function calculateCurrentCost(record: SaleRecordWithCostSnapshot): Promise<SaleCostSnapshot | null> {
+  try {
+    return await calculateCurrentCostUnchecked(record);
+  } catch (error) {
+    if (error instanceof FeedIdentityUnconfirmedError) return null;
+    throw error;
+  }
 }
 
 async function persistSnapshot(
@@ -234,10 +246,16 @@ export async function refreshSaleProfitFromFixedCost(saleId: string): Promise<Sa
 
   let breakdown = existingSnapshot.breakdown;
   if (!breakdown) {
-    if (current.targetType === '成牛' && current.cattleId) {
-      breakdown = await getCattleSaleProductionCostBreakdown(current.cattleId, current.targetNumber);
-    } else if (current.targetType === '子牛' && current.calfId) {
-      breakdown = await getCalfProductionCostBreakdown(current.calfId, current.targetNumber);
+    try {
+      if (current.targetType === '成牛' && current.cattleId) {
+        breakdown = await getCattleSaleProductionCostBreakdown(current.cattleId, current.targetNumber);
+      } else if (current.targetType === '子牛' && current.calfId) {
+        breakdown = await getCalfProductionCostBreakdown(current.calfId, current.targetNumber);
+      }
+    } catch (error) {
+      // Historical fixed cost remains authoritative. A new breakdown cannot
+      // be attached until the current individual feed costs are confirmed.
+      if (!(error instanceof FeedIdentityUnconfirmedError)) throw error;
     }
     if (breakdown) {
       const { includedExpenseIds: _currentExpenseIds, includedExpenseAmounts: _currentExpenseAmounts,

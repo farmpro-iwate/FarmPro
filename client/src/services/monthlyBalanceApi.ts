@@ -10,6 +10,7 @@ export type MonthlyBalanceRow = {
   yearMonth: string;
   salesTotalAmount: number;
   salesProductionCostAmount: number;
+  salesProductionCostNeedsReview?: boolean;
   salesProfitAmount: number;
   salesProfitNeedsReview?: boolean;
   expenseTotalAmount: number;
@@ -31,6 +32,7 @@ export type MonthlyBalanceRow = {
 export type MonthlyBalanceTotals = {
   salesTotalAmount: number;
   salesProductionCostAmount: number;
+  salesProductionCostNeedsReview?: boolean;
   salesProfitAmount: number;
   salesProfitNeedsReview?: boolean;
   expenseTotalAmount: number;
@@ -57,6 +59,7 @@ type MonthlyAccumulator = {
   salesProductionCostAmount: number;
   salesProfitAmount: number;
   salesProfitNeedsReview: boolean;
+  salesProductionCostNeedsReview: boolean;
   salesSoldCount: number;
   salesWeightTotal: number;
   salesWeightCount: number;
@@ -89,6 +92,7 @@ function createAccumulator(): MonthlyAccumulator {
     salesProductionCostAmount: 0,
     salesProfitAmount: 0,
     salesProfitNeedsReview: false,
+      salesProductionCostNeedsReview: false,
     salesSoldCount: 0,
     salesWeightTotal: 0,
     salesWeightCount: 0,
@@ -183,7 +187,8 @@ export async function getMonthlyBalance(): Promise<MonthlyBalanceResponse> {
     }) : null;
 
     row.salesTotalAmount += salePrice;
-    row.salesProductionCostAmount += productionCost;
+    if (hasCostSnapshot) row.salesProductionCostAmount += productionCost;
+    else row.salesProductionCostNeedsReview = true;
     if (result?.profit !== undefined && result !== null) row.salesProfitAmount += result.profit;
     else row.salesProfitNeedsReview = true;
     row.salesSoldCount += 1;
@@ -247,6 +252,7 @@ export async function getMonthlyBalance(): Promise<MonthlyBalanceResponse> {
       salesProductionCostAmount: row.salesProductionCostAmount,
       salesProfitAmount: row.salesProfitAmount,
       salesProfitNeedsReview: row.salesProfitNeedsReview,
+      salesProductionCostNeedsReview: row.salesProductionCostNeedsReview,
       expenseTotalAmount: row.expenseTotalAmount,
       balanceAmount: row.salesTotalAmount - row.expenseTotalAmount,
       settlementAdjustmentAmount: row.settlementAdjustmentAmount,
@@ -280,6 +286,8 @@ export async function getMonthlyBalance(): Promise<MonthlyBalanceResponse> {
         result.salesProfitAmount + row.salesProfitAmount,
       salesProfitNeedsReview:
         Boolean(result.salesProfitNeedsReview || row.salesProfitNeedsReview),
+      salesProductionCostNeedsReview:
+        Boolean(result.salesProductionCostNeedsReview || row.salesProductionCostNeedsReview),
       expenseTotalAmount:
         result.expenseTotalAmount + row.expenseTotalAmount,
       balanceAmount:
@@ -307,6 +315,7 @@ export async function getMonthlyBalance(): Promise<MonthlyBalanceResponse> {
       salesProductionCostAmount: 0,
       salesProfitAmount: 0,
       salesProfitNeedsReview: false,
+      salesProductionCostNeedsReview: false,
       expenseTotalAmount: 0,
       balanceAmount: 0,
       settlementAdjustmentAmount: 0,

@@ -231,7 +231,7 @@ export function CattleDetail() {
   const [calvings, setCalvings] = useState<AnyRow[]>([]);
   const [calves, setCalves] = useState<AnyRow[]>([]);
   const [sales, setSales] = useState<AnyRow[]>([]);
-  const [feedCostTotal, setFeedCostTotal] = useState(0);
+  const [feedCostTotal, setFeedCostTotal] = useState<number | null>(null);
   const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals>(emptyExpenseTotals);
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
   const [acquisitionAllocation, setAcquisitionAllocation] = useState<BreedingCattleUnallocatedAcquisitionCost | null>(null);
@@ -243,6 +243,7 @@ export function CattleDetail() {
     async function load() {
       if (!id) return;
       setLoading(true);
+      setFeedCostTotal(null);
       setReadError('');
       setPlanSnapshot(null);
       setTreatmentIdentityHints([]);
@@ -252,7 +253,7 @@ export function CattleDetail() {
       setCattle(cattleData as AnyRow);
       const selected = cattleData as AnyRow;
       const [feedCost, animalExpenses, unallocatedAcquisitionCost, allocatedFarmExpense] = await Promise.all([
-        getAnimalFeedCostTotal('cattle', id).catch(() => 0),
+        getAnimalFeedCostTotal('cattle', id, String(selected.earTag || '')).catch(() => null),
         getAnimalExpenseTotals('cattle', id, String(selected.earTag || '')).catch(() => emptyExpenseTotals),
         getBreedingCattleUnallocatedAcquisitionCost(cattleData as Cattle).catch(() => null),
         Promise.all([
@@ -678,7 +679,7 @@ export function CattleDetail() {
   const query = new URLSearchParams({ targetNumber: cattle.earTag || '', targetName: cattle.name || '', cattleId: cattle.id || '', returnTo: `/cattle/${cattle.id}` }).toString();
   const breedingCheckQuery = new URLSearchParams({ targetNumber: cattle.earTag || '', targetName: cattle.name || '', cattleId: cattle.id || '', recordType: '繁殖治療', entry: 'breeding-check', returnTo: `/cattle/${cattle.id}` }).toString();
   const compactCellSx = { py: 0.45, px: 1.25 };
-  const productionCostTotal = feedCostTotal + expenseTotals.nonFeedTotal + farmExpenseAllocation;
+  const productionCostTotal = feedCostTotal === null ? null : feedCostTotal + expenseTotals.nonFeedTotal + farmExpenseAllocation;
   const acquisitionCostValue = numericValue(cattle.acquisitionCost ?? cattle.acquisitionPrice) ?? 0;
   const acquisitionDateValue = dateOnly(cattle.acquisitionDate);
   const hasAcquisitionInfo = Boolean(cattle.acquisitionMethod || acquisitionDateValue || acquisitionCostValue > 0);
@@ -733,14 +734,14 @@ export function CattleDetail() {
                   </Stack>
                   <Stack spacing={0.05} sx={{ minWidth: 150 }}>
                     <Typography variant="body2" color="text.secondary">販売時生産費</Typography>
-                    <Typography variant="h6" fontWeight={900}>{soldProductionCost !== null ? `${Math.round(soldProductionCost).toLocaleString('ja-JP')}円` : '-'}</Typography>
+                    <Typography variant="h6" fontWeight={900}>{soldProductionCost !== null ? `${Math.round(soldProductionCost).toLocaleString('ja-JP')}円` : '要確認'}</Typography>
                   </Stack>
                   <Stack spacing={0.05} sx={{ minWidth: 150 }}>
                     <Typography variant="body2" color="text.secondary">利益</Typography>
-                    <Typography variant="h6" fontWeight={900}>{soldProfit !== null ? `${Math.round(soldProfit).toLocaleString('ja-JP')}円` : '-'}</Typography>
+                    <Typography variant="h6" fontWeight={900}>{soldProfit !== null ? `${Math.round(soldProfit).toLocaleString('ja-JP')}円` : '要確認'}</Typography>
                   </Stack>
                 </Stack>
-                <Typography variant="body2" color="text.secondary">販売時に確定した生産費・利益を表示しています。</Typography>
+                <Typography variant="body2" color="text.secondary">{soldProductionCost !== null && soldProfit !== null ? '販売時に確定した生産費・利益を表示しています。' : '生産費・利益の未確定項目は要確認と表示しています。'}</Typography>
               </Stack>
             </CardContent>
           </Card>
@@ -766,11 +767,11 @@ export function CattleDetail() {
             canEdit={!isSold} canDeleteRecord={row => verifiedTreatmentIds.has(String(row.id))} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} />
           {treatmentIdentityHints.length > 0 && <Alert severity="warning" className="no-print"><Typography fontWeight={800}>個体との照合を確認できない投薬・経過観察記録があります</Typography>{treatmentIdentityHints.map((hint, index) => <Typography key={index} variant="body2">{hint}</Typography>)}<Typography variant="body2">元の記録と子牛台帳の移行元を確認してください。安全のため記録は自動的に結合していません。</Typography></Alert>}
         </CardContent></Card>
-        {isSold && soldCostBreakdown && soldSalePrice !== null && soldProfit !== null && (
+        {isSold && soldCostBreakdown && soldSalePrice !== null && soldProductionCost !== null && soldProfit !== null && (
           <SoldCostPieChart breakdown={soldCostBreakdown} profit={soldProfit} salePrice={soldSalePrice} />
         )}
         {isSold && !soldCostBreakdown && (
-          <Alert severity="info">販売時の生産費内訳がまだありません。販売記録を一度更新すると、内訳を固定保存できます。</Alert>
+          <Alert severity="info">販売時の生産費内訳がまだありません。個体の原価を確認してから販売記録を更新してください。</Alert>
         )}
         {hasAcquisitionInfo && (
           <Card variant="outlined">
@@ -820,10 +821,11 @@ export function CattleDetail() {
             <CardContent sx={{ py: 1, px: { xs: 1.25, sm: 1.5 }, '&:last-child': { pb: 1 } }}>
               <Stack spacing={0.6}>
                 <Typography fontWeight={900}>生産費</Typography>
+                {feedCostTotal === null && <Alert severity="warning">飼料費を確認できないため生産費は要確認です。</Alert>}
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.75, sm: 3 }} alignItems={{ sm: 'flex-end' }}>
                   <Stack spacing={0.05} sx={{ minWidth: 120 }}>
                     <Typography variant="body2" color="text.secondary">飼料費</Typography>
-                    <Typography fontWeight={800}>{Math.round(feedCostTotal).toLocaleString('ja-JP')}円</Typography>
+                    <Typography fontWeight={800}>{feedCostTotal === null ? '要確認' : `${Math.round(feedCostTotal).toLocaleString('ja-JP')}円`}</Typography>
                   </Stack>
                   <Stack spacing={0.05} sx={{ minWidth: 150 }}>
                     <Typography variant="body2" color="text.secondary">診療・医薬品費</Typography>
@@ -845,7 +847,7 @@ export function CattleDetail() {
                   </Stack>
                   <Stack spacing={0.05} sx={{ ml: { sm: 'auto' }, minWidth: 150 }}>
                     <Typography variant="body2" color="text.secondary">生産費合計</Typography>
-                    <Typography variant="h6" fontWeight={900}>{Math.round(productionCostTotal).toLocaleString('ja-JP')}円</Typography>
+                    <Typography variant="h6" fontWeight={900}>{productionCostTotal === null ? '要確認' : `${Math.round(productionCostTotal).toLocaleString('ja-JP')}円`}</Typography>
                   </Stack>
                 </Stack>
               </Stack>

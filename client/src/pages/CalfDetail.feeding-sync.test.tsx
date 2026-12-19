@@ -64,6 +64,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('calf detail uses the normal feeding action receiver', () => {
+  it('shows unconfirmed feed cost without hiding calf history or allowing acquisition-cost promotion', async () => {
+    vi.mocked(getAnimalFeedCostTotal).mockRejectedValueOnce(new Error('飼料費照合保留'));
+    render(app());
+    await screen.findByText('別端末で確認した対応履歴');
+    expect(screen.getByText(/飼料費を確認できないため生産費は要確認/)).toBeInTheDocument();
+    expect(screen.getAllByText('要確認').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('button', { name: '牛台帳へ移行' })).toBeDisabled();
+    expect(promoteCalf).not.toHaveBeenCalled();
+    expect(saveRecord).not.toHaveBeenCalled();
+  });
   it('retains deceased calf history but removes promotion, shipping and new care actions', async () => {
     const deceased = { ...calf(1), lifecycle: { version: 1 as const,
       death: { date: '2026-10-01', reason: '死亡の検証', note: '履歴を保持', recordedAt: '2026-10-01T00:00:00Z' } } };

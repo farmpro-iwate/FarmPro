@@ -45,6 +45,7 @@ type PeriodSummary = {
   count: number;
   salePrice: number;
   productionCost: number;
+  costComplete: boolean;
   profit: number;
   profitComplete: boolean;
 };
@@ -256,6 +257,8 @@ export function SalesList() {
     const cost = saleCosts[row.id]?.productionCost;
     return Number.isFinite(cost) ? sum + cost : sum;
   }, 0), [filteredRows, saleCosts]);
+  const totalCostComplete = filteredRows.every(row => row.status !== '販売済み' || Number.isFinite(saleCosts[row.id]?.productionCost));
+  const saleCostText = (row: SaleRecord) => Number.isFinite(saleCosts[row.id]?.productionCost) ? costYen(saleCosts[row.id].productionCost) : '要確認';
   const settlementProfits = useMemo(() => Object.fromEntries(rows.map((row) =>
     [row.id, settlementProfit(row, settlementExpenses, saleCosts[row.id])])),
   [rows, settlementExpenses, saleCosts]);
@@ -297,10 +300,11 @@ export function SalesList() {
       summary.count += 1;
       if (Number.isFinite(salePrice)) summary.salePrice += salePrice;
       if (Number.isFinite(productionCost)) summary.productionCost += productionCost;
+      else summary.costComplete = false;
       if (profit !== undefined && Number.isFinite(profit)) summary.profit += profit;
       else summary.profitComplete = false;
       return summary;
-    }, { count: 0, salePrice: 0, productionCost: 0, profit: 0, profitComplete: !sellingFeesLoadFailed });
+    }, { count: 0, salePrice: 0, productionCost: 0, costComplete: true, profit: 0, profitComplete: !sellingFeesLoadFailed });
   }, [rows, saleCosts, settlementProfits, sellingFeesLoadFailed, summaryYear, summaryMonth]);
 
   const statusCounts = useMemo(() => ({
@@ -420,9 +424,10 @@ export function SalesList() {
           既存の販売・精算データは自動的に変更しません。確認前に削除しないでください。
         </Typography>
       </Alert>}
+      {!totalCostComplete && <Alert severity="warning">販売時生産費が未確定の販売記録があります。売上と販売記録は保持し、生産費・利益の未確定項目は要確認と表示しています。</Alert>}
       {sellingFeesLoadFailed && <Alert severity="warning">販売精算の経費を取得できないため、利益の表示を保留しています。再読み込みして確認してください。</Alert>}
       {hasUncertainSettlementCost && <Alert severity="warning">既存の経費が保存済み生産費に含まれているか確認できない精算があります。二重控除を防ぐため、その利益と合計を「要確認」と表示しています。</Alert>}
-      <Stack spacing={0.35} className="print-only" sx={{ display: 'none', '@media print': { display: 'flex' } }}><Typography variant="h5" fontWeight={800}>出荷・販売台帳</Typography><Typography>印刷日時：{printedAtText()}</Typography><Typography>表示件数：{filteredRows.length}件 / 販売金額合計：{totalPrice.toLocaleString('ja-JP')}円 / 生産費合計：{Math.round(totalProductionCost).toLocaleString('ja-JP')}円 / 利益合計：{totalProfitComplete ? costYen(totalProfit) : '要確認'}</Typography></Stack>
+      <Stack spacing={0.35} className="print-only" sx={{ display: 'none', '@media print': { display: 'flex' } }}><Typography variant="h5" fontWeight={800}>出荷・販売台帳</Typography><Typography>印刷日時：{printedAtText()}</Typography><Typography>表示件数：{filteredRows.length}件 / 販売金額合計：{totalPrice.toLocaleString('ja-JP')}円 / 生産費合計：{totalCostComplete ? costYen(totalProductionCost) : '要確認'} / 利益合計：{totalProfitComplete ? costYen(totalProfit) : '要確認'}</Typography></Stack>
       <Alert severity="info" className="no-print" sx={{ py: 0.25 }}>「精算書から入力」で、1頭分の精算書の写真・PDFを読み取り、内容を確認して登録できます。</Alert>
 
       <Grid container spacing={1} className="no-print">
@@ -438,7 +443,7 @@ export function SalesList() {
           <Typography fontWeight={800}>集計</Typography>
           <Typography>表示件数：{filteredRows.length}件</Typography>
           <Typography>販売金額：<strong>{totalPrice.toLocaleString('ja-JP')}円</strong></Typography>
-          <Typography>生産費：<strong>{Math.round(totalProductionCost).toLocaleString('ja-JP')}円</strong></Typography>
+          <Typography>生産費：<strong>{totalCostComplete ? costYen(totalProductionCost) : '要確認'}</strong></Typography>
           <Typography>利益：<strong>{totalProfitComplete ? costYen(totalProfit) : '要確認'}</strong></Typography>
         </Stack>
       </CardContent></Card>
@@ -455,7 +460,7 @@ export function SalesList() {
           </TextField>
           <Typography>販売：<strong>{periodSummary.count}頭</strong></Typography>
           <Typography>販売金額：<strong>{Math.round(periodSummary.salePrice).toLocaleString('ja-JP')}円</strong></Typography>
-          <Typography>生産費：<strong>{Math.round(periodSummary.productionCost).toLocaleString('ja-JP')}円</strong></Typography>
+          <Typography>生産費：<strong>{periodSummary.costComplete ? costYen(periodSummary.productionCost) : '要確認'}</strong></Typography>
           <Typography>利益：<strong>{periodSummary.profitComplete ? costYen(periodSummary.profit) : '要確認'}</strong></Typography>
         </Stack>
       </CardContent></Card>
@@ -472,7 +477,7 @@ export function SalesList() {
               color={settlementStatuses[row.id] === '精算登録済み' ? 'success' : settlementStatuses[row.id] === '精算待ち' ? 'warning' : 'default'}
               label={settlementStatusLabel(row)} sx={{ alignSelf: 'flex-start' }} />}
             <Divider />
-            <DetailLine label="出荷予定日">{value(row.shippingPlanDate)}</DetailLine><DetailLine label="出荷日">{value(row.shippingDate)}</DetailLine><DetailLine label="販売日">{value(row.saleDate)}</DetailLine><DetailLine label="販売先">{value(row.buyer)}</DetailLine><DetailLine label="市場名">{value(row.marketName)}</DetailLine><DetailLine label="販売体重">{kg(row.saleWeight)}</DetailLine><DetailLine label="販売金額">{yen(row.salePrice)}</DetailLine>{row.status === '販売済み' && <><DetailLine label="生産費">{costYen(saleCosts[row.id]?.productionCost)}</DetailLine><DetailLine label="利益">{saleProfitText(row)}</DetailLine>{(settlementProfits[row.id]?.sellingFees || 0) > 0 && <DetailLine label="販売精算手数料">{costYen(settlementProfits[row.id]?.sellingFees)}</DetailLine>}</>}{row.memo && <DetailLine label="メモ">{row.memo}</DetailLine>}
+            <DetailLine label="出荷予定日">{value(row.shippingPlanDate)}</DetailLine><DetailLine label="出荷日">{value(row.shippingDate)}</DetailLine><DetailLine label="販売日">{value(row.saleDate)}</DetailLine><DetailLine label="販売先">{value(row.buyer)}</DetailLine><DetailLine label="市場名">{value(row.marketName)}</DetailLine><DetailLine label="販売体重">{kg(row.saleWeight)}</DetailLine><DetailLine label="販売金額">{yen(row.salePrice)}</DetailLine>{row.status === '販売済み' && <><DetailLine label="生産費">{saleCostText(row)}</DetailLine><DetailLine label="利益">{saleProfitText(row)}</DetailLine>{(settlementProfits[row.id]?.sellingFees || 0) > 0 && <DetailLine label="販売精算手数料">{costYen(settlementProfits[row.id]?.sellingFees)}</DetailLine>}</>}{row.memo && <DetailLine label="メモ">{row.memo}</DetailLine>}
             <Stack spacing={0.75} pt={0.25}>
               {row.status === '販売済み' && <Button component={RouterLink} to={`/sales/${row.id}/settlement`} variant="contained" fullWidth disabled={deletingId === row.id}>{settlementButtonLabel(row)}</Button>}
               <Stack direction="row" spacing={1}><Button component={RouterLink} to={`/sales/${row.id}/edit`} variant={row.status === '販売済み' ? 'outlined' : 'contained'} fullWidth>編集</Button><Button variant="outlined" color="error" fullWidth disabled={deletingId === row.id} onClick={() => handleDelete(row)}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack>
@@ -488,7 +493,7 @@ export function SalesList() {
             </Stack>
           </TableCell><TableCell><Chip size="small" color={statusColor(row.status) as any} label={value(row.status)} /></TableCell><TableCell>{row.status === '販売済み' ? <Chip size="small" variant="outlined"
             color={settlementStatuses[row.id] === '精算登録済み' ? 'success' : settlementStatuses[row.id] === '精算待ち' ? 'warning' : 'default'}
-            label={settlementStatusLabel(row)} /> : '-'}</TableCell><TableCell>{value(row.targetType)}</TableCell><TableCell>{value(row.targetNumber)}</TableCell><TableCell>{value(row.targetName)}</TableCell><TableCell>{value(displayDate(row))}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important' }}>{value(destination(row))}</TableCell><TableCell>{kg(row.saleWeight)}</TableCell><TableCell>{yen(row.salePrice)}</TableCell><TableCell>{row.status === '販売済み' ? costYen(saleCosts[row.id]?.productionCost) : '-'}</TableCell><TableCell>{row.status === '販売済み' ? saleProfitText(row) : '-'}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important' }}>{value(row.memo)}</TableCell></TableRow>)}
+            label={settlementStatusLabel(row)} /> : '-'}</TableCell><TableCell>{value(row.targetType)}</TableCell><TableCell>{value(row.targetNumber)}</TableCell><TableCell>{value(row.targetName)}</TableCell><TableCell>{value(displayDate(row))}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important' }}>{value(destination(row))}</TableCell><TableCell>{kg(row.saleWeight)}</TableCell><TableCell>{yen(row.salePrice)}</TableCell><TableCell>{row.status === '販売済み' ? saleCostText(row) : '-'}</TableCell><TableCell>{row.status === '販売済み' ? saleProfitText(row) : '-'}</TableCell><TableCell sx={{ maxWidth: 220, whiteSpace: 'normal !important' }}>{value(row.memo)}</TableCell></TableRow>)}
         </TableBody></Table></CardContent></Card>
       </>}
     </Stack>

@@ -43,6 +43,14 @@ describe('sale and aggregate settlement profit display', () => {
     expect(getOrCreateSaleCostSnapshot).not.toHaveBeenCalled();
   });
 
+  it('keeps a saved sale visible while showing missing production cost and profits as unconfirmed', async () => {
+    vi.mocked(getSalesList).mockResolvedValue([{ ...sale, productionCostSnapshot: undefined, profitSnapshot: undefined }]);
+    render(<MemoryRouter><SalesList /></MemoryRouter>);
+    expect(await screen.findByText(/販売時生産費が未確定の販売記録があります/)).toBeInTheDocument();
+    expect((await screen.findAllByText('要確認')).length).toBeGreaterThan(2);
+    expect(screen.getAllByText('500,000円').length).toBeGreaterThan(0);
+    expect(getOrCreateSaleCostSnapshot).not.toHaveBeenCalled();
+  });
   it('preserves a fixed zero production cost on a historical sale with no animal ID', async () => {
     vi.mocked(getSalesList).mockResolvedValue([{ ...sale, calfId: undefined, productionCostSnapshot: 0, profitSnapshot: 500000 }]);
     render(<MemoryRouter><SalesList /></MemoryRouter>);
