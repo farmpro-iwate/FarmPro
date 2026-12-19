@@ -7,7 +7,7 @@ import { AnimalLifecycleCard } from '../components/AnimalLifecycleCard';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
 import { isBreedingLifecycleSchedule } from '../utils/animalLifecycleAlerts';
-import { Link as RouterLink, useParams } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useParams } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardActionArea, CardContent, Chip, Divider, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { getCattle } from '../services/api';
 import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
@@ -218,6 +218,7 @@ function SoldCostPieChart({ breakdown, profit, salePrice }: { breakdown: SoldCos
 
 export function CattleDetail() {
   const { id } = useParams();
+  const location = useLocation();
   const [cattle, setCattle] = useState<AnyRow | null>(null);
   const [planSnapshot, setPlanSnapshot] = useState<CattlePlanSnapshot | null>(null);
   const [readError, setReadError] = useState('');
@@ -237,7 +238,10 @@ export function CattleDetail() {
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
   const [acquisitionAllocation, setAcquisitionAllocation] = useState<BreedingCattleUnallocatedAcquisitionCost | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showActivityChoices, setShowActivityChoices] = useState(false);
+  const [showActivityChoices, setShowActivityChoices] = useState(() => new URLSearchParams(location.search).get('qrAction') === 'record');
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('qrAction') === 'record') setShowActivityChoices(true);
+  }, [location.search]);
 
   useEffect(() => {
     let active = true;
