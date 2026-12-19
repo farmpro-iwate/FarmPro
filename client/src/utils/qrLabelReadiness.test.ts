@@ -12,7 +12,7 @@ const remote: QrServerAnimal = {
 const local = (id: number, official = '1234567890') => ({
   id, syncId: 'ear:9001', earTag: '9001', identificationNumber: official,
   name: 'さくら', birthday: '2020-01-01', sex: '雌',
-}) as Cattle;
+}) as unknown as Cattle;
 
 describe('individual QR issuance readiness', () => {
   it('allows safe identity match even when device and server numeric IDs differ', () => {
@@ -31,7 +31,7 @@ describe('individual QR issuance readiness', () => {
       id: 'qra1_' + 'b'.repeat(64), syncId: 'manual-calf:5', kind: 'calf', earTag: 'TEMP-005',
       name: '子牛', birthday: '2026-01-01', sex: '雌',
     };
-    const calfLocal = { id: 5, calfNumber: 'TEMP-005', name: '子牛', birthday: '2026-01-01', sex: '雌' } as Calf;
+    const calfLocal = { id: 5, calfNumber: 'TEMP-005', name: '子牛', birthday: '2026-01-01', sex: '雌' } as unknown as Calf;
     expect(canIssueQrForThisDevice(calfRemote, [], [calfLocal])).toBe(false);
   });
 });

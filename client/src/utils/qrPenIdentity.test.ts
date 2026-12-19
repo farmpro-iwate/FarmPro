@@ -4,9 +4,9 @@ import type { Cattle } from '../types/cattle';
 import type { Calf } from '../types/calf';
 
 const cattle = (id: number, earTag: string, name: string, identificationNumber = '') =>
-  ({ id, syncId: 'ear:' + earTag, earTag, name, identificationNumber, birthday: '2020-01-01', sex: '雌' }) as Cattle;
+  ({ id, syncId: 'ear:' + earTag, earTag, name, identificationNumber, birthday: '2020-01-01', sex: '雌' }) as unknown as Cattle;
 const calf = (id: number, calfNumber: string, name: string, identificationNumber = '') =>
-  ({ id, syncRecordId: 'manual-calf:' + identificationNumber, managementStatus: '育成中', calfNumber, name, identificationNumber, birthday: '2026-01-01', sex: '雌' }) as Calf;
+  ({ id, syncRecordId: 'manual-calf:' + identificationNumber, managementStatus: '育成中', calfNumber, name, identificationNumber, birthday: '2026-01-01', sex: '雌' }) as unknown as Calf;
 
 describe('QR pen animal resolution', () => {
   it('opens device local detail IDs, not a colliding server record ID', () => {
@@ -38,7 +38,7 @@ describe('QR pen animal resolution', () => {
       id: 'qra1_' + 'a'.repeat(64), syncId: 'ear:9001', kind: 'cattle', earTag: '9001', identificationNumber: 'official-9001',
       name: 'さくら', birthday: '2020-01-01', sex: '雌',
     }];
-    const wrong = { ...cattle(22, '9001', 'さくら', 'official-9001'), sex: '雄' } as Cattle;
+    const wrong = { ...cattle(22, '9001', 'さくら', 'official-9001'), sex: '雄' } as unknown as Cattle;
     const missing = { ...cattle(22, '9001', 'さくら', 'official-9001'), sex: '' } as unknown as Cattle;
     expect(resolveQrPenAnimalsForDevice(remote, [wrong], []).unavailableCount).toBe(1);
     expect(resolveQrPenAnimalsForDevice(remote, [missing], []).animals).toHaveLength(0);
