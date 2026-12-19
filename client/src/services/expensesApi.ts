@@ -1,4 +1,4 @@
-import {bindExpenseAnimal,retainExpenseAnimal,localizeExpenseAnimal,localizeReceivedExpenseAnimal,hasExpenseAnimalLink,sameExpenseAnimalLink,expenseMatchesAnimal,expenseWire,expenseSourceKey} from './expenseAnimalLink';
+import {bindExpenseAnimal,retainExpenseAnimal,localizeExpenseAnimal,localizeReceivedExpenseAnimal,hasExpenseAnimalLink,sameExpenseAnimalLink,expenseAnimalMatchForLedger,expenseWire,expenseSourceKey} from './expenseAnimalLink';
 import {sameAnimalSyncRecord} from './animalRecordSyncSafety';
 import type { SaleRecord } from './salesApi';
 ﻿import {
@@ -754,7 +754,16 @@ export async function getAnimalExpenseTotals(
   const candidates=rows.filter(row=>String(row.id)===String(animalId));
   const animal=candidates.length===1?candidates[0]:undefined;
   const tag=animalEarTag||String((animal as {calfNumber?:string;earTag?:string}|undefined)?.calfNumber||(animal as {earTag?:string}|undefined)?.earTag||'');
-  const linked=records.filter(record=>expenseMatchesAnimal(record,animal,animalType,tag));
+  const linked=records.filter(record=>{
+    const amount=Number(record.amount);
+    // The same scope as the live production-cost reduction below.
+    if (!Number.isFinite(amount) || amount <= 0 || record.category === '飼料費' ||
+        record.settlementExpenseKind === 'created' ||
+        (!record.settlementSaleId && /^販売精算\s+/.test(record.memo || ''))) return false;
+    const result=expenseAnimalMatchForLedger(record,rows,animalType,String(animalId),tag);
+    if(result==='uncertain')throw new Error('個体との紐付けを確認できない経費があります。生産費は要確認です。');
+    return result==='match';
+  });
 
   return linked.reduce<AnimalExpenseTotals>((totals, record) => {
     const amount = Number(record.amount);

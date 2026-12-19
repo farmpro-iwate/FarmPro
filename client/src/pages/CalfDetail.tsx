@@ -31,6 +31,8 @@ import type { StoredRecord } from '../storage/types';
 import { promoteCalf, registerCalfEarTag, registerCalfName } from '../services/calfApi';
 import { getAnimalFeedCostTotal } from '../services/feedInventoryApi';
 import { getAnimalExpenseTotals, getExpensesList, type ExpenseRecord, type AnimalExpenseTotals } from '../services/expensesApi';
+import { expenseAnimalMatchForLedger } from '../services/expenseAnimalLink';
+import { selectUniqueHistorySale } from '../services/legacyHistoryAnimal';
 import { getCalfYearlyFarmExpenseAllocation } from '../services/farmExpenseAllocation';
 import { getAllFarmExpenseAllocation } from '../services/allFarmExpenseAllocation';
 import {
@@ -73,7 +75,6 @@ type FeedingGuide = StoredRecord & {
   memo?: string;
 };
 
-const emptyExpenseTotals: AnimalExpenseTotals = { medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 };
 const emptyAcquisitionAllocation: BreedingCattleAcquisitionAllocationResult = { amount: 0, allocationParity: 7 };
 
 function value(v: unknown) {
@@ -124,36 +125,6 @@ function newActionLink(calf: Calf | null, ageDays: number | null) {
   return `/feeding-alert-actions/new?${params.toString()}`;
 }
 
-
-function matchesCalfSale(record: SaleRecord, calf: Calf) {
-  if (record.targetType !== '子牛' || record.status !== '販売済み') return false;
-
-  const calfNumber = String(calf.calfNumber || '').trim();
-  const targetNumber = String(record.targetNumber || '').trim();
-  const calfName = String(calf.name || '').trim();
-  const targetName = String(record.targetName || '').trim();
-  const calfBirthday = String(calf.birthday || '').slice(0, 10);
-  const saleBirthday = String(record.birthday || '').slice(0, 10);
-  const calfCalvingId = String(calf.calvingId || '').trim();
-  const saleCalvingId = String(record.calvingId || '').trim();
-
-  if (saleCalvingId && calfCalvingId && saleCalvingId === calfCalvingId) return true;
-
-  if (record.calfId && String(record.calfId) === String(calf.id)) {
-    const comparableNumber = Boolean(targetNumber && calfNumber && !calfNumber.startsWith('TEMP-'));
-    const comparableBirthday = Boolean(saleBirthday && calfBirthday);
-    const comparableName = Boolean(targetName && calfName && calfName !== '耳標未装着');
-
-    if (comparableNumber && targetNumber !== calfNumber) return false;
-    if (comparableBirthday && saleBirthday !== calfBirthday) return false;
-    if (comparableName && targetName !== calfName) return false;
-
-    return comparableNumber || comparableBirthday || comparableName;
-  }
-
-  if (calfNumber && !calfNumber.startsWith('TEMP-') && targetNumber === calfNumber) return true;
-  return Boolean(calfName && targetName === calfName && calfBirthday && saleBirthday === calfBirthday);
-}
 
 function feedingMethodLabel(method?: string) {
   if (method === '母乳哺育') return '自然哺育（母牛から哺乳）';
@@ -227,6 +198,7 @@ export function CalfDetail() {
   const [vaccineError, setVaccineError] = useState('');
   const [treatmentError, setTreatmentError] = useState('');
   const [soldSale, setSoldSale] = useState<SaleRecord | null>(null);
+  const [saleIdentityHold, setSaleIdentityHold] = useState(false);
   const [localSettlement, setLocalSettlement] = useState<SavedSettlement | null>(null);
   const [settlementReadError, setSettlementReadError] = useState(false);
   const [cloudSettlement, setCloudSettlement] = useState<CloudSettlementDetails | null>(null);
@@ -237,7 +209,7 @@ export function CalfDetail() {
   const [selectedVaccines, setSelectedVaccines] = useState<string[]>([]);
   const [linkSaving, setLinkSaving] = useState(false);
   const [feedCostTotal, setFeedCostTotal] = useState<number | null>(null);
-  const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals>(emptyExpenseTotals);
+  const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals | null>(null);
   const [individualExpenses, setIndividualExpenses] = useState<ExpenseRecord[]>([]);
   const [expenseHistoryError, setExpenseHistoryError] = useState('');
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
@@ -267,17 +239,17 @@ export function CalfDetail() {
       catch { return false; }
     };
     async function load() {
-      setLoading(true); setError(''); setFeedCostTotal(null); setTreatments([]); setTreatmentError(''); setVaccines([]); setVaccineError(''); setIndividualExpenses([]); setExpenseHistoryError('');
+      setLoading(true); setError(''); setSoldSale(null); setSaleIdentityHold(false); setFeedCostTotal(null); setExpenseTotals(null); setTreatments([]); setTreatmentError(''); setVaccines([]); setVaccineError(''); setIndividualExpenses([]); setExpenseHistoryError('');
       try {
         const numericId = Number(calfId);
         const recordId = Number.isFinite(numericId) ? numericId : calfId;
-        const [calfData, actionsData, guidesData, salesData] = await Promise.all([getRecordById<Calf>('calves', recordId), fetchFeedingAlertActions(), getAllRecords<FeedingGuide>('feedingGuide'), getSalesList().catch(() => [])]);
+        const [calfData, actionsData, guidesData, salesData, calfLedger] = await Promise.all([getRecordById<Calf>('calves', recordId), fetchFeedingAlertActions(), getAllRecords<FeedingGuide>('feedingGuide'), getSalesList().catch(() => null), getAllRecords<Calf>('calves')]);
         if (!current()) return;
         if (!calfData) throw new Error('子牛台帳に該当する子牛が見つかりませんでした。');
         const calfEarTag = String(calfData.calfNumber || '');
         const [feedCost, animalExpenses, allocatedFarmExpense, allocatedAcquisitionCost, treatmentHistory, vaccineRecords] = await Promise.all([
           getAnimalFeedCostTotal('calf', calfId, calfEarTag).catch(() => null),
-          getAnimalExpenseTotals('calf', calfId, calfEarTag).catch(() => emptyExpenseTotals),
+          getAnimalExpenseTotals('calf', calfId, calfEarTag).catch(() => null),
           Promise.all([getCalfYearlyFarmExpenseAllocation(calfId).catch(() => 0), getAllFarmExpenseAllocation('calf', calfId).catch(() => 0)]).then(([calfOnly, all]) => calfOnly + all),
           getBreedingCattleAcquisitionAllocationForCalf(calfData).catch(() => emptyAcquisitionAllocation),
           getTreatmentList().then(async records => {
@@ -301,7 +273,8 @@ export function CalfDetail() {
           setVaccines(vaccineRecords.filter(row => row.targetType === '子牛' &&
             calfNumbers.includes(String(row.targetNumber || '').trim())));
         } else setVaccineError('ワクチン履歴を確認できませんでした。画面を開き直してください。');
-        setFeedCostTotal(feedCost); setExpenseTotals(animalExpenses); setFarmExpenseAllocation(allocatedFarmExpense); setAcquisitionAllocation(allocatedAcquisitionCost); setCalf(calfData); setActions(actionsData); setGuides(guidesData); setSoldSale((salesData as SaleRecord[]).find((record) => matchesCalfSale(record, calfData)) || null);
+        setFeedCostTotal(feedCost); setExpenseTotals(animalExpenses); setFarmExpenseAllocation(allocatedFarmExpense); setAcquisitionAllocation(allocatedAcquisitionCost); setCalf(calfData); setActions(actionsData); setGuides(guidesData); const verifiedSale = selectUniqueHistorySale(calfData, calfLedger, salesData);
+        setSoldSale(verifiedSale.sale || null); setSaleIdentityHold(verifiedSale.held);
       } catch (err) { if (current()) setError(err instanceof Error ? err.message : '子牛情報を読み込めませんでした。'); }
       finally { if (current()) setLoading(false); }
     }
@@ -316,16 +289,12 @@ export function CalfDetail() {
     let active = true;
     setIndividualExpenses([]);
     setExpenseHistoryError('');
-    void getExpensesList().then(records => {
+    void Promise.all([getExpensesList(), getAllRecords<Calf>('calves')]).then(([records, ledger]) => {
       if (!active) return;
       try { assertFeedingAlertActionSyncContext(syncContext); } catch { return; }
-      const knownNumbers = [calf.calfNumber, calf.identificationNumber, calf.temporaryCalfNumber]
-        .map(v => String(v || '').trim()).filter(Boolean);
-      setIndividualExpenses(records.filter(row =>
-        row.animalType === 'calf' &&
-        ((row.animalId && String(row.animalId) === String(calf.id)) ||
-         (!row.animalId && row.animalEarTag && knownNumbers.includes(String(row.animalEarTag).trim())))
-      ));
+      const assessed = records.map(row => ({row, result: expenseAnimalMatchForLedger(row, ledger, 'calf', String(calf.id), String(calf.calfNumber || ''))}));
+      setIndividualExpenses(assessed.filter(entry => entry.result === 'match').map(entry => entry.row));
+      if (assessed.some(entry => entry.result === 'uncertain')) setExpenseHistoryError('個体との紐付けを確認できない経費があります。元の記録は経費管理に保持しています。');
     }).catch(() => {
       if (active) setExpenseHistoryError('経費履歴を読み込めませんでした。経費管理で確認してください。');
     });
@@ -418,9 +387,9 @@ export function CalfDetail() {
   const lifecycleLabel = animalLifecycleLabel(calf);
   const ageDays = isDeceased ? (calf?.lifecycle?.death?.date ? ageDaysFromBirthday(calf.birthday, calf.lifecycle.death.date) : null) : ageDaysFromBirthday(calf?.birthday);
   const guide = nearestGuide(ageDays, guides);
-  const productionCostTotal = feedCostTotal === null ? null : feedCostTotal + expenseTotals.nonFeedTotal + farmExpenseAllocation + acquisitionAllocation.amount;
+  const productionCostTotal = feedCostTotal === null || expenseTotals === null ? null : feedCostTotal + expenseTotals.nonFeedTotal + farmExpenseAllocation + acquisitionAllocation.amount;
   const promotedCattleId = calf?.promotedCattleId;
-  const canPromote = Boolean(calf && !breedingInactive && !promotedCattleId && !isTemporaryCalfNumber && productionCostTotal !== null);
+  const canPromote = Boolean(calf && !breedingInactive && !promotedCattleId && !isTemporaryCalfNumber && !saleIdentityHold && productionCostTotal !== null);
   const isSold = Boolean(soldSale);
   const canRegisterActivity = !isSold && !isDeceased;
   const lifecycleQuery = new URLSearchParams({ animalKind: 'calf', animalId: calfId, returnTo: `/calves/${calfId}` });
@@ -430,7 +399,7 @@ export function CalfDetail() {
   const currentMilkAmount = Number(calf?.milkAmount || 0);
 
   async function handlePromoteCalf() {
-    if (!calf || calf.promotedCattleId || breedingInactive || productionCostTotal === null) return;
+    if (!calf || calf.promotedCattleId || breedingInactive || saleIdentityHold || productionCostTotal === null) return;
     if (!window.confirm(`${displayedName}を牛台帳へ移行しますか？\n現在の生産費を自家留保の取得原価として引き継ぎます。`)) return;
     setPromotionMessage(''); setPromotionError('');
     try { setPromoting(true); const cattle = await promoteCalf(calfId); setPromotionMessage(`牛台帳へ移行しました。取得原価 ${Math.round(productionCostTotal).toLocaleString('ja-JP')}円を引き継ぎました。`); setCalf((current) => current ? { ...current, promotedCattleId: cattle.id, managementStatus: '牛台帳へ移行済み' } : current); } catch (err) { setPromotionError(err instanceof Error ? err.message : '牛台帳へ移行できませんでした。'); } finally { setPromoting(false); }
@@ -516,11 +485,12 @@ export function CalfDetail() {
       {!loading && !error && <>
         {calf && <AnimalLifecycleCard animal={calf} kind="calf" animalId={calfId} />}
         {soldSale && <Card variant="outlined"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={0.8}><Typography fontWeight={900}>販売結果</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.75, sm: 4 }} useFlexGap flexWrap="wrap"><Stack spacing={0.05} sx={{ minWidth: 130 }}><Typography variant="body2" color="text.secondary">販売日</Typography><Typography fontWeight={800}>{value(soldSale.saleDate)}</Typography></Stack><Stack spacing={0.05} sx={{ minWidth: 150 }}><Typography variant="body2" color="text.secondary">販売額</Typography><Typography variant="h6" fontWeight={900}>{Math.round(Number(soldSale.salePrice || 0)).toLocaleString('ja-JP')}円</Typography></Stack><Stack spacing={0.05} sx={{ minWidth: 150 }}><Typography variant="body2" color="text.secondary">販売時生産費</Typography><Typography variant="h6" fontWeight={900}>{fixedCostText(soldSale.productionCostSnapshot)}</Typography></Stack><Stack spacing={0.05} sx={{ minWidth: 150 }}><Typography variant="body2" color="text.secondary">利益</Typography><Typography variant="h6" fontWeight={900}>{fixedCostText(soldSale.profitSnapshot)}</Typography></Stack></Stack><Typography variant="body2" color="text.secondary">{hasFixedCost(soldSale.productionCostSnapshot) && hasFixedCost(soldSale.profitSnapshot) ? '販売時に確定した生産費・利益を表示しています。' : '生産費・利益の未確定項目は要確認と表示しています。'}</Typography></Stack></CardContent></Card>}
+        {saleIdentityHold && <Alert severity="warning">販売記録の個体を確認できません。元の販売記録は販売一覧で確認してください。牛台帳への移行は確認後に行ってください。</Alert>}
         {soldSale && <SoldCalfCostChart sale={soldSale} />}
 
         <Grid container spacing={1.25} alignItems="flex-start">
           <Grid item xs={12} md={isSold ? 12 : 8}><Card><CardContent sx={{ py: 1.1, px: { xs: 1.25, sm: 1.5 }, '&:last-child': { pb: 1.1 } }}><Stack spacing={0.75}><Typography variant="h6" fontWeight={800}>基本情報</Typography><Grid container spacing={0.75}><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">耳標番号</Typography><Typography fontWeight={800}>{displayedEarTag}</Typography></Grid><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">名号</Typography><Typography fontWeight={800}>{displayedName}</Typography></Grid><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">生年月日</Typography><Typography fontWeight={800}>{value(calf?.birthday)}</Typography></Grid><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">日齢</Typography><Typography fontWeight={800}>{ageDays === null ? '-' : `${ageDays}日`}</Typography></Grid><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">性別</Typography><Typography fontWeight={800}>{formatSex(calf?.sex)}</Typography></Grid>{calf?.breedingMethod === '受精卵移植' ? <><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">供卵牛</Typography><Typography fontWeight={800}>{value(calf?.geneticMotherCowName || calf?.motherName)}</Typography></Grid><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">受卵牛</Typography><Typography fontWeight={800}>{value(calf?.recipientCowName)}</Typography></Grid></> : <Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">母牛</Typography><Typography fontWeight={800}>{value(calf?.motherName)}</Typography></Grid>}<Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">父牛</Typography><Typography fontWeight={800}>{value(calf?.sireName)}</Typography></Grid><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">状態</Typography><Typography fontWeight={800}>{isSold ? '販売済み' : lifecycleLabel || value(calf?.managementStatus)}</Typography></Grid></Grid></Stack></CardContent></Card></Grid>
-          {!isSold && <Grid item xs={12} md={4}><Card><CardContent sx={{ py: 1.1, px: { xs: 1.25, sm: 1.5 }, '&:last-child': { pb: 1.1 } }}><Stack spacing={0.6}><Typography variant="h6" fontWeight={800}>生産費</Typography>{feedCostTotal === null && <Alert severity="warning">飼料費を確認できないため生産費は要確認です。牛台帳への移行は原価確認後に行ってください。</Alert>}<Grid container spacing={0.6}><Grid item xs={6}><Typography variant="body2" color="text.secondary">飼料費</Typography><Typography fontWeight={800}>{feedCostTotal === null ? '要確認' : `${Math.round(feedCostTotal).toLocaleString('ja-JP')}円`}</Typography></Grid><Grid item xs={6}><Typography variant="body2" color="text.secondary">診療・医薬品費</Typography><Typography fontWeight={800}>{Math.round(expenseTotals.medical).toLocaleString('ja-JP')}円</Typography></Grid>{expenseTotals.other > 0 && <Grid item xs={6}><Typography variant="body2" color="text.secondary">その他</Typography><Typography fontWeight={800}>{Math.round(expenseTotals.other).toLocaleString('ja-JP')}円</Typography></Grid>}<Grid item xs={6}><Typography variant="body2" color="text.secondary">農場共通経費</Typography><Typography fontWeight={800}>{Math.round(farmExpenseAllocation).toLocaleString('ja-JP')}円</Typography></Grid>{acquisitionAllocation.amount > 0 && <Grid item xs={6}><Typography variant="body2" color="text.secondary">繁殖牛取得原価配賦</Typography><Typography fontWeight={800}>{Math.round(acquisitionAllocation.amount).toLocaleString('ja-JP')}円</Typography><Typography variant="caption" color="text.secondary">{acquisitionAllocation.motherName || '母牛'}の取得原価を{acquisitionAllocation.allocationParity}産で配賦</Typography></Grid>}<Grid item xs={6}><Typography variant="body2" color="text.secondary">生産費合計</Typography><Typography variant="h6" fontWeight={900}>{productionCostTotal === null ? '要確認' : `${Math.round(productionCostTotal).toLocaleString('ja-JP')}円`}</Typography></Grid></Grid></Stack></CardContent></Card></Grid>}
+          {!isSold && <Grid item xs={12} md={4}><Card><CardContent sx={{ py: 1.1, px: { xs: 1.25, sm: 1.5 }, '&:last-child': { pb: 1.1 } }}><Stack spacing={0.6}><Typography variant="h6" fontWeight={800}>生産費</Typography>{feedCostTotal === null && <Alert severity="warning">飼料費を確認できないため生産費は要確認です。牛台帳への移行は原価確認後に行ってください。</Alert>}{expenseTotals === null && <Alert severity="warning">個体別経費を確認できないため生産費は要確認です。経費管理で確認してください。</Alert>}<Grid container spacing={0.6}><Grid item xs={6}><Typography variant="body2" color="text.secondary">飼料費</Typography><Typography fontWeight={800}>{feedCostTotal === null ? '要確認' : `${Math.round(feedCostTotal).toLocaleString('ja-JP')}円`}</Typography></Grid><Grid item xs={6}><Typography variant="body2" color="text.secondary">診療・医薬品費</Typography><Typography fontWeight={800}>{expenseTotals === null ? '要確認' : `${Math.round(expenseTotals.medical).toLocaleString('ja-JP')}円`}</Typography></Grid>{expenseTotals !== null && expenseTotals.other > 0 && <Grid item xs={6}><Typography variant="body2" color="text.secondary">その他</Typography><Typography fontWeight={800}>{Math.round(expenseTotals.other).toLocaleString('ja-JP')}円</Typography></Grid>}<Grid item xs={6}><Typography variant="body2" color="text.secondary">農場共通経費</Typography><Typography fontWeight={800}>{Math.round(farmExpenseAllocation).toLocaleString('ja-JP')}円</Typography></Grid>{acquisitionAllocation.amount > 0 && <Grid item xs={6}><Typography variant="body2" color="text.secondary">繁殖牛取得原価配賦</Typography><Typography fontWeight={800}>{Math.round(acquisitionAllocation.amount).toLocaleString('ja-JP')}円</Typography><Typography variant="caption" color="text.secondary">{acquisitionAllocation.motherName || '母牛'}の取得原価を{acquisitionAllocation.allocationParity}産で配賦</Typography></Grid>}<Grid item xs={6}><Typography variant="body2" color="text.secondary">生産費合計</Typography><Typography variant="h6" fontWeight={900}>{productionCostTotal === null ? '要確認' : `${Math.round(productionCostTotal).toLocaleString('ja-JP')}円`}</Typography></Grid></Grid></Stack></CardContent></Card></Grid>}
         </Grid>
 
         {calf && <Card><CardContent>

@@ -17,6 +17,13 @@ on:
       - 'server/src/masterRecordSyncStore*.ts'
       - 'server/src/routes/masters.ts'
       - 'server/package.json'
+      - 'client/src/services/legacyHistoryAnimal*.ts'
+      - 'client/src/services/salesApi*.ts'
+      - 'client/src/services/expenseAnimalLink*.ts'
+      - 'client/src/services/expensesApi*.ts'
+      - 'client/src/utils/activityRecordAnimal*.ts'
+      - 'client/src/pages/CattleDetail.tsx'
+      - 'client/src/pages/CalfDetail.tsx'
 permissions:
   contents: read
 jobs:

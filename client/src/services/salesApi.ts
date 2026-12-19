@@ -1,5 +1,6 @@
 import {assertAnimalSyncContext,getAnimalSyncContext,sameAnimalSyncRecord,withAnimalSyncRequest,type AnimalSyncContext} from './animalRecordSyncSafety';
 import {openFarmProDatabase} from '../storage/db';
+import { localizeReceivedLegacySale, resolveHistorySaleCalf, resolveHistorySaleCow } from './legacyHistoryAnimal';
 import { bindNewSaleAnimal, hasSaleAnimalLink, localizeSaleAnimal, portableSaleWire, resolveSaleAnimal, retainSaleAnimalLink, sameSaleAnimalLink, type SaleAnimalLink } from './saleAnimalLink';
 import {
   deleteRecord,
@@ -292,7 +293,9 @@ async function pullSaleChangesFromCloud(context:AnimalSyncContext) {
   if (!Array.isArray(cloudRecords)||new Set(cloudRecords.map(row=>row.id)).size!==cloudRecords.length) throw new Error('販売同期データが不正です。');
 
   for (const item of localRecords) {
-    localBySyncId.set(item.syncRecordId || `sale:${item.id}`, item);
+    const key=item.syncRecordId || `sale:${item.id}`;
+    if(localBySyncId.has(key))throw new Error('端末の販売同期IDが重複しています。');
+    localBySyncId.set(key,item);
   }
 
   let applied = 0;
@@ -320,7 +323,8 @@ async function pullSaleChangesFromCloud(context:AnimalSyncContext) {
       if (local.cloudSyncPending) continue;
       if (!cloudRecordIsNewer(cloud, local)) continue;
 
-      const saved=localizeSaleAnimal(normalizeCloudSale(cloud,local.id),calves,cattle);
+      const normalized=normalizeCloudSale(cloud,local.id);
+      const saved=hasSaleAnimalLink(normalized)?localizeSaleAnimal(normalized,calves,cattle):localizeReceivedLegacySale(normalized,local,calves,cattle);
       if(!await changeSale(context,local.id,local,saved))continue;
       localBySyncId.set(syncId, saved);
       applied += 1;
@@ -330,7 +334,8 @@ async function pullSaleChangesFromCloud(context:AnimalSyncContext) {
     const localId = localIdFromSyncId(syncId);
     if (!localId || localRecords.some(row=>row.id===localId)) continue;
 
-    const saved=localizeSaleAnimal(normalizeCloudSale(cloud,localId),calves,cattle);
+    const normalized=normalizeCloudSale(cloud,localId);
+    const saved=hasSaleAnimalLink(normalized)?localizeSaleAnimal(normalized,calves,cattle):localizeReceivedLegacySale(normalized,undefined,calves,cattle);
     if(!await changeSale(context,localId,undefined,saved))continue;
     localBySyncId.set(syncId, saved);
     applied += 1;
@@ -343,153 +348,8 @@ export function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
   if (record.targetType !== '子牛') return [];
   if(hasSaleAnimalLink(record)){const row=resolveSaleAnimal(record,calves,'calf');return row?[row as CalfLinkRecord]:[];}
 
-  const calfId = String(record.calfId || '').trim();
-  const calvingId = String(record.calvingId || '').trim();
-  const targetNumber = String(record.targetNumber || '').trim();
-  const targetName = String(record.targetName || '').trim();
-  const birthday = String(record.birthday || '').slice(0, 10);
-  const sex = String(record.sex || '').trim();
-  const motherName = String(record.motherName || '').trim();
-
-  const directMatches = calves.filter((calf) => {
-    const sameCalving = Boolean(calvingId && String(calf.calvingId || '') === calvingId);
-
-    const calfNumbers = [calf.calfNumber, calf.earTag, calf.identificationNumber]
-      .map((value) => String(value || '').trim())
-      .filter(Boolean);
-    const calfBirthday = String(calf.birthday || calf.birthDate || '').slice(0, 10);
-    const calfName = String(calf.name || '').trim();
-
-    // A local calf ID or matching name alone is never enough to override an
-    // explicit and conflicting calving link, ear tag or date of birth.
-    if (calvingId && !sameCalving) return false;
-    if (targetNumber && calfNumbers.length > 0 && !calfNumbers.includes(targetNumber)) return false;
-    if (birthday && calfBirthday && birthday !== calfBirthday) return false;
-    if (targetName && calfName && calfName !== '耳標未装着' && targetName !== calfName) return false;
-
-    // A historical calving link may be reused by another child record.
-    // Never bind a sale to an explicitly different ear tag, birth date
-    // or registered name solely because the calving ID matches.
-    if (sameCalving) {
-      if (targetNumber && calfNumbers.length > 0 && !calfNumbers.includes(targetNumber)) return false;
-      if (birthday && calfBirthday && birthday !== calfBirthday) return false;
-      if (targetName && calfName && calfName !== '耳標未装着' && targetName !== calfName) return false;
-      return Boolean(targetNumber || birthday || targetName);
-    }
-
-    if (calfId && String(calf.id) === calfId) {
-      const comparableNumber = Boolean(targetNumber && calfNumbers.length > 0);
-      const comparableBirthday = Boolean(birthday && calfBirthday);
-      const comparableName = Boolean(targetName && calfName && calfName !== '耳標未装着');
-
-      if (comparableNumber && !calfNumbers.includes(targetNumber)) return false;
-      if (comparableBirthday && calfBirthday !== birthday) return false;
-      if (comparableName && calfName !== targetName) return false;
-
-      return comparableNumber || comparableBirthday || comparableName;
-    }
-
-    const numberAndBirthdayMatch = Boolean(targetNumber && birthday) &&
-      calfNumbers.includes(targetNumber) && calfBirthday === birthday;
-    const nameAndBirthdayMatch = Boolean(targetName && birthday) &&
-      calfName === targetName && calfBirthday === birthday;
-
-    return numberAndBirthdayMatch || nameAndBirthdayMatch;
-  });
-
-  if (directMatches.length > 0) return directMatches;
-  // Explicit calving links with conflicting identity must not fall back to
-  // approximate birth-date/sex matching and reattach to a different calf.
-  if (calvingId || !birthday) return [];
-
-  const legacyMatches = calves.filter((calf) => {
-    const calfBirthday = String(calf.birthday || calf.birthDate || '').slice(0, 10);
-    if (calfBirthday !== birthday) return false;
-
-    if (sex && String(calf.sex || '').trim() !== sex) return false;
-
-    if (motherName) {
-      const calfMotherNames = [
-        calf.recipientCowName,
-        calf.motherName,
-        calf.motherCowName,
-        calf.geneticMotherCowName,
-      ]
-        .map((value) => String(value || '').trim())
-        .filter(Boolean);
-      if (!calfMotherNames.includes(motherName)) return false;
-    }
-
-    return Boolean(sex || motherName);
-  });
-
-  return legacyMatches.length === 1 ? legacyMatches : [];
-}
-
-function resolveCalfLink(record: SaleRecord, calves: CalfLinkRecord[]) {
-  if (record.targetType !== '子牛') return null;
-
-  const matches = matchingCalves(record, calves);
-  if (matches.length !== 1) return null;
-
-  const calf = matches[0];
-  return {
-    calfId: String(calf.id),
-    calvingId: String(calf.calvingId || record.calvingId || ''),
-    motherCowId: String(
-      calf.recipientCowId ||
-      calf.motherCowId ||
-      calf.geneticMotherCowId ||
-      record.motherCowId ||
-      '',
-    ),
-  };
-}
-
-function resolveMotherCowId(record: SaleRecord, calves: CalfLinkRecord[]) {
-  if (record.targetType !== '子牛') return '';
-  if (record.motherCowId) return record.motherCowId;
-
-  const matches = matchingCalves(record, calves);
-  if (matches.length !== 1) return '';
-  const calf = matches[0];
-  return String(calf.recipientCowId || calf.motherCowId || calf.geneticMotherCowId || '').trim();
-}
-
-function resolveMotherName(record: SaleRecord, calves: CalfLinkRecord[]) {
-  const direct = String(record.motherName || '').trim();
-  if (direct) return direct;
-
-  const matches = matchingCalves(record, calves);
-  if (matches.length !== 1) return '';
-  const calf = matches[0];
-  return String(
-    calf.recipientCowName || calf.motherName || calf.motherCowName || calf.geneticMotherCowName || '',
-  ).trim();
-}
-
-function resolveMotherCattle(
-  motherCowId: string,
-  motherName: string,
-  cattle: CattleLinkRecord[],
-) {
-  const normalizedMotherId = String(motherCowId || '').trim();
-  if (normalizedMotherId) {
-    const idMatches = cattle.filter((cow) =>
-      [cow.id, cow.earTag, cow.identificationNumber]
-        .map((value) => String(value || '').trim())
-        .filter(Boolean)
-        .includes(normalizedMotherId),
-    );
-    if (idMatches.length === 1) return idMatches[0];
-  }
-
-  const normalizedMotherName = String(motherName || '').trim();
-  if (!normalizedMotherName) return null;
-  const nameMatches = cattle.filter(
-    (cow) => String(cow.name || '').trim() === normalizedMotherName,
-  );
-  return nameMatches.length === 1 ? nameMatches[0] : null;
+  const calf = resolveHistorySaleCalf(record, calves);
+  return calf ? [calf as CalfLinkRecord] : [];
 }
 
 export function recordToInput(record: SaleRecord): SaleInput {
@@ -553,24 +413,16 @@ export async function getSalesList(options: { requireCloudSync?: boolean } = {})
       const mother=mothers.length===1?mothers[0]:undefined;
       return {...localized,motherCowId:mother?String(mother.id):'',...(mother?{cowId:String(mother.id),cowName:mother.name}: {})};
     }
-    if (record.targetType !== '子牛') return record;
-
-    const calfLink = resolveCalfLink(record, calves);
-    const linkedRecord = calfLink ? { ...record, ...calfLink } : record;
-    const motherCowId = resolveMotherCowId(linkedRecord, calves);
-    const motherName = resolveMotherName(linkedRecord, calves);
-    const motherCattle = resolveMotherCattle(motherCowId, motherName, cattle);
-
+    if (record.targetType !== '子牛' && record.targetType !== '成牛') return record;
+    const calf = resolveHistorySaleCalf(record,calves);
+    const cow = resolveHistorySaleCow(record,calves,cattle);
+    // The list is a projection, not a recovery write. Leave the stored
+    // business record untouched; uncertain internal links stay blank.
     return {
-      ...linkedRecord,
-      ...(motherCattle ? {
-        cowId: String(motherCattle.id),
-        cattleId: String(motherCattle.id),
-        cowName: String(motherCattle.name || motherName),
-      } : {
-        ...(motherCowId ? { cowId: motherCowId, cattleId: motherCowId } : {}),
-        ...(motherName ? { cowName: motherName } : {}),
-      }),
+      ...record,
+      calfId: calf ? String(calf.id) : '',
+      cattleId: cow ? String(cow.id) : '',
+      ...(cow ? { cowId: String(cow.id), cowName: String(cow.name || '') } : {}),
     };
   });
 }

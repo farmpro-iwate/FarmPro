@@ -39,29 +39,32 @@ export function activityAnimalFields(kind: ActivityAnimalKind, animal: ActivityA
 }
 
 function uniqueAnimal<T extends ActivityAnimalRow>(reference: ActivityAnimalReference, kind: ActivityAnimalKind, rows: readonly T[]): T | null {
-  const candidates = rows.filter(row => !row.deletedAt).map(animal => ({ animal, identity: activityAnimalFields(kind, animal) }));
+  const candidates = rows.map(animal => ({ animal, identity: activityAnimalFields(kind, animal) }));
   const syncId = stableSyncId(reference.animalSyncId);
   const identification = text(reference.animalIdentificationNumber);
+  const birthday = text(reference.animalBirthday).slice(0, 10);
   const compatible = (identity: ActivityAnimalFields) =>
+    !(birthday && identity.animalBirthday && birthday !== identity.animalBirthday) &&
     !(syncId && identity.animalSyncId && syncId !== identity.animalSyncId) &&
     !(identification && identity.animalIdentificationNumber && identification !== identity.animalIdentificationNumber);
+  if (syncId && candidates.filter(row => row.identity.animalSyncId === syncId).length > 1) return null;
+  if (identification && candidates.filter(row => row.identity.animalIdentificationNumber === identification).length > 1) return null;
   if (syncId) {
     const matches = candidates.filter(row => row.identity.animalSyncId === syncId);
-    if (matches.length) return matches.length === 1 && compatible(matches[0].identity) ? matches[0].animal : null;
+    if (matches.length) return matches.length === 1 && !matches[0].animal.deletedAt && compatible(matches[0].identity) ? matches[0].animal : null;
   }
   if (identification) {
     const matches = candidates.filter(row => row.identity.animalIdentificationNumber === identification);
-    if (matches.length) return matches.length === 1 && compatible(matches[0].identity) ? matches[0].animal : null;
+    if (matches.length) return matches.length === 1 && !matches[0].animal.deletedAt && compatible(matches[0].identity) ? matches[0].animal : null;
   }
   const earTag = text(reference.animalEarTag);
-  const birthday = text(reference.animalBirthday).slice(0, 10);
   const name = text(reference.animalName);
   // A historical number alone may be reused. Require the recorded birth date,
   // preserve leading zeros, and reject a contradictory recorded name.
   if (!earTag || !birthday) return null;
   const matches = candidates.filter(({ identity }) => compatible(identity) && identity.animalEarTag === earTag &&
     identity.animalBirthday === birthday && (!name || identity.animalName === name));
-  return matches.length === 1 ? matches[0].animal : null;
+  return matches.length === 1 && !matches[0].animal.deletedAt ? matches[0].animal : null;
 }
 
 /** Resolve against the whole ledger, never the selected animal alone, so ambiguity stays visible. */
