@@ -274,7 +274,7 @@ export function SalesList() {
   const totalProfitComplete = !sellingFeesLoadFailed && filteredRows.every((row) =>
     row.status !== '販売済み' || saleDisplayProfit(row) !== undefined);
   const hasUncertainSettlementCost = Object.values(settlementProfits).some((item) => item.requiresReview);
-  const saleProfitText = (row: SaleRecord) => settlementProfits[row.id]?.requiresReview
+  const saleProfitText = (row: SaleRecord) => settlementProfits[row.id]?.requiresReview || !Number.isFinite(saleDisplayProfit(row))
     ? '要確認' : costYen(saleDisplayProfit(row));
 
   const summaryYears = useMemo(() => {

@@ -45,6 +45,7 @@ describe('sale and aggregate settlement profit display', () => {
 
   it('keeps a saved sale visible while showing missing production cost and profits as unconfirmed', async () => {
     vi.mocked(getSalesList).mockResolvedValue([{ ...sale, productionCostSnapshot: undefined, profitSnapshot: undefined }]);
+    vi.mocked(getExpensesList).mockResolvedValue([]);
     render(<MemoryRouter><SalesList /></MemoryRouter>);
     expect(await screen.findByText(/販売時生産費が未確定の販売記録があります/)).toBeInTheDocument();
     expect((await screen.findAllByText('要確認')).length).toBeGreaterThan(2);
