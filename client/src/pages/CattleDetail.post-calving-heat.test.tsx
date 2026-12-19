@@ -21,7 +21,7 @@ const calving = { id: 'calving-1', cowEarTag: cow.earTag, cowName: cow.name, act
 const breeding = { id: 'breeding-1', cowEarTag: cow.earTag, cowName: cow.name, pregnancyResult: '未鑑定' };
 
 function setCalvings(rows: Record<string, unknown>[]) {
-  vi.mocked(repository.getAllRecords).mockImplementation(async (store) => (store === 'calvings' ? rows : []) as any);
+  vi.mocked(repository.getAllRecords).mockImplementation(async (store) => (store === 'calvings' ? rows : store === 'cattle' ? [cow] : []) as any);
 }
 
 async function openDetail() {
@@ -164,7 +164,7 @@ describe('CattleDetail post-calving heat reminder', () => {
       { id: 's1', cattleId: cow.id, title: '体重確認', dueDate: '2026-10-04', status: '未完了' },
     ] as any);
     vi.mocked(salesApi.getSalesList).mockResolvedValue([
-      { id: 'sale1', cattleId: cow.id, targetType: '成牛', status: '出荷予定', shippingPlanDate: '2026-10-05' },
+      { id: 'sale1', cattleId: cow.id, targetType: '成牛', targetNumber: cow.earTag, targetName: cow.name, birthday: cow.birthday, status: '出荷予定', shippingPlanDate: '2026-10-05' },
     ] as any);
     await openDetail();
     const card = nextCard();
@@ -205,7 +205,7 @@ describe('CattleDetail post-calving heat reminder', () => {
 
   it('keeps the sold-cow screen free of new breeding guidance', async () => {
     vi.mocked(salesApi.getSalesList).mockResolvedValue([
-      { id: 'sold', cattleId: cow.id, targetType: '成牛', status: '販売済み', saleDate: '2026-10-01', salePrice: '300000' },
+      { id: 'sold', cattleId: cow.id, targetType: '成牛', targetNumber: cow.earTag, targetName: cow.name, birthday: cow.birthday, status: '販売済み', saleDate: '2026-10-01', salePrice: '300000' },
     ] as any);
     await openDetail();
     expect(screen.getByText('販売結果')).toBeInTheDocument();

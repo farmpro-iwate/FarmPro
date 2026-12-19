@@ -59,6 +59,7 @@ describe('whole-ledger expense history and live cost identity',()=>{
   expect(expenseAnimalMatchForLedger(legacy,ledger,'calf','14','0077')).toBe('other');
   expect(expenseAnimalMatchForLedger(legacy,ledger,'calf','99','0034')).toBe('match');
   expect(legacy.animalId).toBe('14');
+  expect(expenseAnimalMatchForLedger({...legacy,cloudUpdatedAt:undefined},ledger,'calf','99','0034')).toBe('uncertain');
  });
  it('holds duplicate numbers, renamed or chronologically impossible matches instead of declaring zero cost',()=>{
   expect(expenseAnimalMatchForLedger(legacy,[actual,{...actual,id:100}],'calf','99')).toBe('uncertain');

@@ -104,6 +104,9 @@ export function expenseAnimalMatchForLedger(
  }
  if (tag) {
    if (!sameTag) return 'other'; // a conflicting recorded tag defeats a numeric key
+   // A local, never-synced record claiming a different local key is a
+   // contradictory selection. Do not reinterpret it as a remote key.
+   if (!row.cloudUpdatedAt && text(row.animalId) && !sameId) return 'uncertain';
    const matches = ledger.filter(animal => numbers(animal).includes(tag));
    if (!selected || selected.deletedAt || matches.length !== 1 || text(matches[0].id) !== text(selectedId)) return 'uncertain';
    if (text(row.animalName) && text(selected.name) && text(row.animalName) !== text(selected.name)) return 'uncertain';

@@ -1,6 +1,6 @@
 import {assertAnimalSyncContext,getAnimalSyncContext,sameAnimalSyncRecord,withAnimalSyncRequest,type AnimalSyncContext} from './animalRecordSyncSafety';
 import {openFarmProDatabase} from '../storage/db';
-import { localizeReceivedLegacySale, resolveHistorySaleCalf, resolveHistorySaleCow } from './legacyHistoryAnimal';
+import { resolveHistorySaleCalf, resolveHistorySaleCow } from './legacyHistoryAnimal';
 import { bindNewSaleAnimal, hasSaleAnimalLink, localizeSaleAnimal, portableSaleWire, resolveSaleAnimal, retainSaleAnimalLink, sameSaleAnimalLink, type SaleAnimalLink } from './saleAnimalLink';
 import {
   deleteRecord,
@@ -324,7 +324,10 @@ async function pullSaleChangesFromCloud(context:AnimalSyncContext) {
       if (!cloudRecordIsNewer(cloud, local)) continue;
 
       const normalized=normalizeCloudSale(cloud,local.id);
-      const saved=hasSaleAnimalLink(normalized)?localizeSaleAnimal(normalized,calves,cattle):localizeReceivedLegacySale(normalized,local,calves,cattle);
+      // Keep the historical source fields for the existing settlement
+      // protocol; they are NOT local identity evidence. Read projections
+      // below resolve portable identity or confirmed recorded labels.
+      const saved=localizeSaleAnimal(normalized,calves,cattle);
       if(!await changeSale(context,local.id,local,saved))continue;
       localBySyncId.set(syncId, saved);
       applied += 1;
@@ -335,7 +338,7 @@ async function pullSaleChangesFromCloud(context:AnimalSyncContext) {
     if (!localId || localRecords.some(row=>row.id===localId)) continue;
 
     const normalized=normalizeCloudSale(cloud,localId);
-    const saved=hasSaleAnimalLink(normalized)?localizeSaleAnimal(normalized,calves,cattle):localizeReceivedLegacySale(normalized,undefined,calves,cattle);
+    const saved=localizeSaleAnimal(normalized,calves,cattle);
     if(!await changeSale(context,localId,undefined,saved))continue;
     localBySyncId.set(syncId, saved);
     applied += 1;

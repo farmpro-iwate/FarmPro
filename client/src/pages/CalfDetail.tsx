@@ -243,7 +243,7 @@ export function CalfDetail() {
       try {
         const numericId = Number(calfId);
         const recordId = Number.isFinite(numericId) ? numericId : calfId;
-        const [calfData, actionsData, guidesData, salesData, calfLedger] = await Promise.all([getRecordById<Calf>('calves', recordId), fetchFeedingAlertActions(), getAllRecords<FeedingGuide>('feedingGuide'), getSalesList().catch(() => null), getAllRecords<Calf>('calves')]);
+        const [calfData, actionsData, guidesData, salesData] = await Promise.all([getRecordById<Calf>('calves', recordId), fetchFeedingAlertActions(), getAllRecords<FeedingGuide>('feedingGuide'), getSalesList().catch(() => null)]);
         if (!current()) return;
         if (!calfData) throw new Error('子牛台帳に該当する子牛が見つかりませんでした。');
         const calfEarTag = String(calfData.calfNumber || '');
@@ -273,6 +273,8 @@ export function CalfDetail() {
           setVaccines(vaccineRecords.filter(row => row.targetType === '子牛' &&
             calfNumbers.includes(String(row.targetNumber || '').trim())));
         } else setVaccineError('ワクチン履歴を確認できませんでした。画面を開き直してください。');
+        const calfLedger = treatmentHistory?.ledger.calves ?? await getAllRecords<Calf>('calves').catch(() => []);
+        if (!current()) return;
         setFeedCostTotal(feedCost); setExpenseTotals(animalExpenses); setFarmExpenseAllocation(allocatedFarmExpense); setAcquisitionAllocation(allocatedAcquisitionCost); setCalf(calfData); setActions(actionsData); setGuides(guidesData); const verifiedSale = selectUniqueHistorySale(calfData, calfLedger, salesData);
         setSoldSale(verifiedSale.sale || null); setSaleIdentityHold(verifiedSale.held);
       } catch (err) { if (current()) setError(err instanceof Error ? err.message : '子牛情報を読み込めませんでした。'); }

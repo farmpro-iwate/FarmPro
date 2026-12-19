@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { localizeReceivedLegacySale, resolveHistoryCalvingCow, resolveHistorySaleCalf, resolveHistorySaleCow, selectUniqueHistorySale } from './legacyHistoryAnimal';
+import { resolveHistoryCalvingCow, resolveHistorySaleCalf, resolveHistorySaleCow, selectUniqueHistorySale } from './legacyHistoryAnimal';
 const cow = {id:99,earTag:'0012',identificationNumber:'0000000012',name:'検証母牛',birthday:'2020-01-01'};
 const collision = {id:14,earTag:'0013',name:'別牛',birthday:'2020-01-01'};
 const calf = {id:42,calfNumber:'0034',name:'検証子牛',birthday:'2026-01-02',
@@ -13,6 +13,8 @@ describe('legacy historical animal identity',()=>{
   const row={id:'fixture-calving',cowId:cow.earTag,cowName:cow.name,cattleId:'14',actualCalvingDate:'2026-01-02'};
   const saved=structuredClone(row);
   expect(resolveHistoryCalvingCow(row,[collision,cow])).toBe(cow);
+  expect(resolveHistoryCalvingCow({...row,cowId:undefined,cowEarTag:cow.earTag},[cow])).toBe(cow);
+  expect(resolveHistoryCalvingCow({...row,cowEarTag:collision.earTag},[cow,collision])).toBeUndefined();
   expect(resolveHistoryCalvingCow({...row,cowId:'14'},[collision,cow])).toBeUndefined();
   expect(resolveHistoryCalvingCow({...row,cowName:'別牛'},[collision,cow])).toBeUndefined();
   expect(resolveHistoryCalvingCow({...row,actualCalvingDate:'2019-01-01'},[cow])).toBeUndefined();
@@ -41,14 +43,6 @@ describe('legacy historical animal identity',()=>{
   expect(resolveHistorySaleCalf(untagged,[calf])).toBe(calf);
   expect(resolveHistorySaleCalf(untagged,[calf,{...calf,id:1}])).toBeUndefined();
   expect(resolveHistorySaleCalf({...untagged,calvingId:'14'},[{...calf,calvingId:'14'}])).toBeUndefined();
- });
- it('never copies a sender key on receipt; retains only verified current local aliases and every business field',()=>{
-  const original={...sale,calfId:'42',cattleId:'99'};
-  const before=structuredClone(sale);
-  expect(localizeReceivedLegacySale(sale,undefined,[calf],[cow])).toEqual({...sale,calfId:'',cattleId:''});
-  expect(localizeReceivedLegacySale(sale,original,[calf],[cow])).toEqual(original);
-  expect(localizeReceivedLegacySale(sale,sale,[calf],[cow])).toEqual({...sale,calfId:'',cattleId:''});
-  expect(sale).toEqual(before);
  });
  it('resolves an adult sale only to the named adult, not a similarly numbered calf',()=>{
   const adult={...sale,targetType:'成牛',targetNumber:cow.earTag,targetName:cow.name,birthday:cow.birthday};

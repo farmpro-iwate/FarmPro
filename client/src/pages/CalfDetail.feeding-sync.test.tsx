@@ -145,6 +145,7 @@ describe('calf detail uses the normal feeding action receiver', () => {
       vendor: '', amount: '2500', paymentMethod: '', target: '個体',
       memo: '', createdAt: '', updatedAt: '', animalType: 'calf' as const,
     };
+    vi.mocked(getAllRecords).mockImplementation(async store => (store === 'calves' ? [calf(1), calf(2)] : []) as never);
     vi.mocked(getExpensesList).mockResolvedValue([
       { ...base, id: 'expense-owned', animalId: '1', animalEarTag: '9131' },
       { ...base, id: 'expense-other', animalId: '2', animalEarTag: '9131', description: '別の子牛の経費' },

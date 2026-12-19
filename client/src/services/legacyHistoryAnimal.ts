@@ -52,9 +52,11 @@ export function resolveHistorySaleCalf(sale: Row, calves: readonly Row[]): Row |
 export function resolveHistoryCalvingCow(row: Row, cows: readonly Row[]): Row | undefined {
   if (row.deletedAt) return undefined;
   if (hasCalvingMotherLink(row)) return resolveCalvingMother(row, cows);
-  // cowId in a calving record is the mother's recorded ear tag.
-  // Never interpret it, or cattleId, as an IndexedDB key.
-  return resolveLegacyHistoryAnimal(cows, 'cattle', row.cowId, row.cowName, undefined,
+  // Both existing calving formats store the recorded ear tag; neither
+  // cattleId nor a sender's local key may select the cow.
+  const tag = text(row.cowEarTag), olderTag = text(row.cowId);
+  if (tag && olderTag && tag !== olderTag) return undefined;
+  return resolveLegacyHistoryAnimal(cows, 'cattle', tag || olderTag, row.cowName, undefined,
     row.actualCalvingDate || row.expectedCalvingDate);
 }
 
@@ -96,22 +98,6 @@ export function resolveHistorySaleCow(sale: Row, calves: readonly Row[], cows: r
   if (text(sale.targetNumber) && calves.some(row => numbers(row, 'calf').includes(text(sale.targetNumber)))) return undefined;
   return text(sale.motherName) ? resolveLegacyHistoryAnimal(cows, 'cattle', sale.motherCowId,
     sale.motherName, undefined, sale.birthday || sale.saleDate) : undefined;
-}
-
-/** Compare a received legacy sale against the verified existing selection.
- * Historical labels and amounts are untouched. Never import sender keys. */
-export function localizeReceivedLegacySale<T extends Row>(
-  row: T, original: Row | undefined, calves: readonly Row[], cows: readonly Row[],
-): T {
-  if (hasSaleAnimalLink(row)) return row;
-  if (row.targetType !== '子牛' && row.targetType !== '成牛') return row;
-  const calf = resolveHistorySaleCalf(row, calves);
-  const cow = resolveHistorySaleCow(row, calves, cows);
-  const sameLabels = original && ['targetType','targetNumber','targetName','birthday','calvingId','motherName']
-    .every(key => text(original[key]) === text(row[key]));
-  const keepCalf = sameLabels && calf && text(original?.calfId) === text(calf.id);
-  const keepCow = sameLabels && cow && text(original?.cattleId) === text(cow.id);
-  return {...row, calfId: keepCalf ? text(calf.id) : '', cattleId: keepCow ? text(cow.id) : ''};
 }
 
 /** The calf chart/settlement must not pick the first of several plausible sales. */
