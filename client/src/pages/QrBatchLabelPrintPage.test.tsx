@@ -72,6 +72,6 @@ it('does not permit a new issue after a server conflict without refreshing',asyn
   fireEvent.click(screen.getByRole('button',{name:'8件のQRを発行する'}));
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button',{name:'発行する'}));
   expect(await screen.findByText(/新規発行は行っていません/)).toBeInTheDocument();
-  expect(screen.getByRole('button',{name:'8件のQRを発行する'})).toBeDisabled();
+  expect(await screen.findByRole('button',{name:'8件のQRを発行する'})).toBeDisabled();
   expect(screen.queryByRole('button',{name:'まとめて印刷する'})).not.toBeInTheDocument();
 });
