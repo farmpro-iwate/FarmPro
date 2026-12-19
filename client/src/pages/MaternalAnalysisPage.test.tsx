@@ -120,7 +120,7 @@ describe('mother analysis page', () => {
     fireEvent.click(trend.getByRole('button', { name: '一覧表' }));
     expect(trend.getByRole('table', { name: '農場全体の月別販売出荷成績' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('母牛を検索'), { target: { value: '0456' } });
-    expect(within(trend.getByText('10月').closest('tr')!).getAllByText('700,000円')).toHaveLength(2);
+    expect(within(within(trend.getByRole('table', { name: '農場全体の月別販売出荷成績' })).getByText('10月').closest('tr')!).getAllByText('700,000円')).toHaveLength(2);
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '集計期間' }));
     fireEvent.click(screen.getByRole('option', { name: '生涯成績（全期間）' }));
     expect(trend.getByRole('table', { name: '農場全体の年別販売出荷成績' })).toBeInTheDocument();
