@@ -46,6 +46,7 @@ import { withdrawalRequestsRouter } from './routes/withdrawalRequests';
 import { accountWithdrawalsRouter } from './routes/accountWithdrawals';
 import { resumeAccountWithdrawals } from './accountWithdrawalStore';
 import { requireAuth } from './authMiddleware';
+import { marketBenchmarkSyncRouter } from './routes/marketBenchmarkSync';
 import { animalUidMigrationRouter } from './routes/animalUidMigration';
 import { requireOperator } from './operatorAccess';
 import { normalizeLegacyReportFields } from './normalizeLegacyData';
@@ -181,6 +182,7 @@ app.use('/api/alert-settings', alertSettingsRouter);
 app.use('/api/push-notifications', pushNotificationsRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/masters', mastersRouter);
+app.use('/api/market-benchmarks/record-sync', marketBenchmarkSyncRouter);
 
 if (isProduction) {
   app.use(express.static(clientDistDir));

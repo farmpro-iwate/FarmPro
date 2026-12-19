@@ -1,9 +1,10 @@
 import { openFarmProDatabase } from '../storage/db';
 import { assertAnimalSyncContext, getAnimalSyncContext, type AnimalSyncContext } from './animalRecordSyncSafety';
+import { syncMarketReferences, type SyncableMarket } from './marketBenchmarkSync';
 import { MARKET_REFERENCE_PREFIX, marketGroupId, validateMarketBenchmark, validateMarketBenchmarkInput,
   type MarketBenchmark, type MarketBenchmarkInput } from '../utils/marketComparison';
 
-export type MarketBenchmarkSnapshot = { context: AnimalSyncContext; references: MarketBenchmark[]; invalidCount: number };
+export type MarketBenchmarkSnapshot = { context: AnimalSyncContext; references: MarketBenchmark[]; invalidCount: number; syncIssueCount?: number; syncError?: string };
 
 function requireFarm(context: AnimalSyncContext): string {
   assertAnimalSyncContext(context);
@@ -14,6 +15,11 @@ function requireFarm(context: AnimalSyncContext): string {
 export async function getMarketBenchmarkSnapshot(): Promise<MarketBenchmarkSnapshot> {
   const context = getAnimalSyncContext();
   const farmId = requireFarm(context);
+  let syncIssueCount=0; let syncError: string | undefined;
+  if(context.cloudEnabled) {
+    try { syncIssueCount=(await syncMarketReferences(context)).length; }
+    catch(error) { assertAnimalSyncContext(context); syncError=error instanceof Error?error.message:'市場平均の同期を保留しました。'; }
+  }
   const db = await openFarmProDatabase();
   assertAnimalSyncContext(context);
   return new Promise((resolve, reject) => {
@@ -24,7 +30,7 @@ export async function getMarketBenchmarkSnapshot(): Promise<MarketBenchmarkSnaps
         assertAnimalSyncContext(context);
         const rows: unknown[] = req.result.filter(r => typeof r?.id === 'string' && r.id.startsWith(MARKET_REFERENCE_PREFIX));
         const references = rows.filter((r): r is MarketBenchmark => validateMarketBenchmark(r) && r.farmId === farmId);
-        resolve({ context, references, invalidCount: rows.length - references.length });
+        resolve({ context, references, invalidCount: rows.length - references.length, ...(syncIssueCount ? {syncIssueCount} : {}), ...(syncError ? {syncError} : {}) });
       } catch (error) { reject(error); }
     };
     tx.onerror = tx.onabort = () => reject(tx.error || new Error('市場平均の読込に失敗しました。'));
@@ -43,7 +49,7 @@ export async function saveMarketBenchmark(input: MarketBenchmarkInput, expectedR
     const tx = db.transaction('settings', 'readwrite');
     const store = tx.objectStore('settings');
     const req = store.get(id);
-    let saved: MarketBenchmark;
+    let saved: SyncableMarket;
     tx.oncomplete = () => {
       try { assertAnimalSyncContext(context); resolve(saved); } catch (error) { reject(error); }
     };
@@ -55,7 +61,7 @@ export async function saveMarketBenchmark(input: MarketBenchmarkInput, expectedR
         if (old !== undefined && (!validateMarketBenchmark(old) || old.farmId !== farmId)) {
           throw new Error('保存済みの市場平均に確認が必要な記録があります。上書きしません。');
         }
-        const previous = old as MarketBenchmark | undefined;
+        const previous = old as SyncableMarket | undefined;
         if ((previous?.revision ?? null) !== expectedRevision) throw new Error('別の画面で市場平均が更新されました。再集計してから編集してください。');
         const now = new Date().toISOString();
         saved = { id, market: input.market, date: input.date, sex: input.sex, averageYen: input.averageYen,
@@ -63,7 +69,9 @@ export async function saveMarketBenchmark(input: MarketBenchmarkInput, expectedR
           averageWeightKg: input.averageWeightKg === undefined ? previous?.averageWeightKg ?? null : input.averageWeightKg,
           overallAverageWeightKg: input.overallAverageWeightKg === undefined ? previous?.overallAverageWeightKg ?? null : input.overallAverageWeightKg, taxBasis: input.taxBasis, source: input.source?.trim() || previous?.source || '',
           confirmedSaleKeys: [...input.confirmedSaleKeys].sort(), farmId,
-          revision: (previous?.revision ?? 0) + 1, createdAt: previous?.createdAt || now, updatedAt: now };
+          revision: (previous?.revision ?? 0) + 1, createdAt: previous?.createdAt || now, updatedAt: now,
+          ...(previous?.marketCloudBase ? {marketCloudBase:previous.marketCloudBase} : {}),
+          ...(context.cloudEnabled || previous?.marketSyncPending ? {marketSyncPending:true as const} : {}) };
         store.put(saved);
       } catch (error) { reject(error); tx.abort(); }
     };

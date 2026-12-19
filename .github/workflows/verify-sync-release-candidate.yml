@@ -5,6 +5,9 @@ on:
       - release/updates-only-from-live-20261215
     paths:
       - '.github/workflows/verify-sync-release-candidate.yml'
+      - 'client/src/services/marketBenchmark*.ts'
+      - 'server/src/marketBenchmark*.ts'
+      - 'server/src/routes/marketBenchmarkSync.ts'
 permissions:
   contents: read
 jobs:
