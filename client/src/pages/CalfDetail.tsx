@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimalActivityRecords } from '../components/AnimalActivityRecords';
+import { QrAnimalLabelButton } from '../components/QrAnimalLabelButton';
 import { resolveTreatmentAnimal, TreatmentHistoryPanel } from '../components/TreatmentHistory';
 import { AnimalLifecycleCard } from '../components/AnimalLifecycleCard';
 import { isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
@@ -480,6 +481,7 @@ export function CalfDetail() {
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
         <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexGrow: 1 }}><Typography variant="h5" fontWeight={800}>子牛カルテ</Typography>{isSold && <Chip label="販売済み" size="small" />}{!isSold && lifecycleLabel && <Chip label={lifecycleLabel} size="small" />}</Stack>
         {!loading && (isSold ? <Button component={RouterLink} to="/cattle/sold" variant="outlined">販売済み牛一覧へ戻る</Button> : <Button component={RouterLink} to={isDeceased ? "/calves?state=deceased" : "/calves"} variant="outlined">{isDeceased ? "死亡履歴へ戻る" : "子牛台帳へ戻る"}</Button>)}
+        {!loading && !error && canRegisterActivity && !promotedCattleId && calf && <QrAnimalLabelButton kind="calf" animal={calf} />}
       </Stack>
 
       {!loading && !error && canRegisterActivity && <Card variant="outlined"><CardContent sx={{ py: 1, px: { xs: 1.25, sm: 1.5 }, '&:last-child': { pb: 1 } }}><Stack direction={{ xs: 'column', md: 'row' }} spacing={1} alignItems={{ md: 'center' }}><Stack spacing={0.1} sx={{ flexGrow: 1 }}><Typography fontWeight={900}>次の操作</Typography><Typography variant="body2" color="text.secondary">市場出荷の候補を確認するか、繁殖・育成用として牛台帳へ移すかをここから選べます。</Typography></Stack><Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75}><Button component={RouterLink} to="/market-shipping-plan" variant="outlined" disabled={!calf || Boolean(promotedCattleId)}>市場出荷予定</Button>{promotedCattleId ? <Button component={RouterLink} to={`/cattle/${promotedCattleId}`} variant="contained" color="success">牛台帳を見る</Button> : <Button variant="outlined" onClick={handlePromoteCalf} disabled={!canPromote || promoting}>{promoting ? '移行中...' : '牛台帳へ移行'}</Button>}<Button component={RouterLink} to="/feeding-alert-actions" variant="outlined">対応記録</Button><Button component={RouterLink} to={`/animal-lifecycle/new?${lifecycleQuery}`} variant="outlined">死亡・廃用</Button></Stack></Stack>{isTemporaryCalfNumber && !promotedCattleId && <Alert severity="info" sx={{ mt: 1 }}>牛台帳へ移行するには、先に正式な耳標番号を登録してください。</Alert>}{promotionMessage && <Alert severity="success" sx={{ mt: 1 }}>{promotionMessage}</Alert>}{promotionError && <Alert severity="error" sx={{ mt: 1 }}>{promotionError}</Alert>}</CardContent></Card>}

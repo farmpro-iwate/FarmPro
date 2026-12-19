@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { allowsQrPilot } from '../qrPilot';
 import { readLedgerAnimals, isUnambiguous, isQrAnimalId, type LedgerAnimal } from '../qrCloudAnimals';
-import { resolveCurrentFarmQrToken, rotateCurrentFarmQrToken, revokeCurrentFarmQrTokens } from '../qrTokenStore';
+import { resolveCurrentFarmQrToken, rotateCurrentFarmQrToken, revokeCurrentFarmQrTokens, currentFarmQrLabelIssued } from '../qrTokenStore';
 import { createQrPen, moveQrPenAnimal, readQrPenRoster } from '../qrPenStore';
 import { validPenAnimalIdentity, samePenAnimalIdentity, placementIdentityMatches,
   type PenAnimalRef, type PenAnimalIdentity, type PenRoster } from '../qrPenRoster';
@@ -82,8 +82,8 @@ qrPenRouter.post('/resolve', async (req, res) => {
   }
 });
 
-/** Representative-only QR label issuance; never store or log the raw token. */
-qrPenRouter.post('/labels/rotate', async (req, res) => {
+/** Read-only status and representative-only issuance; never return the persisted digest. */
+qrPenRouter.post(['/labels/status', '/labels/issue', '/labels/rotate'], async (req, res) => {
   if (res.locals.authUser?.role !== 'owner') {
     res.status(403).json({ message: 'QRの発行は農場の代表者のみ行えます。' }); return;
   }
@@ -99,11 +99,19 @@ qrPenRouter.post('/labels/rotate', async (req, res) => {
       ? (await readQrPenRoster()).pens.some(p => p.id === recordId)
       : rows.some(row => row.kind === kind && row.id === recordId && row.active && isUnambiguous(row, rows));
     if (!exists) { res.status(404).json({ message: '発行対象が見つかりません。' }); return; }
-    const token = await rotateCurrentFarmQrToken({ kind, recordId });
+    if (req.path === '/labels/status') {
+      res.json({ issued: await currentFarmQrLabelIssued({ kind, recordId }) });
+      return;
+    }
+    const token = await rotateCurrentFarmQrToken({ kind, recordId }, req.path === '/labels/issue');
     res.set('Cache-Control', 'no-store');
     res.status(201).json({ token, kind });
-  } catch {
-    res.status(503).json({ message: 'QRを発行できませんでした。' });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'QR_ALREADY_ISSUED') {
+      res.status(409).json({ message: 'すでにQRが発行されています。以前のラベルは引き続き使えます。' });
+      return;
+    }
+    res.status(503).json({ message: 'QRの状態を確認できませんでした。' });
   }
 });
 
