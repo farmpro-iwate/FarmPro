@@ -12,6 +12,11 @@ on:
       - 'client/src/services/cattleSaleProductionCost.ts'
       - 'server/src/marketBenchmark*.ts'
       - 'server/src/routes/marketBenchmarkSync.ts'
+      - 'client/src/services/master*.ts'
+      - 'client/src/pages/MastersPage*.tsx'
+      - 'server/src/masterRecordSyncStore*.ts'
+      - 'server/src/routes/masters.ts'
+      - 'server/package.json'
 permissions:
   contents: read
 jobs:
