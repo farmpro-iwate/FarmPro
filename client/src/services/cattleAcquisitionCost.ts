@@ -20,12 +20,8 @@ export async function getRetainedCalfProductionCost(sourceCalfId: number): Promi
   const earTag = String(calf.calfNumber || '');
   const [feedCost, expenseTotals, farmExpense, acquisitionAllocation] = await Promise.all([
     getAnimalFeedCostTotal('calf', calfId, earTag),
-    getAnimalExpenseTotals('calf', calfId, earTag).catch(() => ({
-      medical: 0,
-      breeding: 0,
-      other: 0,
-      nonFeedTotal: 0,
-    })),
+    // Do not freeze an unconfirmed expense total as zero when promoting.
+    getAnimalExpenseTotals('calf', calfId, earTag),
     getCalfFarmExpenseAllocation(calfId).catch(() => 0),
     getBreedingCattleAcquisitionAllocationForCalf(calf).catch(() => ({
       amount: 0,
