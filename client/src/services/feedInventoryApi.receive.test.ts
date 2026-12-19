@@ -1,0 +1,129 @@
+import 'fake-indexeddb/auto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as repository from '../storage/repository';
+import { getFeedInventoryList, emptyFeedInventoryInput, type FeedInventoryRecord } from './feedInventoryApi';
+
+const session = vi.hoisted(() => ({
+  user: { id: 'feed-receive-owner-a', farmId: 'feed-receive-farm-a' },
+  token: 'fixture-token-a',
+  plan: 'standard' as 'free' | 'standard',
+}));
+vi.mock('./authClient', () => ({
+  getAuthToken: () => session.token,
+  getStoredAuthUser: () => session.user,
+}));
+vi.mock('../plans/current-plan', () => ({ getCurrentFarmProPlanId: () => session.plan }));
+
+type Row = FeedInventoryRecord & { syncRecordId?: string; cloudSyncPending?: boolean; cloudUpdatedAt?: string };
+const before = '2026-01-01T01:00:00.000Z';
+const later = '2026-01-02T01:00:00.000Z';
+const owner = { id: 'feed-receive-owner-a', farmId: 'feed-receive-farm-a' };
+const other = { id: 'feed-receive-owner-b', farmId: 'feed-receive-farm-b' };
+const row = (id: string, props: Partial<Row> = {}): Row => ({
+  ...emptyFeedInventoryInput, transactionDate: '2026-01-01', transactionType: '出庫',
+  feedName: '検証用飼料', quantity: '20', id, createdAt: before, updatedAt: before,
+  cloudUpdatedAt: before, cloudSyncPending: false, ...props,
+});
+const read = () => repository.getAllRecords<Row>('feedInventory');
+const save = (r: Row) => repository.saveRecordPreservingTimestamps('feedInventory', r);
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+  session.token = 'fixture-token-a'; session.plan = 'standard';
+  for (const user of [owner, other]) {
+    session.user = user;
+    await repository.clearStore('feedInventory');
+  }
+  session.user = owner;
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json([])));
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('feed stock receipt', () => {
+  it('receives one missing movement once, and does not replace an unrelated local ID', async () => {
+    const local = row('same-local-key', { syncRecordId: 'feed-inventory:other', quantity: '7' });
+    await save(local);
+    const remote = row('feed-inventory:same-local-key', { cloudUpdatedAt: later });
+    vi.mocked(fetch).mockImplementation(async () => Response.json([remote]));
+    await getFeedInventoryList();
+    await getFeedInventoryList();
+    const rows = await read();
+    expect(rows).toHaveLength(2);
+    expect(rows.find(r => r.id === local.id)).toEqual(local);
+    const imported = rows.find(r => r.syncRecordId === remote.id);
+    expect(imported).toMatchObject({ quantity: '20', cloudUpdatedAt: later });
+    expect(imported?.id).not.toBe(local.id);
+    expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  });
+
+  it('updates an existing synchronized movement by sync ID only when the cloud revision advances', async () => {
+    const local = row('different-device-local-key', { syncRecordId: 'feed-inventory:shared', quantity: '7' });
+    await save(local);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([row(local.syncRecordId!, { quantity: '88', cloudUpdatedAt: before })]));
+    await getFeedInventoryList();
+    expect(await read()).toEqual([local]);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([row(local.syncRecordId!, { quantity: '20', cloudUpdatedAt: later })]));
+    await getFeedInventoryList();
+    expect(await read()).toEqual([expect.objectContaining({
+      id: local.id, syncRecordId: local.syncRecordId, quantity: '20', cloudUpdatedAt: later,
+    })]);
+  });
+
+  it('retains a concurrent local pending edit while the cloud response is in flight', async () => {
+    const local = row('pending', { syncRecordId: 'feed-inventory:pending', quantity: '3' });
+    await save(local);
+    const response = deferred<Response>();
+    const started = deferred<void>();
+    vi.mocked(fetch).mockImplementation(async () => { started.resolve(); return response.promise; });
+    const receipt = getFeedInventoryList();
+    await started.promise;
+    await save({ ...local, quantity: '8', cloudSyncPending: true });
+    response.resolve(Response.json([row(local.syncRecordId!, { quantity: '20', cloudUpdatedAt: later })]));
+    await receipt;
+    expect(await read()).toEqual([expect.objectContaining({ id: local.id, quantity: '8', cloudSyncPending: true })]);
+  });
+
+  it('does not import cloud records into another farm after a login switch', async () => {
+    const response = deferred<Response>();
+    const started = deferred<void>();
+    vi.mocked(fetch).mockImplementation(async () => { started.resolve(); return response.promise; });
+    const warning = vi.fn();
+    const receipt = getFeedInventoryList(warning);
+    await started.promise;
+    session.user = other; session.token = 'fixture-token-b';
+    response.resolve(Response.json([row('feed-inventory:wrong-farm', { cloudUpdatedAt: later })]));
+    await receipt;
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(await read()).toEqual([]);
+    session.user = owner; session.token = 'fixture-token-a';
+    expect(await read()).toEqual([]);
+  });
+
+  it('keeps local records and signals a failed receipt, including duplicate cloud IDs', async () => {
+    const local = row('keep', { syncRecordId: 'feed-inventory:keep' });
+    await save(local);
+    const warning = vi.fn();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(await getFeedInventoryList(warning)).toEqual([local]);
+    const duplicate = row('feed-inventory:duplicate', { cloudUpdatedAt: later });
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([duplicate, duplicate]));
+    expect(await getFeedInventoryList(warning)).toEqual([local]);
+    expect(warning).toHaveBeenCalledTimes(2);
+    expect(await read()).toEqual([local]);
+  });
+
+  it('leaves device-only Free data alone and does not contact the cloud', async () => {
+    session.plan = 'free';
+    const local = row('free', { cloudUpdatedAt: undefined });
+    await save(local);
+    expect(await getFeedInventoryList()).toEqual([local]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

@@ -6,6 +6,7 @@ import { sumPortableFeedCosts, type FeedIdentityAnimal } from './feedAllocationI
   saveRecord,
   saveRecordPreservingTimestamps,
 } from '../storage/repository';
+import { openFarmProDatabase } from '../storage/db';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import type { FarmTaxRate } from '../types/settings';
@@ -281,68 +282,91 @@ async function pullFeedInventoryChangesFromCloud() {
 
   const token = getAuthToken();
   if (!token) return 0;
+  const user = getStoredAuthUser();
+  const assertOwner = () => {
+    const current = getStoredAuthUser();
+    if (!user?.farmId || !user.id || current?.farmId !== user.farmId ||
+        current.id !== user.id || getAuthToken() !== token || !shouldUseCloudSync()) {
+      throw new Error('農場・ログイン情報が変わったため、飼料在庫の取り込みを中止しました。');
+    }
+  };
+  assertOwner();
 
   const response = await fetch('/api/feed-inventory/record-sync', {
     headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
   });
+  assertOwner();
   if (!response.ok) throw new Error(await readSyncError(response));
 
   const cloudRecords = await response.json() as CloudFeedInventoryRecord[];
-  const localRecords = await getAllRecords<SyncedFeedInventoryRecord>('feedInventory');
-  const localBySyncId = new Map<string, SyncedFeedInventoryRecord>();
-
-  for (const item of localRecords) {
-    localBySyncId.set(
-      item.syncRecordId || `feed-inventory:${item.id}`,
-      item,
-    );
+  assertOwner();
+  if (!Array.isArray(cloudRecords)) throw new Error('飼料在庫の同期データを確認できません。');
+  const remoteIds = new Set<string>();
+  for (const row of cloudRecords) {
+    if (!row || typeof row.id !== 'string' || !row.id.trim() || remoteIds.has(row.id.trim())) {
+      throw new Error('飼料在庫の同期IDが重複または不正です。');
+    }
+    remoteIds.add(row.id.trim());
   }
 
-  let applied = 0;
+  // Read the current rows and apply the received changes in the same
+  // transaction. A concurrent save must not be overwritten by a stale GET.
+  const database = await openFarmProDatabase();
+  assertOwner();
+  return new Promise<number>((resolve, reject) => {
+    const transaction = database.transaction('feedInventory', 'readwrite');
+    const store = transaction.objectStore('feedInventory');
+    const request = store.getAll() as IDBRequest<SyncedFeedInventoryRecord[]>;
+    let applied = 0;
+    let failure: unknown;
+    transaction.oncomplete = () => {
+      try { assertOwner(); resolve(applied); }
+      catch (error) { reject(error); }
+    };
+    transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('飼料在庫の取り込みを中止しました。'));
+    transaction.onerror = () => { failure ??= transaction.error; };
 
-  for (const cloud of cloudRecords) {
-    const syncId = String(cloud.id || '').trim();
-    if (!syncId) continue;
+    request.onsuccess = () => {
+      try {
+        assertOwner();
+        const localBySyncId = new Map<string, SyncedFeedInventoryRecord>();
+        const occupied = new Set(request.result.map(row => String(row.id)));
+        for (const row of request.result) {
+          const syncId = row.syncRecordId || `feed-inventory:${row.id}`;
+          if (localBySyncId.has(syncId) && remoteIds.has(syncId)) {
+            throw new Error('端末内の飼料在庫の同期IDが重複しています。');
+          }
+          localBySyncId.set(syncId, row);
+        }
 
-    const local = localBySyncId.get(syncId);
-
-    if (cloud.deletedAt) {
-      if (!local) continue;
-      if (local.cloudSyncPending) continue;
-      if (!cloudRecordIsNewer(cloud, local)) continue;
-
-      await deleteRecord('feedInventory', local.id);
-      localBySyncId.delete(syncId);
-      applied += 1;
-      continue;
-    }
-
-    if (local) {
-      if (local.cloudSyncPending) continue;
-      if (!cloudRecordIsNewer(cloud, local)) continue;
-
-      const saved = await saveRecordPreservingTimestamps<SyncedFeedInventoryRecord>(
-        'feedInventory',
-        normalizeCloudFeedInventory(cloud, local.id),
-      );
-      localBySyncId.set(syncId, saved);
-      applied += 1;
-      continue;
-    }
-
-    const localId = localIdFromSyncId(syncId);
-    if (!localId) continue;
-
-    const saved = await saveRecordPreservingTimestamps<SyncedFeedInventoryRecord>(
-      'feedInventory',
-      normalizeCloudFeedInventory(cloud, localId),
-    );
-    localBySyncId.set(syncId, saved);
-    applied += 1;
-  }
-
-  return applied;
+        for (const cloud of cloudRecords) {
+          const syncId = cloud.id.trim();
+          const local = localBySyncId.get(syncId);
+          if (local && (local.cloudSyncPending || !cloudRecordIsNewer(cloud, local))) continue;
+          if (cloud.deletedAt) {
+            if (local) { store.delete(local.id); applied += 1; }
+            continue;
+          }
+          let localId = local?.id || localIdFromSyncId(syncId);
+          if (!localId) throw new Error('飼料在庫の同期IDが不正です。');
+          // A cloud ID and another record's local ID can collide after a
+          // restore. Do not replace the unrelated row; reserve a fresh key.
+          if (!local && occupied.has(localId)) {
+            const base = `received:${syncId}`;
+            localId = base;
+            for (let suffix = 1; occupied.has(localId); suffix++) localId = `${base}:${suffix}`;
+          }
+          store.put(normalizeCloudFeedInventory({ ...cloud, id: syncId }, localId));
+          occupied.add(localId);
+          applied += 1;
+        }
+      } catch (error) {
+        failure = error;
+        transaction.abort();
+      }
+    };
+  });
 }
 
 function normalizeLegacyManualCosting(costing?: FeedCostingSnapshot) {
@@ -525,13 +549,17 @@ export function recordToInput(
   };
 }
 
-export async function getFeedInventoryList(): Promise<
+export async function getFeedInventoryList(onReceiveError?: (message: string) => void): Promise<
   FeedInventoryRecord[]
 > {
   try {
     await pullFeedInventoryChangesFromCloud();
   } catch (error) {
     console.warn('飼料在庫記録のクラウド取り込みをスキップしました。', error);
+    onReceiveError?.('飼料在庫の同期を確認できませんでした。端末の記録を表示しています。');
+    // Do not automatically recalculate and upload costs from an incomplete
+    // cloud read. Preserve local records until the next successful receipt.
+    return getAllRecords<SyncedFeedInventoryRecord>('feedInventory');
   }
 
   const normalized = await normalizeLegacyManualCostingRecords();

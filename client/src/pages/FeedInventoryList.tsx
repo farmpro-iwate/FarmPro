@@ -270,6 +270,9 @@ export function FeedInventoryList() {
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState('');
   const [error, setError] = useState('');
+  const [receiveError, setReceiveError] = useState('');
+  const loadingRequest = useRef(false);
+  const loadVersion = useRef(0);
   const [success, setSuccess] = useState('');
   const [mobileMenuAnchor, setMobileMenuAnchor] = useState<null | HTMLElement>(null);
   const [mobileMenuRow, setMobileMenuRow] = useState<FeedInventoryRecord | null>(null);
@@ -287,19 +290,48 @@ export function FeedInventoryList() {
   const [searchOpen, setSearchOpen] = useState(false);
 
   async function loadInventory() {
+    const version = ++loadVersion.current;
+    loadingRequest.current = true;
     setLoading(true);
     setError('');
     try {
-      const data = await getFeedInventoryList();
+      let warning = '';
+      const data = await getFeedInventoryList(message => { warning = message; });
+      if (version !== loadVersion.current) return;
       setRows(data);
+      setReceiveError(warning);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '飼料在庫記録を取得できませんでした。');
+      if (version === loadVersion.current) setError(err instanceof Error ? err.message : '飼料在庫記録を取得できませんでした。');
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) {
+        loadingRequest.current = false;
+        setLoading(false);
+      }
     }
   }
 
-  useEffect(() => { loadInventory(); }, []);
+  useEffect(() => {
+    void loadInventory();
+    return () => { loadVersion.current++; loadingRequest.current = false; };
+  }, []);
+
+  // PC tab focus and iPhone PWA foreground restoration both need a fresh
+  // receipt, even when users leave this list open for a long time.
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'hidden' || loadingRequest.current ||
+          allocationRow || expenseRecord || deletingId || mobileMenuAnchor) return;
+      void loadInventory();
+    };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [allocationRow, expenseRecord, deletingId, mobileMenuAnchor]);
 
   useEffect(() => {
     if (!loading && hash === '#purchase-history') {
@@ -503,6 +535,7 @@ export function FeedInventoryList() {
       )}
 
       <Alert severity="info">個別管理は「飼料を使用」、月末の在庫確認は「月末棚卸」から記録できます。「納品書・請求書から入力」で、写真・PDFから1品目ずつ確認して入庫できます。</Alert>
+      {receiveError && <Alert severity="warning" action={<Button color="inherit" disabled={loading} onClick={() => void loadInventory()}>再確認</Button>}>{receiveError}</Alert>}
       {success && <Alert severity="success">{success}</Alert>}
 
       <Card><CardContent>
