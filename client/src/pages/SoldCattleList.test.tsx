@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SoldCattleList } from './SoldCattleList';
 import * as salesApi from '../services/salesApi';
 import * as cattleApi from '../services/api';
@@ -10,6 +10,8 @@ import * as expensesApi from '../services/expensesApi';
 import * as cloudSettlement from '../services/cloudSettlementStatus';
 import * as localSettlement from '../services/manualSettlementSave';
 import * as plan from '../plans/current-plan';
+
+afterEach(() => cleanup());
 
 describe('SoldCattleList actions', () => {
   beforeEach(() => {
