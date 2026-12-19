@@ -1,4 +1,4 @@
-import {comparableCalvingLinks,hasPortableCalving,localizeCalving} from './calvingAnimalLink';
+import {comparableCalvingLinks,hasPortableCalving,localizeReceivedCalving} from './calvingAnimalLink';
 import { getAllRecords } from '../storage/repository';
 import { openFarmProDatabase } from '../storage/db';
 import { getAuthToken, getStoredAuthUser } from './authClient';
@@ -200,7 +200,12 @@ async function receiveCalvingRecords(context: CalvingSyncContext) {
     // timestamps. Neither a newer live row nor a tombstone can acknowledge it.
     if (localRecord?.calvingSyncFreeEditPending || localRecord?.calvingPortableSyncPending || (localRecord&&!comparableCalvingLinks(localRecord,cloudRecord))) continue;
     const { calvingSyncFreeEditPending: _remotePending, calvingPortableSyncPending:_portablePending,calvingPortableSyncOwner:_owner,...cloudBusiness } = cloudRecord;
-    const normalizedCloudRecord: StoredCalvingRecord = hasPortableCalving(cloudBusiness)?localizeCalving({...cloudBusiness,id:localRecord?.id??id},await getAllRecords('cattle'),await getAllRecords('calves')):{...cloudBusiness,id:localRecord?.id??id};
+    const incoming: StoredCalvingRecord = {...cloudBusiness,id:localRecord?.id??id};
+    const needsLocalization=hasPortableCalving(incoming) || incoming.cattleId!==undefined ||
+      incoming.calfId!==undefined || localRecord?.cattleId!==undefined || localRecord?.calfId!==undefined;
+    const normalizedCloudRecord: StoredCalvingRecord = needsLocalization && !incoming.deletedAt
+      ?localizeReceivedCalving(incoming,localRecord,await getAllRecords('cattle'),await getAllRecords('calves'))
+      :incoming;
     assertCalvingSyncContext(context);
 
     if (normalizedCloudRecord.deletedAt) {

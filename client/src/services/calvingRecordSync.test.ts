@@ -492,3 +492,19 @@ it('aborts a live receive if context changes after the database opens and before
   expect(changed).toBe(true);
   expect(await getAllRecords('calvings')).toEqual([local]);
 });
+
+it('does not overwrite local calving associations with another device numeric keys', async () => {
+  await saveRecordPreservingTimestamps('cattle',{id:99,earTag:'FIXTURE-OTHER',name:'Different cow'});
+  await saveRecordPreservingTimestamps('cattle',{id:5,earTag:'FIXTURE-MOTHER',name:'Fixture mother'});
+  await saveRecordPreservingTimestamps('calves',{id:98,calvingId:'different-birth'});
+  await saveRecordPreservingTimestamps('calves',{id:6,calvingId:'fixture-legacy-local'});
+  const local=await saveRecordPreservingTimestamps('calvings',{
+    id:'fixture-legacy-local',cowId:'FIXTURE-MOTHER',cowName:'Fixture mother',cattleId:'5',calfId:'6',
+    registeredToCalfLedger:true,updatedAt:'2026-10-01T08:00:00.000Z',
+  });
+  cloudRows([{...local,cattleId:'99',calfId:'98',memo:'Remote amendment',updatedAt:'2026-10-01T09:00:00.000Z'}]);
+  await expect(pullForCalvingList()).resolves.toEqual({applied:1});
+  expect(await getRecordById('calvings',local.id)).toMatchObject({cattleId:'5',calfId:'6',memo:'Remote amendment'});
+  expect(await getAllRecords('cattle')).toHaveLength(2);
+  expect(await getAllRecords('calves')).toHaveLength(2);
+});

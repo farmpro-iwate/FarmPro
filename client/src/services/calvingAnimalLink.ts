@@ -45,3 +45,29 @@ export function localizeCalving<T extends Row>(row:T,cows:readonly Row[],calves:
   return {...row,...(hasCalvingMotherLink(row)?{cattleId:String(resolveCalvingMother(row,cows)?.id??'')}:{}),
     ...(hasCalvingChildLink(row)?{calfId:String(resolveCalvingChild(row,calves)?.id??'')}:{})};
 }
+
+/** Legacy keys belong to the sending IndexedDB, never to the receiving one.
+ * Do not assign an animal UID or infer historical identity from a short tag.
+ * A pre-existing local reference may be kept only if its recorded identity
+ * still agrees with exactly one local cow. A calf needs the explicit calving ID.
+ */
+export function localizeReceivedCalving<T extends Row>(row:T, original:Row|undefined, cows:readonly Row[], calves:readonly Row[]):T {
+  const result:Row=localizeCalving(row,cows,calves);
+  const text=(v:unknown)=>String(v??'').trim();
+  if (!hasCalvingMotherLink(row) && (row.cattleId!==undefined || original?.cattleId!==undefined)) {
+    const tag=text(row.cowId), name=text(row.cowName);
+    const candidates=cows.filter(cow=>tag && text(cow.earTag)===tag);
+    const cow=candidates.length===1?candidates[0]:undefined;
+    const confirmed=Boolean(cow && !cow.deletedAt && name && text(cow.name)===name &&
+      original && text(original.cowId)===tag && text(original.cowName)===name &&
+      text(original.cattleId) && text(original.cattleId)===text(cow.id));
+    return localizeLegacyChild({...result,cattleId:confirmed?text(cow?.id):''} as T,original,calves);
+  }
+  return localizeLegacyChild(result as T,original,calves);
+}
+
+function localizeLegacyChild<T extends Row>(row:T,original:Row|undefined,calves:readonly Row[]):T {
+  if (hasCalvingChildLink(row) || (row.calfId===undefined && original?.calfId===undefined)) return row;
+  const child=row.registeredToCalfLedger===true?resolveCalvingChild(row,calves):undefined;
+  return {...row,calfId:String(child?.id??'')};
+}
