@@ -52,7 +52,7 @@ export function localizeCalving<T extends Row>(row:T,cows:readonly Row[],calves:
  * still agrees with exactly one local cow. A calf needs the explicit calving ID.
  */
 export function localizeReceivedCalving<T extends Row>(row:T, original:Row|undefined, cows:readonly Row[], calves:readonly Row[]):T {
-  const result:Row=localizeCalving(row,cows,calves);
+  const result=localizeCalving(row,cows,calves);
   const text=(v:unknown)=>String(v??'').trim();
   if (!hasCalvingMotherLink(row) && (row.cattleId!==undefined || original?.cattleId!==undefined)) {
     const tag=text(row.cowId), name=text(row.cowName);
@@ -61,9 +61,9 @@ export function localizeReceivedCalving<T extends Row>(row:T, original:Row|undef
     const confirmed=Boolean(cow && !cow.deletedAt && name && text(cow.name)===name &&
       original && text(original.cowId)===tag && text(original.cowName)===name &&
       text(original.cattleId) && text(original.cattleId)===text(cow.id));
-    return localizeLegacyChild({...result,cattleId:confirmed?text(cow?.id):''} as T,original,calves);
+    return localizeLegacyChild({...result,cattleId:confirmed?text(cow?.id):''},original,calves);
   }
-  return localizeLegacyChild(result as T,original,calves);
+  return localizeLegacyChild(result,original,calves);
 }
 
 function localizeLegacyChild<T extends Row>(row:T,original:Row|undefined,calves:readonly Row[]):T {
