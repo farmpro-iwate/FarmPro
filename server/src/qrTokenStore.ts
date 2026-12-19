@@ -44,7 +44,44 @@ export async function resolveCurrentFarmQrToken(token: unknown): Promise<QrSubje
   return found;
 }
 
-type LabelSubject = Pick<QrSubject, 'kind' | 'recordId'>;
+export type LabelSubject = Pick<QrSubject, 'kind' | 'recordId'>;
+const subjectKey = (subject: LabelSubject) => subject.kind + ':' + subject.recordId;
+export async function currentFarmIssuedQrSubjects(): Promise<LabelSubject[]> {
+  const active = new Map<string, LabelSubject>();
+  for (const r of await readLedger()) {
+    if (!r.revokedAt) active.set(subjectKey(r), {kind:r.kind, recordId:r.recordId});
+  }
+  return [...active.values()];
+}
+
+/** First issue only. The whole selection succeeds in one atomic ledger write,
+ * or no label is issued. Previously issued labels are never changed. */
+export async function issueCurrentFarmQrLabels(subjects: readonly LabelSubject[]): Promise<Array<LabelSubject & {token:string}>> {
+  const farmId = currentFarmId();
+  if (!farmId) throw new Error('QR_FARM_CONTEXT_REQUIRED');
+  if (!subjects.length || subjects.length > 500 ||
+      subjects.some(s => !['pen','cattle','calf'].includes(s.kind) || !s.recordId) ||
+      new Set(subjects.map(subjectKey)).size !== subjects.length) throw new Error('QR_SUBJECT_INVALID');
+  return withFarmRequest(farmId, async () => {
+    const records = await readLedger();
+    const active = new Set(records.filter(r => !r.revokedAt).map(subjectKey));
+    if (subjects.some(s => active.has(subjectKey(s)))) throw new Error('QR_ALREADY_ISSUED');
+    const digests = new Set(records.map(r => r.tokenDigest));
+    const now = new Date().toISOString();
+    const next = [...records];
+    const labels: Array<LabelSubject & {token:string}> = [];
+    for (const s of subjects) {
+      const token = createQrToken();
+      const digest = digestQrToken(token);
+      if (digests.has(digest)) throw new Error('QR_TOKEN_COLLISION');
+      digests.add(digest);
+      next.push({farmId, kind:s.kind, recordId:s.recordId, tokenDigest:digest, createdAt:now});
+      labels.push({kind:s.kind, recordId:s.recordId, token});
+    }
+    await writeJson(FILE, next);
+    return labels;
+  });
+}
 export async function currentFarmQrLabelIssued(subject: LabelSubject): Promise<boolean> {
   return (await readLedger()).some(r => r.kind === subject.kind && r.recordId === subject.recordId && !r.revokedAt);
 }

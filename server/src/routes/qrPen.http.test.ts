@@ -113,7 +113,9 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
   const firstIssue=(kind:string,recordId:string)=>request('owner-a','/labels/issue','POST',{kind,recordId});
   assert.equal((await status('pen',penId,'owner-b')).status,403);
   assert.deepEqual(await (await status('pen',penId)).json(),{issued:false});
-  // Merely opening the print screen does not create a token ledger.
+  // Merely opening either print screen does not create a token ledger.
+  assert.equal((await request('owner-b','/labels/issued')).status,403);
+  assert.deepEqual(await (await request('owner-a','/labels/issued')).json(),{subjects:[]});
   await assert.rejects(fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8'), {code:'ENOENT'});
   const parallel=await Promise.all([firstIssue('pen',penId),firstIssue('pen',penId)]);
   assert.deepEqual(parallel.map(r=>r.status).sort(),[201,409]);
@@ -135,6 +137,34 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
   assert.equal((await resolve(token)).status,200);
   assert.equal(await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8'),stored);
   assert.ok(!stored.includes(token));assert.ok(stored.includes(digestQrToken(token)));
+  // A batch with a missing, duplicate or already-issued target changes nothing.
+  const calf=view.animals.find(r=>r.kind==='calf')!;
+  const calfSubject={kind:'calf',recordId:calf.id};
+  const cowSubject={kind:'cattle',recordId:cow.id};
+  const batch=(subjects:unknown,actor='owner-a')=>request(actor,'/labels/batch-issue','POST',{subjects});
+  assert.equal((await batch([calfSubject],'owner-b')).status,403);
+  assert.equal((await batch([calfSubject,calfSubject])).status,400);
+  assert.equal((await batch([calfSubject,{kind:'calf',recordId:'qra1_'+'f'.repeat(64)}])).status,409);
+  assert.equal((await batch([calfSubject,cowSubject])).status,409);
+  assert.equal(await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8'),stored);
+  const freshPen=await request('owner-a','/pens','POST',{name:'一括発行牛房',expectedRevision:2});
+  assert.equal(freshPen.status,201);
+  const freshRoster=await freshPen.json() as {pens:Array<{id:string;name:string}>};
+  const freshPenSubject={kind:'pen',recordId:freshRoster.pens.find(p=>p.name==='一括発行牛房')!.id};
+  const batchPair=await Promise.all([batch([calfSubject,freshPenSubject]),batch([calfSubject,freshPenSubject])]);
+  assert.deepEqual(batchPair.map(r=>r.status).sort(),[201,409]);
+  const batchLabels=(await batchPair.find(r=>r.status===201)!.json() as {labels:Array<{kind:string;recordId:string;token:string}>}).labels;
+  assert.equal(batchLabels.length,2);
+  const batchLedger=await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8');
+  for (const l of batchLabels) {
+    assert.equal((await resolve(l.token)).status,200);
+    assert.ok(!batchLedger.includes(l.token)); assert.ok(batchLedger.includes(digestQrToken(l.token)));
+  }
+  assert.equal((await resolve(token)).status,200);
+  assert.equal((await resolve(penToken)).status,200);
+  const issuedList=await (await request('owner-a','/labels/issued')).json() as {subjects:Array<{kind:string;recordId:string}>};
+  assert.equal(issuedList.subjects.length,4);
+  assert.ok(issuedList.subjects.every(s=>Object.keys(s).length===2));
   const second=await issue('cattle',cow.id);assert.equal(second.status,201);
   const next=(await second.json() as {token:string}).token;
   assert.equal((await resolve(token)).status,404);

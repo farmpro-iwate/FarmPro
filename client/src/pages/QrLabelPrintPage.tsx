@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, Switch, TextField, Typography } from '@mui/material';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
+import { QrBatchLabelPrintPage } from './QrBatchLabelPrintPage';
 import { getQrPenManagementSnapshot, isQrPenSessionCurrent, type QrPenManagementSnapshot, type QrPenSession } from '../services/qrPenManagementApi';
 import { matchQrLabelTarget, qrLabelReturnPath, type QrLabelTarget } from '../utils/qrLabelTarget';
 import { buildFarmProQrLabelUrl } from '../utils/qrLabelPayload';
@@ -38,6 +39,7 @@ async function labelRequest(session: QrPenSession, subject: Subject, action: Act
 export function QrLabelPrintPage() {
   const location = useLocation();
   const target = location.state?.qrLabelTarget as QrLabelTarget | undefined;
+  if (new URLSearchParams(location.search).get('batch') === '1') return <QrBatchLabelPrintPage key={location.key}/>;
   return <QrLabelScreen key={location.key} target={target ?? null} />;
 }
 
@@ -154,6 +156,7 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
       <Stack spacing={2} className="qr-controls">
         <Typography variant="h5" fontWeight={900}>QR発行・印刷</Typography>
         {!target && <>
+          <Button component={RouterLink} to="/qr-management/labels?batch=1" variant="contained" size="large" sx={{minHeight:48}}>まとめて発行・印刷</Button>
           <TextField select label="QRの種類" value={kind} disabled={loading} onChange={e => { setKind(e.target.value as Kind); setToken(''); }} fullWidth>
             <MenuItem value="pen">牛房QR</MenuItem><MenuItem value="cattle">牛台帳・個体QR</MenuItem><MenuItem value="calf">子牛台帳・個体QR</MenuItem>
           </TextField>
