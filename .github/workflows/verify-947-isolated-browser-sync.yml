@@ -1,0 +1,46 @@
+name: Verify #947 isolated browser sync
+on:
+  push:
+    branches: ['test/947-isolated-browser-sync-20261219']
+permissions:
+  contents: read
+jobs:
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+      NODE_OPTIONS: --dns-result-order=ipv4first
+      FARMPRO_AUTH_SECRET: fixture-browser-sync-only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: git rev-parse HEAD
+      - run: npm ci --prefix server
+      - run: npm ci --prefix client
+      - run: npm install --prefix client --no-save --package-lock=false playwright@1.51.1
+      - run: cd client && npx playwright install --with-deps chromium webkit
+      - name: Run isolated real browser test
+        shell: bash
+        run: |
+          export FARMPRO_DATA_DIR="$(mktemp -d)"
+          trap 'kill "$SERVER_PID" "$VITE_PID" 2>/dev/null || true; rm -rf "$FARMPRO_DATA_DIR"' EXIT
+          ./server/node_modules/.bin/tsx server/scripts/fixture-947-browser.ts > /tmp/farmpro-fixture-server.log 2>&1 &
+          SERVER_PID=$!
+          npm --prefix client run dev -- --host 127.0.0.1 > /tmp/farmpro-fixture-vite.log 2>&1 &
+          VITE_PID=$!
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:4000/api/fixture-ready >/dev/null && curl -fsS http://localhost:5173/fixture-947-browser.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:4000/api/fixture-ready >/dev/null
+          curl -fsS http://localhost:5173/fixture-947-browser.html >/dev/null
+          node client/scripts/verify-947-browser.mjs
+      - if: failure()
+        run: |
+          cat /tmp/farmpro-fixture-server.log 2>/dev/null || true
+          cat /tmp/farmpro-fixture-vite.log 2>/dev/null || true
