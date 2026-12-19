@@ -63,6 +63,19 @@ describe('feed stock receipt', () => {
     expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
   });
 
+  it('updates an existing synchronized movement by sync ID only when the cloud revision advances', async () => {
+    const local = row('different-device-local-key', { syncRecordId: 'feed-inventory:shared', quantity: '7' });
+    await save(local);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([row(local.syncRecordId!, { quantity: '88', cloudUpdatedAt: before })]));
+    await getFeedInventoryList();
+    expect(await read()).toEqual([local]);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([row(local.syncRecordId!, { quantity: '20', cloudUpdatedAt: later })]));
+    await getFeedInventoryList();
+    expect(await read()).toEqual([expect.objectContaining({
+      id: local.id, syncRecordId: local.syncRecordId, quantity: '20', cloudUpdatedAt: later,
+    })]);
+  });
+
   it('retains a concurrent local pending edit while the cloud response is in flight', async () => {
     const local = row('pending', { syncRecordId: 'feed-inventory:pending', quantity: '3' });
     await save(local);
