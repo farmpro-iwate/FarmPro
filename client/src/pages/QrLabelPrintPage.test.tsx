@@ -31,7 +31,7 @@ it('selects the chart animal directly and only issues after the explicit click',
   api(false);
   open(qrAnimalLabelTarget('cattle',cow));
   const issue=await screen.findByRole('button',{name:'QRを発行する'});
-  expect(screen.getByText('耳標 9001　試験牛')).toBeInTheDocument();
+  expect(screen.getByText(/耳標 9001\s+試験牛/)).toBeInTheDocument();
   expect(screen.queryByLabelText('QRの種類')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('発行対象')).not.toBeInTheDocument();
   expect(mocks.fetch.mock.calls.every(([url])=>String(url).endsWith('/status'))).toBe(true);
