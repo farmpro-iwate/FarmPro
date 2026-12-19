@@ -24,6 +24,8 @@ async function newPage(engine, options={}) {
 }
 async function load(page) {
   await page.evaluate(async ()=>{
+    // Match the application's explicit retry-page allowlist; the fixture HTML remains the document.
+    history.replaceState(null, '', '/cattle/fixture-browser');
     window.fixture = {
       cattle:await import('/src/services/api.ts'),
       calves:await import('/src/services/calfApi.ts'),
@@ -61,7 +63,8 @@ try {
   console.log('PASS: offline writes remain on device');
   await pc.context.setOffline(false);
   await rejectPending(pc.page);
-  await pc.page.evaluate(async()=>{await window.fixture.cattle.retryPendingCattleSync();await window.fixture.calves.retryPendingCalfSync();});
+  const retried=await pc.page.evaluate(async()=>[await window.fixture.cattle.retryPendingCattleSync(),await window.fixture.calves.retryPendingCalfSync()]);
+  assert.deepEqual(retried,[1,1],'both pending records must be acknowledged');
   assert.equal((await rows(pc.page,'cattle'))[0].cloudSyncPending,false);
   assert.equal((await rows(pc.page,'calves'))[0].cloudSyncPending,false);
   await pull(phone.page);
@@ -70,6 +73,7 @@ try {
   assert.equal((await rows(phone.page,'cattle')).length,1); assert.equal((await rows(phone.page,'calves')).length,1);
   console.log('PASS: reconnect and Chromium-to-WebKit receipt');
   await phone.page.evaluate(({id,input})=>window.fixture.cattle.updateCattle(String(id),input),{id:rCow.id,input:{...cow,name:'Edited on WebKit'}});
+  await pc.page.evaluate(()=>history.replaceState(null,'','/fixture-947-browser.html'));
   await pc.page.reload(); await load(pc.page); await pull(pc.page);
   assert.equal((await rows(pc.page,'cattle'))[0].name,'Edited on WebKit');
   assert.equal((await rows(pc.page,'cattle'))[0].animalUid,savedCow.animalUid);
