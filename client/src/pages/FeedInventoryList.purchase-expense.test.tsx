@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -48,4 +48,24 @@ it('過去の購入入庫から経費を確認でき、出庫・自家製・調�
   }
   expect(save).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
+});
+
+it('rechecks on foreground, shows retry only on failed reception and hides it on success', async () => {
+  const user = userEvent.setup();
+  const get = vi.mocked(inventoryApi.getFeedInventoryList);
+  const records = await get();
+  get.mockClear();
+  get.mockImplementationOnce(async warning => {
+    warning?.('飼料在庫の同期を確認できませんでした。端末の記録を表示しています。');
+    return records;
+  });
+  render(<MemoryRouter><FeedInventoryList /></MemoryRouter>);
+  await screen.findByRole('button', { name: '再確認' });
+  expect(screen.getAllByText('購入飼料').length).toBeGreaterThan(0);
+  await user.click(screen.getByRole('button', { name: '再確認' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: '再確認' })).not.toBeInTheDocument());
+  expect(get).toHaveBeenCalledTimes(2);
+  act(() => { window.dispatchEvent(new Event('focus')); });
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+  expect(screen.queryByRole('button', { name: '再確認' })).not.toBeInTheDocument();
 });
