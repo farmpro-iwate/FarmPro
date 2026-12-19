@@ -371,6 +371,7 @@ export function MaternalAnalysisPage() {
             : marketSnapshot?.context.cloudEnabled ? '市場平均：' + marketSnapshot.references.length + '件（クラウド同期確認済み）'
             : marketSnapshot ? '市場平均：' + marketSnapshot.references.length + '件（端末内のみ。複数端末同期はStandard / Proプラン）' : '市場平均を確認してください。'}
         </Alert>
+        {marketSnapshot?.context.cloudEnabled && marketSnapshot.references.length > 0 && <Typography variant="body2" color="text.secondary">市場平均の数値は共有されます。販売価格の税区分確認は現在この端末ごとに行うため、受信済みでも価格比較が未確認の場合があります。</Typography>}
         <Button variant="outlined" onClick={() => void refreshMarket(true)} disabled={marketLoading} sx={{minHeight:44, alignSelf:'flex-start'}}>市場平均の同期を確認する</Button>
       </Stack>}
       {scope === 'farm' && <FarmPerformancePanel analysis={analysis} asOf={asOf} />}

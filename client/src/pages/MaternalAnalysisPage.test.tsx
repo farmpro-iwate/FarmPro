@@ -182,6 +182,18 @@ describe('market comparison in mother analysis', () => {
     expect(await screen.findByText('市場平均：0件（クラウド同期確認済み）')).toBeVisible();
     expect(getMarketBenchmarkSnapshot).toHaveBeenLastCalledWith({verifySession:true});
   });
+  it('separates received averages from local sale price confirmation', async () => {
+    const group = { date:'2025-10-02', market:'検証市場', sex:'去勢' as const };
+    const ref: MarketBenchmark = { ...group, id:marketGroupId(group), farmId:marketContext.farmId, revision:1,
+      averageYen:650000, taxBasis:'税込', confirmedSaleKeys:[] };
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({
+      context:{...marketContext,cloudEnabled:true,planId:'standard'},references:[ref],invalidCount:0,
+    });
+    open('/analysis?scope=offspring');
+    expect(await screen.findByText('市場平均：1件（クラウド同期確認済み）')).toBeVisible();
+    expect(screen.getByText(/販売価格の税区分確認は現在この端末ごと/)).toBeVisible();
+    expect(saveMarketBenchmark).not.toHaveBeenCalled();
+  });
   it('displays failures distinctly and leaves the market retry available', async () => {
     vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({
       context: {...marketContext, cloudEnabled:true, planId:'standard'}, references:[], invalidCount:0, syncError:'通信確認エラー',

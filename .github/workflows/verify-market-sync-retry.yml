@@ -9,6 +9,8 @@ on:
       - 'client/src/services/authClient.sync-access.test.ts'
       - 'client/src/services/marketBenchmark*.ts'
       - 'client/src/pages/MaternalAnalysisPage*'
+      - 'client/src/pages/DeviceSyncPage*'
+      - 'client/src/utils/marketConfirmationIdentity*'
 permissions:
   contents: read
 jobs:
@@ -28,4 +30,4 @@ jobs:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
       - name: Check contract refresh, two-device market receive and retry UI
-        run: npx vitest run src/services/authClient.sync-access.test.ts src/services/marketBenchmarkApi.test.ts src/services/marketBenchmarkSync.test.ts src/services/marketBenchmarkSync.integration.test.ts src/pages/MaternalAnalysisPage.test.tsx
+        run: npx vitest run src/services/authClient.sync-access.test.ts src/services/marketBenchmarkApi.test.ts src/services/marketBenchmarkSync.test.ts src/services/marketBenchmarkSync.integration.test.ts src/pages/MaternalAnalysisPage.test.tsx src/utils/marketConfirmationIdentity.test.ts src/pages/DeviceSyncPage.snapshot-warning.test.tsx
