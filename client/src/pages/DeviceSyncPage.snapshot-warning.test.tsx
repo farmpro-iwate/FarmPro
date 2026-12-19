@@ -35,9 +35,14 @@ describe('whole snapshot receive warning', () => {
     window.history.replaceState({},'','/?receive=cloud');
     vi.mocked(getDeviceSyncPreview).mockResolvedValue({
       direction:'conflict', localRecordCount:40, cloudRecordCount:10, cloudRevision:45,
-      cloudBackup:{ farm:{id:'test-farm',name:'検証農場'}, exportedAt:'2026-08-01T00:00:00Z' },
-      localUpdatedAt:'2026-08-02T00:00:00Z',cloudUpdatedAt:'2026-08-01T00:00:00Z', differences:[],
-    } as Awaited<ReturnType<typeof getDeviceSyncPreview>>);
+      cloudBackup:{ format:'farmpro-backup', schemaVersion:4, appVersion:'test',
+        farm:{id:'test-farm',name:'検証農場'}, exportedAt:'2026-08-01T00:00:00Z',
+        stores:{ settings:[], masters:[], cattle:[], calves:[], breedings:[], calvings:[],
+          treatments:[], vaccines:[], blvTests:[], schedules:[], activityRecords:[], feedings:[],
+          feedingGuide:[], feedingAlertActions:[], feedInventory:[], supplyInventory:[],
+          fatteningTransitions:[], sales:[], expenses:[], photos:[], metadata:[] } },
+      localUpdatedAt:'2026-08-02T00:00:00Z',cloudUpdatedAt:'2026-08-01T00:00:00Z', cloudSavedAt:'2026-08-01T00:00:00Z', differences:[],
+    });
     render(<DeviceSyncPage/>);
     expect(await screen.findByText('クラウドの全体バックアップから受け取る')).toBeVisible();
     expect(screen.getByText(/個別に同期済みの最新記録を含まない場合があります/)).toBeVisible();
