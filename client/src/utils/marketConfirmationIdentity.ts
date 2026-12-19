@@ -4,8 +4,8 @@ import { buildMarketGroups, marketGroupId, normalizeMarketName, validateMarketBe
 
 /** A portable candidate contains no local calf/cattle key. It binds a user
  * confirmation to the exact completed sale and the reference prices/tax basis.
- * This module is deliberately read-only; publication/revocation requires a
- * versioned server protocol and separate approval. */
+ * This module is deliberately read-only; publication/revocation is handled by a separate
+ * versioned server protocol and explicit selection. */
 export type PortableMarketConfirmation = {
   version: 1; saleSyncId: string; targetNumber: string; birthday: string;
   date: string; market: string; sex: '雄' | '去勢' | '雌'; price: number;
@@ -25,7 +25,7 @@ function makeCandidate(group: MarketGroup, sale: MarketSale, reference: MarketBe
   const candidates = sales.filter(r => text(r.id) === child.saleRecordId);
   if (candidates.length !== 1) return null;
   const row = candidates[0], syncId = typeof row.syncRecordId === 'string' ? row.syncRecordId : '';
-  if (!syncId || syncId.trim() !== syncId || syncId.length > 300 ||
+  if (!child.number || child.number.length > 128 || child.number.trim() !== child.number || !syncId || syncId.trim() !== syncId || syncId.length > 300 ||
       sales.filter(r => r.syncRecordId === syncId).length !== 1 ||
       row.deletedAt || row.status !== '販売済み' || row.targetType !== '子牛' ||
       text(row.targetNumber) !== child.number || analysisDate(row.birthday) !== child.birthday ||

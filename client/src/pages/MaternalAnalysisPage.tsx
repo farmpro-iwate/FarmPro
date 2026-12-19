@@ -8,8 +8,11 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { getMaternalSnapshot } from '../services/maternalAnalysisApi';
 import { getMarketBenchmarkSnapshot, saveMarketBenchmark, type MarketBenchmarkSnapshot } from '../services/marketBenchmarkApi';
+import { assertAnimalSyncContext, sameAnimalSyncRecord } from '../services/animalRecordSyncSafety';
+import { referenceValues } from '../services/marketBenchmarkSync';
+import { legacyMarketConfirmationCandidates, overlayMarketConfirmations, planMarketConfirmationSubmission, putMarketConfirmationSet } from '../services/marketConfirmationSync';
 import { MarketBenchmarkEditor } from './MarketBenchmarkEditor';
-import { buildMarketGroups, compareMarketSale, compareMarketWeight, summarizeMarketWeight, summarizeMarketComparison, type MarketBenchmark, type MarketBenchmarkInput, type MarketValueComparison, type MarketComparison } from '../utils/marketComparison';
+import { buildMarketGroups, compareMarketSale, compareMarketWeight, summarizeMarketWeight, summarizeMarketComparison, type MarketBenchmark, type MarketBenchmarkInput, type MarketValueComparison, type MarketComparison, marketGroupId } from '../utils/marketComparison';
 import { AnalysisBarChart } from '../components/AnalysisBarChart';
 import { FarmPerformancePanel } from './FarmPerformancePanel';
 import { MotherRenewalPanel } from './MotherRenewalPanel';
@@ -211,6 +214,9 @@ export function MaternalAnalysisPage() {
   const [marketError, setMarketError] = useState('');
   const [marketLoading, setMarketLoading] = useState(false);
   const marketRequest = useRef(0);
+  const sharingLock = useRef(false);
+  const [sharingConfirmations, setSharingConfirmations] = useState(false);
+  const [confirmationMessage, setConfirmationMessage] = useState('');
   const [basis, setBasis] = useState<MotherBasis>('birth');
   const [sex, setSex] = useState('');
   const [query, setQuery] = useState('');
@@ -239,28 +245,85 @@ export function MaternalAnalysisPage() {
     const version = ++marketRequest.current;
     setMarketLoading(true); setMarketError('');
     try {
-      const data = await getMarketBenchmarkSnapshot(verifySession ? { verifySession: true } : undefined);
+      const data = await getMarketBenchmarkSnapshot({ includeConfirmations:true, ...(verifySession ? { verifySession:true } : {}) });
       if (version === marketRequest.current) setMarketSnapshot(data);
     } catch (err) {
       if (version === marketRequest.current) setMarketError(err instanceof Error ? err.message : '市場平均を読み込めませんでした。');
     } finally { if (version === marketRequest.current) setMarketLoading(false); }
   };
   useEffect(() => {
-    setMarketSnapshot(null); setMarketError(''); setMarketLoading(false);
+    setMarketSnapshot(null); setMarketError(''); setMarketLoading(false); setConfirmationMessage('');
     if (scope !== 'offspring' && scope !== 'renewal' || !snapshot) return;
     void refreshMarket();
     return () => { marketRequest.current++; };
   }, [scope, snapshot]);
   const saveReference = async (input: MarketBenchmarkInput, revision: number | null) => {
-    if (marketLoading) throw new Error('市場平均を確認中です。確認が完了してから保存してください。');
+    if (marketLoading || sharingLock.current) throw new Error('市場平均を確認中です。確認が完了してから保存してください。');
     if (!marketSnapshot) throw new Error('市場平均を再読み込みしてください。');
-    const context = marketSnapshot.context;
-    const saved = await saveMarketBenchmark(input, revision, context);
+    const initial = marketSnapshot, context = initial.context, version = marketRequest.current;
+    const visibleKeys = marketGroups.find(g=>g.id===marketGroupId(input))?.sales.map(s=>s.fingerprint)||[];
+    if(context.cloudEnabled){sharingLock.current=true;setSharingConfirmations(true);setConfirmationMessage('');}
+    let saved:MarketBenchmark;
+    try{saved=await saveMarketBenchmark(input,revision,context);}
+    catch(err){sharingLock.current=false;setSharingConfirmations(false);throw err;}
     setMarketSnapshot(old => old?.context === context ? { ...old, references: [...old.references.filter(r => r.id !== saved.id), saved] } : old);
-    if(context.cloudEnabled) {
-      // Local save has committed. Refresh shared values without pretending a failed cloud sync is a failed local save.
-      void getMarketBenchmarkSnapshot().then(data => setMarketSnapshot(old => old?.context === context && old.references.some(r=>r.id===saved.id && r.revision===saved.revision) ? {...data,context} : old))
-        .catch(() => setMarketSnapshot(old => old?.context === context ? {...old,syncError:'市場平均のクラウド同期を保留しました。'} : old));
+    if (!context.cloudEnabled) return;
+    // The local save has already committed. Share only an explicitly saved complete
+    // selection against the pre-edit remote revision, never an inferred union.
+    let latest:MarketBenchmarkSnapshot|undefined;
+    try {
+      latest=await getMarketBenchmarkSnapshot({includeConfirmations:true});
+      assertAnimalSyncContext(context);
+      const current=latest.references.find(r=>r.id===saved.id);
+      const oldSet=initial.confirmationSets?.find(s=>s.id===saved.id);
+      const newSet=latest.confirmationSets?.find(s=>s.id===saved.id);
+      if(!initial.confirmationSets || !latest.confirmationSets || latest.syncError || latest.syncIssueCount ||
+        !current || current.revision!==saved.revision ||
+        !sameAnimalSyncRecord(referenceValues(current),referenceValues(saved)) ||
+        !sameAnimalSyncRecord(current.confirmedSaleKeys,saved.confirmedSaleKeys) ||
+        (oldSet?.revision??null)!==(newSet?.revision??null))
+        throw new Error('端末に保存しましたが、共有状態が変わったため価格確認の共有を保留しました。再確認後に保存してください。');
+      const freshSales=await getMaternalSnapshot();
+      assertAnimalSyncContext(context);
+      const children=buildMaternalAnalysis(freshSales,{today:asOf,basis:'birth',sex:''}).observations.offspring;
+      const plan=planMarketConfirmationSubmission(current,initial.references.find(r=>r.id===saved.id),oldSet,children,freshSales.sales,visibleKeys);
+      if(!plan)throw new Error('端末に保存しましたが、販売記録の共通IDや照合状況を確認できないため共有を保留しました。');
+      const shared=await putMarketConfirmationSet(context,plan);
+      latest={...latest,confirmationSets:[...latest.confirmationSets.filter(s=>s.id!==shared.id),shared]};
+      if(version===marketRequest.current)setConfirmationMessage('価格比較の確認情報も共有しました。');
+    } catch(err) {
+      if(version===marketRequest.current)setConfirmationMessage(err instanceof Error?err.message:'価格比較の共有を保留しました。');
+    } finally {
+      if(version===marketRequest.current && latest)setMarketSnapshot({...latest,context});
+      sharingLock.current=false;setSharingConfirmations(false);
+    }
+  };
+  const shareExistingConfirmations = async () => {
+    if(!marketSnapshot?.confirmationSets || !marketSnapshot.context.cloudEnabled || !legacyCandidates.length || sharingLock.current || marketLoading)return;
+    const initial=marketSnapshot,context=initial.context,version=marketRequest.current;
+    if(!window.confirm('この端末で確認済みの価格比較を、同じ農場の他端末で利用できるよう共有します。販売記録や経費は変更しません。続けますか？'))return;
+    sharingLock.current=true;setSharingConfirmations(true);setConfirmationMessage('');
+    let latest:MarketBenchmarkSnapshot|undefined;
+    let completed=0;
+    try {
+      latest=await getMarketBenchmarkSnapshot({includeConfirmations:true});
+      assertAnimalSyncContext(context);
+      const fresh=await getMaternalSnapshot();
+      assertAnimalSyncContext(context);
+      const children=buildMaternalAnalysis(fresh,{today:asOf,basis:'birth',sex:''}).observations.offspring;
+      const plans=legacyMarketConfirmationCandidates(latest.references,latest.confirmationSets,children,fresh.sales);
+      if(!latest.confirmationSets || !sameAnimalSyncRecord(plans,legacyCandidates))throw new Error('価格比較の共有対象が変わりました。再確認してください。');
+      for(const plan of plans){
+        const shared=await putMarketConfirmationSet(context,plan);
+        latest={...latest,confirmationSets:[...(latest.confirmationSets||[]).filter(s=>s.id!==shared.id),shared]};
+        completed+=shared.proofs.length;
+      }
+      if(version===marketRequest.current)setConfirmationMessage('価格比較の確認情報 '+completed+'件を共有しました。');
+    } catch(err) {
+      if(version===marketRequest.current)setConfirmationMessage((completed ? completed+'件共有済み。残りは保留。' : '')+(err instanceof Error?err.message:'価格比較の共有を保留しました。'));
+    } finally {
+      if(version===marketRequest.current && latest)setMarketSnapshot({...latest,context});
+      sharingLock.current=false;setSharingConfirmations(false);
     }
   };
   const activeBasis = scope === 'offspring' ? basis : 'birth';
@@ -284,9 +347,12 @@ export function MaternalAnalysisPage() {
     return sales.filter(s => analysisDate(s.status === '販売済み' ? s.saleDate : s.shippingDate).startsWith(activePeriod + '-'));
   }, [snapshot, activePeriod, analysis]);
   const summaries = useMemo(() => new Map((analysis?.mothers || []).map(row => [row.key, summarizeOffspringSales(row.offspring)])), [analysis]);
+  const allComparisonChildren = useMemo(() => snapshot ? buildMaternalAnalysis(snapshot,{today:asOf,basis:'birth',sex:''}).observations.offspring : [],[snapshot,asOf]);
+  const sharedComparison = useMemo(() => overlayMarketConfirmations(marketSnapshot?.references||[],marketSnapshot?.confirmationSets,allComparisonChildren,snapshot?.sales||[]),[marketSnapshot,allComparisonChildren,snapshot]);
+  const legacyCandidates = useMemo(() => legacyMarketConfirmationCandidates(marketSnapshot?.references||[],marketSnapshot?.confirmationSets,allComparisonChildren,snapshot?.sales||[]),[marketSnapshot,allComparisonChildren,snapshot]);
   const marketGroups = useMemo(() => buildMarketGroups(fullAnalysis?.observations.offspring || []), [fullAnalysis]);
   const marketEligible = useMemo(() => new Set(marketGroups.flatMap(group => group.sales.map(s => s.child.key))), [marketGroups]);
-  const marketSummaries = useMemo(() => new Map((analysis?.mothers || []).map(row => [row.key, summarizeMarketComparison(row.offspring.filter(c => marketEligible.has(c.key)), marketSnapshot?.references || [])])), [analysis, marketSnapshot, marketEligible]);
+  const marketSummaries = useMemo(() => new Map((analysis?.mothers || []).map(row => [row.key, summarizeMarketComparison(row.offspring.filter(c => marketEligible.has(c.key)), sharedComparison.references)])), [analysis, sharedComparison, marketEligible]);
   const rows = useMemo(() => {
     const word = query.trim().toLocaleLowerCase();
     return (analysis?.mothers || []).filter(row => !word || `${row.name} ${row.earTag} ${row.identificationNumber}`.toLocaleLowerCase().includes(word))
@@ -371,11 +437,17 @@ export function MaternalAnalysisPage() {
             : marketSnapshot?.context.cloudEnabled ? '市場平均：' + marketSnapshot.references.length + '件（クラウド同期確認済み）'
             : marketSnapshot ? '市場平均：' + marketSnapshot.references.length + '件（端末内のみ。複数端末同期はStandard / Proプラン）' : '市場平均を確認してください。'}
         </Alert>
-        {marketSnapshot?.context.cloudEnabled && marketSnapshot.references.length > 0 && <Typography variant="body2" color="text.secondary">市場平均の数値は共有されます。販売価格の税区分確認は現在この端末ごとに行うため、受信済みでも価格比較が未確認の場合があります。</Typography>}
-        <Button variant="outlined" onClick={() => void refreshMarket(true)} disabled={marketLoading} sx={{minHeight:44, alignSelf:'flex-start'}}>市場平均の同期を確認する</Button>
+        {marketSnapshot?.context.cloudEnabled && <>
+          {marketSnapshot.confirmationSets ? <Typography variant="body2" color="text.secondary">価格比較の確認情報：共有照合済み {sharedComparison.matched}件{sharedComparison.held>0?'／要照合 '+sharedComparison.held+'件':''}。一致しない販売には適用しません。</Typography>
+            : <Typography variant="body2" color="text.secondary">価格比較の共有状態は未確認です。端末で確認済みの内容を表示しています。</Typography>}
+          {marketSnapshot.confirmationSyncError && <Alert severity="warning">{marketSnapshot.confirmationSyncError}</Alert>}
+          {!!legacyCandidates.length && <Button variant="outlined" onClick={()=>void shareExistingConfirmations()} disabled={marketLoading||sharingConfirmations}>この端末で確認済みの価格比較 {legacyCandidates.reduce((n,p)=>n+p.proofs.length,0)}件を共有する</Button>}
+          {confirmationMessage && <Alert severity="info">{confirmationMessage}</Alert>}
+        </>}
+        <Button variant="outlined" onClick={() => void refreshMarket(true)} disabled={marketLoading||sharingConfirmations} sx={{minHeight:44, alignSelf:'flex-start'}}>市場平均の同期を確認する</Button>
       </Stack>}
       {scope === 'farm' && <FarmPerformancePanel analysis={analysis} asOf={asOf} />}
-      {scope === 'renewal' && snapshot && <MotherRenewalPanel snapshot={snapshot} analysis={analysis} asOf={asOf} references={marketSnapshot?.references || []} marketError={marketError} />}
+      {scope === 'renewal' && snapshot && <MotherRenewalPanel snapshot={snapshot} analysis={analysis} asOf={asOf} references={sharedComparison.references} marketError={marketError} />}
       {(scope === 'offspring' || scope === 'efficiency') && warningIssues.length > 0 && <Alert severity="warning">照合できない記録や集計から除外した記録があります。画面下の「確認が必要な記録」で内容を確認できます。</Alert>}
       {scope === 'efficiency' && <ReproductiveEfficiencyPanel analysis={analysis} asOf={asOf}
         year={reproductionYear} onYearChange={value => { setReproductionYear(value); setSelected(''); }}
@@ -428,8 +500,8 @@ export function MaternalAnalysisPage() {
       </Accordion>
       {marketSnapshot && <>
         {marketSnapshot.invalidCount > 0 && <Alert severity="warning">市場平均に確認が必要な記録が{marketSnapshot.invalidCount}件あります。比較から除外しています。</Alert>}
-        <MarketBenchmarkEditor groups={marketGroups} references={marketSnapshot.references} onSave={saveReference} />
-        <MarketComparisonPanel mothers={rows} allMothers={analysis.mothers} observations={analysis.observations.offspring} rawSales={scopedRawSales} basis={activeBasis} eligible={marketEligible} references={marketSnapshot.references} asOf={asOf} sex={activeSex} query={query} />
+        <MarketBenchmarkEditor groups={marketGroups} references={sharedComparison.references} onSave={saveReference} />
+        <MarketComparisonPanel mothers={rows} allMothers={analysis.mothers} observations={analysis.observations.offspring} rawSales={scopedRawSales} basis={activeBasis} eligible={marketEligible} references={sharedComparison.references} asOf={asOf} sex={activeSex} query={query} />
       </>}
       {rows.length === 0 && <Alert severity="info">{query ? '検索条件に合う母牛がいません。' : '母牛の台帳記録がまだありません。牛台帳に登録されている母牛が分析の対象です。'}</Alert>}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
@@ -546,7 +618,7 @@ export function MaternalAnalysisPage() {
             {scope === 'offspring' && <><Metric label="市場名" value={child.marketName || '記録なし'} /><Metric label="販売時の性別" value={child.saleSex || '記録なし'} /><Metric label="出生体重" value={kg(child.birthWeight ?? null)} /><Metric label="販売日基準DG" value={dg(offspringSaleDg(child))} /></>}
           </Box>
           {scope === 'offspring' && marketSnapshot && <Box sx={{ mt: 1.5, p: 1, bgcolor: 'action.hover', borderRadius: 1 }}>
-            <MarketSaleDetail comparison={marketEligible.has(child.key) ? compareMarketSale(child, marketSnapshot.references) : { status: 'missing-sale' }} />
+            <MarketSaleDetail comparison={marketEligible.has(child.key) ? compareMarketSale(child, sharedComparison.references) : { status: 'missing-sale' }} />
           </Box>}
           {child.et && <Typography variant="body2" sx={{ mt: 1 }}>分娩母：{analysis.mothers.find(m => m.key === child.birthMother)?.name || '台帳照合なし'} ／ 血統上の母：{analysis.mothers.find(m => m.key === child.geneticMother)?.name || '台帳照合なし'}</Typography>}
         </Box>)}
