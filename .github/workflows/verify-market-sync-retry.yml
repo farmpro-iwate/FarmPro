@@ -1,0 +1,31 @@
+name: Verify market reference receive and session retry
+on:
+  pull_request:
+    branches:
+      - release/updates-only-from-live-20261215
+    paths:
+      - '.github/workflows/verify-market-sync-retry.yml'
+      - 'client/src/services/authClient.ts'
+      - 'client/src/services/authClient.sync-access.test.ts'
+      - 'client/src/services/marketBenchmark*.ts'
+      - 'client/src/pages/MaternalAnalysisPage*'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: Check contract refresh, two-device market receive and retry UI
+        run: npx vitest run src/services/authClient.sync-access.test.ts src/services/marketBenchmarkApi.test.ts src/services/marketBenchmarkSync.test.ts src/services/marketBenchmarkSync.integration.test.ts src/pages/MaternalAnalysisPage.test.tsx

@@ -172,6 +172,24 @@ describe('mother analysis page', () => {
 });
 
 describe('market comparison in mother analysis', () => {
+  it('explains local-only market data and retries with verified contract', async () => {
+    open('/analysis?scope=offspring');
+    expect(await screen.findByText('市場平均：0件（端末内のみ。複数端末同期はStandard / Proプラン）')).toBeVisible();
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValueOnce({
+      context: {...marketContext, cloudEnabled:true, planId:'standard'}, references:[], invalidCount:0,
+    });
+    fireEvent.click(screen.getByRole('button',{name:'市場平均の同期を確認する'}));
+    expect(await screen.findByText('市場平均：0件（クラウド同期確認済み）')).toBeVisible();
+    expect(getMarketBenchmarkSnapshot).toHaveBeenLastCalledWith({verifySession:true});
+  });
+  it('displays failures distinctly and leaves the market retry available', async () => {
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({
+      context: {...marketContext, cloudEnabled:true, planId:'standard'}, references:[], invalidCount:0, syncError:'通信確認エラー',
+    });
+    open('/analysis?scope=offspring');
+    expect(await screen.findByText('市場平均の同期を確認できません：通信確認エラー')).toBeVisible();
+    expect(screen.getByRole('button',{name:'市場平均の同期を確認する'})).toBeEnabled();
+  });
   it('registers weight alone without tax confirmation and immediately displays the market weight difference', async () => {
     vi.mocked(getMaternalSnapshot).mockResolvedValue({ ...fixture, sales: [{ ...fixture.sales[0], sex: '去勢', marketName: '検証市場', saleWeight: '315' }] });
     open('/analysis?scope=offspring');

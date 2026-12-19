@@ -1,13 +1,15 @@
 import 'fake-indexeddb/auto';
 import {beforeEach,afterEach,describe,expect,it,vi} from 'vitest';
 import {openFarmProDatabase} from '../storage/db';
+import {refreshAuthUserForSync} from './authClient';
 import {getMarketBenchmarkSnapshot,saveMarketBenchmark} from './marketBenchmarkApi';
 import {type MarketBenchmarkInput,marketGroupId} from '../utils/marketComparison';
 import {type CloudMarketReference} from './marketBenchmarkSync';
 import {type AnimalSyncContext} from './animalRecordSyncSafety';
 
 vi.mock('../storage/db',()=>({openFarmProDatabase:vi.fn()}));
-const context:AnimalSyncContext={farmId:'market-test-farm',userId:'user-a',token:'test-token',cloudEnabled:true,planId:'standard'};
+vi.mock('./authClient',async importOriginal=>({...await importOriginal<typeof import('./authClient')>(),refreshAuthUserForSync:vi.fn()}));
+let context:AnimalSyncContext={farmId:'market-test-farm',userId:'user-a',token:'test-token',cloudEnabled:true,planId:'standard'};
 vi.mock('./animalRecordSyncSafety',async importOriginal=>{
  const actual=await importOriginal<typeof import('./animalRecordSyncSafety')>();
  return {...actual,getAnimalSyncContext:()=>context,assertAnimalSyncContext:()=>{}};
@@ -22,6 +24,8 @@ async function db(name:string){
 async function use(database:IDBDatabase){vi.mocked(openFarmProDatabase).mockResolvedValue(database);}
 const response=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
 beforeEach(async()=>{
+ context={farmId:'market-test-farm',userId:'user-a',token:'test-token',cloudEnabled:true,planId:'standard'};
+ vi.mocked(refreshAuthUserForSync).mockReset();
  pc=await db('pc');phone=await db('phone');remote=undefined;await use(pc);
  vi.stubGlobal('fetch',vi.fn(async(_url:string,options:RequestInit)=>{
   if(options.method==='GET')return response({farmId:context.farmId,references:remote?[remote]:[]});
@@ -52,6 +56,31 @@ describe('two independent market-settings databases',()=>{
   expect(conflict.syncIssueCount).toBe(1);
   expect(conflict.references[0]).toMatchObject({averageYen:700000,averageWeightKg:315,marketSyncPending:true});
   expect(remote).toMatchObject({averageYen:720000,averageWeightKg:310});
+ });
+ it('receives previously saved market prices on a phone with stale free contract after explicit verification',async()=>{
+  await saveMarketBenchmark(input,null,context);
+  await getMarketBenchmarkSnapshot();
+  await use(phone);
+  const paid=context;
+  context={...context,cloudEnabled:false,planId:'free'};
+  expect((await getMarketBenchmarkSnapshot()).references).toEqual([]);
+  vi.mocked(refreshAuthUserForSync).mockImplementation(async()=>{
+    context=paid;
+    return {id:paid.userId!,farmId:paid.farmId!,farmName:'test',name:'test',role:'owner',active:true,plan:'standard'};
+  });
+  const received=await getMarketBenchmarkSnapshot({verifySession:true});
+  expect(received.context.planId).toBe('standard');
+  expect(received.references[0]).toMatchObject({averageYen:700000,averageWeightKg:310,confirmedSaleKeys:[]});
+  expect(received.syncError).toBeUndefined();
+ });
+ it('preserves existing market values when authentication/contract verification fails',async()=>{
+  await saveMarketBenchmark(input,null,context);
+  vi.mocked(refreshAuthUserForSync).mockRejectedValueOnce(new Error('契約情報の通信に失敗'));
+  const fetch=vi.mocked(globalThis.fetch); fetch.mockClear();
+  const pending=await getMarketBenchmarkSnapshot({verifySession:true});
+  expect(pending.syncError).toBe('契約情報の通信に失敗');
+  expect(pending.references[0]).toMatchObject({averageYen:700000,marketSyncPending:true});
+  expect(fetch).not.toHaveBeenCalled();
  });
  it('keeps offline save and retries on next read',async()=>{
   const fetch=vi.mocked(globalThis.fetch);

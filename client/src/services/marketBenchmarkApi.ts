@@ -1,5 +1,6 @@
 import { openFarmProDatabase } from '../storage/db';
-import { assertAnimalSyncContext, getAnimalSyncContext, type AnimalSyncContext } from './animalRecordSyncSafety';
+import { assertAnimalSyncContext, getAnimalSyncContext, withAnimalSyncRequest, type AnimalSyncContext } from './animalRecordSyncSafety';
+import { refreshAuthUserForSync } from './authClient';
 import { syncMarketReferences, type SyncableMarket } from './marketBenchmarkSync';
 import { MARKET_REFERENCE_PREFIX, marketGroupId, validateMarketBenchmark, validateMarketBenchmarkInput,
   type MarketBenchmark, type MarketBenchmarkInput } from '../utils/marketComparison';
@@ -12,11 +13,20 @@ function requireFarm(context: AnimalSyncContext): string {
   return context.farmId;
 }
 
-export async function getMarketBenchmarkSnapshot(): Promise<MarketBenchmarkSnapshot> {
-  const context = getAnimalSyncContext();
+export async function getMarketBenchmarkSnapshot(options?: { verifySession?: boolean }): Promise<MarketBenchmarkSnapshot> {
+  let context = getAnimalSyncContext();
   const farmId = requireFarm(context);
   let syncIssueCount=0; let syncError: string | undefined;
-  if(context.cloudEnabled) {
+  if (options?.verifySession) {
+    const original = context;
+    try { await withAnimalSyncRequest(signal => refreshAuthUserForSync(signal)); }
+    catch (error) { syncError = error instanceof Error ? error.message : '契約情報を確認できませんでした。'; }
+    context = getAnimalSyncContext();
+    if (context.farmId !== original.farmId || context.userId !== original.userId || context.token !== original.token)
+      throw new Error('ログインまたは農場の情報が変わりました。画面を開き直してください。');
+    assertAnimalSyncContext(context);
+  }
+  if(context.cloudEnabled && !syncError) {
     try { syncIssueCount=(await syncMarketReferences(context)).length; }
     catch(error) { assertAnimalSyncContext(context); syncError=error instanceof Error?error.message:'市場平均の同期を保留しました。'; }
   }

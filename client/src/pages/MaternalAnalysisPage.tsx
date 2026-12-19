@@ -209,6 +209,8 @@ export function MaternalAnalysisPage() {
   const [error, setError] = useState('');
   const [marketSnapshot, setMarketSnapshot] = useState<MarketBenchmarkSnapshot | null>(null);
   const [marketError, setMarketError] = useState('');
+  const [marketLoading, setMarketLoading] = useState(false);
+  const marketRequest = useRef(0);
   const [basis, setBasis] = useState<MotherBasis>('birth');
   const [sex, setSex] = useState('');
   const [query, setQuery] = useState('');
@@ -233,15 +235,24 @@ export function MaternalAnalysisPage() {
     } finally { if (version === request.current) setLoading(false); }
   };
   useEffect(() => { void load(); return () => { request.current++; }; }, []);
+  const refreshMarket = async (verifySession = false) => {
+    const version = ++marketRequest.current;
+    setMarketLoading(true); setMarketError('');
+    try {
+      const data = await getMarketBenchmarkSnapshot(verifySession ? { verifySession: true } : undefined);
+      if (version === marketRequest.current) setMarketSnapshot(data);
+    } catch (err) {
+      if (version === marketRequest.current) setMarketError(err instanceof Error ? err.message : '市場平均を読み込めませんでした。');
+    } finally { if (version === marketRequest.current) setMarketLoading(false); }
+  };
   useEffect(() => {
-    setMarketSnapshot(null); setMarketError('');
+    setMarketSnapshot(null); setMarketError(''); setMarketLoading(false);
     if (scope !== 'offspring' && scope !== 'renewal' || !snapshot) return;
-    let active = true;
-    void getMarketBenchmarkSnapshot().then(data => { if (active) setMarketSnapshot(data); })
-      .catch(err => { if (active) setMarketError(err instanceof Error ? err.message : '市場平均を読み込めませんでした。'); });
-    return () => { active = false; };
+    void refreshMarket();
+    return () => { marketRequest.current++; };
   }, [scope, snapshot]);
   const saveReference = async (input: MarketBenchmarkInput, revision: number | null) => {
+    if (marketLoading) throw new Error('市場平均を確認中です。確認が完了してから保存してください。');
     if (!marketSnapshot) throw new Error('市場平均を再読み込みしてください。');
     const context = marketSnapshot.context;
     const saved = await saveMarketBenchmark(input, revision, context);
@@ -352,6 +363,16 @@ export function MaternalAnalysisPage() {
     {loading && <Typography role="status">記録を集計しています…</Typography>}
     {error && <Alert severity="error">{error}</Alert>}
     {analysis && <>
+      {(scope === 'offspring' || scope === 'renewal') && <Stack spacing={1}>
+        <Alert severity={marketError || marketSnapshot?.syncError || marketSnapshot?.syncIssueCount ? 'warning' : 'info'}>
+          {marketLoading ? '市場平均を確認しています…' : marketError ? '市場平均の読込を確認できません：' + marketError
+            : marketSnapshot?.syncError ? '市場平均の同期を確認できません：' + marketSnapshot.syncError
+            : marketSnapshot?.syncIssueCount ? '市場平均の同期に未確認の記録があります。端末の記録を保持しています。'
+            : marketSnapshot?.context.cloudEnabled ? '市場平均：' + marketSnapshot.references.length + '件（クラウド同期確認済み）'
+            : marketSnapshot ? '市場平均：' + marketSnapshot.references.length + '件（端末内のみ。複数端末同期はStandard / Proプラン）' : '市場平均を確認してください。'}
+        </Alert>
+        <Button variant="outlined" onClick={() => void refreshMarket(true)} disabled={marketLoading} sx={{minHeight:44, alignSelf:'flex-start'}}>市場平均の同期を確認する</Button>
+      </Stack>}
       {scope === 'farm' && <FarmPerformancePanel analysis={analysis} asOf={asOf} />}
       {scope === 'renewal' && snapshot && <MotherRenewalPanel snapshot={snapshot} analysis={analysis} asOf={asOf} references={marketSnapshot?.references || []} marketError={marketError} />}
       {(scope === 'offspring' || scope === 'efficiency') && warningIssues.length > 0 && <Alert severity="warning">照合できない記録や集計から除外した記録があります。画面下の「確認が必要な記録」で内容を確認できます。</Alert>}
@@ -404,9 +425,7 @@ export function MaternalAnalysisPage() {
             : salesTrendOpen && farmAnalysis && <FarmPerformancePanel analysis={farmAnalysis} asOf={asOf} salesYear={activePeriod === 'all' ? '' : activePeriod} />}
         </AccordionDetails>
       </Accordion>
-      {marketError && <Alert severity="warning">市場比較：{marketError}（販売実績の集計は表示できます。）</Alert>}
       {marketSnapshot && <>
-        {(marketSnapshot.syncIssueCount || marketSnapshot.syncError) ? <Alert severity="warning">市場平均のクラウド同期に未確認の記録があります。端末の記録を保持しています。別端末との内容の差または通信状況を確認してから再集計してください。</Alert> : null}
         {marketSnapshot.invalidCount > 0 && <Alert severity="warning">市場平均に確認が必要な記録が{marketSnapshot.invalidCount}件あります。比較から除外しています。</Alert>}
         <MarketBenchmarkEditor groups={marketGroups} references={marketSnapshot.references} onSave={saveReference} />
         <MarketComparisonPanel mothers={rows} allMothers={analysis.mothers} observations={analysis.observations.offspring} rawSales={scopedRawSales} basis={activeBasis} eligible={marketEligible} references={marketSnapshot.references} asOf={asOf} sex={activeSex} query={query} />
