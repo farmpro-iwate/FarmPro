@@ -1,5 +1,6 @@
 import {bindExpenseAnimal,retainExpenseAnimal,localizeExpenseAnimal,localizeReceivedExpenseAnimal,hasExpenseAnimalLink,sameExpenseAnimalLink,expenseMatchesAnimal,expenseWire,expenseSourceKey} from './expenseAnimalLink';
 import {sameAnimalSyncRecord} from './animalRecordSyncSafety';
+import type { SaleRecord } from './salesApi';
 ﻿import {
   deleteRecord,
   getAllRecords,
@@ -599,7 +600,7 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
   const localRecords = await getAllRecords<SyncedExpenseRecord>('expenses');
   const [calves,cattle]=await expenseAnimalRows();
   const sales = cloudRecords.some(row=>row.settlementSaleId&&row.settlementExpenseKind==='created')
-    ? await getAllRecords<Record<string,any>>('sales') : [];
+    ? await getAllRecords<SaleRecord & { deletedAt?: string; cloudSyncPending?: boolean }>('sales') : [];
   assertExpenseSyncContext(context);
   const localById = new Map(localRecords.map((record) => [record.id, record]));
   const localBySyncId = new Map<string, SyncedExpenseRecord>();
