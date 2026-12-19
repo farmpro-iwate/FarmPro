@@ -500,7 +500,7 @@ export function CalfDetail() {
           </Stack>
         </CardContent></Card>
       )}
-      {loading && <Typography>読み込み中...</Typography>
+      {loading && <Typography>読み込み中...</Typography>}
       {error && <Alert severity="warning">{error}</Alert>}
       {!loading && !error && <>
         {calf && <AnimalLifecycleCard animal={calf} kind="calf" animalId={calfId} />}
