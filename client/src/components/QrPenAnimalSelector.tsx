@@ -48,10 +48,12 @@ export function qrPenAnimalRecordPath(row: QrPenAnimal) {
  */
 export function QrPenAnimalSelector({
   penName,
-  animals,
+  animals, onOpen, busy = false,
 }: {
   penName: string;
   animals: readonly QrPenAnimal[];
+  onOpen?: (row: QrPenAnimal, record: boolean) => void;
+  busy?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const matches = useMemo(() => filterQrPenAnimals(animals, query), [animals, query]);
@@ -82,12 +84,17 @@ export function QrPenAnimalSelector({
                 </Stack>
               </Box>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                {onOpen ? <>
+                  <Button disabled={busy} onClick={() => onOpen(row, false)} variant="outlined" size="large" aria-label={`${qrPenAnimalLabel(row)}のカルテを開く`}>カルテを開く</Button>
+                  <Button disabled={busy} onClick={() => onOpen(row, true)} variant="contained" size="large" aria-label={`${qrPenAnimalLabel(row)}の活動を登録`}>活動を登録</Button>
+                </> : <>
                 <Button component={RouterLink} to={qrPenAnimalDetailPath(row)} variant="outlined" size="large" aria-label={`${qrPenAnimalLabel(row)}のカルテを開く`}>
                   カルテを開く
                 </Button>
                 <Button component={RouterLink} to={qrPenAnimalRecordPath(row)} variant="contained" size="large" aria-label={`${qrPenAnimalLabel(row)}の活動を登録`}>
                   活動を登録
                 </Button>
+                </>}
               </Stack>
             </Stack>
           </CardContent>

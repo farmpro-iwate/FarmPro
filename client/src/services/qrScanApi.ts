@@ -14,7 +14,7 @@ export async function resolveQrScan(payload: string, signal?: AbortSignal): Prom
   const token = getAuthToken();
   const actor = getStoredAuthUser();
   if (!token || !actor) throw new Error('ログインが必要です。');
-  if (actor.plan === 'free') throw new Error('QR管理はStandard・Proの追加契約機能です。');
+  if (actor.plan === 'free') throw new Error('QR管理試用版は対象農場のStandard・Pro利用者向けです。');
   const response = await fetch('/api/qr-management/resolve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -28,7 +28,7 @@ export async function resolveQrScan(payload: string, signal?: AbortSignal): Prom
     throw new Error('ログイン先の農場が変わりました。画面を開き直してください。');
   }
   if (!response.ok) {
-    if (response.status === 403) throw new Error('QR管理オプションの契約が確認できません。');
+    if (response.status === 403) throw new Error('QR管理試用版の対象外です。');
     if (response.status === 404) throw new Error('このQRコードは無効か、現在の農場では使用できません。');
     throw new Error('QRコードを確認できませんでした。');
   }

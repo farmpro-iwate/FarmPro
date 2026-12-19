@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, CircularProgress, Stack, TextField, Typography } from '@mui/material';
-import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { getAuthToken, getStoredAuthUser } from '../services/authClient';
 import { resolveQrScan } from '../services/qrScanApi';
 import { getAllRecords } from '../storage/repository';
@@ -17,17 +17,11 @@ import { QrCameraCapture } from '../components/QrCameraCapture';
  */
 export function QrScanPage() {
   const navigate = useNavigate();
-  const initial = useRef<string | null>(null);
-  if (initial.current === null) {
-    const token = new URLSearchParams(window.location.search).get('token') || '';
-    initial.current = token;
-    // A bearer-style locator must not remain in browser history or referrers.
-    if (token) window.history.replaceState(window.history.state, '', '/qr-management/scan');
-  }
-  const [raw, setRaw] = useState(initial.current || '');
+  const location = useLocation();
+  const initial = useRef(new URLSearchParams(location.search).get('token') || '');
+  const [raw, setRaw] = useState(initial.current);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const started = useRef(false);
   const activeController = useRef<AbortController | null>(null);
 
   useEffect(() => () => { activeController.current?.abort(); }, []);
@@ -44,6 +38,9 @@ export function QrScanPage() {
     try {
       const result = await resolveQrScan(value, controller.signal);
       if (controller.signal.aborted) return;
+      const afterResolve = getStoredAuthUser();
+      if (!actor || !token || getAuthToken() !== token || afterResolve?.id !== actor.id || afterResolve.farmId !== actor.farmId)
+        throw new Error('ログイン先の農場が変わりました。もう一度読み取ってください。');
       if (result.kind === 'pen') {
         navigate(`/qr-management/pens/${result.penId}`, { replace: true });
         return;
@@ -77,10 +74,14 @@ export function QrScanPage() {
   }
 
   useEffect(() => {
-    if (started.current || !initial.current) return;
-    started.current = true;
-    void openScan(initial.current);
-    // Only process the initial QR link once; manual retries use the button.
+    const value = initial.current;
+    if (!value) return;
+    // Defer until after the development StrictMode cleanup/restart, and strip
+    // the locator from browser history only after the router captured it.
+    if (window.location.pathname === '/qr-management/scan' && window.location.search)
+      window.history.replaceState(window.history.state, '', '/qr-management/scan');
+    const timer = window.setTimeout(() => void openScan(value), 0);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -88,7 +89,7 @@ export function QrScanPage() {
     <Stack spacing={2} sx={{ width: '100%', maxWidth: 700, mx: 'auto' }}>
       <Typography variant="h5" fontWeight={900}>QR管理・読み取り</Typography>
       <Typography>スマートフォンのカメラでFarm ProのQRコードを開くか、QRの内容を貼り付けて確認できます。</Typography>
-      <Alert severity="info">QR管理オプションの有効な契約とログインが必要です。読み取りだけでは牛の記録を変更しません。</Alert>
+      <Alert severity="info">QR管理試用版の対象農場でのログインが必要です。読み取りだけでは牛の記録を変更しません。</Alert>
       <QrCameraCapture disabled={busy} onScan={value => { setRaw(value); void openScan(value); }} />
       <TextField
         label="QRコードの内容"

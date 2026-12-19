@@ -24,7 +24,7 @@ export const qrCandidateKey = (animal: Pick<QrServerAnimal, 'kind' | 'id'>) => a
 function captureSession(): QrPenSession {
   const user = getStoredAuthUser(), token = getAuthToken();
   if (!user?.active || !user.id || !user.farmId || !token || (user.plan !== 'standard' && user.plan !== 'pro'))
-    throw new Error('QR管理にはStandardまたはProとQRオプションの契約が必要です。');
+    throw new Error('QR管理試用版には対象農場のStandardまたはProのログインが必要です。');
   return { userId: user.id, farmId: user.farmId, token, plan: user.plan, role: user.role };
 }
 export function isQrPenSessionCurrent(session: QrPenSession): boolean {

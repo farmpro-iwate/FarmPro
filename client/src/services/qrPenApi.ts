@@ -10,7 +10,7 @@ export type QrPenDetail = {
 export async function fetchQrPenDetail(penId: string, signal?: AbortSignal): Promise<QrPenDetail> {
   const user = getStoredAuthUser();
   const token = getAuthToken();
-  if (!user || !token || user.plan === 'free') throw new Error('QR管理にはStandardまたはProとQRオプションの契約が必要です。');
+  if (!user || !token || user.plan === 'free') throw new Error('QR管理試用版には対象農場のStandardまたはProのログインが必要です。');
   if (!/^[0-9a-f-]{36}$/i.test(penId)) throw new Error('牛房の指定が不正です。');
   const response = await fetch(`/api/qr-management/pens/${encodeURIComponent(penId)}/animals`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -18,7 +18,7 @@ export async function fetchQrPenDetail(penId: string, signal?: AbortSignal): Pro
     signal,
   });
   if (!response.ok) {
-    if (response.status === 403) throw new Error('QR管理オプションの有効契約が確認できません。');
+    if (response.status === 403) throw new Error('QR管理試用版の対象外です。');
     if (response.status === 404) throw new Error('指定された牛房が見つかりません。');
     throw new Error('牛房の個体一覧を取得できませんでした。');
   }
