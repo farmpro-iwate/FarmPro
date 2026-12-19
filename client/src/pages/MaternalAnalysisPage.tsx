@@ -246,6 +246,11 @@ export function MaternalAnalysisPage() {
     const context = marketSnapshot.context;
     const saved = await saveMarketBenchmark(input, revision, context);
     setMarketSnapshot(old => old?.context === context ? { ...old, references: [...old.references.filter(r => r.id !== saved.id), saved] } : old);
+    if(context.cloudEnabled) {
+      // Local save has committed. Refresh shared values without pretending a failed cloud sync is a failed local save.
+      void getMarketBenchmarkSnapshot().then(data => setMarketSnapshot(old => old?.context === context && old.references.some(r=>r.id===saved.id && r.revision===saved.revision) ? {...data,context} : old))
+        .catch(() => setMarketSnapshot(old => old?.context === context ? {...old,syncError:'市場平均のクラウド同期を保留しました。'} : old));
+    }
   };
   const activeBasis = scope === 'offspring' ? basis : 'birth';
   const activeSex = scope === 'offspring' ? sex : '';
@@ -401,6 +406,7 @@ export function MaternalAnalysisPage() {
       </Accordion>
       {marketError && <Alert severity="warning">市場比較：{marketError}（販売実績の集計は表示できます。）</Alert>}
       {marketSnapshot && <>
+        {(marketSnapshot.syncIssueCount || marketSnapshot.syncError) ? <Alert severity="warning">市場平均のクラウド同期に未確認の記録があります。端末の記録を保持しています。別端末との内容の差または通信状況を確認してから再集計してください。</Alert> : null}
         {marketSnapshot.invalidCount > 0 && <Alert severity="warning">市場平均に確認が必要な記録が{marketSnapshot.invalidCount}件あります。比較から除外しています。</Alert>}
         <MarketBenchmarkEditor groups={marketGroups} references={marketSnapshot.references} onSave={saveReference} />
         <MarketComparisonPanel mothers={rows} allMothers={analysis.mothers} observations={analysis.observations.offspring} rawSales={scopedRawSales} basis={activeBasis} eligible={marketEligible} references={marketSnapshot.references} asOf={asOf} sex={activeSex} query={query} />

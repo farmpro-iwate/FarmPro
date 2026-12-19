@@ -35,6 +35,7 @@ function downloadCsv(rows: ExpenseRecord[]) {
 export function ExpenseList() {
   const [searchParams] = useSearchParams();
   const [rows, setRows] = useState<ExpenseRecord[]>([]);
+  const [pendingDeletions, setPendingDeletions] = useState<ExpenseRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState('');
   const [error, setError] = useState('');
@@ -72,6 +73,7 @@ export function ExpenseList() {
     deletingRef.current = false;
     setDeletingId('');
     setRows([]);
+    setPendingDeletions([]);
     setLoading(true);
     setError('');
     setLoadError('');
@@ -88,7 +90,9 @@ export function ExpenseList() {
           const version = mutationVersion.current;
           if (!currentContext()) return;
           try {
-            const records = await getExpensesList();
+            const records = context.cloudEnabled ? await getExpensesList({ onPendingDeletion: pending => {
+              if (active && currentContext() && !deletingRef.current && mutationVersion.current === version) setPendingDeletions(pending);
+            } }) : await getExpensesList();
             if (!active || !currentContext()) return;
             if (!deletingRef.current && mutationVersion.current === version) {
               setRows(records);
@@ -134,18 +138,19 @@ export function ExpenseList() {
     catch { refreshContext(value => value + 1); return false; }
   };
 
-  async function handleDelete(row: ExpenseRecord) {
+  async function handleDelete(row: ExpenseRecord, confirmCloud = false) {
     if (deletingRef.current) return;
     const generation = viewGeneration.current;
     if (!currentView(generation)) return;
     const label = row.description || row.vendor || 'この経費記録';
-    if (!window.confirm(`${label} を削除しますか？\n削除すると元に戻せません。`)) return;
+    if (!window.confirm(confirmCloud ? label + ' のクラウド側の記録も削除しますか？\n他端末で変更・精算されている場合は削除しません。' : `${label} を削除しますか？\n削除すると元に戻せません。`)) return;
     if (!currentView(generation)) return;
     deletingRef.current = true;
     mutationVersion.current += 1;
     setDeletingId(row.id); setError('');
     try {
-      await deleteExpense(row.id);
+      if (confirmCloud) await deleteExpense(row.id, { confirmPendingCloudDeletion: true });
+      else await deleteExpense(row.id);
       if (currentView(generation)) setRows((prev) => prev.filter((item) => item.id !== row.id));
     } catch (err) {
       if (currentView(generation)) setError(err instanceof Error ? err.message : '削除に失敗しました。');
@@ -266,6 +271,14 @@ export function ExpenseList() {
     {focusedRecordId && <Alert severity="info" className="no-print">個体ストーリーから指定された経費記録だけを表示しています。日付・内容・金額を確認してから削除してください。<Button component={RouterLink} to="/expenses?month=all" size="small" sx={{ ml: 1 }}>すべての記録に戻る</Button></Alert>}
     {loading && <Typography>読み込み中...</Typography>}
     {(error || loadError) && <Alert severity="error">{error || loadError}</Alert>}
+    {pendingDeletions.length > 0 && <Alert severity="warning" className="no-print">
+      <Typography fontWeight={700}>端末で削除済み・クラウド未確認の経費</Typography>
+      <Typography variant="body2">通常の経費一覧と合計には含めていません。クラウド側の削除を確認してください。</Typography>
+      {pendingDeletions.map(row => <Stack key={row.id} direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
+        <Typography variant="body2" sx={{ flexGrow: 1 }}>{row.paymentDate} {row.description || row.category} {yen(row.amount)}</Typography>
+        <Button size="small" color="error" variant="outlined" disabled={Boolean(deletingId)} onClick={() => handleDelete(row, true)}>クラウド側も削除</Button>
+      </Stack>)}
+    </Alert>}
     {pendingSyncCount > 0 && <Alert severity="warning" className="no-print">同期確認待ちの経費が{pendingSyncCount}件あります。記録はこの端末に保存されています。</Alert>}
     {!loading && !error && !loadError && filteredRows.length === 0 && <Alert severity="success">条件に合う経費記録はありません。</Alert>}
 

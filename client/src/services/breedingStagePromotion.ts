@@ -1,3 +1,4 @@
+import { hasBreedingAnimalLink,resolveBoundBreedingCow } from './breedingAnimalLink';
 import type { Breeding } from '../types/breeding';
 import type { Cattle, CattleInput } from '../types/cattle';
 
@@ -9,10 +10,14 @@ const text = (value: unknown) => String(value ?? '').trim();
  * This does not reconcile historical calves, or repair duplicated records.
  */
 export function findEligibleHeiferForPromotion(
-  record: Pick<Breeding, 'cowEarTag' | 'cowName' | 'pregnancyResult' | 'pregnancyCheckDate'>,
+  record: Pick<Breeding, 'cowEarTag' | 'cowName' | 'pregnancyResult' | 'pregnancyCheckDate' | 'targetAnimalUid' | 'targetAnimalSyncId' | 'targetAnimalKind'>,
   cattle: readonly Cattle[],
 ): Cattle | null {
   if (text(record.pregnancyResult) !== '受胎' || !text(record.pregnancyCheckDate)) return null;
+  if (hasBreedingAnimalLink(record)) {
+    const cow=resolveBoundBreedingCow(record,cattle) as Cattle|undefined;
+    return cow?.stage==='育成牛' && cow.sex==='雌' ? cow : null;
+  }
   const ear = text(record.cowEarTag);
   const name = text(record.cowName);
   if (!ear || !name) return null;
@@ -28,7 +33,7 @@ export function findEligibleHeiferForPromotion(
  * The same cattle ID is updated; no new cow/calf record is created.
  */
 export async function promoteSavedHeifer(
-  saved: Pick<Breeding, 'cowEarTag' | 'cowName' | 'pregnancyResult' | 'pregnancyCheckDate'>,
+  saved: Pick<Breeding, 'cowEarTag' | 'cowName' | 'pregnancyResult' | 'pregnancyCheckDate' | 'targetAnimalUid' | 'targetAnimalSyncId' | 'targetAnimalKind'>,
   access: {
     listCattle: () => Promise<Cattle[]>;
     updateExistingCattle: (id: string, input: CattleInput) => Promise<unknown>;

@@ -6,6 +6,8 @@ import { withoutRecordSyncRetryMetadata } from './recordSyncRetry';
 import type { StoreName, StoredRecord } from '../storage/types';
 import { downloadLatestCloudSnapshot, uploadCloudSnapshot } from './cloudClient';
 import { getStoredAuthUser } from './authClient';
+import { exactBackupStores } from './cloudReceive';
+import { assertNoPendingSnapshotWrites, hasPendingSnapshotWrites } from './snapshotPendingGuard';
 import { buildSafeSyncMergeCandidate } from './syncLosslessMerge';
 
 export type SyncDirection = 'cloud-newer' | 'local-newer' | 'same' | 'cloud-empty' | 'conflict';
@@ -194,6 +196,7 @@ function setKnownCloudRevision(revision: number): void {
 }
 
 async function determineDirection(localBackup: FarmProBackup, cloudBackup: FarmProBackup): Promise<SyncDirection> {
+  if (hasPendingSnapshotWrites(localBackup.stores) || hasPendingSnapshotWrites(cloudBackup.stores)) return 'conflict';
   const [localFingerprint, cloudFingerprint] = await Promise.all([fingerprintBackup(localBackup), fingerprintBackup(cloudBackup)]);
   if (localFingerprint === cloudFingerprint) {
     setSyncBaseFingerprint(localFingerprint);
@@ -218,7 +221,7 @@ export async function getDeviceSyncPreview(): Promise<DeviceSyncPreview> {
   const stored = await downloadLatestCloudSnapshot();
   const localUpdatedAt = latestRecordUpdatedAt(localBackup);
   if (!stored) {
-    return { direction: 'cloud-empty', localRecordCount: countRecords(localBackup), cloudRecordCount: 0, localUpdatedAt, cloudUpdatedAt: null, cloudSavedAt: null, cloudRevision: null, cloudBackup: null, differences: [] };
+    return { direction: hasPendingSnapshotWrites(localBackup.stores) ? 'conflict' : 'cloud-empty', localRecordCount: countRecords(localBackup), cloudRecordCount: 0, localUpdatedAt, cloudUpdatedAt: null, cloudSavedAt: null, cloudRevision: null, cloudBackup: null, differences: [] };
   }
   const cloudBackup = parseFarmProBackupJson(JSON.stringify(stored.snapshot));
   const cloudUpdatedAt = latestRecordUpdatedAt(cloudBackup);
@@ -230,10 +233,12 @@ export async function getDeviceSyncPreview(): Promise<DeviceSyncPreview> {
 export async function pushLocalToCloud() {
   requirePaidFeature('multiDeviceSync');
   const localBackup = await createFarmProBackup(__APP_VERSION__);
+  assertNoPendingSnapshotWrites(localBackup.stores);
   const remote = await downloadLatestCloudSnapshot();
   let uploadBackup = localBackup;
   if (remote) {
     const cloudBackup = parseFarmProBackupJson(JSON.stringify(remote.snapshot));
+    assertNoPendingSnapshotWrites(cloudBackup.stores);
     const emptyActivityUpgrade = localBackup.schemaVersion === 5 && cloudBackup.schemaVersion === 4 &&
       cloudBackup.stores.activityRecords.length === 0;
     // Validate farm identity and schema even when no business-record differences
@@ -296,11 +301,22 @@ export async function pullCloudToLocal(backup: FarmProBackup, revision: number):
   requirePaidFeature('multiDeviceSync');
   const validated = parseFarmProBackupJson(JSON.stringify(backup));
   const local = await createFarmProBackup(__APP_VERSION__);
+  assertNoPendingSnapshotWrites(local.stores);
+  assertNoPendingSnapshotWrites(validated.stores);
+  if (!local.farm?.id || local.farm.id !== validated.farm?.id || !Number.isSafeInteger(revision) || revision < 1) {
+    throw new Error('農場・保存世代が一致しません。全件受信を中止しました。');
+  }
+  const expected = exactBackupStores(local.stores);
   const risks = compareBackupRecords(local, validated);
   if (risks.some(diff => diff.localOnly > 0 || diff.changed > 0)) {
     throw new Error('この端末にクラウドと異なる記録があります。全件置換せず、安全な差分照合が必要です。');
   }
-  await restoreFarmProBackup(validated);
+  await restoreFarmProBackup(validated, current => {
+    assertNoPendingSnapshotWrites(current);
+    if (exactBackupStores(current) !== expected) {
+      throw new Error('受信前の確認後に端末データが変更されました。全体受信を中止しました。');
+    }
+  });
   setKnownCloudRevision(revision);
   setSyncBaseFingerprint(await fingerprintBackup(validated));
   clearLocalChangePending();

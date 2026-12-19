@@ -606,6 +606,8 @@ describe('calfApi feeding-only updates with pre-existing temporary number duplic
     const duplicate = {
       ...original,
       id: original.id + 1,
+      // Historical duplicate predates UID issuance; it shares a temporary tag, not the new UID.
+      animalUid: undefined,
       syncRecordId: 'calving:another-historical-entry',
       motherSeparationDate: '',
     };

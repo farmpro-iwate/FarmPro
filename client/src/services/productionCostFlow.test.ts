@@ -10,7 +10,7 @@ import { getCalfProductionCostBreakdown } from './calfProductionCost';
 import { getOrCreateSaleCostSnapshot } from './saleCostSnapshot';
 import { getMonthlyBalance } from './monthlyBalanceApi';
 import { getFeedAllocationTargets } from './feedAllocationTargets';
-import { getSalesList, recordToInput, updateSale } from './salesApi';
+import { getSalesList, recordToInput, saveSaleCostFields, updateSale } from './salesApi';
 import { getAnimalExpenseTotals, getExpensesList } from './expensesApi';
 import { getCalfFarmExpenseAllocation } from './farmExpenseAllocation';
 import { getAllFarmExpenseAllocation } from './allFarmExpenseAllocation';
@@ -57,6 +57,7 @@ vi.mock('./salesApi', () => ({
   getSalesList: vi.fn(),
   recordToInput: vi.fn(),
   updateSale: vi.fn(),
+  saveSaleCostFields: vi.fn(),
 }));
 
 type AnyRecord = Record<string, any>;
@@ -92,6 +93,12 @@ describe('飼料原価から販売利益・月別収支までの連動', () => {
       if (index >= 0) rows[index] = saved;
       else rows.push(saved);
       return saved as any;
+    });
+
+    vi.mocked(saveSaleCostFields).mockImplementation(async (expected, fields) => {
+      const current = await getRecordById('sales', expected.id);
+      if (!current || current.updatedAt !== expected.updatedAt) throw new Error('Fixture sale revision mismatch');
+      await saveRecordPreservingTimestamps('sales', { ...current, ...fields });
     });
 
     vi.mocked(getFeedAllocationTargets).mockResolvedValue([

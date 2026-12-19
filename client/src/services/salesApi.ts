@@ -1,9 +1,11 @@
+import {assertAnimalSyncContext,getAnimalSyncContext,sameAnimalSyncRecord,withAnimalSyncRequest,type AnimalSyncContext} from './animalRecordSyncSafety';
+import {openFarmProDatabase} from '../storage/db';
+import { bindNewSaleAnimal, hasSaleAnimalLink, localizeSaleAnimal, portableSaleWire, resolveSaleAnimal, retainSaleAnimalLink, sameSaleAnimalLink, type SaleAnimalLink } from './saleAnimalLink';
 import {
   deleteRecord,
   getAllRecords,
   getRecordById,
   saveRecord,
-  saveRecordPreservingTimestamps,
 } from '../storage/repository';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
@@ -26,7 +28,8 @@ export type SaleProductionCostBreakdownSnapshot = {
   includedExpenseAmounts?: Record<string, number>;
 };
 
-export type SaleRecord = {
+export type SaleRecord = SaleAnimalLink & {
+  cloudUpdatedAt?: string;
   id: string;
   /** Cloud identity of a synced sale; differs from the local IndexedDB ID. */
   syncRecordId?: string;
@@ -73,6 +76,8 @@ type CloudSaleRecord = Omit<Partial<SyncedSaleRecord>, 'id'> & {
 };
 
 type CalfLinkRecord = {
+  animalUid?: string; syncRecordId?: string; deletedAt?: string;
+  recipientAnimalUid?: string; recipientAnimalSyncId?: string;
   id: number | string;
   calfNumber?: string;
   earTag?: string;
@@ -92,6 +97,7 @@ type CalfLinkRecord = {
 };
 
 type CattleLinkRecord = {
+  animalUid?: string; syncId?: string; deletedAt?: string;
   id: number | string;
   earTag?: string;
   identificationNumber?: string;
@@ -100,8 +106,8 @@ type CattleLinkRecord = {
 
 export type SaleInput = Omit<
   SaleRecord,
-  'id' | 'createdAt' | 'updatedAt' | 'cowName' | 'productionCostSnapshot' | 'profitSnapshot' | 'productionCostBreakdownSnapshot' | 'costSnapshotAt'
->;
+  'id' | 'createdAt' | 'updatedAt' | 'cowName' | 'productionCostSnapshot' | 'profitSnapshot' | 'productionCostBreakdownSnapshot' | 'costSnapshotAt' | 'cloudUpdatedAt'
+> & { expectedSaleRevision?: string; expectedSaleUpdatedAt?: string };
 
 export const emptySaleInput: SaleInput = {
   targetType: '子牛',
@@ -170,50 +176,37 @@ async function syncSaleRecordToCloud(record: SyncedSaleRecord): Promise<CloudSal
   if (!shouldUseCloudSync()) return null;
 
   const token = getAuthToken();
-  if (!token) return null;
+  if (!token) throw new Error('再ログインしてください。');
 
   const syncRecordId = record.syncRecordId || `sale:${record.id}`;
-  const response = await fetch(`/api/sales/record-sync/${encodeURIComponent(syncRecordId)}`, {
+  const response = await withAnimalSyncRequest(signal=>fetch(`/api/sales/record-sync/${encodeURIComponent(syncRecordId)}`, {signal,
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      ...(record.cloudUpdatedAt ? {'If-Match': JSON.stringify(record.cloudUpdatedAt)} : {'If-None-Match':'*'}),
     },
-    body: JSON.stringify({ ...record, id: syncRecordId, syncRecordId }),
-  });
+    body: JSON.stringify(portableSaleWire(record)),
+  }));
 
   if (!response.ok) throw new Error(await readSyncError(response));
-  return response.json() as Promise<CloudSaleRecord>;
+  const result=await response.json() as CloudSaleRecord;
+  if(token!==getAuthToken())throw new Error('ログイン情報が変更されました。');
+  return result;
 }
 
-async function syncSaleDeletionToCloud(syncRecordId: string) {
+async function syncSaleDeletionToCloud(syncRecordId: string, record?: SyncedSaleRecord) {
   if (!shouldUseCloudSync()) return;
 
   const token = getAuthToken();
-  if (!token) return;
+  if (!token) throw new Error('再ログインしてください。');
 
   const response = await fetch(`/api/sales/record-sync/${encodeURIComponent(syncRecordId)}`, {
     method: 'DELETE',
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, ...(record?.cloudUpdatedAt ? {'If-Match':JSON.stringify(record.cloudUpdatedAt)} : {'If-None-Match':'*'}) },
   });
 
   if (!response.ok) throw new Error(await readSyncError(response));
-}
-
-async function syncSaleAfterLocalSave(record: SyncedSaleRecord) {
-  try {
-    const synced = await syncSaleRecordToCloud(record);
-    if (!synced?.cloudUpdatedAt) return;
-
-    await saveRecordPreservingTimestamps<SyncedSaleRecord>('sales', {
-      ...record,
-      syncRecordId: synced.id || record.syncRecordId || `sale:${record.id}`,
-      cloudUpdatedAt: synced.cloudUpdatedAt,
-      cloudSyncPending: false,
-    });
-  } catch (error) {
-    console.warn('出荷・販売記録は端末内に保存しましたが、クラウド同期に失敗しました。', error);
-  }
 }
 
 function localIdFromSyncId(syncId: string) {
@@ -243,6 +236,7 @@ function normalizeCloudSale(record: CloudSaleRecord, localId: string): SyncedSal
 
   return {
     id: localId,
+    ...(hasSaleAnimalLink(record) ? {targetAnimalUid:record.targetAnimalUid,targetAnimalSyncId:record.targetAnimalSyncId,targetAnimalKind:record.targetAnimalKind} : {}),
     targetType: (record.targetType || '子牛') as TargetType,
     targetNumber: String(record.targetNumber || ''),
     targetName: String(record.targetName || ''),
@@ -263,10 +257,10 @@ function normalizeCloudSale(record: CloudSaleRecord, localId: string): SyncedSal
     status: (record.status || '出荷予定') as SaleStatus,
     reason: String(record.reason || ''),
     memo: String(record.memo || ''),
-    productionCostSnapshot: record.productionCostSnapshot === undefined
+    productionCostSnapshot: record.productionCostSnapshot == null
       ? undefined
       : Number(record.productionCostSnapshot),
-    profitSnapshot: record.profitSnapshot === undefined
+    profitSnapshot: record.profitSnapshot == null
       ? undefined
       : Number(record.profitSnapshot),
     productionCostBreakdownSnapshot: breakdown,
@@ -279,21 +273,23 @@ function normalizeCloudSale(record: CloudSaleRecord, localId: string): SyncedSal
   };
 }
 
-async function pullSaleChangesFromCloud() {
+async function pullSaleChangesFromCloud(context:AnimalSyncContext) {
   if (!shouldUseCloudSync()) return 0;
 
   const token = getAuthToken();
   if (!token) return 0;
 
-  const response = await fetch('/api/sales/record-sync', {
+  const response = await withAnimalSyncRequest(signal=>fetch('/api/sales/record-sync', {signal,
     headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
-  });
+  }));
   if (!response.ok) throw new Error(await readSyncError(response));
 
   const cloudRecords = await response.json() as CloudSaleRecord[];
   const localRecords = await getAllRecords<SyncedSaleRecord>('sales');
   const localBySyncId = new Map<string, SyncedSaleRecord>();
+  const [calves,cattle] = await Promise.all([getAllRecords<CalfLinkRecord>('calves'),getAllRecords<CattleLinkRecord>('cattle')]);
+  if (!Array.isArray(cloudRecords)||new Set(cloudRecords.map(row=>row.id)).size!==cloudRecords.length) throw new Error('販売同期データが不正です。');
 
   for (const item of localRecords) {
     localBySyncId.set(item.syncRecordId || `sale:${item.id}`, item);
@@ -304,6 +300,7 @@ async function pullSaleChangesFromCloud() {
   for (const cloud of cloudRecords) {
     const syncId = String(cloud.id || '').trim();
     if (!syncId) continue;
+    assertAnimalSyncContext(context);
 
     const local = localBySyncId.get(syncId);
 
@@ -312,32 +309,29 @@ async function pullSaleChangesFromCloud() {
       if (local.cloudSyncPending) continue;
       if (!cloudRecordIsNewer(cloud, local)) continue;
 
-      await deleteRecord('sales', local.id);
+      if(!await changeSale(context,local.id,local,undefined))continue;
       localBySyncId.delete(syncId);
       applied += 1;
       continue;
     }
 
     if (local) {
+      if (hasSaleAnimalLink(local) && !sameSaleAnimalLink(local,cloud)) continue;
       if (local.cloudSyncPending) continue;
       if (!cloudRecordIsNewer(cloud, local)) continue;
 
-      const saved = await saveRecordPreservingTimestamps<SyncedSaleRecord>(
-        'sales',
-        normalizeCloudSale(cloud, local.id),
-      );
+      const saved=localizeSaleAnimal(normalizeCloudSale(cloud,local.id),calves,cattle);
+      if(!await changeSale(context,local.id,local,saved))continue;
       localBySyncId.set(syncId, saved);
       applied += 1;
       continue;
     }
 
     const localId = localIdFromSyncId(syncId);
-    if (!localId) continue;
+    if (!localId || localRecords.some(row=>row.id===localId)) continue;
 
-    const saved = await saveRecordPreservingTimestamps<SyncedSaleRecord>(
-      'sales',
-      normalizeCloudSale(cloud, localId),
-    );
+    const saved=localizeSaleAnimal(normalizeCloudSale(cloud,localId),calves,cattle);
+    if(!await changeSale(context,localId,undefined,saved))continue;
     localBySyncId.set(syncId, saved);
     applied += 1;
   }
@@ -347,6 +341,7 @@ async function pullSaleChangesFromCloud() {
 
 export function matchingCalves(record: SaleRecord, calves: CalfLinkRecord[]) {
   if (record.targetType !== '子牛') return [];
+  if(hasSaleAnimalLink(record)){const row=resolveSaleAnimal(record,calves,'calf');return row?[row as CalfLinkRecord]:[];}
 
   const calfId = String(record.calfId || '').trim();
   const calvingId = String(record.calvingId || '').trim();
@@ -499,6 +494,8 @@ function resolveMotherCattle(
 
 export function recordToInput(record: SaleRecord): SaleInput {
   return {
+    ...(hasSaleAnimalLink(record)?{targetAnimalUid:record.targetAnimalUid,targetAnimalSyncId:record.targetAnimalSyncId,targetAnimalKind:record.targetAnimalKind}:{}),
+    expectedSaleRevision:record.cloudUpdatedAt, expectedSaleUpdatedAt:record.updatedAt,
     targetType: record.targetType || '子牛',
     targetNumber: record.targetNumber || '',
     targetName: record.targetName || '',
@@ -530,13 +527,13 @@ export async function getSalesList(options: { requireCloudSync?: boolean } = {})
       throw new Error('最新の出荷・販売記録を確認できません。再ログイン後に登録してください。');
     }
     try {
-      await pullSaleChangesFromCloud();
+      await withSaleSync(pullSaleChangesFromCloud);
     } catch {
       throw new Error('最新の出荷・販売記録をクラウドから確認できません。二重登録防止のため保存を中止しました。通信状態を確認してください。');
     }
   } else {
     try {
-      await pullSaleChangesFromCloud();
+      await withSaleSync(pullSaleChangesFromCloud);
     } catch (error) {
       console.warn('出荷・販売記録のクラウド取り込みをスキップしました。', error);
     }
@@ -548,7 +545,14 @@ export async function getSalesList(options: { requireCloudSync?: boolean } = {})
     getAllRecords<CattleLinkRecord>('cattle'),
   ]);
 
-  return records.map((record) => {
+  return records.filter(record=>!(record as SyncedSaleRecord).deletedAt).map((record) => {
+    if(hasSaleAnimalLink(record)){
+      const localized=localizeSaleAnimal(record,calves,cattle);
+      const calf=resolveSaleAnimal(record,calves,'calf');
+      const mothers=calf?.recipientAnimalUid&&calf?.recipientAnimalSyncId?cattle.filter(row=>row.animalUid===calf.recipientAnimalUid&&row.syncId===calf.recipientAnimalSyncId&&!row.deletedAt):[];
+      const mother=mothers.length===1?mothers[0]:undefined;
+      return {...localized,motherCowId:mother?String(mother.id):'',...(mother?{cowId:String(mother.id),cowName:mother.name}: {})};
+    }
     if (record.targetType !== '子牛') return record;
 
     const calfLink = resolveCalfLink(record, calves);
@@ -574,24 +578,26 @@ export async function getSalesList(options: { requireCloudSync?: boolean } = {})
 export async function getSale(id: string): Promise<SaleRecord> {
   const record = await getRecordById<SaleRecord>('sales', id);
 
-  if (!record) {
+  if (!record || (record as SyncedSaleRecord).deletedAt) {
     throw new Error('出荷・販売記録を取得できませんでした。');
   }
 
+  if(hasSaleAnimalLink(record))return localizeSaleAnimal(record,await getAllRecords<CalfLinkRecord>('calves'),await getAllRecords<CattleLinkRecord>('cattle'));
   return record;
 }
 
-export async function createSale(
-  input: SaleInput,
-): Promise<SaleRecord> {
+export async function createSale(input:SaleInput):Promise<SaleRecord>{return withSaleSync(context=>createSaleInternal(input,context));}
+async function createSaleInternal(input:SaleInput,context:AnimalSyncContext):Promise<SaleRecord>{
   validateSaleInput(input);
 
+  const {expectedSaleRevision:_revision,expectedSaleUpdatedAt:_updated,...fields}=input;
+  const link=bindNewSaleAnimal(fields,await getAllRecords<CalfLinkRecord>('calves'),await getAllRecords<CattleLinkRecord>('cattle'));
   const now = new Date().toISOString();
   const id = createSaleId();
 
   const pending: SyncedSaleRecord = {
     id,
-    ...input,
+    ...fields,...link,
     syncRecordId: `sale:${id}`,
     cloudSyncPending: shouldUseCloudSync(),
     createdAt: now,
@@ -603,24 +609,19 @@ export async function createSale(
     // Server-side duplicate validation must succeed before the new record
     // is ever written to IndexedDB. Rejecting a conflict cannot leave a
     // phantom sale on the device.
+    assertAnimalSyncContext(context);
     const synced = await syncSaleRecordToCloud(pending);
-    if (!synced?.cloudUpdatedAt) throw new Error('販売記録のクラウド保存を確認できません。再読み込みして確認してください。');
-    return saveRecordPreservingTimestamps<SyncedSaleRecord>('sales', {
-      ...pending, syncRecordId: synced.id, cloudUpdatedAt: synced.cloudUpdatedAt,
-      cloudSyncPending: false,
-    });
+    if (!synced?.cloudUpdatedAt || synced.id!==pending.syncRecordId || hasSaleAnimalLink(pending)&&!sameSaleAnimalLink(pending,synced)) throw new Error('販売記録のクラウド保存を確認できません。再読み込みして確認してください。');
+    return commitSale(context,undefined,{...pending,syncRecordId:synced.id,cloudUpdatedAt:synced.cloudUpdatedAt,cloudSyncPending:false});
   }
 
+  assertAnimalSyncContext(context);
   const saved = await saveRecord<SyncedSaleRecord>('sales', pending);
-  await syncSaleAfterLocalSave(saved);
   return saved;
 }
 
-export async function updateSale(
-  id: string,
-  input: SaleInput,
-  options?: { preserveSoldCalfStatus?: boolean },
-): Promise<SaleRecord> {
+export async function updateSale(id:string,input:SaleInput,options?:{preserveSoldCalfStatus?:boolean}):Promise<SaleRecord>{return withSaleSync(context=>updateSaleInternal(id,input,context,options));}
+async function updateSaleInternal(id:string,input:SaleInput,context:AnimalSyncContext,options?:{preserveSoldCalfStatus?:boolean}):Promise<SaleRecord>{
   if (options?.preserveSoldCalfStatus) input = { ...input, targetType: '子牛', status: '販売済み' };
   validateSaleInput(input);
 
@@ -632,12 +633,15 @@ export async function updateSale(
   if (options?.preserveSoldCalfStatus && (existing.targetType !== '子牛' || existing.status !== '販売済み')) {
     throw new Error('販売済み状態が変更されています。画面を開き直してください。');
   }
+  if(input.expectedSaleUpdatedAt!==undefined&&input.expectedSaleUpdatedAt!==existing.updatedAt || input.expectedSaleRevision!==undefined&&input.expectedSaleRevision!==existing.cloudUpdatedAt)throw new Error('販売記録が更新されています。画面を開き直してください。');
+  const {expectedSaleRevision:_revision,expectedSaleUpdatedAt:_updated,...fields}=input;
+  const link=retainSaleAnimalLink(existing,fields);
   const marker = await getRecordById<{ id: string }>('metadata', `settlement:sale:${id}`);
   if (marker) throw new Error('精算登録済みの販売記録は変更できません。');
 
-  const pending: SyncedSaleRecord = {
+  let pending: SyncedSaleRecord = {
     ...existing,
-    ...input,
+    ...fields,...link,
     id,
     syncRecordId: existing.syncRecordId || `sale:${id}`,
     // A Free edit is not acknowledged by the retained cloud revision.
@@ -645,43 +649,81 @@ export async function updateSale(
     updatedAt: new Date().toISOString(),
   };
 
+  if(hasSaleAnimalLink(pending))pending=localizeSaleAnimal(pending,await getAllRecords<CalfLinkRecord>('calves'),await getAllRecords<CattleLinkRecord>('cattle'));
+  assertAnimalSyncContext(context);
   // A sold/synced record can have been settled on another device. A cloud
   // rejection must occur before changing IndexedDB, not after a local success.
-  if (shouldUseCloudSync() && (existing.cloudUpdatedAt || existing.status === '販売済み' ||
-      (existing.syncRecordId && existing.cloudSyncPending !== true))) {
+  if (shouldUseCloudSync()) {
     if (!getAuthToken()) throw new Error('販売記録の確認のため、再ログインしてください。');
     const synced = await syncSaleRecordToCloud(pending);
-    if (!synced?.cloudUpdatedAt) throw new Error('販売記録の保存結果を確認できません。読み直して確認してください。');
-    return saveRecordPreservingTimestamps<SyncedSaleRecord>('sales', {
-      ...pending, syncRecordId: synced.id, cloudUpdatedAt: synced.cloudUpdatedAt, cloudSyncPending: false,
-    });
+    if (!synced?.cloudUpdatedAt || synced.id!==pending.syncRecordId || hasSaleAnimalLink(pending)&&!sameSaleAnimalLink(pending,synced)) throw new Error('販売記録の保存結果を確認できません。読み直して確認してください。');
+    return commitSale(context,existing,{...pending,syncRecordId:synced.id,cloudUpdatedAt:synced.cloudUpdatedAt,cloudSyncPending:false});
   }
 
   const saved = await saveRecord<SyncedSaleRecord>('sales', pending);
 
-  await syncSaleAfterLocalSave(saved);
   return saved;
 }
 
-export async function deleteSale(id: string): Promise<void> {
+export async function deleteSale(id:string):Promise<void>{return withSaleSync(context=>deleteSaleInternal(id,context));}
+async function deleteSaleInternal(id:string,context:AnimalSyncContext):Promise<void>{
   const existing = await getRecordById<SyncedSaleRecord>('sales', id);
   const syncRecordId = existing?.syncRecordId || `sale:${id}`;
 
   const marker = await getRecordById<{ id: string }>('metadata', `settlement:sale:${id}`);
   if (marker) throw new Error('精算登録済みの販売記録は削除できません。');
-  if (shouldUseCloudSync() && (existing?.cloudUpdatedAt || existing?.status === '販売済み' ||
-      (existing?.syncRecordId && existing.cloudSyncPending !== true))) {
+  if (shouldUseCloudSync()) {
     if (!getAuthToken()) throw new Error('販売記録の確認のため、再ログインしてください。');
-    await syncSaleDeletionToCloud(syncRecordId);
-    await deleteRecord('sales', id);
+    assertAnimalSyncContext(context);
+    await syncSaleDeletionToCloud(syncRecordId,existing);
+    if(!await changeSale(context,id,existing,undefined))throw new Error('端末の記録が変更されました。再読み込みしてください。');
     return;
   }
 
-  await deleteRecord('sales', id);
+  if(existing?.cloudUpdatedAt) await commitSale(context,existing,{...existing,deletedAt:new Date().toISOString(),cloudSyncPending:true});
+  else await deleteRecord('sales',id);
+}
 
-  try {
-    await syncSaleDeletionToCloud(syncRecordId);
-  } catch (error) {
-    console.warn('出荷・販売記録は端末内から削除しましたが、クラウド削除同期に失敗しました。', error);
-  }
+const salePending=new Map<string,Promise<void>>();
+async function withSaleSync<T>(action:(context:AnimalSyncContext)=>Promise<T>):Promise<T>{
+ const context=getAnimalSyncContext(),key='farmpro:sale-record-sync:'+encodeURIComponent(context.farmId||'anonymous');
+ const run=()=>{assertAnimalSyncContext(context);return action(context);};
+ if(typeof navigator!=='undefined'&&navigator.locks?.request)return navigator.locks.request(key,run);
+ const work=(salePending.get(key)||Promise.resolve()).then(run),settled=work.then(()=>undefined,()=>undefined);
+ salePending.set(key,settled);try{return await work;}finally{if(salePending.get(key)===settled)salePending.delete(key);}
+}
+async function changeSale(context:AnimalSyncContext,id:string,expected:SyncedSaleRecord|undefined,next:SyncedSaleRecord|undefined){
+ assertAnimalSyncContext(context);
+ const db=await openFarmProDatabase();assertAnimalSyncContext(context);
+ return new Promise<boolean>((resolve,reject)=>{
+  const tx=db.transaction(['sales','metadata'],'readwrite'),store=tx.objectStore('sales');
+  const read=store.get(id),marker=tx.objectStore('metadata').get('settlement:sale:'+id);let changed=false;
+  const commit=()=>{if(read.readyState!=='done'||marker.readyState!=='done')return;
+   try{assertAnimalSyncContext(context);if(marker.result||!sameAnimalSyncRecord(read.result,expected))return;
+    if(next)store.put(next);else store.delete(id);changed=true;
+   }catch{tx.abort();}
+  };read.onsuccess=commit;marker.onsuccess=commit;
+  tx.oncomplete=()=>{try{assertAnimalSyncContext(context);resolve(changed);}catch(error){reject(error);}};
+  tx.onabort=()=>reject(tx.error||new Error('販売記録の保存を中止しました。'));
+ });
+}
+async function commitSale(context:AnimalSyncContext,expected:SyncedSaleRecord|undefined,next:SyncedSaleRecord){
+ if(!await changeSale(context,next.id,expected,next))throw new Error('端末の販売記録が変更されています。読み直してください。');
+ return next;
+}
+type CostFields=Pick<SaleRecord,'productionCostSnapshot'|'profitSnapshot'|'productionCostBreakdownSnapshot'|'costSnapshotAt'>;
+export async function saveSaleCostFields(expected:SaleRecord,fields:CostFields):Promise<void>{
+ await withSaleSync(async context=>{
+  const current=await getRecordById<SyncedSaleRecord>('sales',expected.id);
+  if(!current||current.updatedAt!==expected.updatedAt||current.cloudUpdatedAt!==expected.cloudUpdatedAt||!sameSaleAnimalLink(current,expected))throw new Error('販売記録が変更されています。');
+  if(await getRecordById('metadata','settlement:sale:'+expected.id))throw new Error('精算登録済みの販売記録は変更できません。');
+  const next={...current,...fields,updatedAt:new Date().toISOString()};
+  if(context.cloudEnabled){
+   const wire={...next,...Object.fromEntries(Object.entries(fields).map(([key,value])=>[key,value===undefined?null:value]))};
+   const ack=await syncSaleRecordToCloud(wire);
+   if(!ack?.cloudUpdatedAt||ack.id!==(current.syncRecordId||'sale:'+current.id))throw new Error('販売原価の保存結果を確認できません。');
+   next.cloudUpdatedAt=ack.cloudUpdatedAt;next.cloudSyncPending=false;
+  }else if(current.cloudUpdatedAt)next.cloudSyncPending=true;
+  await commitSale(context,current,next);
+ });
 }

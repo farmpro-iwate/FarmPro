@@ -1,3 +1,4 @@
+import { hasBreedingAnimalLink,boundBreedingMatch } from '../services/breedingAnimalLink';
 import {
   breedingPlanDate, breedingPlanDaysUntil, projectBreedingPlans, projectPostCalvingHeat,
   type BreedingPlan, type BreedingPlanRecord,
@@ -7,7 +8,7 @@ import { isAnimalBreedingInactive } from './animalLifecycle';
 
 export type PlanRow = Readonly<Record<string, any>>;
 export type PlanAnimal = Readonly<{
-  id?: string | number; earTag?: string; name?: string; stage?: string;
+  id?: string | number; earTag?: string; name?: string; stage?: string; animalUid?:string; syncId?:string;
   lifecycle?: AnimalLifecycle; managementStatus?: string;
 }>;
 export type CattlePlanSnapshot = Readonly<{
@@ -60,6 +61,7 @@ export function localCattlePlanToday(now = new Date()): string {
 /** Match only explicit identifiers. A name is never sufficient, and a matching
  * identifier must not override another identifier that contradicts it. */
 export function planAnimalMatch(row: PlanRow, animal: PlanAnimal): 'match' | 'other' | 'uncertain' {
+  if (hasBreedingAnimalLink(row)) return boundBreedingMatch(row,animal);
   const ids = [row.cattleId, row.targetCattleId].map(text).filter(Boolean);
   const tags = [row.cowEarTag, row.targetNumber, row.earTag].map(text).filter(Boolean);
   const legacyCowId = text(row.cowId);
@@ -98,6 +100,7 @@ export function planAnimalMatch(row: PlanRow, animal: PlanAnimal): 'match' | 'ot
 }
 
 function planCalvingAnimalMatch(row: PlanRow, animal: PlanAnimal): 'match' | 'other' | 'uncertain' {
+  if(hasBreedingAnimalLink(row))return boundBreedingMatch(row,animal);
   const cowId = text(row.cowId);
   const tag = text(animal.earTag);
   if (cowId && tag && cowId === tag) {

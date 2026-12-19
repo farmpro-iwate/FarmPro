@@ -130,7 +130,7 @@ function sameInitialExpense(a: StoredRecord, b: StoredRecord): boolean {
     // Match only empty server defaults. Keep payment method, provenance,
     // timestamps and unknown business fields exact; never import normalized data.
     return JSON.stringify(normalize({ paymentDate: '', category: '', description: '', vendor: '',
-      amount: '', paymentMethod: '', target: '', memo: '', ...content }));
+      amount: '', paymentMethod: '', target: '', memo: '', ...content,...(record.animalUid?{animalId:undefined}:{}) }));
   };
   return comparable(a) === comparable(b);
 }
@@ -507,8 +507,8 @@ async function sendExpense(context: Context, queued: LinkedQueue, createOnly = f
     const response = await fetch(path, {
       method: queued.deleted ? 'DELETE' : 'PUT', signal: controller.signal,
       headers: { Authorization: `Bearer ${context.token}`, ...(!queued.deleted ? { 'Content-Type': 'application/json' } : {}),
-        ...(createOnly ? { 'If-None-Match': '*' } : {}) },
-      ...(!queued.deleted ? { body: JSON.stringify({ ...queued.record, id: queued.cloudId, syncRecordId: queued.cloudId }) } : {}),
+        ...(createOnly||!queued.record.cloudUpdatedAt ? { 'If-None-Match': '*' } : {'If-Match':JSON.stringify(queued.record.cloudUpdatedAt)}) },
+      ...(!queued.deleted ? { body: JSON.stringify({ ...queued.record, ...(queued.record.animalUid?{animalId:undefined}:{}), id: queued.cloudId, syncRecordId: queued.cloudId }) } : {}),
     });
     assertContext(context);
     if (!response.ok) {
@@ -519,7 +519,7 @@ async function sendExpense(context: Context, queued: LinkedQueue, createOnly = f
     assertContext(context);
     if (!result || String(result.id ?? '') !== queued.cloudId || typeof result.cloudUpdatedAt !== 'string' ||
         Number.isNaN(Date.parse(result.cloudUpdatedAt))) throw new Error('関連記録の保存結果を確認できません。');
-    if (createOnly && (result.deletedAt || result.settlementSaleId || !sameInitialExpense(queued.record, result))) {
+    if (result.deletedAt || result.settlementSaleId || !sameInitialExpense(queued.record, result)) {
       throw new Error('購入経費の保存内容が一致しません。送信待ち記録を保持します。');
     }
     return result.cloudUpdatedAt;

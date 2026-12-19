@@ -1,3 +1,4 @@
+import {hasSaleAnimalLink,matchesSaleAnimalLink,type SaleAnimalLink} from './saleAnimalLink';
 /**
  * Sale-backed calf status; local status flags alone are not sale evidence.
  *
@@ -8,13 +9,14 @@
  */
 export type SoldCalfViewRow = {
   id: number | string;
+  animalUid?:string; syncRecordId?:string; deletedAt?:string;
   calfNumber?: string;
   identificationNumber?: string;
   calvingId?: string;
   birthday?: string;
   managementStatus?: string;
 };
-export type SoldCalfViewSale = {
+export type SoldCalfViewSale = SaleAnimalLink & {
   calfId?: string | number;
   calvingId?: string;
   targetNumber?: string;
@@ -50,6 +52,7 @@ export function matchesCalfSaleIdentity(calf: SoldCalfViewRow, sale: SoldCalfVie
   const birth = isoDay(calf.birthday);
   const calving = clean(calf.calvingId);
     if (sale.deletedAt || sale.targetType !== '子牛') return false;
+    if(hasSaleAnimalLink(sale))return matchesSaleAnimalLink(sale,calf,'calf');
     const target = clean(sale.targetNumber);
     const saleBirth = isoDay(sale.birthday);
     if (birth && saleBirth && birth !== saleBirth) return false;

@@ -512,9 +512,19 @@ describe('reviewed feed purchase expenses', () => {
   it('does not delete a synced purchase expense while on Free', async () => {
     environment.plan = 'standard';
     const created = await createFeedPurchaseExpense(await loadFeedPurchaseExpenseReview(source.id), input);
+    const beforeExpenses = await repository.getAllRecords('expenses');
+    const beforeStock = await repository.getAllRecords('feedInventory');
+    const beforeMetadata = await repository.getAllRecords('metadata');
+    const beforeCloud = [...cloud.entries()];
+    const beforeRequests = [...requests];
     environment.plan = 'free';
     await expect(deleteExpense(created.id)).rejects.toThrow(/同期を利用/);
     expect(await getExpensesList()).toHaveLength(1);
+    expect(await repository.getAllRecords('expenses')).toEqual(beforeExpenses);
+    expect(await repository.getAllRecords('feedInventory')).toEqual(beforeStock);
+    expect(await repository.getAllRecords('metadata')).toEqual(beforeMetadata);
+    expect([...cloud.entries()]).toEqual(beforeCloud);
+    expect(requests).toEqual(beforeRequests);
   });
 
   it('links paid manual expenses through the compare-and-link API without changing economic fields', async () => {

@@ -43,6 +43,7 @@ const expenseWrites = (fixture: Fixture) => writes(fixture).filter(call => call.
 function serve(): Fixture {
   const fixture: Fixture = { remote: new Map(), calls: [], losePutAck: false };
   let generation = 0;
+  const remoteExpenses = new Map<string, StoredRecord>();
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url);
     const request: RequestLog = { path, method: init?.method ?? 'GET', headers: new Headers(init?.headers),
@@ -68,9 +69,18 @@ function serve(): Fixture {
       if (fixture.losePutAck) { fixture.losePutAck = false; throw new TypeError('PUT ACK lost'); }
       return Response.json(saved);
     }
+    if (path === '/api/expenses/record-sync' && request.method === 'GET') {
+      return Response.json([...remoteExpenses.values()]);
+    }
     if (path.startsWith('/api/expenses/record-sync/') && request.method === 'PUT') {
-      return Response.json({ ...request.body!, id: decodeURIComponent(path.split('/').pop()!),
-        cloudUpdatedAt: '2026-11-03T00:00:00.000Z' });
+      const id = decodeURIComponent(path.split('/').pop()!);
+      const current = remoteExpenses.get(id);
+      const matches = current ? request.headers.get('If-Match') === JSON.stringify(current.cloudUpdatedAt)
+        : request.headers.get('If-None-Match') === '*';
+      if (!matches) return Response.json({ message: 'Fixture expense revision changed' }, { status: 412 });
+      const saved = { ...request.body!, id, cloudUpdatedAt: new Date(Date.UTC(2026, 10, 3) + ++generation).toISOString() };
+      remoteExpenses.set(id, saved);
+      return Response.json(saved);
     }
     throw new Error(`Unexpected fixture request: ${request.method} ${path}`);
   }));

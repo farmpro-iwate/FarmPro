@@ -17,6 +17,8 @@ import {
   type SyncedMasterRecord,
 } from './masterRecordSyncApi';
 
+import { createMasterReceiveIdAllocator } from './masterReceiveIdAllocator';
+
 const STORE_NAME = 'masters' as const;
 
 type StoredMaster = Master & {
@@ -86,8 +88,25 @@ async function changeMatchingMaster(context: string, id: number, original: Store
       const current = read.result as StoredMaster | undefined;
       if (masterSyncContext() !== context || !sameMasterValue(current, original) ||
           (!allowProtectedEdit && current?.masterSyncFreeEditPending)) return;
-      if (next) store.put(next); else store.delete(id);
-      applied = true;
+      const apply = () => {
+        if (masterSyncContext() !== context) return;
+        if (next) store.put(next); else store.delete(id);
+        applied = true;
+      };
+      const target = next ?? original;
+      if (!allowProtectedEdit && target) {
+        // Check other rows in the same write transaction, not just the pull snapshot.
+        const all = store.getAll();
+        all.onsuccess = () => {
+          const syncId = String(target.syncId || '').trim();
+          if ((all.result as StoredMaster[]).some(row => row.id !== id &&
+            ((syncId && String(row.syncId || '').trim() === syncId) ||
+              masterKey(row) === masterKey(target)))) return;
+          apply();
+        };
+        return;
+      }
+      apply();
     };
   });
 }
@@ -124,56 +143,54 @@ async function pullMasterRecordsFromCloud() {
 
   const context = masterSyncContext();
   try {
-    const [cloudRecords, localRecords] = await Promise.all([
+    const [cloudRecords, initialRows] = await Promise.all([
       fetchSyncedMasterRecords(),
       getAllRecords<StoredMaster>(STORE_NAME),
     ]);
-
-    const localBySyncId = new Map<string, StoredMaster>();
-    const localByKey = new Map<string, StoredMaster[]>();
-
-    for (const local of localRecords) {
-      const syncId = String(local.syncId || '').trim();
-      if (syncId) localBySyncId.set(syncId, local);
-
-      const key = masterKey(local);
-      const matches = localByKey.get(key) ?? [];
-      matches.push(local);
-      localByKey.set(key, matches);
+    let localRecords = initialRows.slice();
+    const allocate = createMasterReceiveIdAllocator(localRecords.map(row => row.id));
+    const remember = (id: number, row?: StoredMaster) => {
+      localRecords = localRecords.filter(record => record.id !== id);
+      if (row) localRecords.push(row);
+    };
+    const cloudIdCounts = new Map<string, number>();
+    for (const cloud of cloudRecords) {
+      const cloudId = String(cloud.id || '');
+      cloudIdCounts.set(cloudId, (cloudIdCounts.get(cloudId) ?? 0) + 1);
     }
 
-    let allocatedId = nextLocalId(localRecords);
-
     for (const cloud of cloudRecords) {
-      const bySyncId = localBySyncId.get(String(cloud.id));
-      const byKey = localByKey.get(masterKey(cloud)) ?? [];
-      const local = bySyncId ?? (byKey.length === 1 ? byKey[0] : undefined);
+      const cloudId = String(cloud.id || '');
+      if (!cloudId || cloudIdCounts.get(cloudId) !== 1) continue;
+      const exact = localRecords.filter(row => String(row.syncId || '').trim() === cloudId);
+      const byKey = localRecords.filter(row => masterKey(row) === masterKey(cloud));
+      // An ambiguous match cannot safely select, relabel, or delete an existing row.
+      if (exact.length > 1 || byKey.length > 1) continue;
+      const local = exact[0] ?? byKey[0];
+      if (local && ((local.syncId && String(local.syncId).trim() !== cloudId) ||
+          byKey.some(row => row.id !== local.id))) continue;
       if (local?.masterSyncFreeEditPending) continue;
 
       if (cloud.deletedAt) {
         if (!local) continue;
         if (String(cloud.deletedAt) < String(local.updatedAt || '')) continue;
-        await changeMatchingMaster(context, local.id, local, undefined);
+        if (await changeMatchingMaster(context, local.id, local, undefined)) remember(local.id);
         continue;
       }
 
       if (local && !isCloudNewer(local, cloud)) {
         if (!local.syncId) {
-          await changeMatchingMaster(context, local.id, local, {
+          const adopted: StoredMaster = {
             ...local,
             syncId: cloud.id,
             cloudUpdatedAt: cloud.cloudUpdatedAt,
-          });
+          };
+          if (await changeMatchingMaster(context, local.id, local, adopted)) remember(local.id, adopted);
         }
         continue;
       }
 
-      const candidateLegacyId = Number(cloud.legacyId);
-      const legacyIdAvailable =
-        Number.isInteger(candidateLegacyId) &&
-        candidateLegacyId > 0 &&
-        !localRecords.some((record) => Number(record.id) === candidateLegacyId);
-      const id = local?.id ?? (legacyIdAvailable ? candidateLegacyId : allocatedId++);
+      const id = local?.id ?? allocate(cloud.legacyId);
 
       const merged: StoredMaster = {
         id,
@@ -193,7 +210,7 @@ async function pullMasterRecordsFromCloud() {
         cloudUpdatedAt: cloud.cloudUpdatedAt,
       };
 
-      await changeMatchingMaster(context, id, local, merged);
+      if (await changeMatchingMaster(context, id, local, merged)) remember(id, merged);
     }
   } catch (error) {
     console.warn('マスターのクラウド読込に失敗したため、端末内データを使用します。', error);

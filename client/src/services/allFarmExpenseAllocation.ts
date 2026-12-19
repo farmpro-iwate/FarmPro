@@ -1,3 +1,4 @@
+import {hasSaleAnimalLink,matchesSaleAnimalLink} from './saleAnimalLink';
 ﻿import type { Calf } from '../types/calf';
 import type { Cattle } from '../types/cattle';
 import { getAllRecords } from '../storage/repository';
@@ -64,7 +65,7 @@ function inclusiveDays(start: Date, end: Date) {
 }
 
 function isFarmWideExpense(record: ExpenseRecord) {
-  if (record.animalType) return false;
+  if (record.animalType||record.animalUid||record.settlementExpenseKind==='created') return false;
   if (record.category === '\u98fc\u6599\u8cbb') return false;
 
   const amount = Number(record.amount);
@@ -80,6 +81,9 @@ function saleMatchesCalf(sale: SaleRecord, calf: Calf) {
     return false;
   }
 
+  if(hasSaleAnimalLink(sale))return matchesSaleAnimalLink(sale,calf,'calf');
+  if(sale.targetNumber&&calf.calfNumber&&sale.targetNumber!==calf.calfNumber&&sale.targetNumber!==calf.identificationNumber)return false;
+  if(sale.birthday&&calf.birthday&&sale.birthday.slice(0,10)!==calf.birthday.slice(0,10))return false;
   const saleCalfId = String(sale.calfId || '').trim();
 
   if (saleCalfId && saleCalfId === String(calf.id)) {
@@ -124,6 +128,8 @@ function saleMatchesCattle(sale: SaleRecord, cattle: Cattle) {
     return false;
   }
 
+  if(hasSaleAnimalLink(sale))return matchesSaleAnimalLink(sale,cattle,'cattle');
+  if(sale.targetNumber&&cattle.earTag&&sale.targetNumber!==cattle.earTag&&sale.targetNumber!==cattle.identificationNumber)return false;
   const saleCattleId = String((sale as any).cattleId || '').trim();
 
   if (saleCattleId && saleCattleId === String(cattle.id)) {

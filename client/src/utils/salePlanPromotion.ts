@@ -1,3 +1,4 @@
+import {hasSaleAnimalLink,sameSaleAnimalLink} from '../services/saleAnimalLink';
 import { recordToInput, type SaleInput, type SaleRecord } from '../services/salesApi';
 import { isSameSaleAnimal } from './saleDuplicateGuard';
 
@@ -7,7 +8,7 @@ export function findMatchingPlannedSales(rows: SaleRecord[], input: SaleInput): 
   return rows.filter(row => {
     if (row.status !== '出荷予定' || !isSameSaleAnimal(row, input)) return false;
     // An automatic mutation requires an unambiguous, strong identity.
-    if (row.calfId && input.calfId) return String(row.calfId) === String(input.calfId);
+    if(hasSaleAnimalLink(row)||hasSaleAnimalLink(input))return hasSaleAnimalLink(row)&&hasSaleAnimalLink(input)&&sameSaleAnimalLink(row,input);
     return Boolean(row.targetNumber.trim() && input.targetNumber.trim() &&
       row.targetNumber.trim() === input.targetNumber.trim() &&
       row.birthday && input.birthday &&
@@ -21,14 +22,15 @@ export function promotePlannedSaleInput(planned: SaleRecord, confirmed: SaleInpu
   return {
     ...previous,
     ...confirmed,
-    targetNumber: confirmed.targetNumber || previous.targetNumber,
-    targetName: confirmed.targetName || previous.targetName,
+    expectedSaleRevision:previous.expectedSaleRevision,expectedSaleUpdatedAt:previous.expectedSaleUpdatedAt,
+    targetNumber: hasSaleAnimalLink(planned)?previous.targetNumber:confirmed.targetNumber || previous.targetNumber,
+    targetName: hasSaleAnimalLink(planned)?previous.targetName:confirmed.targetName || previous.targetName,
     sex: confirmed.sex || previous.sex,
-    birthday: confirmed.birthday || previous.birthday,
+    birthday: hasSaleAnimalLink(planned)?previous.birthday:confirmed.birthday || previous.birthday,
     motherName: confirmed.motherName || previous.motherName,
     calfId: confirmed.calfId || previous.calfId,
     cattleId: confirmed.cattleId || previous.cattleId,
-    calvingId: confirmed.calvingId || previous.calvingId,
+    calvingId: hasSaleAnimalLink(planned)?previous.calvingId:confirmed.calvingId || previous.calvingId,
     motherCowId: confirmed.motherCowId || previous.motherCowId,
     shippingPlanDate: confirmed.shippingPlanDate || previous.shippingPlanDate,
     shippingDate: confirmed.shippingDate || previous.shippingDate,

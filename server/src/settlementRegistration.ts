@@ -18,7 +18,7 @@ const required = (value: unknown): value is string => text(value) && value.trim(
 const yen = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const date = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-const identityFields = ['targetType', 'targetNumber', 'targetName', 'birthday', 'saleDate', 'calfId', 'cattleId'] as const;
+const identityFields = ['targetType', 'targetNumber', 'targetName', 'birthday', 'saleDate', 'calfId', 'cattleId','targetAnimalUid','targetAnimalSyncId','targetAnimalKind'] as const;
 
 /**
  * A historical sold calf can legitimately have a farm-scoped sale record but
@@ -30,6 +30,7 @@ export function saleReadyForSettlement(sale: import('./salesSyncStore').SyncedSa
   if (!sale || sale.deletedAt || sale.status !== '販売済み' ||
       !required(sale.targetNumber) || typeof sale.salePrice !== 'string' ||
       !/^\d+$/.test(sale.salePrice.trim()) || !yen(Number(sale.salePrice))) return false;
+  if(sale.targetAnimalUid||sale.targetAnimalSyncId||sale.targetAnimalKind)return required(sale.targetAnimalUid)&&required(sale.targetAnimalSyncId)&&((sale.targetType==='子牛'&&sale.targetAnimalKind==='calf')||(sale.targetType==='成牛'&&sale.targetAnimalKind==='cattle'));
   if (sale.targetType === '成牛') return required(sale.cattleId);
   if (sale.targetType !== '子牛') return false;
   if (required(sale.calfId)) return true;
@@ -78,7 +79,8 @@ export async function registerConfirmedSettlement(value: unknown): Promise<strin
     if (!sale || sale.deletedAt || sale.status !== '販売済み' || !required(sale.targetNumber) ||
         typeof sale.salePrice !== 'string' || !/^\d+$/.test(sale.salePrice.trim()) ||
         !yen(Number(sale.salePrice)) || Number(sale.salePrice) !== value.grossYen ||
-        identityFields.some(key => String(sale[key] ?? '') !== String(expectedSale[key] ?? ''))) {
+        identityFields.some(key => String(sale[key] ?? '') !== String(expectedSale[key] ?? '')) ||
+        (sale.targetAnimalUid && expectedSale.cloudUpdatedAt!==sale.cloudUpdatedAt)) {
       return fail(409, '販売記録の対象牛・状態・金額が変わっています。読み直して確認してください');
     }
     // Historical sold calves may have a verified sale but no surviving calf
@@ -86,7 +88,7 @@ export async function registerConfirmedSettlement(value: unknown): Promise<strin
     if (!saleReadyForSettlement(sale)) {
       return fail(409, '販売牛の個体を照合できません。保存せず販売記録を確認してください');
     }
-    const historicalCalfWithoutId = sale.targetType === '子牛' && !required(sale.calfId);
+    const historicalCalfWithoutId = sale.targetType === '子牛' && !required(sale.calfId) && !sale.targetAnimalUid;
     if (await getCloudSettlement(saleId)) return fail(409, 'この販売記録は精算登録済みです');
     const linked = deductions.filter(d => d.expenseId !== undefined);
     const fresh = deductions.filter(d => d.expenseId === undefined);
@@ -123,7 +125,7 @@ export async function registerConfirmedSettlement(value: unknown): Promise<strin
         .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()));
       if (!existing || identifiers.length === 0 || identifiers.some(v => v.trim() !== tag) ||
           !animalType || existing.animalType !== animalType ||
-          (existing.animalId && existing.animalId !== animalId) || existing.category === '飼料費' ||
+          (sale.targetAnimalUid ? (existing.animalUid!==sale.targetAnimalUid||existing.animalSyncId!==sale.targetAnimalSyncId) : (existing.animalId && existing.animalId !== animalId)) || existing.category === '飼料費' ||
           !/^\d+$/.test(existing.amount ?? '') || Number(existing.amount) !== item.amountYen) {
         return fail(409, '紐づけた既存経費の対象牛・金額・区分を確認してください');
       }
@@ -134,6 +136,7 @@ export async function registerConfirmedSettlement(value: unknown): Promise<strin
         description: existing.description ?? '', vendor: existing.vendor ?? '', amount: existing.amount!,
         target: existing.target ?? '', animalEarTag: existing.animalEarTag,
         animalType: existing.animalType, animalId: existing.animalId, animalName: existing.animalName,
+        animalUid:existing.animalUid,animalSyncId:existing.animalSyncId,
       });
     }
     if (new Set(linkedCloudIds).size !== linkedCloudIds.length) {
@@ -162,7 +165,8 @@ export async function registerConfirmedSettlement(value: unknown): Promise<strin
         deductions: deductions.map(d => ({ label: d.label.trim(), amountYen: d.amountYen,
           ...(d.expenseId ? { expenseId: canonicalIds.get(d.expenseId)! } : {}) })),
         saleIdentity: { targetType: sale.targetType!, targetNumber: sale.targetNumber, targetName: sale.targetName ?? '',
-          birthday: sale.birthday ?? '', saleDate: sale.saleDate ?? '', calfId: sale.calfId, cattleId: sale.cattleId },
+          birthday: sale.birthday ?? '', saleDate: sale.saleDate ?? '', calfId: sale.calfId, cattleId: sale.cattleId,
+          ...(sale.targetAnimalUid?{targetAnimalUid:sale.targetAnimalUid,targetAnimalSyncId:sale.targetAnimalSyncId,targetAnimalKind:sale.targetAnimalKind,cloudUpdatedAt:sale.cloudUpdatedAt}:{}) },
         createdAt: new Date().toISOString(),
       },
       expenses: expenses.map(e => ({
@@ -170,6 +174,7 @@ export async function registerConfirmedSettlement(value: unknown): Promise<strin
         description: e.description.trim(), vendor: e.vendor.trim(), amount: String(Number(e.amount)),
         target: tag, animalEarTag: tag, animalName: sale.targetName || '',
         ...(animalType ? { animalType, ...(animalId ? { animalId } : {}) } : {}),
+        ...(sale.targetAnimalUid?{animalUid:sale.targetAnimalUid,animalSyncId:sale.targetAnimalSyncId}:{}),
       })),
       linkedExpenseSnapshots,
     });

@@ -6,6 +6,8 @@ import type { StoredRecord } from '../storage/types';
 import { getAuthToken, getStoredAuthUser } from './authClient';
 import { downloadLatestCloudSnapshot } from './cloudClient';
 
+import { assertNoPendingSnapshotWrites } from './snapshotPendingGuard';
+
 const BACKUP_PREFIX = 'farmpro.beforeCloudReceive.';
 let receiving = false;
 
@@ -79,6 +81,7 @@ export async function receiveConfirmedCloudBackup(
     if (name !== 'metadata') count += rows.length;
   }
   if (count === 0) throw new Error('空のクラウドデータでは置き換えません。');
+  assertNoPendingSnapshotWrites(selected.stores);
   const selectedContent = exactSnapshot(selected);
   const recheckCloud = async () => {
     const current = await downloadLatestCloudSnapshot();
@@ -100,6 +103,7 @@ export async function receiveConfirmedCloudBackup(
       }
     };
     assertActivitiesPreserved(before.stores);
+    assertNoPendingSnapshotWrites(before.stores);
     const expectedBefore = exactBackupStores(before.stores);
     const expectedAfter = exactBackupStores(selected.stores);
     if (expectedBefore === expectedAfter) return;
@@ -143,6 +147,7 @@ export async function receiveConfirmedCloudBackup(
       readStores((current) => {
         assertSession();
         assertActivitiesPreserved(current);
+        assertNoPendingSnapshotWrites(current);
         if (exactBackupStores(current) !== expectedBefore) {
           throw new Error('退避後に端末の記録が変わりました。置き換えていません。');
         }

@@ -1,3 +1,6 @@
+import { matchingPromotionSource, promotionSourceSyncId } from './animalPromotionIdentity';
+import { fetchSyncedCattleRecords } from './cattleRecordSyncApi';
+import { compatibleAnimalUid, sameAnimalUid, uniqueAnimalUid } from './animalUidIdentity';
 import { effectiveCalfStatus, matchesCompletedCalfSale, uniqueCompletedCalfSale, type SoldCalfViewSale } from './soldCalfClassificationGuard';
 import { getSalesList } from './salesApi';
 import { Calf, CalfInput } from '../types/calf';
@@ -15,7 +18,7 @@ import {
 import type { StoredRecord } from '../storage/types';
 import {
   assertAnimalSyncContext, canRetryAnimalSyncOnPage, changeMatchingAnimal, deleteMatchingUnsharedCalf,
-  getAnimalSyncContext, isOwnedAnimalSyncPending, newAnimalSyncOrigin, sameAnimalSyncRecord,
+  getAnimalSyncContext, isOwnedAnimalSyncPending, newAnimalSyncOrigin, sameAnimalSyncRecord, reconcileConfirmedPromotionLinks,
   withAnimalSync, withAnimalSyncRequest, type AnimalSyncContext, type AnimalSyncOrigin,
 } from './animalRecordSyncSafety';
 
@@ -261,6 +264,8 @@ async function sendSavedCalf(
     }
     if (!stableId || matches.length > 1) return false;
     const remote = matches[0];
+    if (!uniqueAnimalUid(records, { id: stableId, animalUid: record.animalUid }) ||
+        (remote && !compatibleAnimalUid(record.animalUid, remote.animalUid))) return false;
     if (remote?.deletedAt) return false;
     if (remote && sameCalfContent(remote, calfRecordForCloud(record), true)) {
       return acknowledgeCalf(record, remote, context, retrying);
@@ -314,7 +319,7 @@ export async function retryPendingCalfSync(): Promise<number> {
     if (!context.cloudEnabled || !context.token || !canRetryAnimalSyncOnPage(window.location.pathname)) return 0;
     const pending = (await getAllRecords<StoredCalf>('calves')).filter(record => isOwnedAnimalSyncPending(record, context));
     assertAnimalSyncContext(context);
-    if (!pending.length) return 0;
+    if (!pending.length) return recoverConfirmedPromotionStatus(context);
     const records = await fetchCloudCalves(context);
     assertRetryPage(true);
     let acknowledged = 0;
@@ -328,8 +333,70 @@ export async function retryPendingCalfSync(): Promise<number> {
         console.warn('子牛台帳の再送を保留しています。', error);
       }
     }
-    return acknowledged;
+    return acknowledged + await recoverConfirmedPromotionStatus(context);
   });
+}
+
+/** A confirmed cow is evidence of a completed formal promotion, even if the
+ * source calf's final save was interrupted. Repair only from fresh, matching
+ * cloud revisions, with no unresolved local edits, conflicting identities or
+ * completed sale/lifecycle. The normal conditional PUT handles races.
+ */
+async function recoverConfirmedPromotionStatus(context: AnimalSyncContext): Promise<number> {
+  if (!canRetryAnimalSyncOnPage(window.location.pathname)) return 0;
+  const calves = await getAllRecords<StoredCalf>('calves');
+  const cows = await getAllRecords<Cattle & StoredRecord & {syncId?:string;cloudUpdatedAt?:string;cloudSyncPending?:boolean;deletedAt?:string}>('cattle');
+  assertAnimalSyncContext(context);
+  const eligible = calves.filter(calf => calf.animalUid !== undefined && !calf.deletedAt &&
+    calf.cloudSyncPending === false && Number.isFinite(parseTimestamp(calf.cloudUpdatedAt)) &&
+    !calf.promotedCattleId && !calf.promotedAt && !isAnimalBreedingInactive(calf) &&
+    (calf.managementStatus === '育成中' || calf.managementStatus === '繁殖候補として留保' || calf.managementStatus === '販売予定') &&
+    cows.some(cow => cow.sourceCalfSyncId === promotionSourceSyncId(calf) && sameAnimalUid(cow.animalUid,calf.animalUid) &&
+      cow.cloudSyncPending === false && !cow.deletedAt));
+  if (!eligible.length) return 0;
+  let count = 0;
+  try {
+    const [remoteCalves,remoteCows,sales] = await Promise.all([
+      fetchCloudCalves(context),fetchSyncedCattleRecords(context),readCalfSaleEvidence(context),
+    ]);
+    assertAnimalSyncContext(context);
+    assertRetryPage(true);
+    if (sales === null) return 0;
+    for (const calf of eligible) {
+      if (sales.some(sale => matchesCompletedCalfSale(calf,sale))) continue;
+      const candidates = cows.filter(cow => sameAnimalUid(cow.animalUid,calf.animalUid) ||
+        cow.sourceCalfSyncId === promotionSourceSyncId(calf));
+      if (candidates.length !== 1) continue;
+      const cow = candidates[0];
+      const proof = matchingPromotionSource(calves,cow);
+      if (proof.conflict || proof.source?.id !== calf.id || cow.deletedAt || cow.cloudSyncPending !== false ||
+          !cow.syncId || (cow.sourceCalfId !== undefined && cow.sourceCalfId !== calf.id)) continue;
+      const matches = remoteCows.filter(row => row.id === cow.syncId || sameAnimalUid(row.animalUid,cow.animalUid) ||
+        row.sourceCalfSyncId === cow.sourceCalfSyncId);
+      const remoteCow = matches.length === 1 ? matches[0] : undefined;
+      if (!remoteCow || remoteCow.deletedAt || remoteCow.id !== cow.syncId ||
+          remoteCow.sourceCalfSyncId !== cow.sourceCalfSyncId || !sameAnimalUid(remoteCow.animalUid,cow.animalUid) ||
+          remoteCow.cloudUpdatedAt !== cow.cloudUpdatedAt || !Number.isFinite(parseTimestamp(remoteCow.createdAt as string))) continue;
+      const sourceMatches = remoteCalves.filter(row => row.id === calfSyncId(calf) || sameAnimalUid(row.animalUid,calf.animalUid));
+      const remote = sourceMatches.length === 1 ? sourceMatches[0] : undefined;
+      if (!remote || remote.deletedAt || remote.id !== calfSyncId(calf) ||
+          !sameAnimalUid(remote.animalUid,calf.animalUid) || !sameCalfContent(remote,calfRecordForCloud(calf),true) ||
+          remote.cloudUpdatedAt !== calf.cloudUpdatedAt) continue;
+      const currentCow = await getRecordById('cattle',cow.id);
+      assertAnimalSyncContext(context);
+      assertRetryPage(true);
+      if (!sameAnimalSyncRecord(currentCow,cow)) continue;
+      const staged = prepareCalfSyncRecord({...calf, managementStatus:'牛台帳へ移行済み' as const,
+        promotedCattleId:cow.id, promotedAt:remoteCow.createdAt as string,updatedAt:new Date().toISOString()},calf,context);
+      if (!staged.animalSyncOrigin || !await changeMatchingAnimal('calves',context,calf.id,calf,staged)) continue;
+      if (await sendSavedCalf(staged,context,remoteCalves,true)) count++;
+    }
+    await reconcileConfirmedPromotionLinks(context);
+  } catch (error) {
+    assertAnimalSyncContext(context);
+    console.warn('牛台帳への移行完了の確認を保留しています。',error);
+  }
+  return count;
 }
 
 /**
@@ -547,6 +614,10 @@ async function syncCalfDeletionToCloud(record: StoredCalf, context: AnimalSyncCo
   const matches = records.filter(remote => remote.id === stableId);
   if (matches.length > 1) throw new Error('同期先の子牛が複数あるため、削除を保留しました。');
   const remote = matches[0];
+  if (!uniqueAnimalUid(records, { id: stableId, animalUid: record.animalUid }) ||
+      (remote && !compatibleAnimalUid(record.animalUid, remote.animalUid))) {
+    throw new Error('個体共通IDが一致しないため削除を保留しました。');
+  }
   if (remote?.deletedAt) return;
   let ifMatch: string | undefined;
   if (remote) {
@@ -582,6 +653,7 @@ function normalizeCloudCalf(record: CloudCalfRecord, id: number, local?: StoredC
 
   return {
     ...record,
+    ...(local?.animalUid !== undefined ? { animalUid: local.animalUid } : {}),
     id,
     syncRecordId: String(record.id || ''),
     calfNumber: String(record.calfNumber || record.earTag || ''),
@@ -665,7 +737,7 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
 
   for (const remote of cloudRecords) {
     assertAnimalSyncContext(context);
-    if (cloudRecords.filter(item => item.id === remote.id).length !== 1) continue;
+    if (cloudRecords.filter(item => item.id === remote.id).length !== 1 || !uniqueAnimalUid(cloudRecords, remote)) continue;
     const exactMatches = localRecords.filter(item => calfSyncId(item) === remote.id);
     if (exactMatches.length > 1) continue;
     let local = exactMatches[0];
@@ -678,6 +750,14 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
       if (legacy.length > 1) continue;
       local = legacy[0];
     }
+    // UID-bearing records must match the original sync ID as well as the UID.
+    // Names, tags and device-local IDs are not sufficient for UID adoption.
+    if (local && (!compatibleAnimalUid(local.animalUid, remote.animalUid) ||
+        (remote.animalUid !== undefined && calfSyncId(local) !== remote.id))) continue;
+    if (localRecords.some(item => item.id !== local?.id &&
+        (sameAnimalUid(item.animalUid, remote.animalUid) ||
+         ((item.animalUid !== undefined || remote.animalUid !== undefined) &&
+          sameStrongCalfIdentity(item, remote))))) continue;
     // A pending record must not be overwritten by a cloud read. It may be
     // acknowledged only when the SAME stable cloud ID carries the exact saved
     // content (including updatedAt), with a valid server revision. This also
@@ -751,10 +831,11 @@ async function pullCalfChangesFromCloud(context: AnimalSyncContext): Promise<num
       // Another tab may have imported this same cloud animal already.
       // Do not create a second original or adopt an ambiguous identity.
       if (latest.some(item => calfSyncId(item) === remote.id) ||
-          latest.some(item => sameStrongCalfIdentity(item, remote))) break;
+          latest.some(item => sameAnimalUid(item.animalUid, remote.animalUid) || sameStrongCalfIdentity(item, remote))) break;
       nextId = Math.max(nextId, ...latest.map(item => (Number(item.id) || 0) + 1));
     }
   }
+  await reconcileConfirmedPromotionLinks(context);
   return applied;
 }
 
@@ -975,6 +1056,7 @@ export async function createCalf(input: CalfInput, submissionId?: string) {
     ? `manual-calf:${submissionId}`
     : `manual-calf:${crypto.randomUUID()}`;
   return withAnimalSync('calves', async context => {
+    if (input.managementStatus === '牛台帳へ移行済み') throw new Error('牛台帳への移行は正式な移行操作から行ってください。');
     if (input.managementStatus === '販売済み') throw new Error('販売済みは出荷・販売記録から登録してください。');
     const normalized = normalizeInput(input);
     const calves = await getAllRecords<StoredCalf>('calves');
@@ -993,6 +1075,7 @@ export async function createCalf(input: CalfInput, submissionId?: string) {
     await validateCalfUniqueness(prepared);
     return saveAndSyncCalf({
       id: nextId, ...prepared, temporaryCalfNumber, syncRecordId: stableSyncId,
+      animalUid: crypto.randomUUID(),
     }, undefined, context);
   });
 }
@@ -1012,6 +1095,10 @@ async function editCalf(id: string, edit: (existing: StoredCalf) => Promise<Stor
 
 export async function updateCalf(id: string, input: CalfInput, options?: { preserveSoldStatus?: boolean }) {
   return editCalf(id, async existing => {
+    if (existing.animalUid !== undefined &&
+        (existing.managementStatus === '牛台帳へ移行済み') !== (input.managementStatus === '牛台帳へ移行済み')) {
+      throw new Error('牛台帳への移行状態は編集画面から変更できません。');
+    }
     if (options?.preserveSoldStatus || input.managementStatus === '販売済み') {
       const sales = await getAllRecords<SoldCalfViewSale & { id: string }>('sales');
       if (!sales.some(sale => matchesCompletedCalfSale(existing, sale))) {
@@ -1020,7 +1107,7 @@ export async function updateCalf(id: string, input: CalfInput, options?: { prese
     }
     const normalized = normalizeInput(options?.preserveSoldStatus ? { ...input, managementStatus: '販売済み' } : input);
     await validateCalfUniqueness(normalized, existing.id);
-    return { ...existing, ...normalized, memo: normalized.note, id: existing.id };
+    return { ...existing, ...normalized, animalUid: existing.animalUid, memo: normalized.note, id: existing.id };
   });
 }
 
@@ -1135,7 +1222,7 @@ export async function promoteCalf(id: string): Promise<Cattle> {
   assertAnimalSyncContext(captured);
   if (!calf) throw new Error('指定された子牛が見つかりません。');
   if (isAnimalBreedingInactive(calf)) throw new Error('死亡・廃用が登録された子牛は、繁殖用の牛台帳へ移行できません。');
-  if (calf.promotedCattleId) throw new Error('この子牛はすでに牛台帳へ移行済みです。');
+  if (calf.promotedCattleId || calf.managementStatus === '牛台帳へ移行済み') throw new Error('この子牛はすでに牛台帳へ移行済みです。');
   if (!calf.calfNumber || calf.calfNumber.startsWith('TEMP-')) {
     throw new Error('牛台帳へ移行する前に、正式な耳標番号を登録してください。');
   }
@@ -1161,13 +1248,14 @@ export async function promoteCalf(id: string): Promise<Cattle> {
       String(cow.sourceCalfId ?? '') === String(calf.id))) {
       throw new Error('移行元の子牛に紐づく牛台帳が見つかりましたが、識別情報を安全に確認できません。牛を二重登録せず元の台帳を確認してください。');
     }
-    const cattle = resumable ?? await createCattle({
+    const cattleInput = {
       earTag: calf.calfNumber, identificationNumber: calf.identificationNumber ?? '', name: calf.name,
       birthday: calf.birthday, sex: normalizeCattleSex(calf.sex), sire: calf.sireName || '',
       dam: calf.geneticMotherCowName || calf.motherName, parity: 0, blvStatus: '未検査', stage: '育成牛',
       sourceCalfId: calf.id, acquisitionMethod: 'retained', acquisitionDate: retainedAt.slice(0, 10),
       acquisitionCost, note: calf.note,
-    });
+    } as const;
+    const cattle = resumable ?? await (calf.animalUid === undefined ? createCattle(cattleInput) : createCattle(cattleInput, calf.animalUid));
     assertAnimalSyncContext(context);
     const savedCalf = await saveAndSyncCalf({
       ...calf, managementStatus: '牛台帳へ移行済み', promotedCattleId: cattle.id, promotedAt: retainedAt,
@@ -1199,6 +1287,10 @@ export async function deleteCalf(id: number) {
           String(row.calvingId || '').trim() === calvingId)) {
         throw new Error('同じ分娩記録に紐づく子牛が複数あります。関連履歴の確認が終わるまで削除できません。');
       }
+    }
+    if (existing.animalUid !== undefined && (existing.managementStatus === '牛台帳へ移行済み' ||
+        (await getAllRecords<Cattle>('cattle')).some(cow => sameAnimalUid(cow.animalUid, existing.animalUid)))) {
+      throw new Error('牛台帳へ移行した子牛の原本は削除できません。');
     }
     if (context.cloudEnabled) await syncCalfDeletionToCloud(existing, context);
     if (!await deleteMatchingUnsharedCalf(context, id, existing)) {

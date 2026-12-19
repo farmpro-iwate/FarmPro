@@ -10,6 +10,10 @@ function mutationError(error: unknown, res: Response, deleting = false): void {
     res.status(412).json({ message: deleting
       ? '治療記録が変更されているため、削除していません。最新の記録を確認してください'
       : '治療記録の確認条件が一致しないため、保存していません。最新の記録を確認してください' });
+  } else if (code === 'TREATMENT_ANIMAL_SOURCE_PENDING') {
+    res.status(503).json({ message: '対象牛のクラウド同期がまだ完了していません。治療記録を保持して再送します' });
+  } else if (code === 'TREATMENT_ANIMAL_LINK_CONFLICT') {
+    res.status(409).json({ message: '対象牛の共通IDが一致しないため、治療記録の同期を中止しました' });
   } else if (code === 'TREATMENT_RECORD_DELETED') {
     res.status(409).json({ message: 'この治療記録は削除済みのため、保存していません。最新の記録を確認してください' });
   } else {

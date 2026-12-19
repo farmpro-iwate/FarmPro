@@ -610,7 +610,7 @@ export function TreatmentForm({ mode }: Props) {
   const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity, verifiedCourseId?: string): Promise<Treatment | undefined> => {
     assertSaveAttempt(attempt);
     if (mode === 'create') {
-      const calfIdentity = verifiedCalf || (isMedication || isObservation ? selectedCalf : null);
+      const calfIdentity = verifiedCalf || selectedCalf;
       const input = {
       ...form,
       ...(verifiedCattle || {}),
@@ -683,7 +683,9 @@ export function TreatmentForm({ mode }: Props) {
   const syncTreatmentExpenses = async (treatment: Treatment, assertCurrent: () => void) => {
     assertCurrent();
     const sourceId = String(treatment.id);
-    const animal = await resolveExpenseAnimal();
+    const animal = treatment.targetAnimalUid&&treatment.targetAnimalSyncId&&treatment.targetAnimalKind?{
+      animalType:treatment.targetAnimalKind,animalUid:treatment.targetAnimalUid,animalSyncId:treatment.targetAnimalSyncId,animalEarTag:treatment.targetNumber,animalName:treatment.targetName,
+    }:await resolveExpenseAnimal();
     assertCurrent();
     const common = {
       paymentDate: form.treatmentDate,
@@ -937,7 +939,7 @@ export function TreatmentForm({ mode }: Props) {
       aiDraft.assertCurrent();
       // A calf selected from the ledger may have no name. Re-check its ID and
       // identity at save time; never trust a temporary display number alone.
-      if ((isMedication || isObservation) && selectedCalf) {
+      if (selectedCalf && (mode === 'create' || isMedication || isObservation)) {
         const calf = await getCalf(selectedCalf.id);
         assertCurrent();
         const calves = await getCalfList();

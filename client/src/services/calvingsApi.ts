@@ -1,3 +1,5 @@
+import {bindCalvingMother,retainCalvingLinks,hasCalvingMotherLink,hasCalvingChildLink,hasPortableCalving,resolveCalvingMother,resolveCalvingChild,portableCalvingWire} from './calvingAnimalLink';
+import { hasBreedingAnimalLink,resolveBoundBreedingCow } from './breedingAnimalLink';
 import {
   deleteRecord,
   getAllRecords,
@@ -8,6 +10,7 @@ import { openFarmProDatabase } from '../storage/db';
 import { getAuthToken } from './authClient';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
+import { assertAnimalUidWrite } from './animalUidIdentity';
 import type { CalfRecordForSync } from './calfRecordSync';
 import { prepareCalfSyncRecord, syncSavedCalfIfEnabled } from './calfApi';
 import { assertAnimalSyncContext, assertUniqueCalfIdentity, sameAnimalSyncRecord, withAnimalSync } from './animalRecordSyncSafety';
@@ -25,6 +28,15 @@ export type CalvingRecord = {
   id?: string;
   cowId?: string;
   cattleId?: string;
+  targetAnimalUid?:string;
+  targetAnimalSyncId?:string;
+  targetAnimalKind?:'cattle';
+  calfAnimalUid?:string;
+  calfSyncRecordId?:string;
+  parentageAtCalving?:{method:string;geneticMotherCowId:string;geneticMotherCowName:string;sireName:string};
+  cloudUpdatedAt?:string;
+  calvingPortableSyncPending?:boolean;
+  calvingPortableSyncOwner?:string;
   cowName?: string;
   expectedCalvingDate?: string;
   actualCalvingDate?: string;
@@ -51,6 +63,9 @@ type StoredCalvingRecord = CalvingRecord & { id: string; deletedAt?: string };
 type StoredBreedingRecord = StoredRecord & {
   id: string | number;
   recordKind?: string;
+  targetAnimalUid?:string;
+  targetAnimalSyncId?:string;
+  targetAnimalKind?:'cattle';
   cowEarTag?: string;
   cowId?: string;
   cowName?: string;
@@ -70,6 +85,7 @@ type StoredBreedingRecord = StoredRecord & {
 
 type StoredCalfRecord = CalfRecordForSync & {
   id: number;
+  animalUid?: string;
   name?: string;
   calfNumber?: string;
   earTag?: string;
@@ -129,6 +145,7 @@ export async function getCalfRecoveryCandidates(): Promise<CalfRecoveryCandidate
       !record.deletedAt &&
       Boolean(record.registeredToCalfLedger) &&
       !record.calfRecoveryDismissedAt &&
+      !hasCalvingChildLink(record) &&
       normalizeCalvingResult(record.calvingResult) !== '死産' &&
       Boolean(record.actualCalvingDate) &&
       !existingCalvingIds.has(String(record.id)),
@@ -174,20 +191,22 @@ async function readSyncApiError(response: Response): Promise<string> {
 function protectFreeCalvingEdit(
   record: StoredCalvingRecord, cloudEnabled: boolean, existing?: StoredCalvingRecord,
 ): StoredCalvingRecord {
+  const {farmId,userId}=calvingSyncContext();
+  const pending = cloudEnabled && hasPortableCalving(record) ? {...record,calvingPortableSyncPending:true,calvingPortableSyncOwner:JSON.stringify([farmId,userId])} : record;
   return !cloudEnabled || existing?.calvingSyncFreeEditPending || record.calvingSyncFreeEditPending
-    ? { ...record, calvingSyncFreeEditPending: true } : record;
+    ? { ...pending, calvingSyncFreeEditPending: true } : pending;
 }
 
 function calvingRecordForCloud(record: StoredCalvingRecord): StoredCalvingRecord {
-  const { calvingSyncFreeEditPending: _pending, ...business } = record;
-  return business;
+  return portableCalvingWire(record);
 }
 
-async function acknowledgeFreeCalvingEdit(record: StoredCalvingRecord, context: CalvingSyncContext): Promise<StoredCalvingRecord> {
+async function acknowledgeFreeCalvingEdit(record: StoredCalvingRecord, context: CalvingSyncContext, revision?:string): Promise<StoredCalvingRecord> {
   assertCalvingSyncContext(context);
   const database = await openFarmProDatabase();
   assertCalvingSyncContext(context);
-  const acknowledged = calvingRecordForCloud(record);
+  const {calvingSyncFreeEditPending:_free,calvingPortableSyncPending:_pending,calvingPortableSyncOwner:_owner,...local}=record;
+  const acknowledged={...local,...(revision?{cloudUpdatedAt:revision}:{})};
   return new Promise((resolve, reject) => {
     const transaction = database.transaction('calvings', 'readwrite');
     const store = transaction.objectStore('calvings');
@@ -224,13 +243,14 @@ async function syncCalvingRecordToCloud(record: StoredCalvingRecord, context: Ca
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
+        ...(hasPortableCalving(record)?(record.cloudUpdatedAt?{'If-Match':JSON.stringify(record.cloudUpdatedAt)}:{'If-None-Match':'*'}):{}),
       },
       body: JSON.stringify(wire),
       signal,
     });
     assertCalvingSyncContext(context);
     if (!response.ok) throw new Error(await readSyncApiError(response));
-    if (record.calvingSyncFreeEditPending) {
+    if (record.calvingSyncFreeEditPending || hasPortableCalving(record)) {
       const acknowledged = await response.json() as Record<string, unknown> | null;
       assertCalvingSyncContext(context);
       // A legacy server can return a tombstone with HTTP 200. Only a matching
@@ -240,17 +260,22 @@ async function syncCalvingRecordToCloud(record: StoredCalvingRecord, context: Ca
             key !== 'id' && value !== undefined && !sameAnimalSyncRecord(acknowledged[key], value))) {
         throw new Error('分娩記録の保存結果を確認できません。端末の編集内容を保持しています。');
       }
+      if (hasPortableCalving(record) && (typeof acknowledged.cloudUpdatedAt!=='string'||!Number.isFinite(Date.parse(acknowledged.cloudUpdatedAt)))) throw new Error('分娩記録の同期確認番号がありません。');
+      return typeof acknowledged.cloudUpdatedAt==='string'?acknowledged.cloudUpdatedAt:undefined;
     }
+    // Learn a server revision for a legacy record before an explicit child registration.
+    const legacyAck=await response.json().catch(()=>null) as Record<string,unknown>|null;
+    return legacyAck&&String(legacyAck.id)===String(record.id)&&Object.entries(wire).every(([k,v])=>k==='id'||v===undefined||sameAnimalSyncRecord(legacyAck[k],v))&&typeof legacyAck.cloudUpdatedAt==='string'&&Number.isFinite(Date.parse(legacyAck.cloudUpdatedAt))?legacyAck.cloudUpdatedAt:undefined;
   };
-  await withCalvingSyncRequest(send);
+  return withCalvingSyncRequest(send);
 }
 
 async function syncSavedCalvingIfEnabled(record: StoredCalvingRecord, context: CalvingSyncContext): Promise<StoredCalvingRecord> {
   assertCalvingSyncContext(context);
   if (!getFarmProPlan(context.plan).multiDeviceSync) return record;
   try {
-    await syncCalvingRecordToCloud(record, context);
-    if (record.calvingSyncFreeEditPending) return await acknowledgeFreeCalvingEdit(record, context);
+    const revision=await syncCalvingRecordToCloud(record, context);
+    if (record.calvingSyncFreeEditPending || hasPortableCalving(record) || revision) return await acknowledgeFreeCalvingEdit(record, context,revision);
   } catch (error) {
     console.warn('分娩記録は端末内に保存しましたが、クラウド同期に失敗しました。', error);
   }
@@ -264,7 +289,7 @@ export async function pullNewerCalvingRecordsFromCloud(): Promise<number> {
   return (await pullCalvingRecordsFromCloud()).applied;
 }
 
-async function syncCalvingDeletionToCloud(id: string, context: CalvingSyncContext) {
+async function syncCalvingDeletionToCloud(id: string, context: CalvingSyncContext,record?:StoredCalvingRecord) {
   assertCalvingSyncContext(context);
   if (!getFarmProPlan(context.plan).multiDeviceSync) return;
 
@@ -274,7 +299,7 @@ async function syncCalvingDeletionToCloud(id: string, context: CalvingSyncContex
   await withCalvingSyncRequest(async (signal) => {
     const response = await fetch(`/api/calvings/record-sync/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...(record&&hasPortableCalving(record)&&record.cloudUpdatedAt?{'If-Match':JSON.stringify(record.cloudUpdatedAt)}:{}) },
       signal,
     });
     assertCalvingSyncContext(context);
@@ -389,14 +414,32 @@ export async function fetchCalving(id: string) {
 
 export async function createCalving(record: CalvingRecord) {
   const context = calvingSyncContext();
-  const normalized = protectFreeCalvingEdit(normalizeRecord(record), getFarmProPlan(context.plan).multiDeviceSync);
+  let normalized = protectFreeCalvingEdit(normalizeRecord(record), getFarmProPlan(context.plan).multiDeviceSync);
+  if(hasCalvingChildLink(record)||record.parentageAtCalving)throw new Error('新規分娩に既存の産子リンクを指定できません。');
   if (!record.breedingId) {
+    const cows=await getAllRecords('cattle');
+    assertCalvingSyncContext(context);
+    const link=bindCalvingMother(record,cows);
+    normalized=protectFreeCalvingEdit({...normalized,...link} as StoredCalvingRecord,getFarmProPlan(context.plan).multiDeviceSync);
+    if(hasCalvingMotherLink(normalized)) {
+      const db=await openFarmProDatabase();assertCalvingSyncContext(context);
+      const tx=db.transaction(['calvings','cattle'],'readwrite');
+      const current=await waitForRequest(tx.objectStore('cattle').getAll());
+      const cow=resolveCalvingMother(normalized,current);
+      if(!cow||String(cow.earTag)!==String(record.cowId)||String(cow.name)!==String(record.cowName)||(record.cattleId&&String(cow.id)!==String(record.cattleId))){tx.abort();throw new Error('分娩母の共通IDを確認できません。');}
+      assertCalvingSyncContext(context);
+      const now=new Date().toISOString();
+      normalized={...normalized,cattleId:String(cow.id),createdAt:now,updatedAt:now};
+      await waitForRequest(tx.objectStore('calvings').add(normalized));await waitForTransaction(tx);
+      return withComputedFields(await syncSavedCalvingIfEnabled(normalized,context));
+    }
     const saved = await saveRecord('calvings', normalized);
     return withComputedFields(await syncSavedCalvingIfEnabled(saved, context));
   }
 
   const database = await openFarmProDatabase();
-  const transaction = database.transaction(['calvings', 'breedings'], 'readwrite');
+  assertCalvingSyncContext(context);
+  const transaction = database.transaction(['calvings', 'breedings','cattle'], 'readwrite');
   const calvingsStore = transaction.objectStore('calvings');
   const breedingsStore = transaction.objectStore('breedings');
   let breeding = await waitForRequest(
@@ -413,6 +456,20 @@ export async function createCalving(record: CalvingRecord) {
     transaction.abort();
     throw new Error('連携する繁殖記録が見つかりません。');
   }
+  if (hasBreedingAnimalLink(breeding)) {
+    const cattle = await waitForRequest(transaction.objectStore('cattle').getAll());
+    const cow=resolveBoundBreedingCow(breeding,cattle);
+    if (!cow || (record.cattleId && String(cow.id)!==String(record.cattleId)) ||
+        (record.cowId!==cow.earTag && record.cowId!==breeding.cowEarTag) ||
+        (record.cowName!==cow.name && record.cowName!==breeding.cowName)) {
+      transaction.abort();
+      throw new Error('繁殖記録の母牛と分娩対象の共通IDが一致しません。分娩記録は保存していません。');
+    }
+    const method=String(breeding.breedingMethod||'');
+    const et=method==='受精卵移植';
+    normalized={...normalized,targetAnimalUid:breeding.targetAnimalUid,targetAnimalSyncId:breeding.targetAnimalSyncId,targetAnimalKind:'cattle',cattleId:String(cow.id),cowId:cow.earTag,cowName:cow.name,
+      parentageAtCalving:{method,geneticMotherCowId:et?String(breeding.donorCowEarTag||''):String(cow.earTag||''),geneticMotherCowName:et?String(breeding.donorCowName||''):String(cow.name||''),sireName:String((et?breeding.embryoSireName:breeding.bullName)||'')}};
+  }
   if (breeding.calvingId) {
     const linkedRecord = await waitForRequest(
       calvingsStore.get(String(breeding.calvingId)) as IDBRequest<StoredCalvingRecord | undefined>,
@@ -424,14 +481,14 @@ export async function createCalving(record: CalvingRecord) {
   }
 
   const now = new Date().toISOString();
-  const linkedCalving: StoredCalvingRecord = {
+  const linkedCalving: StoredCalvingRecord = protectFreeCalvingEdit({
     ...normalized,
-    breedingId: String(breeding.id),
+    breedingId: String(breeding.cloudRecordId??breeding.id),
     breedingLinked: true,
     breedingLinkedAt: now,
     createdAt: now,
     updatedAt: now,
-  };
+  },getFarmProPlan(context.plan).multiDeviceSync);
   const updatedBreeding: StoredBreedingRecord = {
     ...breeding,
     ...(breeding.recordKind === 'advanced'
@@ -442,8 +499,9 @@ export async function createCalving(record: CalvingRecord) {
     updatedAt: now,
   };
 
+  assertCalvingSyncContext(context);
   await Promise.all([
-    waitForRequest(calvingsStore.put(linkedCalving)),
+    waitForRequest(calvingsStore.add(linkedCalving)),
     waitForRequest(breedingsStore.put(updatedBreeding)),
   ]);
   await waitForTransaction(transaction);
@@ -455,8 +513,9 @@ export async function updateCalving(id: string, record: CalvingRecord) {
     const existing = await getRecordById<StoredCalvingRecord>('calvings', id);
     assertCalvingSyncContext(context);
     if (!existing || existing.deletedAt) throw new Error('分娩記録が見つかりません。');
+    const link=retainCalvingLinks(existing,record);
     const saved = await saveRecord('calvings', protectFreeCalvingEdit(
-      normalizeRecord({ ...record, id }, existing), getFarmProPlan(context.plan).multiDeviceSync, existing,
+      normalizeRecord({ ...record, ...link, id }, existing), getFarmProPlan(context.plan).multiDeviceSync, existing,
     ));
     assertCalvingSyncContext(context);
     const acknowledged = await syncSavedCalvingIfEnabled(saved, context);
@@ -471,14 +530,13 @@ export async function deleteCalving(id: string) {
     assertCalvingSyncContext(context);
     if (!existing || existing.deletedAt) throw new Error('分娩記録が見つかりません。');
 
-    await syncCalvingDeletionToCloud(id, context);
+    if (hasPortableCalving(existing) && getFarmProPlan(context.plan).multiDeviceSync && !existing.cloudUpdatedAt) throw new Error('クラウド保存を確認できない分娩記録は削除できません。同期を確認してください。');
+    await syncCalvingDeletionToCloud(id, context,existing);
     assertCalvingSyncContext(context);
 
     if (existing.breedingId) {
-      const breeding = await getRecordById<StoredBreedingRecord>(
-        'breedings',
-        existing.breedingId,
-      );
+      const candidates=(await getAllRecords<StoredBreedingRecord>('breedings')).filter(row=>String(row.cloudRecordId??row.id)===String(existing.breedingId));
+      const breeding=candidates.length===1?candidates[0]:undefined;
       assertCalvingSyncContext(context);
 
       if (breeding && String(breeding.calvingId || '') === id) {
@@ -511,6 +569,7 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
 
     const calves = await getAllRecords<StoredCalfRecord>('calves');
     assertAnimalSyncContext(context);
+    if (hasCalvingChildLink(record)) throw new Error('この分娩記録は子牛台帳へ登録済みです。同期を確認してください。');
     const linkedCalf = calves.find((calf) => String(calf.calvingId || '') === record.id);
     // A stale registeredToCalfLedger flag cannot override a real linked child.
     if (linkedCalf) {
@@ -524,17 +583,20 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       ? await getRecordById<StoredBreedingRecord>('breedings', record.breedingId)
       : undefined;
     assertAnimalSyncContext(context);
-    const isEt = breeding?.breedingMethod === '受精卵移植';
-    const geneticMotherCowId = isEt ? breeding?.donorCowEarTag || '' : record.cowId || '';
-    const geneticMotherCowName = isEt ? breeding?.donorCowName || '' : record.cowName || '';
-    const sireName = isEt ? breeding?.embryoSireName || '' : breeding?.bullName || '';
+    const cows=hasCalvingMotherLink(record)?await getAllRecords('cattle'):[];
+    assertAnimalSyncContext(context);
+    const mother=hasCalvingMotherLink(record)?resolveCalvingMother(record,cows):undefined;
+    if (hasCalvingMotherLink(record)&&!mother) throw new Error('分娩母の共通IDを確認できません。子牛台帳は変更していません。');
+    const recipientId=String(mother?.earTag??record.cowId??''); const recipientName=String(mother?.name??record.cowName??'');
+    const method=record.parentageAtCalving?.method??breeding?.breedingMethod??'';
+    const isEt = method === '受精卵移植';
+    const geneticMotherCowId = record.parentageAtCalving?.geneticMotherCowId??(isEt ? breeding?.donorCowEarTag || '' : recipientId);
+    const geneticMotherCowName = record.parentageAtCalving?.geneticMotherCowName??(isEt ? breeding?.donorCowName || '' : recipientName);
+    const sireName = record.parentageAtCalving?.sireName??(isEt ? breeding?.embryoSireName || '' : breeding?.bullName || '');
 
     const now = new Date().toISOString();
     const nextCalfId = calves.reduce((max, calf) => Math.max(max, Number(calf.id) || 0), 0) + 1;
-    const existingCalfId = Number(record.calfId);
-    const preferredCalfIdAvailable = Number.isInteger(existingCalfId) && existingCalfId > 0 &&
-      !calves.some((calf) => Number(calf.id) === existingCalfId);
-    const calfId = preferredCalfIdAvailable ? existingCalfId : nextCalfId;
+    const calfId = nextCalfId;
     const calfEarTag = (record.calfName || '').trim();
     const temporaryCalfNumber = `TEMP-${record.id}`;
     const birthWeight = typeof record.birthWeightKg === 'number' && Number.isFinite(record.birthWeightKg)
@@ -554,6 +616,7 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
 
     const calf = prepareCalfSyncRecord<StoredCalfRecord>({
       id: calfId,
+      animalUid: crypto.randomUUID(),
       // The calving form's calfName field contains the ear tag, not the name.
       name: '',
       calfNumber: calfEarTag || temporaryCalfNumber,
@@ -567,12 +630,13 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       motherCowId: geneticMotherCowId,
       motherName: geneticMotherCowName,
       motherCowName: geneticMotherCowName,
-      recipientCowId: record.cowId || '',
-      recipientCowName: record.cowName || '',
+      recipientCowId: recipientId,
+      recipientCowName: recipientName,
+      ...(mother?{recipientAnimalUid:record.targetAnimalUid,recipientAnimalSyncId:record.targetAnimalSyncId}:{}),
       geneticMotherCowId,
       geneticMotherCowName,
       sireName,
-      breedingMethod: breeding?.breedingMethod || '',
+      breedingMethod: method,
       breedingId: record.breedingId || '',
       calvingId: record.id,
       memo: memoLines.join('\n'),
@@ -584,20 +648,23 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       ...record,
       registeredToCalfLedger: true,
       calfId: String(calf.id),
+      calfAnimalUid:calf.animalUid,
+      calfSyncRecordId:`calving:${record.id}`,
       updatedAt: now,
     }, context.cloudEnabled);
 
     const database = await openFarmProDatabase();
     assertAnimalSyncContext(context);
     await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(['calves', 'calvings'], 'readwrite');
+      const transaction = database.transaction(mother?['calves','calvings','cattle']:['calves','calvings'], 'readwrite');
       const calfStore = transaction.objectStore('calves');
       const calvingStore = transaction.objectStore('calvings');
       const currentCalf = calfStore.get(calf.id);
       const currentCalving = calvingStore.get(id);
       // Check the original rows atomically with the insertion to block late duplicates.
       const currentCalves = calfStore.getAll() as IDBRequest<StoredCalfRecord[]>;
-      let remaining = 3;
+      const currentCows=mother?transaction.objectStore('cattle').getAll():undefined;
+      let remaining = currentCows?4:3;
       let failure: unknown;
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => { failure ??= transaction.error; };
@@ -611,8 +678,10 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
                 String(existing.calvingId || '').trim() === id || isDuplicateCalf([existing], record))) {
             throw new Error('登録対象の記録が変更されました。子牛台帳と分娩記録を確認してください。');
           }
+          if(currentCows&&!sameAnimalSyncRecord(resolveCalvingMother(record,currentCows.result),mother))throw new Error('分娩母の記録が変更されました。');
           // Keep manual and calving-based registrations on one identity rule.
           assertUniqueCalfIdentity(currentCalves.result, calf, undefined);
+          assertAnimalUidWrite(currentCalves.result, calf);
           calfStore.put(calf);
           calvingStore.put(updatedCalving);
         } catch (error) {
@@ -623,11 +692,37 @@ export async function registerCalvingToCalfLedger(id: string): Promise<RegisterC
       currentCalf.onsuccess = commit;
       currentCalving.onsuccess = commit;
       currentCalves.onsuccess = commit;
+      if(currentCows)currentCows.onsuccess=commit;
     });
     assertAnimalSyncContext(context);
     await syncSavedCalfIfEnabled(calf, context);
     const savedCalf = await getRecordById<StoredCalfRecord>('calves', calf.id);
     assertAnimalSyncContext(context);
-    return { ok: true, calf: savedCalf ?? calf, calving: withComputedFields(updatedCalving) };
+    // The calf must be acknowledged before publishing the new child link.
+    const calvingContext=calvingSyncContext();
+    assertAnimalSyncContext(context);
+    const syncedCalving=savedCalf && savedCalf.cloudSyncPending===false && context.cloudEnabled
+      ? await syncSavedCalvingIfEnabled(updatedCalving,calvingContext):updatedCalving;
+    return { ok: true, calf: savedCalf ?? calf, calving: withComputedFields(syncedCalving) };
   });
+}
+
+/** Only retry paid saves from the same account; Free edits still need explicit confirmation.
+ * Caller holds the calving sync lock. The server checks the original revision.
+ */
+export async function retryPendingPortableCalvings(context:CalvingSyncContext):Promise<void> {
+  if(!getFarmProPlan(context.plan).multiDeviceSync||!context.token)return;
+  const rows=await getAllRecords<StoredCalvingRecord>('calvings');
+  const pending=rows.filter(r=>!r.deletedAt&&r.calvingPortableSyncPending&&!r.calvingSyncFreeEditPending&&r.calvingPortableSyncOwner===JSON.stringify([context.farmId,context.userId])&&hasPortableCalving(r));
+  if(!pending.length)return;
+  const [cows,calves]=await Promise.all([getAllRecords('cattle'),getAllRecords('calves')]);
+  for(const row of pending){
+    assertCalvingSyncContext(context);
+    const mother=hasCalvingMotherLink(row)?resolveCalvingMother(row,cows):undefined;
+    const calf=hasCalvingChildLink(row)?resolveCalvingChild(row,calves):undefined;
+    if(hasCalvingMotherLink(row)&&(!mother||mother.cloudSyncPending!==false)||hasCalvingChildLink(row)&&(!calf||calf.cloudSyncPending!==false))continue;
+    const current=await getRecordById<StoredCalvingRecord>('calvings',row.id);
+    assertCalvingSyncContext(context);
+    if(sameAnimalSyncRecord(current,row))await syncSavedCalvingIfEnabled(row,context);
+  }
 }

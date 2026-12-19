@@ -1,3 +1,4 @@
+import {comparableCalvingLinks,hasPortableCalving,localizeReceivedCalving} from './calvingAnimalLink';
 import { getAllRecords } from '../storage/repository';
 import { openFarmProDatabase } from '../storage/db';
 import { getAuthToken, getStoredAuthUser } from './authClient';
@@ -56,6 +57,7 @@ export async function withCalvingSyncRequest<T>(read: (signal: AbortSignal) => P
 function isCloudRecordNewer(cloud: StoredCalvingRecord, local?: StoredCalvingRecord) {
   if (!local) return true;
 
+  if (cloud.cloudUpdatedAt && local.cloudUpdatedAt) return Date.parse(cloud.cloudUpdatedAt)>Date.parse(local.cloudUpdatedAt);
   const cloudUpdatedAt = typeof cloud.updatedAt === 'string'
     ? Date.parse(cloud.updatedAt)
     : Number.NaN;
@@ -94,7 +96,7 @@ async function applyCloudDeletion(
       try {
         assertCalvingSyncContext(context);
         const current = request.result;
-        if (!current || current.calvingSyncFreeEditPending ||
+        if (!current || current.calvingSyncFreeEditPending || current.calvingPortableSyncPending || !comparableCalvingLinks(current,cloud) ||
             (!isCloudRecordNewer(cloud, current) && !isSameDeletion(cloud, current))) return;
         // Read and delete in one transaction: a newer local save must survive.
         // Keep the actual local key type; legacy records can use numeric IDs.
@@ -132,7 +134,7 @@ async function applyCloudRecord(
       try {
         assertCalvingSyncContext(context);
         if (original) {
-          if ((request.result as StoredCalvingRecord | undefined)?.calvingSyncFreeEditPending) return;
+          if ((request.result as StoredCalvingRecord | undefined)?.calvingSyncFreeEditPending || (request.result as StoredCalvingRecord|undefined)?.calvingPortableSyncPending) return;
           if (!sameAnimalSyncRecord(request.result, original)) return;
           if (cloud.id !== original.id) throw new Error('受信した分娩記録の対象が一致しません。');
         } else if ((request.result as StoredCalvingRecord[]).some(record => String(record.id) === String(cloud.id))) {
@@ -196,12 +198,15 @@ async function receiveCalvingRecords(context: CalvingSyncContext) {
     const localRecord = localById.get(id);
     // A Free edit is awaiting an explicit paid save, regardless of business
     // timestamps. Neither a newer live row nor a tombstone can acknowledge it.
-    if (localRecord?.calvingSyncFreeEditPending) continue;
-    const { calvingSyncFreeEditPending: _remotePending, ...cloudBusiness } = cloudRecord;
-    const normalizedCloudRecord: StoredCalvingRecord = {
-      ...cloudBusiness,
-      id: localRecord?.id ?? id,
-    };
+    if (localRecord?.calvingSyncFreeEditPending || localRecord?.calvingPortableSyncPending || (localRecord&&!comparableCalvingLinks(localRecord,cloudRecord))) continue;
+    const { calvingSyncFreeEditPending: _remotePending, calvingPortableSyncPending:_portablePending,calvingPortableSyncOwner:_owner,...cloudBusiness } = cloudRecord;
+    const incoming: StoredCalvingRecord = {...cloudBusiness,id:localRecord?.id??id};
+    const needsLocalization=hasPortableCalving(incoming) || incoming.cattleId!==undefined ||
+      incoming.calfId!==undefined || localRecord?.cattleId!==undefined || localRecord?.calfId!==undefined;
+    const normalizedCloudRecord: StoredCalvingRecord = needsLocalization && !incoming.deletedAt
+      ?localizeReceivedCalving(incoming,localRecord,await getAllRecords('cattle'),await getAllRecords('calves'))
+      :incoming;
+    assertCalvingSyncContext(context);
 
     if (normalizedCloudRecord.deletedAt) {
       if (!localRecord) continue;
@@ -230,5 +235,10 @@ async function receiveCalvingRecords(context: CalvingSyncContext) {
 
 export function pullNewerCalvingRecordsFromCloud() {
   // Hold the same lock as deleteCalving through HTTP and local application.
-  return withCalvingSync(receiveCalvingRecords);
+  return withCalvingSync(async context=>{
+    const result=await receiveCalvingRecords(context);
+    const {retryPendingPortableCalvings}=await import('./calvingsApi');
+    await retryPendingPortableCalvings(context);
+    return result;
+  });
 }

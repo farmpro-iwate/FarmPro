@@ -9,6 +9,8 @@ import { FARM_PRO_STORE_NAMES } from '../storage/db';
 import type { Breeding } from '../types/breeding';
 
 vi.mock('../services/api', () => ({
+  getCattleList: vi.fn(async () => [{ id: 'cattle-1', earTag: '7358', name: 'はなみつ', sex: '雌', stage: '繁殖牛' }]),
+  updateCattle: vi.fn(async () => { throw new Error('Already-mature cow must not be promoted'); }),
   getCattle: vi.fn(async () => ({
     id: 'cattle-1',
     earTag: '7358',

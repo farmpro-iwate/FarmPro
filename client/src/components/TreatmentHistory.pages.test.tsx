@@ -89,7 +89,7 @@ describe('投薬を個体カルテと農場ストーリーへ表示', () => {
     expect(screen.queryByText(/内部IDを番号と誤解した記録/)).not.toBeInTheDocument();
     expect(within(table).getAllByRole('link', { name: '確認・編集' })[0])
       .toHaveAttribute('href', '/treatments/101/edit?returnTo=%2Fcalves%2F21');
-    expect(screen.getByRole('link', { name: '投薬を記録' })).toHaveAttribute('href', expect.stringContaining('recordType=%E6%8A%95%E8%96%AC'));
+    expect(screen.getByRole('link', { name: '治療・投薬を記録' })).toHaveAttribute('href', '/treatments/new?calfId=21&targetNumber=0456&targetName=%E7%A2%BA%E8%AA%8D%E5%AD%90%E7%89%9B&returnTo=%2Fcalves%2F21');
     expect(saveRecord).not.toHaveBeenCalled();
   });
 

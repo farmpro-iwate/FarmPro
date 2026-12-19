@@ -1,13 +1,14 @@
+import { makeTreatmentAnimalLink, type TreatmentAnimalLink } from './treatmentAnimalLink';
 /** Verify cattle selected from a card or picker immediately before writing a treatment.
  * Persist portable animal attributes, never a device-local cattle row ID. */
 export type TreatmentCattleIdentity = Readonly<{
   targetType: '成牛';
   targetBirthday: string;
   targetIdentificationNumber?: string;
-}>;
+}> & TreatmentAnimalLink;
 
 type CattleIdentityRow = Readonly<{
-  id: string | number; earTag?: string; name?: string;
+  id: string | number; earTag?: string; name?: string; animalUid?: string; syncId?: string;
   birthday?: string; identificationNumber?: string; deletedAt?: unknown;
 }>;
 type CalfIdentityRow = Readonly<{
@@ -62,6 +63,7 @@ export function verifyTreatmentCattleAtSave(
     throw new Error('同じ耳標番号の個体が複数あります。誤記録を防ぐため保存を中止しました。');
   }
   return {
+    ...makeTreatmentAnimalLink(cattleRecord,'cattle'),
     targetType: '成牛',
     targetBirthday: trimmed(matches[0].birthday).slice(0, 10),
     ...(trimmed(matches[0].identificationNumber)

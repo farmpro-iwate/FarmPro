@@ -28,7 +28,7 @@ describe('Free expense entry with unknown amount', () => {
     vi.stubGlobal('fetch', fetchSpy);
   });
 
-  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   it('preserves an unpriced purchase with no payment method and reports it as pending', async () => {
     const created = await createExpense(fixture);
@@ -44,12 +44,15 @@ describe('Free expense entry with unknown amount', () => {
 
   it('later updates the same record without double counting and distinguishes exact zero', async () => {
     const created = await createExpense(fixture);
-    await updateExpense(created.id, { ...recordToInput(created), amount: '50000' });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(Date.parse(created.updatedAt) + 1000));
+    const updated = await updateExpense(created.id, { ...recordToInput(created), amount: '50000' });
     expect(await getAllRecords('expenses')).toHaveLength(1);
     let monthly = await getMonthlyBalance();
     expect(monthly.rows.find(row => row.yearMonth === '2026-12')?.expenseAmountPendingCount).toBe(0);
     expect(monthly.rows.find(row => row.yearMonth === '2026-12')?.expenseTotalAmount).toBe(50000);
-    await updateExpense(created.id, { ...recordToInput(created), amount: '0' });
+    await expect(updateExpense(created.id, { ...recordToInput(created), amount: '0' })).rejects.toThrow('経費が変更されています');
+    await updateExpense(created.id, { ...recordToInput(updated), amount: '0' });
     monthly = await getMonthlyBalance();
     expect(monthly.rows.find(row => row.yearMonth === '2026-12')?.expenseAmountPendingCount).toBe(0);
     expect(await getAllRecords('expenses')).toHaveLength(1);

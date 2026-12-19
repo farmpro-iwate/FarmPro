@@ -78,7 +78,7 @@ describe('activity store version-4 compatibility', () => {
     local.stores.cattle = [];
     await pullCloudToLocal(cloud, 35);
     expect(mocks.restore).toHaveBeenCalledWith(expect.objectContaining({ schemaVersion: 4,
-      stores: expect.objectContaining({ activityRecords: [] }) }));
+      stores: expect.objectContaining({ activityRecords: [] }) }), expect.any(Function));
     local = { ...parseFarmProBackupJson(JSON.stringify(cloud)), schemaVersion: 5 };
     expect((await getDeviceSyncPreview()).direction).toBe('same');
     expect(localStorage.getItem(baseKey)).toBe(oldSha256);
@@ -99,5 +99,47 @@ describe('activity store version-4 compatibility', () => {
     if (scenario === 'invalid-legacy-activity') cloud.stores.activityRecords = [{ id: 'unexpected-activity' }];
     await expect(pushLocalToCloud()).rejects.toThrow('データ形式が一致しません');
     expect(mocks.upload).not.toHaveBeenCalled();
+  });
+});
+
+describe('snapshot cannot acknowledge individual writes', () => {
+  it.each(['calf','treatment','inventory'])('protects pending %s even if business fingerprints match', async kind => {
+    if (kind === 'inventory') local.stores.metadata = [{ id:'supply-inventory-sync-v1', pending:[{operationId:'test-op'}] }];
+    else if (kind === 'calf') local.stores.calves = [{id:1, cloudSyncPending:true}];
+    else local.stores.treatments = [{id:1, treatmentSyncDeletePending:true}];
+    cloud = structuredClone(local);
+    cloud.stores.calves.forEach(row=>delete row.cloudSyncPending);
+    cloud.stores.treatments.forEach(row=>delete row.treatmentSyncDeletePending);
+    cloud.stores.metadata = [];
+    localStorage.setItem(baseKey, oldSha256);
+    localStorage.setItem('farmpro.localChangePending.compat-farm', 'pending');
+    expect((await getDeviceSyncPreview()).direction).toBe('conflict');
+    await expect(pushLocalChangesToCloudSafely()).rejects.toThrow();
+    await expect(pushLocalToCloud()).rejects.toThrow('未送信');
+    await expect(pullCloudToLocal(cloud,35)).rejects.toThrow('未送信');
+    expect(localStorage.getItem('farmpro.localChangePending.compat-farm')).toBe('pending');
+    expect(localStorage.getItem(baseKey)).toBe(oldSha256);
+    expect(mocks.restore).not.toHaveBeenCalled();
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+  it('rejects a concurrent local edit even when already acknowledged', async () => {
+    local.stores.cattle = [];
+    mocks.restore.mockImplementationOnce(async (_, assertCurrent) => {
+      const current = structuredClone(local.stores);
+      current.calves.push({id:7, name:'受信中の正式保存', cloudSyncPending:false});
+      assertCurrent(current);
+    });
+    await expect(pullCloudToLocal(cloud,35)).rejects.toThrow('受信前の確認後');
+    expect(localStorage.getItem(baseKey)).toBeNull();
+  });
+  it('rejects a concurrent metadata-only outbox', async () => {
+    local.stores.cattle = [];
+    mocks.restore.mockImplementationOnce(async (_, assertCurrent) => {
+      const current = structuredClone(local.stores);
+      current.metadata.push({id:'supply-inventory-sync-v1', pending:[{operationId:'late-op'}]});
+      assertCurrent(current);
+    });
+    await expect(pullCloudToLocal(cloud,35)).rejects.toThrow('未送信');
+    expect(localStorage.getItem(baseKey)).toBeNull();
   });
 });

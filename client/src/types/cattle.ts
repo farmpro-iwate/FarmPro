@@ -15,6 +15,8 @@ export type ImportedOffspringHistory = {
 };
 
 export type Cattle = {
+  /** Internal immutable identity; legacy rows may not have one. */
+  animalUid?: string;
   lifecycle?: AnimalLifecycle;
   id: number;
   earTag: string;
@@ -28,6 +30,8 @@ export type Cattle = {
   blvStatus: string;
   stage?: CattleStage;
   sourceCalfId?: number;
+  /** Stable source ledger ID, verified together with animalUid. */
+  sourceCalfSyncId?: string;
   acquisitionMethod?: CattleAcquisitionMethod;
   acquisitionDate?: string;
   acquisitionPrice?: number;

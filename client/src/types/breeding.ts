@@ -1,6 +1,9 @@
 export type Breeding = {
   id: string | number;
   cowEarTag: string;
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetAnimalKind?: 'cattle';
   cowName: string;
   heatDate: string;
   estrusType?: '自然発情' | '繁殖治療による発情' | '';

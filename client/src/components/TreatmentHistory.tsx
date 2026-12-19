@@ -1,3 +1,4 @@
+import { hasTreatmentAnimalLink, resolveTreatmentAnimalLink } from '../services/treatmentAnimalLink';
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
@@ -69,6 +70,7 @@ function linkedPromotedCattle(row: Row, ledger: LifecycleAnimalLedger): Row | nu
 /** A treatment target is an ear/temporary/public number, not a device-local ID. */
 export function resolveTreatmentAnimal(row: Row, ledger: LifecycleAnimalLedger): { kind: 'cattle' | 'calf'; animal: Row } | null {
   if (row.deletedAt || row.treatmentSyncDeletePending) return null;
+  if (hasTreatmentAnimalLink(row)) return resolveTreatmentAnimalLink(row,ledger);
   // Exact calf identity captured after verifying the calf card. Never infer
   // an unnamed temporary calf from a shared display number or birthday.
   if (text(row.targetCalfId) && text(row.targetCalfNumber)) {

@@ -1,3 +1,4 @@
+import { validateTreatmentAnimalLink } from './treatmentAnimalLink';
 import { isDeepStrictEqual } from 'node:util';
 import { dataPath, readJson, writeJson } from './jsonStore';
 
@@ -6,6 +7,9 @@ export type SyncedTreatmentRecord = {
   recordType?: string;
   breedingTreatmentType?: string;
   targetNumber?: string;
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetAnimalKind?: 'cattle' | 'calf';
   targetName?: string;
   symptom?: string;
   diagnosis?: string;
@@ -207,6 +211,7 @@ export async function syncTreatment(
     const existing = index >= 0 ? records[index] : undefined;
     if (conditions.ifNoneMatch !== undefined && existing) throw new Error('TREATMENT_SYNC_PRECONDITION_FAILED');
     if (existing?.deletedAt) throw new Error('TREATMENT_RECORD_DELETED');
+    await validateTreatmentAnimalLink(input,existing);
     const synced = normalizeRecord({ ...input, id }, existing);
     // A lost ACK may retry its old If-Match only when every business field,
     // unknown field and timestamp is already committed exactly as requested.

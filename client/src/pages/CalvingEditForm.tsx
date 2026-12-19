@@ -1,3 +1,4 @@
+import {hasCalvingMotherLink} from '../services/calvingAnimalLink';
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -150,8 +151,8 @@ export function CalvingEditForm() {
             : Number(form.birthWeightKg)
       };
 
-      await updateCalving(id, payload);
-      setMessage('分娩記録を更新しました。');
+      const saved=await updateCalving(id, payload);
+      setMessage(saved.calvingPortableSyncPending?'分娩記録を端末に保存しました。クラウド反映待ちです。':'分娩記録を更新しました。');
       setTimeout(() => navigate('/calvings'), 700);
     } catch (err) {
       setError(err instanceof Error ? err.message : '分娩記録を更新できませんでした。');
@@ -220,7 +221,8 @@ export function CalvingEditForm() {
                     fullWidth
                     value={form.cowId || ''}
                     onChange={(e) => update('cowId', e.target.value)}
-                    helperText="母牛を耳標番号で識別します。"
+                    InputProps={{readOnly:hasCalvingMotherLink(form)}}
+                    helperText={hasCalvingMotherLink(form)?'登録済みの母牛との紐付けは保持されます。':'母牛を耳標番号で識別します。'}
                   />
                 </Grid>
 
@@ -231,6 +233,7 @@ export function CalvingEditForm() {
                     required
                     value={form.cowName || ''}
                     onChange={(e) => update('cowName', e.target.value)}
+                    InputProps={{readOnly:hasCalvingMotherLink(form)}}
                   />
                 </Grid>
 

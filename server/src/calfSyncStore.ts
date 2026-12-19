@@ -1,11 +1,13 @@
 import { readJson, writeJson } from './jsonStore';
-import { currentFarmId } from './farmContext';
+import { withAnimalLedgerWriteLock, verifyCalfPromotionIdentity } from './animalPromotionIdentity';
 import { isDeepStrictEqual } from 'node:util';
+import { validateAnimalUidWrite } from './animalUidWriteGuard';
 import type { AnimalLifecycle } from './animalLifecycle';
 
 export type SyncedCalfRecord = {
   lifecycle?: AnimalLifecycle;
   id: string;
+  animalUid?: string;
   calvingId?: string;
   calfNumber?: string;
   temporaryCalfNumber?: string;
@@ -48,20 +50,6 @@ export type SyncedCalfRecord = {
 
 const fileName = 'calves-sync.json';
 export type CalfSyncConditions = { ifMatch?: string; ifNoneMatch?: string };
-const queues = new Map<string, Promise<void>>();
-
-async function withFarmSyncLock<T>(action: () => Promise<T>): Promise<T> {
-  const farmId = currentFarmId() || 'farm-demo';
-  const prior = queues.get(farmId) || Promise.resolve();
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  const tail = prior.then(() => gate);
-  queues.set(farmId, tail);
-  await prior;
-  try { return await action(); }
-  finally { release(); if (queues.get(farmId) === tail) queues.delete(farmId); }
-}
-
 function withoutLocalSyncState(record: SyncedCalfRecord): SyncedCalfRecord {
   return Object.fromEntries(Object.entries(record).filter(([key]) =>
     key !== 'cloudSyncPending' && key !== 'syncWarning' && !key.startsWith('animalSync'),
@@ -154,7 +142,7 @@ export async function listSyncedCalves() {
 }
 
 export async function syncCalf(id: string, input: SyncedCalfRecord, conditions: CalfSyncConditions = {}) {
-  return withFarmSyncLock(async () => {
+  return withAnimalLedgerWriteLock(async () => {
   if (!id.trim()) throw new Error('INVALID_CALF_ID');
 
   const records = await readJson<SyncedCalfRecord[]>(fileName, []);
@@ -167,7 +155,9 @@ export async function syncCalf(id: string, input: SyncedCalfRecord, conditions: 
   }
   if (existing?.deletedAt && !input.deletedAt) throw new Error('CALF_RECORD_DELETED');
 
-  const synced = normalizeRecord({ ...input, id }, existing);
+  const animalUid = validateAnimalUidWrite(records, { ...input, id }, existing, { expectedRevision: expected, createOnly: conditions.ifNoneMatch === '*' });
+  const synced = normalizeRecord({ ...input, id, ...(animalUid !== undefined ? { animalUid } : {}) }, existing);
+  await verifyCalfPromotionIdentity(synced, existing);
   // Exact content and updatedAt identify a lost-ACK replay. Return the original
   // result without advancing its revision or rewriting the farm file.
   if (existing && sameRecordContent(synced, normalizeRecord(existing, existing))) {
@@ -189,7 +179,7 @@ export async function syncCalf(id: string, input: SyncedCalfRecord, conditions: 
 }
 
 export async function deleteSyncedCalf(id: string, conditions: CalfSyncConditions = {}) {
-  return withFarmSyncLock(async () => {
+  return withAnimalLedgerWriteLock(async () => {
   if (!id.trim()) throw new Error('INVALID_CALF_ID');
   if (conditions.ifNoneMatch !== undefined) throw new Error('INVALID_CALF_SYNC_CONDITION');
   const expected = expectedRevision(conditions.ifMatch);
@@ -198,9 +188,11 @@ export async function deleteSyncedCalf(id: string, conditions: CalfSyncCondition
   const index = records.findIndex((record) => String(record.id) === id);
   const existing = index >= 0 ? records[index] : undefined;
   if (existing?.deletedAt) return withoutLocalSyncState(existing);
+  if (existing?.animalUid !== undefined) validateAnimalUidWrite(records, existing, existing, { expectedRevision: expected, createOnly: false });
   if (expected !== undefined && (!existing || existing.cloudUpdatedAt !== expected)) {
     throw new Error('CALF_SYNC_PRECONDITION_FAILED');
   }
+  if (existing) await verifyCalfPromotionIdentity(existing, existing, true);
   const now = new Date().toISOString();
   const deleted = normalizeRecord(
     {

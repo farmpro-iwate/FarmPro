@@ -8,7 +8,7 @@ import * as settingsApi from '../services/settingsApi';
 
 vi.mock('../components/CattlePicker', () => ({
   CattlePicker: ({ onSelect }: any) => (
-    <button type="button" onClick={() => onSelect({ earTag: '9130', name: 'はな' })}>牛を選ぶ</button>
+    <button type="button" onClick={() => onSelect({ id: 'cow-9130', earTag: '9130', name: 'はな' })}>牛を選ぶ</button>
   ),
 }));
 vi.mock('../components/SireSearchField', () => ({
@@ -111,7 +111,7 @@ describe('BreedingForm', () => {
       cowName: 'はな',
       heatDate: '2026-09-29',
       breedingStatus: '発情確認',
-    }));
+    }), '1');
     expect(await screen.findByText('個体カルテへ戻った')).toBeInTheDocument();
   });
 
@@ -143,7 +143,7 @@ describe('BreedingForm', () => {
       nextHeatExpectedDate: '2026-10-20',
       pregnancyCheckExpectedDate: '2026-11-10',
       expectedCalvingDate: '2027-07-11',
-    }));
+    }), 'cow-9130');
   });
 
 
@@ -174,7 +174,7 @@ describe('BreedingForm', () => {
       heatDate: '2026-09-29',
       transferDate: '2026-10-07',
       pregnancyCheckExpectedDate: '2026-11-10',
-    }));
+    }), 'cow-9130');
   });
 
   it('編集時に既存の妊娠鑑定結果を未鑑定で上書きしない', async () => {

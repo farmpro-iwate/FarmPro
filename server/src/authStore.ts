@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { readJson, writeJson } from './jsonStore';
+import { runtimeRoot, strictRead, withdrawalCompletions } from './accountLifecycle';
 
 export type FarmProPlanId = 'free' | 'standard' | 'pro';
 
@@ -291,7 +292,7 @@ export function createToken(user: AuthUser) {
   return `${encoded}.${signature}`;
 }
 
-export async function verifyToken(token: string) {
+export async function verifyToken(token: string, options: { readOnly?: boolean } = {}) {
   const [encoded, signature] = token.split('.');
   if (!encoded || !signature) return null;
 
@@ -308,7 +309,19 @@ export async function verifyToken(token: string) {
   }
 
   if (!payload.userId || !payload.farmId || payload.expiresAt < Date.now()) return null;
-
+  if (options.readOnly) {
+    if (!Number.isFinite(payload.expiresAt) || payload.expiresAt <= Date.now()) return null;
+    // Migration inspection must not seed an absent authentication store or demo account.
+    const root = runtimeRoot();
+    const users: unknown = await strictRead(root, USERS_FILE, true);
+    if (users === undefined) return null;
+    if (!Array.isArray(users)) throw new Error('AUTH_STORE_UNAVAILABLE');
+    const closed = await withdrawalCompletions(root);
+    if (closed.some(row => row.userId === payload.userId || row.farmId === payload.farmId)) return null;
+    const matches = users.filter(item => item && item.id === payload.userId && item.farmId === payload.farmId);
+    const user = matches.length === 1 ? matches[0] as FarmProUser : undefined;
+    return user?.active === true && ['owner', 'member'].includes(user.role) ? safeUser(user) : null;
+  }
   const users = await ensureDefaultUser();
   const user = users.find((item) => item.id === payload.userId && item.farmId === payload.farmId && item.active);
   return user ? safeUser(user) : null;

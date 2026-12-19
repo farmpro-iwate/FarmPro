@@ -200,7 +200,8 @@ it('confirms in the real UI, saves through authenticated HTTP, imports expenses,
   expect(phoneSale.syncRecordId).toBe(cloudSale.id);
   const phoneRecords = await phoneExpenses.getExpensesList({ requireCloudSync: true });
   expect(phoneRecords).toHaveLength(1);
-  expect(phoneRecords[0].animalId).toBe('calf-on-pc');
+  // The settlement's confirmed animal must use this device's own key.
+  expect(phoneRecords[0].animalId).toBe('calf-on-phone');
   expect(await phoneStatus.getCloudSettlementDetails(cloudSale.id)).toEqual(registered);
   const phoneSnapshot = await phoneCosts.getOrCreateSaleCostSnapshot(phoneSale);
   expect(phoneProfit.settlementProfit(phoneSale, phoneRecords, phoneSnapshot || undefined)).toMatchObject({

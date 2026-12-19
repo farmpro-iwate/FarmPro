@@ -6,7 +6,7 @@ import { CattleDetail } from './CattleDetail';
 import { createCalving } from '../services/calvingsApi';
 import { createTreatment } from '../services/treatmentApi';
 import { createVaccine } from '../services/vaccineApi';
-import { clearStore, getAllRecords } from '../storage/repository';
+import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
 
 vi.mock('../services/api', () => ({
   getCattle: vi.fn(async () => ({
@@ -75,7 +75,7 @@ describe('分娩・治療・ワクチン保存から個体カルテ反映まで'
   beforeEach(async () => {
     window.localStorage.clear();
     window.sessionStorage.clear();
-    for (const store of ['calvings', 'calves', 'treatments', 'vaccines', 'metadata'] as const) {
+    for (const store of ['cattle', 'calvings', 'calves', 'treatments', 'vaccines', 'metadata'] as const) {
       await clearStore(store);
     }
   });
@@ -86,6 +86,11 @@ describe('分娩・治療・ワクチン保存から個体カルテ反映まで'
   });
 
   it('保存した分娩・治療・ワクチンを同じ牛の個体カルテへ表示する', async () => {
+    // The selected local cattle row must exist before a new calving is bound.
+    await saveRecordPreservingTimestamps('cattle', {
+      id: 'cattle-1', earTag: '7358', name: 'はなみつ', birthday: '2022-01-01', sex: '雌', stage: '繁殖牛',
+      createdAt: '2022-01-01T00:00:00.000Z', updatedAt: '2022-01-01T00:00:00.000Z',
+    });
     await createCalving({
       cowId: '7358',
       cattleId: 'cattle-1',

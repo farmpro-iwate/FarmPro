@@ -1,10 +1,11 @@
 import { FARM_PRO_STORE_NAMES, openFarmProDatabase } from './db';
 import { getStoredAuthUser } from '../services/authClient';
+import { assertNoPendingSnapshotWrites } from '../services/snapshotPendingGuard';
 import type { FarmProBackup } from './backup';
 import type { StoredRecord } from './types';
 
 /** Replace all stores as one IndexedDB transaction, or leave every store unchanged. */
-export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void> {
+export async function restoreFarmProBackup(backup: FarmProBackup, assertCurrentStores?: (stores: FarmProBackup['stores']) => void): Promise<void> {
   // Validate the entire payload before opening a write transaction.
   for (const storeName of FARM_PRO_STORE_NAMES) {
     const records = backup.stores[storeName] as StoredRecord[] | undefined;
@@ -75,7 +76,14 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
             const restored = { ...record };
             // A restored row is not a new formal save by this browser, even
             // when the backup came from this same browser and farm.
-            if (storeName === 'calves') delete restored.animalSyncOrigin;
+            if (storeName === 'calves' || storeName === 'cattle') delete restored.animalSyncOrigin;
+            if (storeName === 'expenses') delete restored.expenseRetryOrigin;
+            if (storeName === 'calvings') delete restored.calvingPortableSyncOwner;
+            // Restored inventory outboxes must not inherit the original device's send authorization.
+            if (storeName === 'metadata' && (String(record.id).startsWith('supply-linked-sync:') ||
+                (record.id === 'supply-inventory-sync-v1' && (!Array.isArray(record.pending) || record.pending.length > 0)))) {
+              delete restored.ownerId;
+            }
             if (storeName === 'treatments') delete restored.treatmentSyncOrigin;
             if (storeName === 'breedings') delete restored.breedingSyncOrigin;
             if (storeName === 'blvTests') delete restored.blvSyncOrigin;
@@ -106,6 +114,7 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
       };
       // A failed count automatically aborts the transaction.
     };
+    const checkVersionThenReplace = () => {
     if (backup.schemaVersion < 5) {
       // Older backups cannot represent these records. Never clear new work
       // while restoring a previously supported backup or cloud snapshot.
@@ -119,6 +128,25 @@ export async function restoreFarmProBackup(backup: FarmProBackup): Promise<void>
       };
     } else {
       checkInventoryThenReplace();
+    }
+    };
+    const protectPending = currentUser.plan === 'standard' || currentUser.plan === 'pro';
+    if (!assertCurrentStores && !protectPending) { checkVersionThenReplace(); return; }
+    const current = {} as FarmProBackup['stores'];
+    let remaining = FARM_PRO_STORE_NAMES.length;
+    for (const name of FARM_PRO_STORE_NAMES) {
+      const request = transaction.objectStore(name).getAll();
+      request.onsuccess = () => {
+        current[name] = request.result as StoredRecord[];
+        if (--remaining !== 0) return;
+        try {
+          verifyOwner();
+          if (protectPending) assertNoPendingSnapshotWrites(current);
+          assertCurrentStores?.(current);
+          checkVersionThenReplace();
+        }
+        catch (error) { fail(error instanceof Error ? error.message : String(error)); }
+      };
     }
   });
 }

@@ -1,3 +1,4 @@
+import { bindNewTreatmentAnimal, retainTreatmentAnimalLink, hasTreatmentAnimalLink } from './treatmentAnimalLink';
 import {
   getAllRecords,
   getRecordById,
@@ -271,10 +272,13 @@ async function presentTreatment(record: Treatment): Promise<Treatment> {
   };
 }
 
-async function normalizeTreatmentInput(input: TreatmentInput): Promise<TreatmentInput> {
+async function normalizeTreatmentInput(input: TreatmentInput, current?: SyncedTreatment): Promise<TreatmentInput> {
+  const normalizedNumber = await normalizeTemporaryTargetNumber(input.targetNumber);
+  const normalized = {...input,targetNumber:normalizedNumber};
+  const link = current ? retainTreatmentAnimalLink({...current,targetNumber:await normalizeTemporaryTargetNumber(current.targetNumber)},normalized) :
+    await Promise.all([getAllRecords('cattle'),getAllRecords('calves')]).then(([cattle,calves])=>bindNewTreatmentAnimal(normalized,{cattle,calves}));
   return {
-    ...input,
-    targetNumber: await normalizeTemporaryTargetNumber(input.targetNumber),
+    ...normalized, ...link,
     nextScheduledDate: input.progress === '回復' ? '' : input.nextScheduledDate,
   };
 }
@@ -540,6 +544,7 @@ async function pullTreatmentChangesFromCloud(context: TreatmentSyncContext) {
     }
 
     if (local) {
+      if (hasTreatmentAnimalLink(local) && ['targetAnimalUid','targetAnimalSyncId','targetAnimalKind'].some(key=>local[key]!==cloud[key])) continue;
       if (local.cloudSyncPending || local.treatmentSyncDeletePending) continue;
       if (!cloudRecordIsNewer(cloud, local)) continue;
 
@@ -665,7 +670,7 @@ export async function createManyTreatments(
   inputs: TreatmentInput[], options?: { onLocalSaved?: (ids: number[]) => void },
 ): Promise<Treatment[]> {
   return withTreatmentSync(async context => {
-    const normalizedInputs = await Promise.all(inputs.map(normalizeTreatmentInput));
+    const normalizedInputs = await Promise.all(inputs.map(input=>normalizeTreatmentInput(input)));
     assertTreatmentSyncContext(context);
     const saved = await createLocalTreatments(normalizedInputs, context, options?.onLocalSaved);
     const acknowledged: SyncedTreatment[] = [];
@@ -680,7 +685,7 @@ export async function updateTreatment(id: string | number, input: TreatmentInput
     assertTreatmentSyncContext(context);
     if (!current) throw new TreatmentSyncConflictError('指定された治療記録が見つかりません。削除後の記録は再作成していません。');
     if (current.treatmentSyncDeletePending) throw new TreatmentSyncConflictError('この治療記録は削除の確認待ちです。同じ記録の削除をもう一度実行し、関連経費の処理を完了してください。');
-    const normalizedInput = await normalizeTreatmentInput(input);
+    const normalizedInput = await normalizeTreatmentInput(input,current);
     assertTreatmentSyncContext(context);
     const syncState = prepareTreatmentSyncState(current, context);
     // Free edits are not acknowledged by the old cloud revision. Retain their
@@ -723,7 +728,7 @@ export async function linkLegacyTreatmentToCalf(
     assertTreatmentSyncContext(context);
     if (!record || record.recordType !== '投薬' || record.deletedAt ||
         record.treatmentSyncDeletePending || record.cloudSyncPending ||
-        record.targetCalfId || record.targetCalfNumber) {
+        record.targetCalfId || record.targetCalfNumber || hasTreatmentAnimalLink(record)) {
       throw new Error('この記録は紐付けできない状態です。記録を読み直してください。');
     }
     const presented = await presentTreatment(record);

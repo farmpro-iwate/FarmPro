@@ -188,10 +188,27 @@ it('normal cattle and calf edits with omitted lifecycle retain formal death and 
   expect(await getRecordById<Calf>('calves', calf.id)).toMatchObject({ lifecycle: deadCalf.lifecycle, managementStatus: '死亡・その他', note: '通常編集' });
 });
 
-it.each([{ managementStatus: '販売済み' }, { managementStatus: '牛台帳へ移行済み' }, { promotedCattleId: 123 }])(
-  'refuses a calf that was sold or promoted after it was selected: %j', async change => {
+it.each([{ managementStatus: '牛台帳へ移行済み' }, { promotedCattleId: 123 }])(
+  'refuses a calf that was promoted after it was selected: %j', async change => {
     const latest = await saveRecordPreservingTimestamps('calves', { ...calf, ...change });
     await expect(updateCalfLifecycle(String(calf.id), death, undefined, calf)).rejects.toThrow('販売済み・牛台帳へ移行済み');
     expect(await getRecordById('calves', calf.id)).toEqual(latest);
   },
 );
+
+it('refuses death registration after a matching completed sale, even before the sold flag is updated', async () => {
+  const sale = { id: 'completed-sale', targetType: '子牛', status: '販売済み', targetNumber: calf.calfNumber,
+    birthday: calf.birthday, calfId: String(calf.id), updatedAt: stamp, createdAt: stamp };
+  await saveRecordPreservingTimestamps('sales', sale);
+  try {
+    await expect(updateCalfLifecycle(String(calf.id), death, undefined, calf)).rejects.toThrow('販売済み・牛台帳へ移行済み');
+    expect(await getRecordById('calves', calf.id)).toEqual(calf);
+  } finally { await clearStore('sales'); await saveRecordPreservingTimestamps('sales', preserved); }
+});
+
+it('does not treat a stale sold flag without a matching sale as proof of sale', async () => {
+  await saveRecordPreservingTimestamps('calves', { ...calf, managementStatus: '販売済み' });
+  const saved = await updateCalfLifecycle(String(calf.id), death, undefined, calf);
+  expect(saved.managementStatus).toBe('死亡・その他');
+  expect(saved.lifecycle?.death?.date).toBe(death.date);
+});

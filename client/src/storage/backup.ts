@@ -1,6 +1,5 @@
 import { getStoredAuthUser } from '../services/authClient';
-import { FARM_PRO_DB_VERSION, FARM_PRO_STORE_NAMES } from './db';
-import { getAllRecords } from './repository';
+import { FARM_PRO_DB_VERSION, FARM_PRO_STORE_NAMES, openFarmProDatabase } from './db';
 import type { StoredRecord, StoreName } from './types';
 
 export interface FarmProBackup {
@@ -18,22 +17,40 @@ export interface FarmProBackup {
 export async function createFarmProBackup(
   appVersion: string,
 ): Promise<FarmProBackup> {
-  const storeEntries = await Promise.all(
-    FARM_PRO_STORE_NAMES.map(async (storeName) => {
-      const records = await getAllRecords<StoredRecord>(storeName);
-      return [storeName, records] as const;
-    }),
-  );
+  // One transaction gives all ledgers and their sync metadata the same
+  // read boundary, including a sale and its linked expenses.
+  const authUser = getStoredAuthUser();
+  const identity = (user: ReturnType<typeof getStoredAuthUser>) =>
+    JSON.stringify([user?.farmId ?? null, user?.id ?? null, user?.active ?? null]);
+  const assertOwner = () => {
+    if (identity(getStoredAuthUser()) !== identity(authUser)) {
+      throw new Error('バックアップ中にログイン農場が変わりました。保存を中止しました。');
+    }
+  };
+  const db = await openFarmProDatabase();
+  assertOwner();
+  const stores = await new Promise<FarmProBackup['stores']>((resolve, reject) => {
+    const tx = db.transaction(FARM_PRO_STORE_NAMES, 'readonly');
+    const result = {} as FarmProBackup['stores'];
+    tx.oncomplete = () => {
+      try { assertOwner(); resolve(result); } catch (error) { reject(error); }
+    };
+    tx.onabort = () => reject(tx.error ?? new Error('バックアップの読み取りを中止しました。'));
+    tx.onerror = () => reject(tx.error ?? new Error('バックアップを読み取れませんでした。'));
+    for (const name of FARM_PRO_STORE_NAMES) {
+      const request = tx.objectStore(name).getAll();
+      request.onsuccess = () => { result[name] = request.result as StoredRecord[]; };
+    }
+  });
+  assertOwner();
 
-  const metadataRecords =
-    storeEntries.find(([storeName]) => storeName === 'metadata')?.[1] ?? [];
+  const metadataRecords = stores.metadata;
   const farmSettingsRecord = metadataRecords.find(
     (record) =>
       typeof record.farmName === 'string' &&
       record.farmName.trim().length > 0,
   );
 
-  const authUser = getStoredAuthUser();
   const authenticatedFarmId = String(authUser?.farmId || '').trim();
   const farmName =
     typeof farmSettingsRecord?.farmName === 'string'
@@ -58,10 +75,7 @@ export async function createFarmProBackup(
     appVersion,
     exportedAt: new Date().toISOString(),
     farm,
-    stores: Object.fromEntries(storeEntries) as Record<
-      StoreName,
-      StoredRecord[]
-    >,
+    stores,
   };
 }
 

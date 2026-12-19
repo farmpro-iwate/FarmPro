@@ -63,8 +63,10 @@ afterEach(async () => {
 it.each(['', '耳標未装着', '9131', '0', 'はる'])('preserves the cloud name %j without inventing an ear-tag status or writing back', async name => {
   const local = await seedCalf({ name: '以前の名号' });
   const remote = { ...remoteCalf(local), name, updatedAt: cloudTime };
-  const transport = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+  const transport = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     expect(init?.method || 'GET').toBe('GET');
+    if (String(input) === '/api/sales/record-sync') return Response.json([]);
+    expect(String(input)).toBe('/api/calves/record-sync');
     return Response.json([remote]);
   });
   vi.stubGlobal('fetch', transport);
@@ -73,7 +75,9 @@ it.each(['', '耳標未装着', '9131', '0', 'はる'])('preserves the cloud nam
   expect((await getRecordById<StoredCalf>('calves', local.id))?.name).toBe('以前の名号');
   expect((await getCalfList())[0].name).toBe(name);
   expect((await getRecordById<StoredCalf>('calves', local.id))?.name).toBe(name);
-  expect(transport).toHaveBeenCalledTimes(2);
+  expect(transport.mock.calls.filter(([path]) => String(path) === '/api/calves/record-sync')).toHaveLength(2);
+  expect(transport.mock.calls.filter(([path]) => String(path) === '/api/sales/record-sync')).toHaveLength(2);
+  expect(transport).toHaveBeenCalledTimes(4);
 });
 
 it('keeps other calf reads and edits available while promotion cost lookup is stalled', async () => {
@@ -141,10 +145,15 @@ it('keeps a Free edit local after upgrading, without giving it automatic retry o
   const original = await seedCalf();
   const user = JSON.parse(window.localStorage.getItem('farmpro.authUser')!);
   window.localStorage.setItem('farmpro.authUser', JSON.stringify({ ...user, plan: 'free' }));
-  const transport = vi.fn(async () => Response.json([{
+  const transport = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(init?.method || 'GET').toBe('GET');
+    if (String(input) === '/api/sales/record-sync') return Response.json([]);
+    expect(String(input)).toBe('/api/calves/record-sync');
+    return Response.json([{
     ...remoteCalf(original), note: 'Other device edit', updatedAt: '2099-01-01T00:00:00.000Z',
     cloudUpdatedAt: '2099-01-01T00:00:00.000Z',
-  }]));
+  }]);
+  });
   vi.stubGlobal('fetch', transport);
   const saved = await updateCalf('1', calfInput('Free local edit'));
   expect(transport).not.toHaveBeenCalled();
@@ -152,7 +161,9 @@ it('keeps a Free edit local after upgrading, without giving it automatic retry o
   await getCalfList();
   expect((await getRecordById<StoredCalf>('calves', 1))?.note).toBe('Free local edit');
   expect(await retryPendingCalfSync()).toBe(0);
-  expect(transport).toHaveBeenCalledTimes(1);
+  expect(transport.mock.calls.filter(([path]) => String(path) === '/api/calves/record-sync')).toHaveLength(1);
+  expect(transport.mock.calls.filter(([path]) => String(path) === '/api/sales/record-sync')).toHaveLength(1);
+  expect(transport).toHaveBeenCalledTimes(2);
   expect(saved.cloudSyncPending).toBe(true);
   expect(saved.animalSyncOrigin).toBeUndefined();
 });
@@ -568,8 +579,10 @@ it('clears a restored pending calf only when the exact cloud revision and conten
     animalSyncOrigin: undefined, animalSyncBase: undefined, animalSyncAttempt: undefined,
   });
   const cloud = remoteCalf(original);
-  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     expect(init?.method || 'GET').toBe('GET');
+    if (String(input) === '/api/sales/record-sync') return Response.json([]);
+    expect(String(input)).toBe('/api/calves/record-sync');
     return Response.json([cloud]);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -581,7 +594,9 @@ it('clears a restored pending calf only when the exact cloud revision and conten
     cloudSyncPending: false, cloudUpdatedAt: cloudTime,
   });
   expect(confirmed?.animalSyncOrigin).toBeUndefined();
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock.mock.calls.filter(([path]) => String(path) === '/api/calves/record-sync')).toHaveLength(1);
+  expect(fetchMock.mock.calls.filter(([path]) => String(path) === '/api/sales/record-sync')).toHaveLength(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(await retryPendingCalfSync()).toBe(0);
 });
 
@@ -598,14 +613,18 @@ it.each(['changed', 'deleted', 'different-id'] as const)(
         ? { ...remote, deletedAt: cloudTime }
         : { ...remote, id: 'manual-calf:other-animal' };
     const before = await getRecordById<StoredCalf>('calves', original.id);
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(init?.method || 'GET').toBe('GET');
+      if (String(input) === '/api/sales/record-sync') return Response.json([]);
+      expect(String(input)).toBe('/api/calves/record-sync');
       return Response.json([incoming]);
     });
     vi.stubGlobal('fetch', fetchMock);
     await getCalfList();
     expect(await getRecordById<StoredCalf>('calves', original.id)).toEqual(before);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([path]) => String(path) === '/api/calves/record-sync')).toHaveLength(1);
+  expect(fetchMock.mock.calls.filter(([path]) => String(path) === '/api/sales/record-sync')).toHaveLength(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -726,15 +745,22 @@ it.each(['createdAt', 'memo'] as const)('does not acknowledge a lost response if
 it('does not assign another calf cloud ID to a legacy row when the same ear tag has a conflicting identification number', async () => {
   const local = await seedCalf({ syncRecordId: undefined, cloudUpdatedAt: undefined,
     calfNumber: '6613', identificationNumber: '1111111111' });
-  const transport = vi.fn(async () => Response.json([{
+  const transport = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(init?.method || 'GET').toBe('GET');
+    if (String(input) === '/api/sales/record-sync') return Response.json([]);
+    expect(String(input)).toBe('/api/calves/record-sync');
+    return Response.json([{
     ...local, id: 'manual-calf:other-identity', identificationNumber: '2222222222',
     updatedAt: cloudTime, cloudUpdatedAt: cloudTime,
-  }]));
+  }]);
+  });
   vi.stubGlobal('fetch', transport);
   await getCalfList();
   expect(await getAllRecords('calves')).toEqual([local]);
   await expect(deleteCalf(local.id)).rejects.toThrow('同期先の子牛を特定できない');
-  expect(transport).toHaveBeenCalledTimes(1);
+  expect(transport.mock.calls.filter(([path]) => String(path) === '/api/calves/record-sync')).toHaveLength(1);
+  expect(transport.mock.calls.filter(([path]) => String(path) === '/api/sales/record-sync')).toHaveLength(1);
+  expect(transport).toHaveBeenCalledTimes(2);
 });
 
 it('can receive an ear-tag correction for a legacy row when its nonempty identification number agrees', async () => {

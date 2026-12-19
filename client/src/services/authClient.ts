@@ -47,7 +47,7 @@ async function readErrorMessage(response: Response): Promise<string> {
   }
 }
 
-function readStoredAuthUserRaw(): AuthUser | null {
+export function readStoredAuthUserRaw(): AuthUser | null {
   const raw = window.localStorage.getItem(AUTH_USER_KEY);
   if (!raw) return null;
   try {

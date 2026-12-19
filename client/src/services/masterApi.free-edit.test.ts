@@ -192,3 +192,57 @@ describe('master Free edits survive later cloud reads', () => {
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
 });
+
+describe('master batch receive identity safety', () => {
+  const seed = (id: number, name: string, syncId: string): Stored => ({
+    id, category: 'feed', name, syncId, active: true,
+    createdAt: originalDate, updatedAt: originalDate,
+  });
+  const remote = (id: string, name: string, legacyId: number): Cloud => ({
+    id, category: 'feed', name, legacyId, active: true,
+    createdAt: future, updatedAt: future, cloudUpdatedAt: future,
+  });
+  function receive(rows: Cloud[]) {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(rows)));
+  }
+
+  it('imports every new row when a preferred ID overlaps the fallback sequence, and repeated pulls are idempotent', async () => {
+    const existing = [seed(1, 'fixture existing A', 'existing-a'), seed(2, 'fixture existing B', 'existing-b')];
+    for (const row of existing) await saveRecordPreservingTimestamps('masters', row);
+    receive([remote('new-a', 'fixture new A', 3), remote('new-b', 'fixture new B', 1),
+      remote('new-c', 'fixture new C', 3)]);
+    await getMasterListForPageOpen();
+    const rows = await getAllRecords<Stored>('masters');
+    expect(rows).toHaveLength(5);
+    expect(new Set(rows.map(row => row.id)).size).toBe(5);
+    expect(rows.map(row => row.syncId).sort()).toEqual(['existing-a', 'existing-b', 'new-a', 'new-b', 'new-c']);
+    for (const row of existing) expect(await getRecordById('masters', row.id)).toEqual(row);
+    await getMasterListForPageOpen();
+    expect(await getAllRecords<Stored>('masters')).toEqual(rows);
+  });
+
+  it.each(['update', 'delete'] as const)('preserves ambiguous existing sync IDs during remote %s', async action => {
+    const existing = [seed(1, 'fixture first', 'ambiguous'), seed(2, 'fixture second', 'ambiguous')];
+    for (const row of existing) await saveRecordPreservingTimestamps('masters', row);
+    receive([{ ...remote('ambiguous', 'fixture first', 1), ...(action === 'delete' ? { deletedAt: future } : {}) }]);
+    await getMasterListForPageOpen();
+    expect(await getAllRecords<Stored>('masters')).toEqual(existing);
+  });
+
+  it('does not replace a different existing sync ID just because its name matches', async () => {
+    const existing = seed(1, 'fixture same name', 'original-id');
+    await saveRecordPreservingTimestamps('masters', existing);
+    receive([remote('different-id', existing.name, 1)]);
+    await getMasterListForPageOpen();
+    expect(await getAllRecords<Stored>('masters')).toEqual([existing]);
+  });
+
+  it('does not arbitrarily merge ambiguous names or duplicate remote identities', async () => {
+    const existing = [seed(1, 'fixture same name', 'first'), seed(2, 'fixture same name', 'second')];
+    for (const row of existing) await saveRecordPreservingTimestamps('masters', row);
+    receive([remote('first', 'fixture same name', 1), remote('duplicate', 'fixture new A', 3),
+      remote('duplicate', 'fixture new B', 4)]);
+    await getMasterListForPageOpen();
+    expect(await getAllRecords<Stored>('masters')).toEqual(existing);
+  });
+});
