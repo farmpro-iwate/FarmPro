@@ -25,7 +25,7 @@ export async function getCattleSaleProductionCostBreakdown(
   const id = String(cattleId);
   const [cattleList, feedCost, expenseTotals, farmExpense] = await Promise.all([
     getAllRecords<Cattle>('cattle'),
-    getAnimalFeedCostTotal('cattle', id),
+    getAnimalFeedCostTotal('cattle', id, earTag),
     getAnimalExpenseTotals('cattle', id, earTag),
     Promise.all([
       getCattleFarmExpenseAllocation(id).catch(() => 0),
