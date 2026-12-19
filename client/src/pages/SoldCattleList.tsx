@@ -243,7 +243,7 @@ export function SoldCattleList() {
           name: String(matched?.name || sale.targetName || '-'),
           earTag: String(matched?.earTag || sale.targetNumber || '-'),
           salePrice: numericValue(sale.salePrice),
-          productionCost: sale.productionCostSnapshot === undefined ? null : Number(sale.productionCostSnapshot),
+          productionCost: numericValue(sale.productionCostSnapshot),
           profit: profitNeedsReview ? null : calculation.profit ?? null,
           profitNeedsReview,
           statement,
@@ -257,7 +257,7 @@ export function SoldCattleList() {
   const statementYen = (row: SoldCattleRow, field: 'deductions' | 'net') =>
     row.statement.status === 'unavailable' ? '要確認' : yen(row.statement[field]);
   const profitYen = (row: SoldCattleRow) => row.profitNeedsReview ? '要確認'
-    : row.profit === null && row.statement.status === 'confirmed' ? '未確定' : yen(row.profit);
+    : row.profit === null ? (row.statement.status === 'confirmed' ? '未確定' : '要確認') : yen(row.profit);
 
   async function handleDelete(row: SoldCattleRow) {
     const label = row.name || row.earTag || 'この販売記録';
@@ -328,7 +328,7 @@ export function SoldCattleList() {
                       <TableCell align="right">{yen(row.salePrice)}</TableCell>
                       <TableCell align="right">{statementYen(row, 'deductions')}</TableCell>
                       <TableCell align="right">{statementYen(row, 'net')}</TableCell>
-                      <TableCell align="right">{yen(row.productionCost)}</TableCell>
+                      <TableCell align="right">{row.productionCost === null ? '要確認' : yen(row.productionCost)}</TableCell>
                       <TableCell align="right">{yen(row.breakdown?.farmCommon === undefined ? null : Number(row.breakdown.farmCommon))}</TableCell>
                       <TableCell align="right"><Typography fontWeight={900}>{profitYen(row)}</Typography></TableCell>
                       <TableCell align="center">
@@ -371,7 +371,7 @@ export function SoldCattleList() {
                       <Stack direction="row" justifyContent="space-between"><Typography>販売額</Typography><Typography fontWeight={800}>{yen(row.salePrice)}</Typography></Stack>
                       <Stack direction="row" justifyContent="space-between"><Typography>精算控除額</Typography><Typography fontWeight={800}>{statementYen(row, 'deductions')}</Typography></Stack>
                       <Stack direction="row" justifyContent="space-between"><Typography>差引精算額</Typography><Typography fontWeight={800}>{statementYen(row, 'net')}</Typography></Stack>
-                      <Stack direction="row" justifyContent="space-between"><Typography>生産費</Typography><Typography fontWeight={800}>{yen(row.productionCost)}</Typography></Stack>
+                      <Stack direction="row" justifyContent="space-between"><Typography>生産費</Typography><Typography fontWeight={800}>{row.productionCost === null ? '要確認' : yen(row.productionCost)}</Typography></Stack>
                       <Stack direction="row" justifyContent="space-between">
                         <Typography>農場共通経費</Typography>
                         <Typography fontWeight={800}>

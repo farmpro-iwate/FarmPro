@@ -19,7 +19,7 @@ export async function getRetainedCalfProductionCost(sourceCalfId: number): Promi
   const calfId = String(sourceCalfId);
   const earTag = String(calf.calfNumber || '');
   const [feedCost, expenseTotals, farmExpense, acquisitionAllocation] = await Promise.all([
-    getAnimalFeedCostTotal('calf', calfId).catch(() => 0),
+    getAnimalFeedCostTotal('calf', calfId, earTag),
     getAnimalExpenseTotals('calf', calfId, earTag).catch(() => ({
       medical: 0,
       breeding: 0,

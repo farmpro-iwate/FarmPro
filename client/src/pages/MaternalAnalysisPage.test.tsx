@@ -178,11 +178,12 @@ describe('market comparison in mother analysis', () => {
     open('/analysis?scope=offspring');
     expect(await screen.findByText('市場平均：0件（端末内のみ。複数端末同期はStandard / Proプラン）')).toBeVisible();
     vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValueOnce({
-      context: {...marketContext, cloudEnabled:true, planId:'standard'}, references:[], invalidCount:0,
+      context: {...marketContext, cloudEnabled:true, planId:'standard'}, references:[], invalidCount:0, confirmationSets:[],
     });
     fireEvent.click(screen.getByRole('button',{name:'市場平均の同期を確認する'}));
     expect(await screen.findByText('市場平均：0件（クラウド同期確認済み）')).toBeVisible();
     expect(getMarketBenchmarkSnapshot).toHaveBeenLastCalledWith({includeConfirmations:true,verifySession:true});
+    expect(screen.queryByRole('button',{name:'市場平均の同期を確認する'})).not.toBeInTheDocument();
   });
   it('separates received averages from local sale price confirmation', async () => {
     const group = { date:'2025-10-02', market:'検証市場', sex:'去勢' as const };
@@ -213,6 +214,7 @@ describe('market comparison in mother analysis', () => {
     });
     open('/analysis?scope=offspring');
     expect(await screen.findByText(/価格比較の確認情報：共有照合済み 1件/)).toBeVisible();
+    expect(screen.queryByRole('button',{name:'市場平均の同期を確認する'})).not.toBeInTheDocument();
     const table=screen.getByRole('table',{name:'母牛別の産子販売成績'});
     expect(within(table).getByText('+50,000円（税込）')).toBeVisible();
     expect(ref.confirmedSaleKeys).toEqual([]);
@@ -224,6 +226,19 @@ describe('market comparison in mother analysis', () => {
     });
     open('/analysis?scope=offspring');
     expect(await screen.findByText('市場平均の同期を確認できません：通信確認エラー')).toBeVisible();
+    const retry=screen.getByRole('button',{name:'市場平均の同期を確認する'});
+    expect(retry).toBeEnabled();
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValueOnce({context:{...marketContext,cloudEnabled:true,planId:'standard'},references:[],invalidCount:0,confirmationSets:[]});
+    fireEvent.click(retry);
+    expect(await screen.findByText('市場平均：0件（クラウド同期確認済み）')).toBeVisible();
+    expect(screen.queryByRole('button',{name:'市場平均の同期を確認する'})).not.toBeInTheDocument();
+  });
+  it.each([{syncIssueCount:1},{confirmationSyncError:'共有確認エラー'}])('keeps retry until unresolved cloud states are cleared: %j', async issue=>{
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({
+      context:{...marketContext,cloudEnabled:true,planId:'standard'},references:[],invalidCount:0,confirmationSets:[],...issue,
+    });
+    open('/analysis?scope=offspring');
+    await screen.findByText('syncIssueCount' in issue ? /市場平均の同期に未確認の記録/ : '共有確認エラー');
     expect(screen.getByRole('button',{name:'市場平均の同期を確認する'})).toBeEnabled();
   });
   it('registers weight alone without tax confirmation and immediately displays the market weight difference', async () => {

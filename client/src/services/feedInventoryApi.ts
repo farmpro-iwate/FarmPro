@@ -1,3 +1,4 @@
+import { sumPortableFeedCosts, type FeedIdentityAnimal } from './feedAllocationIdentity';
 ﻿import {
   deleteRecord,
   getAllRecords,
@@ -540,11 +541,22 @@ export async function getFeedInventoryList(): Promise<
 export async function getAnimalFeedCostTotal(
   animalType: 'calf' | 'cattle',
   animalId: string,
+  expectedEarTag = '',
 ): Promise<number> {
   const targetId = String(animalId || '').trim();
   if (!targetId) return 0;
 
   const records = await getFeedInventoryList();
+  // Keep the original device-only Free calculation unchanged. Records with
+  // cloud history remain protected even after a downgrade to Free.
+  const portable = shouldUseCloudSync() || records.some(row => {
+    const synced = row as SyncedFeedInventoryRecord;
+    return Boolean(synced.cloudUpdatedAt || synced.cloudSyncPending);
+  });
+  if (portable) {
+    const animals = await getAllRecords<FeedIdentityAnimal>(animalType === 'calf' ? 'calves' : 'cattle');
+    return sumPortableFeedCosts(records, animals, animalType, targetId, expectedEarTag);
+  }
   return records.reduce((total, record) => {
     if (record.transactionType !== '出庫' || !record.costing) return total;
 

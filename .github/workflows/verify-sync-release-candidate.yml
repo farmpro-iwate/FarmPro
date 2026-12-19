@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/verify-sync-release-candidate.yml'
       - 'client/src/services/marketBenchmark*.ts'
+      - 'client/src/services/feedAllocationIdentity*.ts'
+      - 'client/src/services/feedInventoryApi.ts'
+      - 'client/src/services/calfProductionCost.ts'
+      - 'client/src/services/cattleSaleProductionCost.ts'
       - 'server/src/marketBenchmark*.ts'
       - 'server/src/routes/marketBenchmarkSync.ts'
 permissions:

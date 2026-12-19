@@ -99,6 +99,7 @@ describe('SoldCattleList registered settlements', () => {
     expect((await screen.findAllByText('490,000円')).length).toBe(2);
     expect(screen.getAllByText('10,000円')).toHaveLength(2);
     expect(screen.getAllByText('未確定')).toHaveLength(2);
+    expect(screen.getAllByText('要確認')).toHaveLength(2);
     expect(cloudSettlement.getCloudSettlementDetails).toHaveBeenCalledWith(sale.syncRecordId);
   });
 

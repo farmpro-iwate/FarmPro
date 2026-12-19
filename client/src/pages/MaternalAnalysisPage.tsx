@@ -444,7 +444,9 @@ export function MaternalAnalysisPage() {
           {!!legacyCandidates.length && <Button variant="outlined" onClick={()=>void shareExistingConfirmations()} disabled={marketLoading||sharingConfirmations}>この端末で確認済みの価格比較 {legacyCandidates.reduce((n,p)=>n+p.proofs.length,0)}件を共有する</Button>}
           {confirmationMessage && <Alert severity="info">{confirmationMessage}</Alert>}
         </>}
-        <Button variant="outlined" onClick={() => void refreshMarket(true)} disabled={marketLoading||sharingConfirmations} sx={{minHeight:44, alignSelf:'flex-start'}}>市場平均の同期を確認する</Button>
+        {(!marketSnapshot || !marketSnapshot.context.cloudEnabled || marketError || marketSnapshot.syncError ||
+          marketSnapshot.syncIssueCount || marketSnapshot.confirmationSyncError || !marketSnapshot.confirmationSets || sharedComparison.held > 0) &&
+          <Button variant="outlined" onClick={() => void refreshMarket(true)} disabled={marketLoading||sharingConfirmations} sx={{minHeight:44, alignSelf:'flex-start'}}>市場平均の同期を確認する</Button>}
       </Stack>}
       {scope === 'farm' && <FarmPerformancePanel analysis={analysis} asOf={asOf} />}
       {scope === 'renewal' && snapshot && <MotherRenewalPanel snapshot={snapshot} analysis={analysis} asOf={asOf} references={sharedComparison.references} marketError={marketError} />}

@@ -10,7 +10,7 @@ export async function getCalfProductionCostFixed(calfId: string | number, earTag
   const calves = await getAllRecords<Calf>('calves');
   const calf = calves.find((item) => String(item.id) === id);
   const [feedCost, expenses, farmExpense] = await Promise.all([
-    getAnimalFeedCostTotal('calf', id),
+    getAnimalFeedCostTotal('calf', id, earTag),
     getAnimalExpenseTotals('calf', id, earTag),
     getCalfFarmExpenseAllocation(id).catch(() => 0),
   ]);
