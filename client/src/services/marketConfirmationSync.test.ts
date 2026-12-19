@@ -41,7 +41,8 @@ describe('portable confirmations: share only explicit complete selections',()=>{
    expect(legacyMarketConfirmationCandidates([pc],[{...set,proofs:[]}],[child],[row])).toEqual([]);
    expect(legacyMarketConfirmationCandidates([pc],undefined,[child],[row])).toEqual([]);
    expect(planMarketConfirmationSubmission(pc,pc,undefined,[child],[row],[])).toBeNull();
-   expect(planMarketConfirmationSubmission({...pc,marketSyncPending:true},pc,undefined,[child],[row],[sale.fingerprint])).toBeNull();
+   const pending:SyncableMarket={...pc,marketSyncPending:true};
+   expect(planMarketConfirmationSubmission(pending,pc,undefined,[child],[row],[sale.fingerprint])).toBeNull();
    expect(planMarketConfirmationSubmission(pc,pc,set,[child],[{...row,syncRecordId:'different'}],[sale.fingerprint])).toBeNull();
    const revoke=planMarketConfirmationSubmission({...pc,confirmedSaleKeys:[]},pc,set,[child],[row],[sale.fingerprint]);
    expect(revoke).toMatchObject({expectedRevision:1,proofs:[]});
