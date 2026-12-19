@@ -1,5 +1,5 @@
 import { Router, type Response } from 'express';
-import { listMarketReferences, saveMarketReference } from '../marketBenchmarkSyncStore';
+import { listMarketReferences, saveMarketReference, listMarketConfirmationSets, saveMarketConfirmationSet } from '../marketBenchmarkSyncStore';
 export const marketBenchmarkSyncRouter=Router();
 function farm(res:Response) {
   const user=res.locals.authUser;
@@ -22,5 +22,16 @@ marketBenchmarkSyncRouter.put('/',async(req,res)=>{
   res.set('Cache-Control','no-store'); const id=farm(res);if(!id)return;
   if(req.body?.farmId!==id){failure(res,new Error('MARKET_FARM_MISMATCH'));return;}
   try{res.json({farmId:id,reference:await saveMarketReference(id,req.body?.reference,req.body?.expectedRevision)});}
+  catch(error){failure(res,error);}
+});
+
+marketBenchmarkSyncRouter.get('/confirmations-v2',async(_req,res)=>{
+  res.set('Cache-Control','no-store'); const id=farm(res);if(!id)return;
+  try{res.json({farmId:id,sets:await listMarketConfirmationSets(id)});}catch(error){failure(res,error);}
+});
+marketBenchmarkSyncRouter.put('/confirmations-v2',async(req,res)=>{
+  res.set('Cache-Control','no-store'); const id=farm(res);if(!id)return;
+  if(req.body?.farmId!==id){failure(res,new Error('MARKET_FARM_MISMATCH'));return;}
+  try{res.json({farmId:id,set:await saveMarketConfirmationSet(id,req.body?.confirmation)});}
   catch(error){failure(res,error);}
 });

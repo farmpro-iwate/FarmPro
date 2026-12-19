@@ -92,3 +92,97 @@ export async function saveMarketReference(farmId:string, input:unknown, expected
     return saved;
   });
 }
+
+/** Separate v2 confirmation sets. v1 reference payload and file stay unchanged.
+ * A set is a farm-scoped replacement with CAS; an empty set preserves revocation. */
+export type MarketConfirmationProof = {
+  version: 1; saleSyncId: string; targetNumber: string; birthday: string;
+  date: string; market: string; sex: MarketReferenceValues['sex']; price: number;
+  taxBasis: '税込' | '税抜'; averageYen: number | null; overallAverageYen: number | null;
+};
+export type MarketConfirmationSet = {
+  id: string; referenceRevision: number; revision: number; proofs: MarketConfirmationProof[];
+};
+const confirmationFile = 'market-confirmation-sync-v2.json';
+const validRevision = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+const boundedText = (v: unknown, max: number): v is string =>
+  typeof v === 'string' && !!v && v.trim() === v && v.length <= max;
+const exactKeys = (v: object, keys: string[]) =>
+  Object.keys(v).length === keys.length && keys.every(k => Object.prototype.hasOwnProperty.call(v,k));
+function parseProof(input: unknown, id: string): MarketConfirmationProof {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      !exactKeys(input,['version','saleSyncId','targetNumber','birthday','date','market','sex','price','taxBasis','averageYen','overallAverageYen']))
+    throw new Error('MARKET_INVALID');
+  const p = input as MarketConfirmationProof;
+  if (p.version !== 1 || !boundedText(p.saleSyncId,300) || !boundedText(p.targetNumber,128) ||
+      !validDate(p.birthday) || !validDate(p.date) || p.birthday > p.date ||
+      !boundedText(p.market,200) || normalizeMarket(p.market) !== p.market ||
+      !['雄','去勢','雌'].includes(p.sex) || id !== prefix + JSON.stringify([p.date,p.market,p.sex]) ||
+      !Number.isSafeInteger(p.price) || p.price < 0 || !['税込','税抜'].includes(p.taxBasis) ||
+      !validNumber(p.averageYen,true) || !validNumber(p.overallAverageYen,true) ||
+      p.averageYen === null && p.overallAverageYen === null) throw new Error('MARKET_INVALID');
+  return {version:1,saleSyncId:p.saleSyncId,targetNumber:p.targetNumber,birthday:p.birthday,date:p.date,
+    market:p.market,sex:p.sex,price:p.price,taxBasis:p.taxBasis,averageYen:p.averageYen,overallAverageYen:p.overallAverageYen};
+}
+function parseProofs(raw: unknown, id: string): MarketConfirmationProof[] {
+  if (!Array.isArray(raw) || raw.length > 1000) throw new Error('MARKET_INVALID');
+  const proofs = raw.map(p => parseProof(p,id)).sort((a,b)=>a.saleSyncId < b.saleSyncId ? -1 : a.saleSyncId > b.saleSyncId ? 1 : 0);
+  if (new Set(proofs.map(p=>p.saleSyncId)).size !== proofs.length) throw new Error('MARKET_INVALID');
+  return proofs;
+}
+function matchesReference(set: MarketConfirmationSet, ref: CloudMarketReference) {
+  return set.referenceRevision === ref.revision && set.proofs.every(p =>
+    p.taxBasis === ref.taxBasis && p.averageYen === ref.averageYen && p.overallAverageYen === ref.overallAverageYen);
+}
+async function readConfirmationSets(root: string, farmId: string, refs: CloudMarketReference[]): Promise<MarketConfirmationSet[]> {
+  const raw: unknown = await strictRead(root,'farms/'+farmId+'/'+confirmationFile,true);
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new Error('MARKET_STORAGE');
+  const ids = new Set<string>(), sets: MarketConfirmationSet[] = [];
+  for (const value of raw) {
+    try {
+      if (!value || typeof value !== 'object' || Array.isArray(value) ||
+          !exactKeys(value,['id','referenceRevision','revision','proofs'])) throw new Error();
+      const {id,referenceRevision,revision,proofs} = value as MarketConfirmationSet;
+      const ref=refs.find(r=>r.id===id);
+      if (!ref || ids.has(id) || !validRevision(referenceRevision) || !validRevision(revision) || referenceRevision>ref.revision) throw new Error();
+      const set={id,referenceRevision,revision,proofs:parseProofs(proofs,id)};
+      if (referenceRevision===ref.revision && !matchesReference(set,ref)) throw new Error();
+      ids.add(id); sets.push(set);
+    } catch { throw new Error('MARKET_STORAGE'); }
+  }
+  return sets;
+}
+export function listMarketConfirmationSets(farmId: string) {
+  return inFarm(farmId, async(root,_relative,refs)=>
+    (await readConfirmationSets(root,farmId,refs)).map(set=>{
+      const current=refs.find(ref=>ref.id===set.id)!;
+      // Old revisions are invalidated even if a new v1 client has not shared a set.
+      return set.referenceRevision===current.revision ? set : {...set,referenceRevision:current.revision,proofs:[]};
+    }));
+}
+export function saveMarketConfirmationSet(farmId: string, input: unknown) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      !exactKeys(input,['id','referenceRevision','expectedRevision','proofs'])) throw new Error('MARKET_INVALID');
+  const {id,referenceRevision,expectedRevision,proofs:raw} = input as Record<string,unknown>;
+  if (!boundedText(id,500) || !validRevision(referenceRevision) ||
+      expectedRevision!==null && !validRevision(expectedRevision)) throw new Error('MARKET_INVALID');
+  const proofs=parseProofs(raw,id);
+  return inFarm(farmId,async(root,_relative,refs)=>{
+    const ref=refs.find(r=>r.id===id);
+    if (!ref || ref.revision!==referenceRevision) throw new Error('MARKET_CONFLICT');
+    const sets=await readConfirmationSets(root,farmId,refs);
+    const index=sets.findIndex(s=>s.id===id), old=sets[index];
+    const next:MarketConfirmationSet={id,referenceRevision,revision:(old?.revision??0)+1,proofs};
+    if (!matchesReference(next,ref)) throw new Error('MARKET_INVALID');
+    // Lost ACK retry is safe only for the identical current state.
+    if (old?.referenceRevision===referenceRevision && JSON.stringify(old.proofs)===JSON.stringify(proofs)) return old;
+    if ((old?.revision??null)!==expectedRevision) throw new Error('MARKET_CONFLICT');
+    if (!validRevision(next.revision)) throw new Error('MARKET_STORAGE');
+    // Reference must already exist, so the farm directory is present under the same lifecycle lock.
+    if(index<0)sets.push(next);else sets[index]=next;
+    await atomicWrite(root,'farms/'+farmId+'/'+confirmationFile,sets);
+    return next;
+  });
+}

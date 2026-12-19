@@ -91,7 +91,7 @@ export function MarketBenchmarkEditor({ groups, references, onSave }: Props) {
         <TextField select fullWidth label="販売日・市場・性別" value={group.id} disabled={busy} onChange={e => { setSelectedGroup(e.target.value); setFeedback(null); }}>
           {groups.map(g => <MenuItem key={g.id} value={g.id}><Box sx={{ whiteSpace: 'normal' }}>{g.date} ／ {g.market} ／ {g.sex}（{g.sales.length}頭）{references.some(r => r.id === g.id) ? '・登録済み' : ''}</Box></MenuItem>)}
         </TextField>
-        <ReferenceForm key={group.id + ':' + (existing?.farmId || '') + ':' + (existing?.revision || 0)} group={group} existing={existing} busy={busy} onSave={save} />
+        <ReferenceForm key={group.id + ':' + (existing?.farmId || '') + ':' + (existing?.revision || 0) + ':' + JSON.stringify(existing?.confirmedSaleKeys||[])} group={group} existing={existing} busy={busy} onSave={save} />
         {feedback && <Alert severity={feedback.severity} onClose={() => setFeedback(null)}>{feedback.text}</Alert>}
       </>}
     </Stack></AccordionDetails>
