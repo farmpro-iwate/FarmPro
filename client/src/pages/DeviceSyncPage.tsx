@@ -121,7 +121,7 @@ export function DeviceSyncPage() {
       link.download = 'farmpro-sync-recovery-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
       document.body.appendChild(link); link.click(); link.remove();
       URL.revokeObjectURL(url);
-      setMessage('PCとクラウドの照合データを保存しました。記録は変更していません。');
+      setMessage('この端末とクラウドの照合データを保存しました。記録は変更していません。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '照合データの保存に失敗しました。');
     } finally { setExporting(false); }
@@ -311,7 +311,7 @@ export function DeviceSyncPage() {
       </Backdrop>
       <Typography variant="h5" fontWeight={800}>複数端末同期</Typography>
       <Typography color="text.secondary">
-        {receiveMode ? 'クラウドの保存内容を確認して、この端末へ受信します。この画面を開くだけでは送信・置換しません。' : 'Standard / Proでは、農場データをクラウドに保存し、同じアカウントの端末へ自動で反映します。通常は操作する必要はありません。'}
+        {receiveMode ? 'クラウドの全体バックアップの保存内容を確認します。この画面を開くだけでは送信・置換しません。' : 'Standard / Proの全体バックアップの状態を確認します。個別の記録同期や市場平均の受信状況とは別です。通常は操作する必要はありません。'}
       </Typography>
       {!plan.multiDeviceSync && <Alert severity="info">複数端末同期はStandard / Proプランで利用できます。</Alert>}
       {plan.multiDeviceSync && !loggedIn && <Alert severity="warning">複数端末同期を利用するにはログインが必要です。</Alert>}
@@ -327,9 +327,11 @@ export function DeviceSyncPage() {
 
           {preview?.cloudBackup && preview.cloudRecordCount > 0 && receivedRevision === null && (
             <Stack spacing={1}>
-              <Typography fontWeight={800}>クラウドから受け取る</Typography>
+              <Typography fontWeight={800}>クラウドの全体バックアップから受け取る</Typography>
               <Typography>農場：{preview.cloudBackup.farm?.name || '名称なし'} ／ 世代{preview.cloudRevision}</Typography>
               <Typography>保存日時：{formatDate(preview.cloudBackup.exportedAt)} ／ {preview.cloudRecordCount}件（内部情報を除く）</Typography>
+              <Alert severity="warning">これは保存時点の全体バックアップです。個別に同期済みの最新記録を含まない場合があります。受信はこの端末の全体データの入れ替えです。</Alert>
+              {preview.cloudRecordCount < preview.localRecordCount && <Alert severity="warning">この端末 {preview.localRecordCount}件に対してバックアップは {preview.cloudRecordCount}件です。件数だけでは正本と判断できません。上書きせず先に照合用データを保存してください。</Alert>}
               <Typography variant="body2">この端末を自動退避してから入れ替えます。正しい保存内容であることを確認し、他のFarmPro画面・端末を閉じて実行してください。</Typography>
               <Button variant="contained" color="warning" onClick={handleUseCloud} disabled={running || exporting || preview.cloudBackup.farm?.id !== authUser.farmId} fullWidth>
                 クラウドのデータをこの端末へ反映
@@ -341,7 +343,7 @@ export function DeviceSyncPage() {
           {!running && needsInitialChoice && preview && (
             <Stack spacing={2}>
               <Alert severity="warning">この端末とクラウドの両方に農場データがあります。自動の全件上書きは停止しています。</Alert>
-              <Alert severity="info">正本が確認できた場合だけ、上の「クラウドから受け取る」で退避後に受信できます。判断できない場合は差分を確認してください。</Alert>
+              <Alert severity="info">正本が確認できた場合だけ、上の「クラウドの全体バックアップから受け取る」で退避後に受信できます。判断できない場合は差分を確認してください。</Alert>
               <Button variant="text" onClick={() => setShowDetails((value) => !value)}>
                 {showDetails ? '詳細を閉じる' : 'データの違いを確認する'}
               </Button>
@@ -372,7 +374,7 @@ export function DeviceSyncPage() {
           )}
           {preview?.cloudBackup && (
             <Button variant="contained" onClick={exportRecoveryBundle} disabled={exporting || running} fullWidth>
-              PC・クラウドの同期復旧データを保存（上書きなし）
+              この端末・クラウドの照合データを保存（上書きなし）
             </Button>
           )}
           {preview?.cloudBackup && (

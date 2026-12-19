@@ -283,3 +283,26 @@ export async function refreshAuthUser(): Promise<AuthUser | null> {
     return getStoredAuthUser();
   }
 }
+
+/** Verify the cached contract on an explicit sync retry. Never clear a session,
+ * change farms or replace concurrent profile edits on a failed/stale reply. */
+export async function refreshAuthUserForSync(signal?: AbortSignal): Promise<AuthUser> {
+  const token = getAuthToken();
+  const before = getStoredAuthUser();
+  if (!token || !before?.id || !before.farmId) throw new Error('ログイン情報を確認できません。');
+  const response = await fetch('/api/auth/me', {
+    method: 'GET', cache: 'no-store', signal,
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(response.status === 401 || response.status === 403
+    ? 'ログイン・契約情報を確認できません。端末のデータは保持しています。'
+    : '契約情報の通信に失敗しました。端末のデータは保持しています。');
+  const result = await response.json() as MeResponse;
+  const current = getStoredAuthUser();
+  if (signal?.aborted || getAuthToken() !== token || current?.id !== before.id || current.farmId !== before.farmId ||
+      result?.user?.id !== before.id || result.user.farmId !== before.farmId ||
+      !['free','standard','pro'].includes(result.user.plan) || result.user.active !== true) {
+    throw new Error('ログインまたは農場の情報が変わったため、契約確認を中止しました。');
+  }
+  return storeUser({ ...current, plan: result.user.plan });
+}

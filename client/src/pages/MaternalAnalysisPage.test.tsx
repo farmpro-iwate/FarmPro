@@ -6,6 +6,8 @@ import { MaternalAnalysisPage } from './MaternalAnalysisPage';
 import { getMaternalSnapshot } from '../services/maternalAnalysisApi';
 import { buildMaternalAnalysis, type MaternalSnapshot } from '../utils/maternalAnalysis';
 import { getMarketBenchmarkSnapshot, saveMarketBenchmark } from '../services/marketBenchmarkApi';
+import { referenceValues, type SyncableMarket } from '../services/marketBenchmarkSync';
+import { planMarketConfirmationSubmission } from '../services/marketConfirmationSync';
 import { buildMarketGroups, marketGroupId, type MarketBenchmark } from '../utils/marketComparison';
 vi.mock('../services/marketBenchmarkApi', () => ({ getMarketBenchmarkSnapshot: vi.fn(), saveMarketBenchmark: vi.fn() }));
 const marketContext = { farmId: 'test-farm', userId: 'test-user', token: 'token', cloudEnabled: false, planId: 'free' };
@@ -172,6 +174,73 @@ describe('mother analysis page', () => {
 });
 
 describe('market comparison in mother analysis', () => {
+  it('explains local-only market data and retries with verified contract', async () => {
+    open('/analysis?scope=offspring');
+    expect(await screen.findByText('市場平均：0件（端末内のみ。複数端末同期はStandard / Proプラン）')).toBeVisible();
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValueOnce({
+      context: {...marketContext, cloudEnabled:true, planId:'standard'}, references:[], invalidCount:0, confirmationSets:[],
+    });
+    fireEvent.click(screen.getByRole('button',{name:'市場平均の同期を確認する'}));
+    expect(await screen.findByText('市場平均：0件（クラウド同期確認済み）')).toBeVisible();
+    expect(getMarketBenchmarkSnapshot).toHaveBeenLastCalledWith({includeConfirmations:true,verifySession:true});
+    expect(screen.queryByRole('button',{name:'市場平均の同期を確認する'})).not.toBeInTheDocument();
+  });
+  it('separates received averages from local sale price confirmation', async () => {
+    const group = { date:'2025-10-02', market:'検証市場', sex:'去勢' as const };
+    const ref: MarketBenchmark = { ...group, id:marketGroupId(group), farmId:marketContext.farmId, revision:1,
+      averageYen:650000, taxBasis:'税込', confirmedSaleKeys:[] };
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({
+      context:{...marketContext,cloudEnabled:true,planId:'standard'},references:[ref],invalidCount:0,
+    });
+    open('/analysis?scope=offspring');
+    expect(await screen.findByText('市場平均：1件（クラウド同期確認済み）')).toBeVisible();
+    expect(screen.getByText(/価格比較の共有状態は未確認です/)).toBeVisible();
+    expect(saveMarketBenchmark).not.toHaveBeenCalled();
+  });
+  it('shows a shared comparison for a matching sale without copying a device local key or saving a record', async () => {
+    const data = {...fixture, sales:[{...fixture.sales[0], sex:'去勢', marketName:'検証市場', syncRecordId:'shared-sales-test'}]};
+    vi.mocked(getMaternalSnapshot).mockResolvedValue(data);
+    const kids=buildMaternalAnalysis(data,{today:'2026-11-09',basis:'birth',sex:''}).observations.offspring;
+    const group=buildMarketGroups(kids)[0];
+    const local:SyncableMarket={id:group.id,date:group.date,market:group.market,sex:group.sex,
+      farmId:marketContext.farmId,revision:1,averageYen:650000,taxBasis:'税込',confirmedSaleKeys:[group.sales[0].fingerprint]};
+    local.marketCloudBase={...referenceValues(local),revision:1};
+    const plan=planMarketConfirmationSubmission(local,local,undefined,kids,data.sales,[group.sales[0].fingerprint])!;
+    expect(plan.proofs).toHaveLength(1);
+    const ref={...local,confirmedSaleKeys:[]};
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({
+      context:{...marketContext,cloudEnabled:true,planId:'standard'},references:[ref],invalidCount:0,
+      confirmationSets:[{id:plan.id,referenceRevision:plan.referenceRevision,revision:1,proofs:plan.proofs}],
+    });
+    open('/analysis?scope=offspring');
+    expect(await screen.findByText(/価格比較の確認情報：共有照合済み 1件/)).toBeVisible();
+    expect(screen.queryByRole('button',{name:'市場平均の同期を確認する'})).not.toBeInTheDocument();
+    const table=screen.getByRole('table',{name:'母牛別の産子販売成績'});
+    expect(within(table).getByText('+50,000円（税込）')).toBeVisible();
+    expect(ref.confirmedSaleKeys).toEqual([]);
+    expect(saveMarketBenchmark).not.toHaveBeenCalled();
+  });
+  it('displays failures distinctly and leaves the market retry available', async () => {
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({
+      context: {...marketContext, cloudEnabled:true, planId:'standard'}, references:[], invalidCount:0, syncError:'通信確認エラー',
+    });
+    open('/analysis?scope=offspring');
+    expect(await screen.findByText('市場平均の同期を確認できません：通信確認エラー')).toBeVisible();
+    const retry=screen.getByRole('button',{name:'市場平均の同期を確認する'});
+    expect(retry).toBeEnabled();
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValueOnce({context:{...marketContext,cloudEnabled:true,planId:'standard'},references:[],invalidCount:0,confirmationSets:[]});
+    fireEvent.click(retry);
+    expect(await screen.findByText('市場平均：0件（クラウド同期確認済み）')).toBeVisible();
+    expect(screen.queryByRole('button',{name:'市場平均の同期を確認する'})).not.toBeInTheDocument();
+  });
+  it.each([{syncIssueCount:1},{confirmationSyncError:'共有確認エラー'}])('keeps retry until unresolved cloud states are cleared: %j', async issue=>{
+    vi.mocked(getMarketBenchmarkSnapshot).mockResolvedValue({
+      context:{...marketContext,cloudEnabled:true,planId:'standard'},references:[],invalidCount:0,confirmationSets:[],...issue,
+    });
+    open('/analysis?scope=offspring');
+    await screen.findByText('syncIssueCount' in issue ? /市場平均の同期に未確認の記録/ : '共有確認エラー');
+    expect(screen.getByRole('button',{name:'市場平均の同期を確認する'})).toBeEnabled();
+  });
   it('registers weight alone without tax confirmation and immediately displays the market weight difference', async () => {
     vi.mocked(getMaternalSnapshot).mockResolvedValue({ ...fixture, sales: [{ ...fixture.sales[0], sex: '去勢', marketName: '検証市場', saleWeight: '315' }] });
     open('/analysis?scope=offspring');

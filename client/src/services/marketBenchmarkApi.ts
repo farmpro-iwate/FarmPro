@@ -1,10 +1,12 @@
 import { openFarmProDatabase } from '../storage/db';
-import { assertAnimalSyncContext, getAnimalSyncContext, type AnimalSyncContext } from './animalRecordSyncSafety';
+import { assertAnimalSyncContext, getAnimalSyncContext, withAnimalSyncRequest, type AnimalSyncContext } from './animalRecordSyncSafety';
+import { getMarketConfirmationSets, type MarketConfirmationSet } from './marketConfirmationSync';
+import { refreshAuthUserForSync } from './authClient';
 import { syncMarketReferences, type SyncableMarket } from './marketBenchmarkSync';
 import { MARKET_REFERENCE_PREFIX, marketGroupId, validateMarketBenchmark, validateMarketBenchmarkInput,
   type MarketBenchmark, type MarketBenchmarkInput } from '../utils/marketComparison';
 
-export type MarketBenchmarkSnapshot = { context: AnimalSyncContext; references: MarketBenchmark[]; invalidCount: number; syncIssueCount?: number; syncError?: string };
+export type MarketBenchmarkSnapshot = { context: AnimalSyncContext; references: MarketBenchmark[]; invalidCount: number; syncIssueCount?: number; syncError?: string; confirmationSets?: MarketConfirmationSet[]; confirmationSyncError?: string };
 
 function requireFarm(context: AnimalSyncContext): string {
   assertAnimalSyncContext(context);
@@ -12,13 +14,27 @@ function requireFarm(context: AnimalSyncContext): string {
   return context.farmId;
 }
 
-export async function getMarketBenchmarkSnapshot(): Promise<MarketBenchmarkSnapshot> {
-  const context = getAnimalSyncContext();
+export async function getMarketBenchmarkSnapshot(options?: { verifySession?: boolean; includeConfirmations?: boolean }): Promise<MarketBenchmarkSnapshot> {
+  let context = getAnimalSyncContext();
   const farmId = requireFarm(context);
   let syncIssueCount=0; let syncError: string | undefined;
-  if(context.cloudEnabled) {
+  if (options?.verifySession) {
+    const original = context;
+    try { await withAnimalSyncRequest(signal => refreshAuthUserForSync(signal)); }
+    catch (error) { syncError = error instanceof Error ? error.message : '契約情報を確認できませんでした。'; }
+    context = getAnimalSyncContext();
+    if (context.farmId !== original.farmId || context.userId !== original.userId || context.token !== original.token)
+      throw new Error('ログインまたは農場の情報が変わりました。画面を開き直してください。');
+    assertAnimalSyncContext(context);
+  }
+  if(context.cloudEnabled && !syncError) {
     try { syncIssueCount=(await syncMarketReferences(context)).length; }
     catch(error) { assertAnimalSyncContext(context); syncError=error instanceof Error?error.message:'市場平均の同期を保留しました。'; }
+  }
+  let confirmationSets: MarketConfirmationSet[] | undefined, confirmationSyncError: string | undefined;
+  if (options?.includeConfirmations && context.cloudEnabled && !syncError && !syncIssueCount) {
+    try { confirmationSets = await getMarketConfirmationSets(context); }
+    catch(error) { assertAnimalSyncContext(context); confirmationSyncError = error instanceof Error ? error.message : '価格比較の共有確認を保留しました。'; }
   }
   const db = await openFarmProDatabase();
   assertAnimalSyncContext(context);
@@ -30,7 +46,7 @@ export async function getMarketBenchmarkSnapshot(): Promise<MarketBenchmarkSnaps
         assertAnimalSyncContext(context);
         const rows: unknown[] = req.result.filter(r => typeof r?.id === 'string' && r.id.startsWith(MARKET_REFERENCE_PREFIX));
         const references = rows.filter((r): r is MarketBenchmark => validateMarketBenchmark(r) && r.farmId === farmId);
-        resolve({ context, references, invalidCount: rows.length - references.length, ...(syncIssueCount ? {syncIssueCount} : {}), ...(syncError ? {syncError} : {}) });
+        resolve({ context, references, invalidCount: rows.length - references.length, ...(syncIssueCount ? {syncIssueCount} : {}), ...(syncError ? {syncError} : {}), ...(confirmationSets ? {confirmationSets} : {}), ...(confirmationSyncError ? {confirmationSyncError} : {}) });
       } catch (error) { reject(error); }
     };
     tx.onerror = tx.onabort = () => reject(tx.error || new Error('市場平均の読込に失敗しました。'));
