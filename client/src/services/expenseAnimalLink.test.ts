@@ -34,3 +34,17 @@ it('portable expense receives still resolve by the shared ID',()=>{
  const linked=bindExpenseAnimal(row,[calf],[]);
  expect(localizeReceivedExpenseAnimal(linked,undefined,[{...calf,id:99}],[]).animalId).toBe('99');
 });
+
+it('localizes newly created settlement expenses using a confirmed sale, never the sender ID',()=>{
+ const remote={...row,animalId:'sender-key',settlementSaleId:'sale:fixture',settlementExpenseKind:'created',amount:'1234'};
+ const local={...calf,id:99,birthday:'2025-01-01'};
+ const sale={syncRecordId:'sale:fixture',targetType:'子牛',targetNumber:'6408',targetName:'Fixture',
+  birthday:'2025-01-01',status:'販売済み',cloudUpdatedAt:'2026-01-01T00:00:00Z'};
+ expect(localizeReceivedExpenseAnimal(remote,undefined,[local],[],[sale]).animalId).toBe('99');
+ expect(localizeReceivedExpenseAnimal(remote,undefined,[local],[],[{...sale,birthday:'2025-02-01'}]).animalId).toBeUndefined();
+ expect(localizeReceivedExpenseAnimal(remote,undefined,[local,{...local,id:100}],[],[sale]).animalId).toBeUndefined();
+ expect(localizeReceivedExpenseAnimal(remote,undefined,[local],[],[sale,sale]).animalId).toBeUndefined();
+ expect(localizeReceivedExpenseAnimal(remote,undefined,[local],[],[{...sale,cloudSyncPending:true}]).animalId).toBeUndefined();
+ expect(localizeReceivedExpenseAnimal(remote,undefined,[local],[],[]).animalId).toBeUndefined();
+ expect(remote.animalId).toBe('sender-key');
+});

@@ -50,7 +50,7 @@ export function expenseSourceKey(row:Row):string|undefined{
  * verified existing local selection; never use an incoming numeric key to
  * select an animal or assign a shared UID. The historical tag, name and all
  * financial/source fields remain unchanged when the selection is uncertain. */
-export function localizeReceivedExpenseAnimal<T extends Row>(row:T,original:Row|undefined,calves:readonly Row[],cattle:readonly Row[]):T{
+export function localizeReceivedExpenseAnimal<T extends Row>(row:T,original:Row|undefined,calves:readonly Row[],cattle:readonly Row[],sales:readonly Row[]=[]):T{
  if(hasExpenseAnimalLink(row))return localizeExpenseAnimal(row,calves,cattle);
  const kind=row.animalType;
  if(kind!=='calf'&&kind!=='cattle')return row;
@@ -62,5 +62,17 @@ export function localizeReceivedExpenseAnimal<T extends Row>(row:T,original:Row|
  const animal=candidates.length===1?candidates[0]:undefined;
  const confirmed=Boolean(animal&&!animal.deletedAt&&original&&original.animalType===kind&&
   text(original.animalEarTag)===tag&&text(original.animalId)&&text(original.animalId)===text(animal.id));
- return {...row,animalId:confirmed?text(animal?.id):undefined};
+ // A newly generated settlement expense can also be verified against its
+ // cloud-confirmed sale and the unique local animal's tag, name and birth date.
+ // No sender-local ID participates in this match.
+ const saleMatches=sales.filter(sale=>text(sale.syncRecordId)===text(row.settlementSaleId));
+ const sale=saleMatches.length===1?saleMatches[0]:undefined;
+ const date=(v:unknown)=>text(v).slice(0,10);
+ const settlementConfirmed=Boolean(!original&&animal&&!animal.deletedAt&&
+  row.settlementExpenseKind==='created'&&text(row.settlementSaleId)&&
+  sale&&!sale.deletedAt&&!sale.cloudSyncPending&&sale.cloudUpdatedAt&&sale.status==='販売済み'&&
+  sale.targetType===(kind==='calf'?'子牛':'成牛')&&text(sale.targetNumber)===tag&&
+  text(row.animalName)&&text(sale.targetName)===text(row.animalName)&&text(animal.name)===text(row.animalName)&&
+  date(sale.birthday)&&date(sale.birthday)===date(animal.birthday||animal.birthDate));
+ return {...row,animalId:confirmed||settlementConfirmed?text(animal?.id):undefined};
 }

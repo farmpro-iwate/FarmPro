@@ -598,6 +598,8 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
   if (!Array.isArray(cloudRecords)||cloudRecords.some(row=>!row||typeof row.id!=='string'||!row.id)||new Set(cloudRecords.map(row=>row.id)).size!==cloudRecords.length) throw new Error('経費の取得結果を確認できませんでした。');
   const localRecords = await getAllRecords<SyncedExpenseRecord>('expenses');
   const [calves,cattle]=await expenseAnimalRows();
+  const sales = cloudRecords.some(row=>row.settlementSaleId&&row.settlementExpenseKind==='created')
+    ? await getAllRecords<Record<string,any>>('sales') : [];
   assertExpenseSyncContext(context);
   const localById = new Map(localRecords.map((record) => [record.id, record]));
   const localBySyncId = new Map<string, SyncedExpenseRecord>();
@@ -661,7 +663,7 @@ async function pullExpenseChangesFromCloud(context: ExpenseSyncContext) {
 
     const source=expenseSourceKey(cloud);
     if(source&&localRecords.some(row=>row.cloudSyncPending&&expenseSourceKey(row)===source&&expenseCloudId(row)!==syncId))throw new Error('同じ元記録の経費に未同期の変更があります。二重計上を避けるため確認してください。');
-    const saved=localizeReceivedExpenseAnimal(normalizeCloudExpense(cloud,localId),undefined,calves,cattle);
+    const saved=localizeReceivedExpenseAnimal(normalizeCloudExpense(cloud,localId),undefined,calves,cattle,sales);
     if(!await commitExpense(context,undefined,saved))continue;
     localBySyncId.set(syncId, saved);
     localById.set(localId, saved);
