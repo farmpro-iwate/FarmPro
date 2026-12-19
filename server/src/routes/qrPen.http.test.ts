@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
+import type { Server } from 'node:http';
+import express from 'express';
+import { runWithFarm } from '../farmContext';
+import { qrPenRouter } from './qrPen';
+import { digestQrToken } from '../qrToken';
+
+// Isolated HTTP integration tests; never start app.ts or touch production data.
+const previousDataDir = process.env.FARMPRO_DATA_DIR;
+let temporaryDataDir = '';
+let server: Server;
+let origin = '';
+const farmA = 'qr-test-farm-a';
+const farmB = 'qr-test-farm-b';
+type Actor = { active: boolean; id: string; farmId: string; plan: 'free' | 'standard' | 'pro'; role: 'owner' | 'member' };
+const ownerA: Actor = { id: 'owner-a', active: true, farmId: farmA, plan: 'standard', role: 'owner' };
+const ownerB: Actor = { id: 'owner-b', active: true, farmId: farmB, plan: 'pro', role: 'owner' };
+const memberA: Actor = { ...ownerA, id: 'member-a', role: 'member' };
+const actors: Record<string, Actor> = { 'owner-a': ownerA, 'owner-b': ownerB, 'member-a': memberA, free: { ...ownerA, id: 'free', plan: 'free' } };
+const fixturePath = (farm: string, name: string) => path.join(temporaryDataDir, 'farms', farm, name);
+async function putFixture(farm: string, name: string, data: unknown) {
+  const target = fixturePath(farm, name);
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, JSON.stringify(data), 'utf8');
+}
+const sakuraIdentity = { earTag: '9001', identificationNumber: 'official-9001', name: 'さくら', birthday: '2020-01-01', sex: '雌' };
+const hanaIdentity = { earTag: '2022', identificationNumber: 'official-2022', name: 'はな', birthday: '2026-01-02', sex: '雄' };
+const request = (actor: string | null, url: string, method = 'GET', body?: unknown) =>
+  fetch(origin + '/api/qr-management' + url, {
+    method,
+    headers: { ...(actor ? { 'X-Test-Actor': actor } : {}), 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+before(async () => {
+  temporaryDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-qr-http-'));
+  process.env.FARMPRO_DATA_DIR = temporaryDataDir;
+  process.env.FARMPRO_QR_PILOT_FARM_ID = farmA;
+  process.env.FARMPRO_QR_PILOT_UNTIL = '2099-01-01T00:00:00Z';
+  await putFixture(farmA, 'cattle-record-sync.json', [
+    { id: 'ear:9001', earTag: '9001', identificationNumber: 'official-9001', name: 'さくら',
+      birthday: '2020-01-01', sex: '雌' },
+  ]);
+  await putFixture(farmA, 'calves-sync.json', [
+    { id: 'manual-calf:test21', calfNumber: 'TEMP-021', identificationNumber: '',
+      name: '子牛', birthday: '2026-01-01', sex: '雌', managementStatus: '育成中' },
+    { id: 'manual-calf:test22', calfNumber: '2022', identificationNumber: 'official-2022', name: 'はな', birthday: '2026-01-02', sex: '雄', managementStatus: '育成中' },
+    { id: 'manual-calf:test23', calfNumber: '2023', identificationNumber: 'official-2023', name: '販売済', birthday: '2026-01-03', sex: '雌', managementStatus: '販売済み' },
+  ]);
+  await putFixture(farmB, 'cattle-record-sync.json', [
+    { id: 'ear:9001', earTag: 'B-11', identificationNumber: 'official-b', name: '別農場の牛',
+      birthday: '2021-01-01', sex: '雌' },
+  ]);
+  await putFixture(farmB, 'calves-sync.json', []);
+  const app = express();
+  app.use(express.json());
+  app.use('/api/qr-management', (req, res, next) => {
+    const actor = actors[String(req.header('X-Test-Actor') || '')];
+    if (!actor) { res.status(401).json({ message: 'Login required' }); return; }
+    res.locals.authUser = actor as typeof res.locals.authUser;
+    runWithFarm(actor.farmId, next);
+  }, qrPenRouter);
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  origin = 'http://127.0.0.1:' + address.port;
+});
+after(async () => {
+  delete process.env.FARMPRO_QR_PILOT_FARM_ID;
+  delete process.env.FARMPRO_QR_PILOT_UNTIL;
+  server?.closeAllConnections();
+  if (server) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  if (previousDataDir === undefined) delete process.env.FARMPRO_DATA_DIR;
+  else process.env.FARMPRO_DATA_DIR = previousDataDir;
+  if (temporaryDataDir) await fs.rm(temporaryDataDir, { recursive: true, force: true });
+});
+
+
+test('authenticated pilot access, cloud ledger placement, token rotation and fail-closed scan', async () => {
+  assert.equal((await request(null,'/pens')).status,401);
+  for (const actor of ['owner-b','member-a','free']) {
+    assert.deepEqual(await (await request(actor,'/access')).json(),{available:false});
+    assert.equal((await request(actor,'/pens/management')).status,403);
+  }
+  assert.deepEqual(await (await request('owner-a','/access')).json(),{available:true});
+  const cattleBefore=await fs.readFile(fixturePath(farmA,'cattle-record-sync.json'),'utf8');
+  const calvesBefore=await fs.readFile(fixturePath(farmA,'calves-sync.json'),'utf8');
+  const view=await (await request('owner-a','/pens/management')).json() as {animals:Array<{id:string;syncId:string;kind:string;name:string}>,revision:number};
+  assert.deepEqual(view.animals.map(r=>r.name).sort(),['さくら','はな']);
+  const cow=view.animals.find(r=>r.kind==='cattle')!;
+  assert.equal(cow.syncId,'ear:9001');
+  assert.match(cow.id,/^qra1_[a-f0-9]{64}$/);
+  const created=await request('owner-a','/pens','POST',{name:'試験牛房',expectedRevision:0});
+  assert.equal(created.status,201);
+  const roster=await created.json() as {pens:Array<{id:string}>,revision:number};
+  const penId=roster.pens[0].id;
+  const move=(id:string,rev:number,identity:unknown=sakuraIdentity)=>request('owner-a','/pens/move-animal','POST',{animal:{kind:'cattle',recordId:id},expectedIdentity:identity,expectedRevision:rev,expectedFromPenId:null,toPenId:penId});
+  assert.equal((await move('11',1)).status,400);
+  assert.equal((await move(cow.id,1,{...sakuraIdentity,sex:'雄'})).status,409);
+  assert.equal((await move(cow.id,1)).status,200);
+  assert.equal((await move(cow.id,1)).status,409);
+  const detail=await (await request('owner-a','/pens/'+penId+'/animals')).json() as {animals:Array<{id:string;syncId:string}>};
+  assert.equal(detail.animals[0].syncId,'ear:9001');
+  const issue=(kind:string,recordId:string)=>request('owner-a','/labels/rotate','POST',{kind,recordId});
+  assert.equal((await issue('cattle','11')).status,400);
+  const penLabel=await issue('pen',penId);assert.equal(penLabel.status,201);
+  const penToken=(await penLabel.json() as {token:string}).token;
+  assert.deepEqual(await (await request('owner-a','/resolve','POST',{token:penToken})).json(),{kind:'pen',penId});
+  const label=await issue('cattle',cow.id);assert.equal(label.status,201);
+  const token=(await label.json() as {token:string}).token;
+  const resolve=(t:string,actor='owner-a')=>request(actor,'/resolve','POST',{token:t});
+  assert.equal((await resolve(token,'owner-b')).status,403);
+  const result=await resolve(token);assert.equal(result.status,200);
+  const resultBody=await result.json() as {animal:{syncId:string;name:string}};
+  assert.equal(resultBody.animal.syncId,'ear:9001');
+  assert.equal(resultBody.animal.name,'さくら');
+  const stored=await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8');
+  assert.ok(!stored.includes(token));assert.ok(stored.includes(digestQrToken(token)));
+  const second=await issue('cattle',cow.id);assert.equal(second.status,201);
+  const next=(await second.json() as {token:string}).token;
+  assert.equal((await resolve(token)).status,404);
+  assert.equal((await resolve(next)).status,200);
+  assert.equal(await fs.readFile(fixturePath(farmA,'cattle-record-sync.json'),'utf8'),cattleBefore);
+  assert.equal(await fs.readFile(fixturePath(farmA,'calves-sync.json'),'utf8'),calvesBefore);
+  const original=JSON.parse(cattleBefore) as Array<Record<string,unknown>>;
+  await putFixture(farmA,'cattle-record-sync.json',[{...original[0],name:'別個体'}]);
+  try { assert.equal((await resolve(next)).status,404); }
+  finally {await putFixture(farmA,'cattle-record-sync.json',original);}
+  assert.equal((await request('owner-a','/labels/revoke','POST',{kind:'cattle',recordId:cow.id})).status,200);
+  assert.equal((await resolve(next)).status,404);
+  process.env.FARMPRO_QR_PILOT_UNTIL='2020-01-01T00:00:00Z';
+  assert.equal((await resolve(penToken)).status,403);
+});

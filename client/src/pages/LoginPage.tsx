@@ -1,3 +1,4 @@
+import { consumePendingQrLogin } from '../utils/qrPendingLogin';
 import { FormEvent, useEffect, useState } from 'react';
 import { Alert, Button, Card, CardContent, Divider, Stack, TextField, Typography } from '@mui/material';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
@@ -22,7 +23,7 @@ export function LoginPage() {
   useEffect(() => {
     if (!lineAvailable || new URLSearchParams(location.search).get('line') !== 'complete') return;
     let active = true;
-    void finishLineLogin().then(() => { if (active) navigate('/', { replace: true }); })
+    void finishLineLogin().then(() => { if (active) navigate(consumePendingQrLogin(window.sessionStorage) || '/', { replace: true }); })
       .catch(err => { if (active) setError(err instanceof Error ? err.message : 'LINEログインに失敗しました。'); });
     return () => { active = false; };
   }, [lineAvailable, location.search, navigate]);
@@ -44,7 +45,7 @@ export function LoginPage() {
 
     try {
       await login(email, password);
-      navigate('/', { replace: true });
+      navigate(consumePendingQrLogin(window.sessionStorage) || '/', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ログインに失敗しました。');
     } finally {

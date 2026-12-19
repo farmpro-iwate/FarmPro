@@ -35,6 +35,21 @@ export function AppLayout({ children }: Props) {
   const [isOperator, setIsOperator] = useState(false);
   const authUser = getStoredAuthUser();
   const authToken = getAuthToken();
+  const qrSessionKey = authUser?.active && authUser.role === 'owner' && authUser.plan !== 'free' && authToken
+    ? authUser.id + ':' + authUser.farmId + ':' + authToken : '';
+  const [qrAllowedSession, setQrAllowedSession] = useState('');
+  useEffect(() => {
+    setQrAllowedSession('');
+    if (!qrSessionKey || !authToken) return;
+    const controller = new AbortController();
+    void fetch('/api/qr-management/access', { headers: {Authorization: 'Bearer ' + authToken},
+      cache: 'no-store', redirect: 'error', signal: controller.signal })
+      .then(r=>r.ok ? r.json() : null).then(r=>{
+        if (!controller.signal.aborted && r?.available === true && getAuthToken() === authToken)
+          setQrAllowedSession(qrSessionKey);
+      }).catch(()=>{});
+    return ()=>controller.abort();
+  }, [qrSessionKey, authToken]);
   const planLabel = authUser?.plan === 'pro'
     ? 'Pro / クラウド対応'
     : authUser?.plan === 'standard'
@@ -262,6 +277,7 @@ export function AppLayout({ children }: Props) {
       label: '牛・繁殖',
       items: [
         { label: '育成牛台帳', path: '/cattle/growing' },
+        ...(qrSessionKey && qrAllowedSession === qrSessionKey ? [{ label: 'QR牛房管理（試用）', path: '/qr-management' }] : []),
         { label: '分娩記録', path: '/calvings' },
         { label: '活動記録', path: '/activities' },
       ],

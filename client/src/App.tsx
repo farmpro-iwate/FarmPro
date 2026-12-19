@@ -1,3 +1,8 @@
+import { QrPenPage } from './pages/QrPenPage';
+import { QrPenManagementPage } from './pages/QrPenManagementPage';
+import { QrLabelPrintPage } from './pages/QrLabelPrintPage';
+import { QrScanPage } from './pages/QrScanPage';
+import { rememberPendingQrLogin } from './utils/qrPendingLogin';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/AppLayout';
 import { SupplyInventoryPage } from './pages/SupplyInventoryPage';
@@ -91,6 +96,13 @@ import { AnimalLifecycleForm } from './pages/AnimalLifecycleForm';
 
 function RequireRegistration({ children }: { children: React.ReactNode }) {
   const registered = Boolean(getStoredAuthUser() && hasAuthToken());
+  if (!registered && window.location.pathname === '/qr-management/scan') {
+    // An unauthenticated QR link must not be lost across the sign-in flow.
+    // Only the validated opaque token enters this-tab, time-limited storage.
+    rememberPendingQrLogin(window.location.search, window.sessionStorage);
+    // Remove the bearer-style locator from browser history before redirect.
+    window.history.replaceState(window.history.state, '', '/qr-management/scan');
+  }
   return registered ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
@@ -131,6 +143,10 @@ export default function App() {
       <Route path="/operator/bank-transfers" element={<RequireRegistration><AppLayout><OperatorBankTransfersPage /></AppLayout></RequireRegistration>} />
       <Route path="/operator/users" element={<RequireRegistration><AppLayout><OperatorUsersPage /></AppLayout></RequireRegistration>} />
       <Route path="/" element={<RequireRegistration><AppLayout><Home /></AppLayout></RequireRegistration>} />
+      <Route path="/qr-management/scan" element={<RequireRegistration><AppLayout><QrScanPage /></AppLayout></RequireRegistration>} />
+      <Route path="/qr-management/labels" element={<RequireRegistration><AppLayout><QrLabelPrintPage /></AppLayout></RequireRegistration>} />
+      <Route path="/qr-management" element={<RequireRegistration><AppLayout><QrPenManagementPage /></AppLayout></RequireRegistration>} />
+      <Route path="/qr-management/pens/:penId" element={<RequireRegistration><AppLayout><QrPenPage /></AppLayout></RequireRegistration>} />
       <Route path="/alerts" element={<RequireRegistration><AppLayout><AlertPage /></AppLayout></RequireRegistration>} />
       <Route path="/calendar" element={<RequireRegistration><AppLayout><CalendarPage /></AppLayout></RequireRegistration>} />
       <Route path="/help" element={<RequireRegistration><AppLayout><HelpPage /></AppLayout></RequireRegistration>} />
