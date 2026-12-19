@@ -1,4 +1,6 @@
 import { readJson, writeJson } from './jsonStore';
+import { currentFarmId } from './farmContext';
+import { withFarmRequest } from './farmRequestGate';
 
 export type MasterCategory =
   | 'sire'
@@ -31,13 +33,17 @@ export type SyncedMasterRecord = {
 };
 
 const fileName = 'master-record-sync.json';
+const revision = (...values: (string | undefined)[]) => values.find(value => !!value && Number.isFinite(Date.parse(value))) ?? '1970-01-01T00:00:00.000Z';
+const categories = new Set<MasterCategory>(['sire','feed','medicine','partner','veterinarian','inseminator','expenseCategory','disease','treatmentProcedure']);
+const nameKey = (record: SyncedMasterRecord) => `${record.category}:${String(record.name ?? '').trim().toLocaleLowerCase()}`;
+function nextRevision(existing?: SyncedMasterRecord) {
+  return new Date(Math.max(Date.now(), Date.parse(revision(existing?.cloudUpdatedAt, existing?.deletedAt, existing?.updatedAt, existing?.createdAt)) + 1)).toISOString();
+}
 
 function normalizeRecord(
   input: SyncedMasterRecord,
   existing?: SyncedMasterRecord,
 ): SyncedMasterRecord {
-  const now = new Date().toISOString();
-
   return {
     ...existing,
     ...input,
@@ -54,77 +60,78 @@ function normalizeRecord(
     autoCalculateWithdrawal:
       input.autoCalculateWithdrawal ?? existing?.autoCalculateWithdrawal,
     active: input.active ?? existing?.active ?? true,
-    createdAt: input.createdAt ?? existing?.createdAt ?? now,
-    updatedAt: input.updatedAt ?? existing?.updatedAt ?? now,
+    createdAt: input.createdAt ?? existing?.createdAt ?? '',
+    updatedAt: input.updatedAt ?? existing?.updatedAt ?? '',
     deletedAt: input.deletedAt ?? existing?.deletedAt,
-    cloudUpdatedAt: now,
+    cloudUpdatedAt: revision(input.cloudUpdatedAt, existing?.cloudUpdatedAt, input.deletedAt, existing?.deletedAt, input.updatedAt, existing?.updatedAt, input.createdAt, existing?.createdAt),
   };
 }
 
 export async function listSyncedMasterRecords() {
-  const records = await readJson<SyncedMasterRecord[]>(fileName, []);
-  return records
-    .map((record) => normalizeRecord(record, record))
-    .sort((a, b) =>
-      String(b.cloudUpdatedAt ?? '').localeCompare(String(a.cloudUpdatedAt ?? '')),
-    );
+  return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    const records = await readJson<SyncedMasterRecord[]>(fileName, []);
+    return records.map(record => normalizeRecord(record, record))
+      .sort((a, b) => String(b.cloudUpdatedAt ?? '').localeCompare(String(a.cloudUpdatedAt ?? '')));
+  });
 }
 
 export async function syncMasterRecord(
   id: string,
   input: SyncedMasterRecord,
+  options: { createOnly?: boolean } = {},
 ) {
   if (!id.trim()) throw new Error('INVALID_MASTER_RECORD_ID');
 
-  const records = await readJson<SyncedMasterRecord[]>(fileName, []);
-  const index = records.findIndex((record) => String(record.id) === id);
-  const existing = index >= 0 ? records[index] : undefined;
+  // Serialize the entire read-check-write operation with deletes and other
+  // saves in this farm. Never overwrite a record added by a concurrent request.
+  return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    const records = await readJson<SyncedMasterRecord[]>(fileName, []);
+    const index = records.findIndex(record => String(record.id) === id);
+    const existing = index >= 0 ? records[index] : undefined;
+    if (records.filter(record => String(record.id) === id).length > 1) throw new Error('MASTER_RECORD_CONFLICT');
 
-  if (!input.deletedAt) {
-    const normalizedName = String(input.name ?? '').trim().toLocaleLowerCase();
-    if (!normalizedName) throw new Error('INVALID_MASTER_NAME');
+    if (options.createOnly) {
+      // Recovery is an explicit create-only action. Even a tombstone or a
+      // different ID with the same name is evidence that must not be replaced.
+      if (input.id !== id || !categories.has(input.category) || input.active !== true ||
+          !String(input.name ?? '').trim() || input.deletedAt ||
+          !Number.isFinite(Date.parse(input.cloudUpdatedAt ?? ''))) throw new Error('INVALID_MASTER_RECOVERY');
+      if (existing || records.some(record => nameKey(record) === nameKey(input))) {
+        throw new Error('MASTER_RECOVERY_CONFLICT');
+      }
+    }
+    if (!input.deletedAt) {
+      if (!String(input.name ?? '').trim()) throw new Error('INVALID_MASTER_NAME');
+      if (records.some(record => !record.deletedAt && String(record.id) !== id &&
+          nameKey(record) === nameKey(input))) throw new Error('DUPLICATED_MASTER');
+    }
+    const now = nextRevision(existing);
+    const synced = normalizeRecord({ ...input, id,
+      createdAt: input.createdAt ?? existing?.createdAt ?? now,
+      updatedAt: input.updatedAt ?? existing?.updatedAt ?? now,
+      cloudUpdatedAt: now,
+    }, existing);
+    if (index >= 0) records[index] = synced;
+    else records.push(synced);
 
-    const duplicate = records.find(
-      (record) =>
-        !record.deletedAt &&
-        String(record.id) !== id &&
-        record.category === input.category &&
-        record.name.trim().toLocaleLowerCase() === normalizedName,
-    );
-    if (duplicate) throw new Error('DUPLICATED_MASTER');
-  }
-
-  const synced = normalizeRecord({ ...input, id }, existing);
-  if (index >= 0) records[index] = synced;
-  else records.push(synced);
-
-  await writeJson(fileName, records);
-  return synced;
+    await writeJson(fileName, records);
+    return synced;
+  });
 }
 
 export async function tombstoneMasterRecord(id: string) {
   if (!id.trim()) throw new Error('INVALID_MASTER_RECORD_ID');
 
-  const records = await readJson<SyncedMasterRecord[]>(fileName, []);
-  const index = records.findIndex((record) => String(record.id) === id);
-  const existing = index >= 0 ? records[index] : undefined;
-  const now = new Date().toISOString();
-
-  if (!existing) {
-    throw new Error('MASTER_RECORD_NOT_FOUND');
-  }
-
-  const deleted = normalizeRecord(
-    {
-      ...existing,
-      id,
-      deletedAt: now,
-      updatedAt: now,
-    },
-    existing,
-  );
-
-  records[index] = deleted;
-  await writeJson(fileName, records);
-  return deleted;
+  return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    const records = await readJson<SyncedMasterRecord[]>(fileName, []);
+    const index = records.findIndex(record => String(record.id) === id);
+    const existing = index >= 0 ? records[index] : undefined;
+    if (!existing) throw new Error('MASTER_RECORD_NOT_FOUND');
+    if (records.filter(record => String(record.id) === id).length > 1) throw new Error('MASTER_RECORD_CONFLICT');
+    const now = nextRevision(existing);
+    const deleted = normalizeRecord({ ...existing, id, deletedAt: now, updatedAt: now, cloudUpdatedAt: now }, existing);
+    records[index] = deleted;
+    await writeJson(fileName, records);
+    return deleted;
+  });
 }

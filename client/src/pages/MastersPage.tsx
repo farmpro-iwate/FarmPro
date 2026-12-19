@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Alert,
@@ -34,6 +34,8 @@ import {
   deleteMaster,
   getMasterList,
   getMasterListForPageOpen,
+  restoreMissingMasters,
+  type MasterSyncReview,
   updateMaster
 } from '../services/masterApi';
 
@@ -49,6 +51,12 @@ export function MastersPage() {
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [syncReview, setSyncReview] = useState<MasterSyncReview>({ candidates: [], held: 0 });
+  const [showRecovery, setShowRecovery] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [mutating, setMutating] = useState(false);
+  const loadingRequest = useRef(false);
+  const loadVersion = useRef(0);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -59,17 +67,60 @@ export function MastersPage() {
   const isSireCategory = tab === 'sire';
 
   const load = async (pullCloud = false) => {
+    const version = ++loadVersion.current;
+    loadingRequest.current = true;
     setLoading(true);
-    const data = pullCloud
-      ? await getMasterListForPageOpen()
-      : await getMasterList();
-    setMasters(data);
-    setLoading(false);
+    try {
+      let review: MasterSyncReview | undefined;
+      const data = pullCloud
+        ? await getMasterListForPageOpen(undefined, value => { review = value; })
+        : await getMasterList();
+      if (loadVersion.current !== version) return;
+      setMasters(data);
+      if (review) setSyncReview(review);
+    } catch (err) {
+      if (loadVersion.current === version) setError(err instanceof Error ? err.message : 'マスターを読み込めませんでした。');
+    } finally {
+      if (loadVersion.current === version) { loadingRequest.current = false; setLoading(false); }
+    }
   };
 
   useEffect(() => {
-    load(true);
+    void load(true);
+    return () => { loadVersion.current++; loadingRequest.current = false; };
   }, []);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'hidden' || loadingRequest.current || showForm || showRecovery || recovering || mutating) return;
+      void load(true);
+    };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [showForm, showRecovery, recovering, mutating]);
+
+  async function handleRecovery() {
+    if (recovering) return;
+    setRecovering(true);
+    setError('');
+    try {
+      const count = await restoreMissingMasters(syncReview.candidates);
+      setShowRecovery(false);
+      await load(true);
+      setSuccess(`クラウドに不足していたマスター ${count}件を再送しました。`);
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (err) {
+      setShowRecovery(false);
+      await load(true);
+      setError(err instanceof Error ? err.message : 'マスターの再送に失敗しました。');
+    } finally { setRecovering(false); }
+  }
 
   const filteredMasters = useMemo(() => {
     const categoryMasters = masters.filter((m) => m.category === tab);
@@ -115,6 +166,8 @@ export function MastersPage() {
       return;
     }
 
+    if (mutating) return;
+    setMutating(true);
     try {
       if (editingId) {
         await updateMaster(editingId, {
@@ -142,12 +195,12 @@ export function MastersPage() {
         setSuccess('マスターを登録しました');
       }
 
-      await load();
+      await load(true);
       handleCloseForm();
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存に失敗しました');
-    }
+    } finally { setMutating(false); }
   };
 
   const handleToggleActive = async (masterId: number, currentActive: boolean) => {
@@ -155,6 +208,8 @@ export function MastersPage() {
       return;
     }
 
+    if (mutating) return;
+    setMutating(true);
     try {
       const master = masters.find((m) => m.id === masterId);
       if (!master) return;
@@ -173,11 +228,11 @@ export function MastersPage() {
         setSuccess('マスターを有効化しました');
       }
 
-      await load();
+      await load(true);
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       setError(err instanceof Error ? err.message : '処理に失敗しました');
-    }
+    } finally { setMutating(false); }
   };
 
   const renderMasterRow = (master: Master) => (
@@ -263,14 +318,14 @@ export function MastersPage() {
     </Card>
   );
 
-  if (loading) return <Typography>読み込み中...</Typography>;
+  if (loading && masters.length === 0) return <Typography>読み込み中...</Typography>;
 
   return (
     <Stack spacing={1.5}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} justifyContent="space-between" alignItems={{ xs: 'stretch', sm: 'center' }}>
         <Stack spacing={0.25}>
           <Typography variant="h5" fontWeight={800}>マスター登録</Typography>
-          <Typography color="text.secondary">マスターデータを管理します</Typography>
+          <Typography color="text.secondary">全登録 {masters.length}件</Typography>
         </Stack>
         <Button component={RouterLink} to="/settings" variant="outlined" sx={{ alignSelf: { xs: 'flex-start', sm: 'auto' }, whiteSpace: 'nowrap' }}>
           農場設定に戻る
@@ -279,6 +334,15 @@ export function MastersPage() {
 
       {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
       {success && <Alert severity="success" onClose={() => setSuccess('')}>{success}</Alert>}
+      {syncReview.error && <Alert severity="warning" action={<Button color="inherit" disabled={loading || mutating || recovering} onClick={() => void load(true)}>再確認</Button>}>{syncReview.error}</Alert>}
+      {!syncReview.error && syncReview.candidates.length > 0 && (
+        <Alert severity="warning" action={<Button color="inherit" disabled={loading || mutating || recovering} onClick={() => setShowRecovery(true)}>不足分を確認</Button>}>
+          クラウドに見つからないマスターが{syncReview.candidates.length}件あります。端末の記録は保持しています。
+        </Alert>
+      )}
+      {!syncReview.error && syncReview.held > 0 && (
+        <Alert severity="warning">同期の要確認が{syncReview.held}件あります。重複・未確定の記録は自動で変更しません。</Alert>
+      )}
 
       <Card>
         <CardContent sx={{ pb: 0 }}>
@@ -372,6 +436,22 @@ export function MastersPage() {
         </CardContent>
       </Card>
 
+      <Dialog open={showRecovery} onClose={() => { if (!recovering) setShowRecovery(false); }} fullWidth maxWidth="sm">
+        <DialogTitle>クラウドに不足しているマスター</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1}>
+            <Typography>確認した記録だけを再送します。クラウドにあるデータの上書きや削除は行いません。</Typography>
+            {syncReview.candidates.map(row => <Typography key={row.id}>{masterCategoryLabels[row.category]}：{row.name}</Typography>)}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={recovering} onClick={() => setShowRecovery(false)}>キャンセル</Button>
+          <Button variant="contained" disabled={recovering || !syncReview.candidates.length} onClick={() => void handleRecovery()}>
+            {recovering ? '再送中…' : '不足分のみ再送'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       <Dialog open={showForm} onClose={handleCloseForm} maxWidth="sm" fullWidth PaperProps={{ sx: { m: 1, width: 'calc(100% - 16px)' } }}>
         <DialogTitle>{editingId ? '編集' : '新規登録'} - {masterCategoryLabels[tab]}</DialogTitle>
         <DialogContent sx={{ pt: 2 }}>
@@ -385,7 +465,7 @@ export function MastersPage() {
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2, pt: 1, gap: 1, flexDirection: { xs: 'column-reverse', sm: 'row' } }}>
           <Button onClick={handleCloseForm}>キャンセル</Button>
-          <Button onClick={handleSave} variant="contained">保存</Button>
+          <Button onClick={handleSave} variant="contained" disabled={mutating}>保存</Button>
         </DialogActions>
       </Dialog>
     </Stack>

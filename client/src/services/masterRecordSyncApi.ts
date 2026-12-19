@@ -5,6 +5,7 @@ type StoredMaster = Master & {
   syncId?: string;
   cloudUpdatedAt?: string;
   masterSyncFreeEditPending?: true;
+  masterSyncPending?: true;
 };
 
 export type SyncedMasterRecord = Omit<Master, 'id'> & {
@@ -45,7 +46,7 @@ export function makeMasterSyncId(master: StoredMaster): string {
 }
 
 export function toSyncedMasterRecord(master: StoredMaster): SyncedMasterRecord {
-  const { masterSyncFreeEditPending: _localEdit, ...content } = master;
+  const { masterSyncFreeEditPending: _localEdit, masterSyncPending: _pendingEdit, ...content } = master;
   return {
     ...content,
     id: makeMasterSyncId(master),
@@ -82,6 +83,16 @@ export async function deleteMasterRecordFromSyncStore(
   const response = await fetch(`/api/masters/record-sync/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: authHeaders(),
+  });
+  if (!response.ok) throw new Error(await readApiError(response));
+  return response.json() as Promise<SyncedMasterRecord>;
+}
+
+/** Never use a normal PUT for records missing from a formerly synchronized store. */
+export async function createMissingMasterInSyncStore(master: StoredMaster): Promise<SyncedMasterRecord> {
+  const record = toSyncedMasterRecord(master);
+  const response = await fetch('/api/masters/record-sync/create-only', {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(record),
   });
   if (!response.ok) throw new Error(await readApiError(response));
   return response.json() as Promise<SyncedMasterRecord>;

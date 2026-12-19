@@ -26,6 +26,21 @@ mastersRouter.get('/record-sync', async (_req, res) => {
   res.json(await listSyncedMasterRecords());
 });
 
+mastersRouter.post('/record-sync/create-only', async (req, res) => {
+  const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+  if (!id) { res.status(400).json({ message: 'マスター再送データが不正です' }); return; }
+  try {
+    res.status(201).json(await syncMasterRecord(id, req.body, { createOnly: true }));
+  } catch (error) {
+    const code = error instanceof Error ? error.message : '';
+    if (code === 'MASTER_RECOVERY_CONFLICT' || code === 'MASTER_RECORD_CONFLICT' || code === 'DUPLICATED_MASTER') {
+      res.status(409).json({ message: 'マスターの同期状態が変わりました。既存の記録は変更していません。' });
+      return;
+    }
+    res.status(400).json({ message: 'マスターの再送に失敗しました。' });
+  }
+});
+
 mastersRouter.put('/record-sync/:id', async (req, res) => {
   const id = String(req.params.id || '').trim();
   const { category, name } = req.body;

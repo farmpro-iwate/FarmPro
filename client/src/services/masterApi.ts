@@ -12,6 +12,7 @@ import { Master, MasterCategory, MasterInput } from '../types/master';
 import {
   deleteMasterRecordFromSyncStore,
   fetchSyncedMasterRecords,
+  createMissingMasterInSyncStore,
   pushMasterRecordToSyncStore,
   toSyncedMasterRecord,
   type SyncedMasterRecord,
@@ -25,7 +26,19 @@ type StoredMaster = Master & {
   syncId?: string;
   cloudUpdatedAt?: string;
   masterSyncFreeEditPending?: true;
+  masterSyncPending?: true;
 };
+
+export type MasterRecoveryCandidate = {
+  id: number; syncId: string; category: MasterCategory; name: string; signature: string;
+};
+
+export type MasterSyncReview = {
+  candidates: MasterRecoveryCandidate[];
+  held: number;
+  error?: string;
+};
+const emptyReview = (): MasterSyncReview => ({ candidates: [], held: 0 });
 
 export type MasterMigrationPreview = {
   unregistered: number;
@@ -50,6 +63,10 @@ function isCloudNewer(local: StoredMaster, cloud: SyncedMasterRecord) {
   const localUpdatedAt = String(local.updatedAt || '');
   const cloudUpdatedAt = String(cloud.updatedAt || cloud.cloudUpdatedAt || '');
   return !localUpdatedAt || !cloudUpdatedAt || cloudUpdatedAt >= localUpdatedAt;
+}
+
+function protectedMaster(master?: StoredMaster) {
+  return Boolean(master?.masterSyncFreeEditPending || master?.masterSyncPending);
 }
 
 function nextLocalId(masters: StoredMaster[]) {
@@ -87,7 +104,7 @@ async function changeMatchingMaster(context: string, id: number, original: Store
     read.onsuccess = () => {
       const current = read.result as StoredMaster | undefined;
       if (masterSyncContext() !== context || !sameMasterValue(current, original) ||
-          (!allowProtectedEdit && current?.masterSyncFreeEditPending)) return;
+          (!allowProtectedEdit && protectedMaster(current))) return;
       const apply = () => {
         if (masterSyncContext() !== context) return;
         if (next) store.put(next); else store.delete(id);
@@ -112,15 +129,13 @@ async function changeMatchingMaster(context: string, id: number, original: Store
 }
 
 async function acknowledgeMaster(master: StoredMaster, synced: SyncedMasterRecord, context: string): Promise<void> {
-  if (master.masterSyncFreeEditPending) {
-    const wire = toSyncedMasterRecord(master);
-    if (!synced || synced.id !== wire.id || synced.deletedAt || !Number.isFinite(Date.parse(synced.cloudUpdatedAt ?? '')) ||
-        Object.entries(wire).some(([key, value]) => key !== 'cloudUpdatedAt' &&
-          !sameMasterValue(value, (synced as unknown as Record<string, unknown>)[key]))) {
-      throw new Error('マスターの保存結果を確認できません。端末の編集内容を保持しています。');
-    }
+  const wire = toSyncedMasterRecord(master);
+  if (!synced || synced.id !== wire.id || synced.deletedAt || !Number.isFinite(Date.parse(synced.cloudUpdatedAt ?? '')) ||
+      Object.entries(wire).some(([key, value]) => key !== 'cloudUpdatedAt' &&
+        !sameMasterValue(value, (synced as unknown as Record<string, unknown>)[key]))) {
+    throw new Error('マスターの保存結果を確認できません。端末の編集内容を保持しています。');
   }
-  const { masterSyncFreeEditPending: _localEdit, ...content } = master;
+  const { masterSyncFreeEditPending: _localEdit, masterSyncPending: _pendingEdit, ...content } = master;
   const acknowledged: StoredMaster = { ...content, syncId: synced.id, cloudUpdatedAt: synced.cloudUpdatedAt };
   if (!await changeMatchingMaster(context, master.id, master, acknowledged, true)) {
     throw new Error('端末の情報が変わったため、古いマスターの保存結果は反映していません。');
@@ -139,7 +154,7 @@ async function syncSavedMaster(master: StoredMaster, context: string, cloudEnabl
 }
 
 async function pullMasterRecordsFromCloud() {
-  if (!shouldUseCloudSync()) return;
+  if (!shouldUseCloudSync()) return null;
 
   const context = masterSyncContext();
   try {
@@ -147,6 +162,8 @@ async function pullMasterRecordsFromCloud() {
       fetchSyncedMasterRecords(),
       getAllRecords<StoredMaster>(STORE_NAME),
     ]);
+    if (masterSyncContext() !== context) throw new Error('ログインまたは農場が変わりました。');
+    validateCloudMasters(cloudRecords);
     let localRecords = initialRows.slice();
     const allocate = createMasterReceiveIdAllocator(localRecords.map(row => row.id));
     const remember = (id: number, row?: StoredMaster) => {
@@ -169,7 +186,7 @@ async function pullMasterRecordsFromCloud() {
       const local = exact[0] ?? byKey[0];
       if (local && ((local.syncId && String(local.syncId).trim() !== cloudId) ||
           byKey.some(row => row.id !== local.id))) continue;
-      if (local?.masterSyncFreeEditPending) continue;
+      if (protectedMaster(local)) continue;
 
       if (cloud.deletedAt) {
         if (!local) continue;
@@ -193,6 +210,7 @@ async function pullMasterRecordsFromCloud() {
       const id = local?.id ?? allocate(cloud.legacyId);
 
       const merged: StoredMaster = {
+        ...local,
         id,
         category: cloud.category,
         name: cloud.name,
@@ -210,11 +228,81 @@ async function pullMasterRecordsFromCloud() {
         cloudUpdatedAt: cloud.cloudUpdatedAt,
       };
 
-      if (await changeMatchingMaster(context, id, local, merged)) remember(id, merged);
+      if (!sameMasterValue(local, merged) && await changeMatchingMaster(context, id, local, merged)) remember(id, merged);
     }
+    if (masterSyncContext() !== context) throw new Error('ログインまたは農場が変わりました。');
+    return cloudRecords;
   } catch (error) {
     console.warn('マスターのクラウド読込に失敗したため、端末内データを使用します。', error);
+    throw error;
   }
+}
+
+const masterCategories = new Set<MasterCategory>(['sire','feed','medicine','partner','veterinarian','inseminator','expenseCategory','disease','treatmentProcedure']);
+function validateCloudMasters(rows: SyncedMasterRecord[]): void {
+  if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || !row.id.trim() ||
+      !masterCategories.has(row.category) || typeof row.name !== 'string' || !row.name.trim() ||
+      typeof row.active !== 'boolean')) throw new Error('マスターのクラウドデータを確認できません。');
+}
+
+/** An acknowledged, unique local row absent from both remote identity and name
+ * is a candidate for review, never an automatic upload. Preserve all others. */
+function reviewMissingMasters(local: StoredMaster[], cloud: SyncedMasterRecord[]): MasterSyncReview {
+  validateCloudMasters(cloud);
+  const review = emptyReview();
+  for (const row of local) {
+    const syncId = String(row.syncId || '').trim();
+    const key = masterKey(row);
+    const exact = cloud.filter(remote => remote.id === syncId);
+    const byKey = cloud.filter(remote => masterKey(remote) === key);
+    const duplicate = local.some(other => other.id !== row.id &&
+      ((syncId && String(other.syncId || '').trim() === syncId) || masterKey(other) === key));
+    if (duplicate || protectedMaster(row) || exact.length > 1 || byKey.length > 1 ||
+        (exact.length === 1 && (exact[0].deletedAt || byKey.some(remote => remote.id !== syncId))) ||
+        (!exact.length && byKey.length)) {
+      review.held++;
+      continue;
+    }
+    if (exact.length) continue;
+    if (!syncId || row.active !== true || !Number.isFinite(Date.parse(row.cloudUpdatedAt ?? ''))) {
+      review.held++;
+      continue;
+    }
+    review.candidates.push({ id: row.id, syncId, category: row.category, name: row.name,
+      signature: JSON.stringify(comparableMasterValue(row)) });
+  }
+  return review;
+}
+
+export async function restoreMissingMasters(reviewed: MasterRecoveryCandidate[]): Promise<number> {
+  if (!shouldUseCloudSync() || !reviewed.length) throw new Error('再送対象を確認してください。');
+  const context = masterSyncContext();
+  const cloud = await fetchSyncedMasterRecords();
+  validateCloudMasters(cloud);
+  const rows = await getAllRecords<StoredMaster>(STORE_NAME);
+  const review = reviewMissingMasters(rows, cloud);
+  if (masterSyncContext() !== context || new Set(reviewed.map(row => row.id)).size !== reviewed.length ||
+      reviewed.some(row => !review.candidates.some(candidate => sameMasterValue(candidate, row)))) {
+    throw new Error('同期状態が変わりました。マスター一覧を確認し直してください。');
+  }
+  let restored = 0;
+  for (const candidate of reviewed) {
+    try {
+      const current = await getAllRecords<StoredMaster>(STORE_NAME);
+      if (masterSyncContext() !== context ||
+          !reviewMissingMasters(current, cloud).candidates.some(row => sameMasterValue(row, candidate))) {
+        throw new Error('端末の記録が変わりました。');
+      }
+      const local = current.find(row => row.id === candidate.id)!;
+      const acknowledged = await createMissingMasterInSyncStore(local);
+      await acknowledgeMaster(local, acknowledged, context);
+      cloud.push(acknowledged);
+      restored++;
+    } catch (error) {
+      throw new Error(`${restored}件確認できました。残りの再送を中止しました。${error instanceof Error ? error.message : ''} 一覧を確認し直してください。`);
+    }
+  }
+  return restored;
 }
 
 export async function getMasterMigrationPreview(): Promise<MasterMigrationPreview> {
@@ -355,9 +443,25 @@ export async function getMasterList(
 
 export async function getMasterListForPageOpen(
   category?: MasterCategory,
+  onReview?: (review: MasterSyncReview) => void,
 ): Promise<Master[]> {
-  await pullMasterRecordsFromCloud();
-  return getMasterList(category);
+  const context = masterSyncContext();
+  try {
+    const cloud = await pullMasterRecordsFromCloud();
+    if (onReview) {
+      if (cloud === null) onReview(emptyReview());
+      else {
+        const rows = await getAllRecords<StoredMaster>(STORE_NAME);
+        if (masterSyncContext() !== context) throw new Error('ログインまたは農場が変わりました。');
+        onReview(reviewMissingMasters(rows, cloud));
+      }
+    }
+  } catch {
+    onReview?.({ ...emptyReview(), error: 'マスターの同期を確認できませんでした。端末の記録を表示しています。' });
+  }
+  const masters = await getMasterList(category);
+  if (masterSyncContext() !== context) throw new Error('ログインまたは農場が変わりました。画面を開き直してください。');
+  return masters;
 }
 
 export async function getMaster(id: number): Promise<Master> {
@@ -396,7 +500,7 @@ export async function createMaster(input: MasterInput): Promise<Master> {
     active: true,
     createdAt: now,
     updatedAt: now,
-    ...(!cloudEnabled ? { masterSyncFreeEditPending: true as const } : {}),
+    ...(cloudEnabled ? { masterSyncPending: true as const } : { masterSyncFreeEditPending: true as const }),
   };
 
   if (!await changeMatchingMaster(context, master.id, undefined, master, true)) {
@@ -420,7 +524,7 @@ export async function updateMaster(
     id,
     name: input.name.trim(),
     updatedAt: new Date().toISOString(),
-    ...(!cloudEnabled ? { masterSyncFreeEditPending: true as const } : {}),
+    ...(cloudEnabled ? { masterSyncPending: true as const } : { masterSyncFreeEditPending: true as const }),
   };
 
   if (!await changeMatchingMaster(context, id, current, updated, true)) {

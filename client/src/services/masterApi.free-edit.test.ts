@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, getAllRecords, getRecordById, saveRecordPreservingTimestamps } from '../storage/repository';
 import * as repository from '../storage/repository';
 import * as database from '../storage/db';
-import { createMaster, getMasterListForPageOpen, updateMaster } from './masterApi';
+import { createMaster, getMasterListForPageOpen, updateMaster, restoreMissingMasters, type MasterSyncReview } from './masterApi';
 import type { Master } from '../types/master';
 
 const environment = vi.hoisted(() => ({ plan: 'standard', token: 'fixture-token', farmId: 'fixture-master-farm' }));
@@ -12,7 +12,7 @@ vi.mock('../plans/policy', () => ({ getFarmProPlan: () => ({ multiDeviceSync: en
 vi.mock('./authClient', () => ({ getAuthToken: () => environment.token,
   getStoredAuthUser: () => ({ id: 'fixture-user', farmId: environment.farmId, plan: environment.plan }) }));
 
-type Stored = Master & { syncId?: string; cloudUpdatedAt?: string; masterSyncFreeEditPending?: true; [key: string]: unknown };
+type Stored = Master & { syncId?: string; cloudUpdatedAt?: string; masterSyncFreeEditPending?: true; masterSyncPending?: true; [key: string]: unknown };
 type Cloud = Omit<Stored, 'id'> & { id: string; legacyId?: number; deletedAt?: string };
 const input = { category: 'feed' as const, name: 'fixture feed', note: 'A' };
 const future = '2099-01-01T00:00:00.000Z';
@@ -245,4 +245,107 @@ describe('master batch receive identity safety', () => {
     await getMasterListForPageOpen();
     expect(await getAllRecords<Stored>('masters')).toEqual(existing);
   });
+});
+
+describe('master record receipt and explicit create-only recovery', () => {
+  const seed = (id: number, name: string, syncId: string, extra: Partial<Stored> = {}): Stored => ({
+    id, category: 'feed', name, syncId, active: true, cloudUpdatedAt: originalDate,
+    createdAt: originalDate, updatedAt: originalDate, ...extra,
+  });
+  const remote = (id: string, name: string, extra: Partial<Cloud> = {}): Cloud => ({
+    id, category: 'feed', name, active: true, createdAt: originalDate, updatedAt: originalDate,
+    cloudUpdatedAt: originalDate, ...extra,
+  });
+  let cloudRows: Cloud[];
+  let posts: Cloud[];
+  let refusePost: boolean;
+  beforeEach(() => {
+    cloudRows = []; posts = []; refusePost = false;
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      if ((!init?.method || init.method === 'GET') && String(url) === '/api/masters/record-sync') return Response.json(cloudRows);
+      if (init?.method === 'POST' && String(url) === '/api/masters/record-sync/create-only') {
+        const row = JSON.parse(String(init.body)) as Cloud;
+        posts.push(row);
+        if (refusePost) return Response.json({ message: 'conflict' }, { status: 409 });
+        const saved = { ...row, cloudUpdatedAt: future };
+        cloudRows.push(saved);
+        return Response.json(saved);
+      }
+      throw new Error('unexpected request');
+    }));
+  });
+
+  async function readReview() {
+    let review: MasterSyncReview | undefined;
+    await getMasterListForPageOpen(undefined, value => { review = value; });
+    return review!;
+  }
+
+  it('only proposes acknowledged unique missing local records and never uploads during receipt', async () => {
+    const missing = seed(1, 'missing', 'missing-id');
+    const duplicate1 = seed(2, 'duplicate', 'duplicate-id');
+    const duplicate2 = seed(3, 'duplicate', 'duplicate-id');
+    const tombstone = seed(4, 'old name','deleted-id', { masterSyncFreeEditPending: true });
+    const protectedRow = seed(5, 'pending local', 'pending-id', { masterSyncPending: true });
+    const sameName = seed(6, 'same name','local-id');
+    const unverified = seed(7, 'unknown','unknown-id',{cloudUpdatedAt:undefined});
+    const local = [missing,duplicate1,duplicate2,tombstone,protectedRow,sameName,unverified];
+    for (const row of local) await saveRecordPreservingTimestamps('masters', row);
+    cloudRows = [remote('different-id','same name'), remote('deleted-id','old name',{deletedAt:future})];
+    const review = await readReview();
+    expect(review.candidates).toEqual([expect.objectContaining({id:1,name:'missing',syncId:'missing-id'})]);
+    expect(review.held).toBe(6);
+    expect(posts).toEqual([]);
+    expect(await getAllRecords<Stored>('masters')).toEqual(local);
+    const count = await restoreMissingMasters(review.candidates);
+    expect(count).toBe(1);
+    expect(posts).toEqual([expect.objectContaining({id:'missing-id',name:'missing',legacyId:1})]);
+    expect(await getRecordById('masters',1)).toEqual({...missing,cloudUpdatedAt:future});
+    expect((await readReview()).candidates).toEqual([]);
+    expect(await getAllRecords<Stored>('masters')).toHaveLength(7);
+  });
+
+  it('rejects a stale review when a peer creates or tombstones a row, or the local record changes', async () => {
+    const local = seed(1,'missing','missing-id');
+    await saveRecordPreservingTimestamps('masters',local);
+    const review = await readReview();
+    cloudRows = [remote('different-id','missing',{deletedAt:future})];
+    await expect(restoreMissingMasters(review.candidates)).rejects.toThrow(/同期状態/);
+    cloudRows=[];
+    await saveRecordPreservingTimestamps('masters',{...local,note:'edited'});
+    await expect(restoreMissingMasters(review.candidates)).rejects.toThrow(/同期状態/);
+    expect(posts).toEqual([]);
+  });
+
+  it('halts on a server create-only conflict without overwriting or removing local rows', async () => {
+    const original = [seed(1,'missing A','missing-a'),seed(2,'missing B','missing-b')];
+    for (const row of original) await saveRecordPreservingTimestamps('masters',row);
+    const review = await readReview();
+    refusePost=true;
+    await expect(restoreMissingMasters(review.candidates)).rejects.toThrow(/0件/);
+    expect(posts).toHaveLength(1);
+    expect(await getAllRecords('masters')).toEqual(original);
+  });
+
+  it('uses a warning without recovery candidates when the cloud read fails', async () => {
+    const local=seed(1,'local only','local-id');
+    await saveRecordPreservingTimestamps('masters',local);
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null,{status:503}));
+    const review=await readReview();
+    expect(review.error).toBeTruthy();
+    expect(review.candidates).toEqual([]);
+    expect(await getAllRecords('masters')).toEqual([local]);
+    expect(posts).toEqual([]);
+  });
+});
+
+it('preserves an unacknowledged paid master edit from subsequent cloud reloads', async () => {
+  const original=await acknowledged();
+  rejectPut=true;
+  await updateMaster(original.id,{...input,note:'paid pending'});
+  const pending=await getRecordById<Stored>('masters',original.id);
+  expect(pending?.masterSyncPending).toBe(true);
+  cloud={...cloud!,note:'remote value',updatedAt:future};
+  expect(await getMasterListForPageOpen()).toEqual([pending]);
+  expect(requests.filter(row=>row.method==='PUT').every(row=>!('masterSyncPending' in row.body!))).toBe(true);
 });
