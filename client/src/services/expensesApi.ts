@@ -1059,6 +1059,11 @@ async function deleteExpenseInternal(id:string,context:ExpenseSyncContext,confir
       throw new Error('精算確定済みの経費は削除できません。販売精算の内容を確認してください。');
     }
     if (existing.cloudUpdatedAt && !context.cloudEnabled) {
+      // A reviewed purchase expense is linked to stock on both devices. Keep the
+      // existing record until its linked deletion can be confirmed while syncing.
+      if (existing.sourceType === 'feed-purchase') {
+        throw new Error('クラウドに保存済みの飼料購入経費です。同期を利用できるプランで登録状況を確認してから削除してください。');
+      }
       await recordFreeExpenseDeletion(existing, context);
       return;
     }
