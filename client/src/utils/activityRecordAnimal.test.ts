@@ -55,3 +55,9 @@ describe('activity record animal identity', () => {
       .toBe('calving:calving_1793692800000_fixture');
   });
 });
+
+it('holds contradictory birth dates and duplicate stable identifiers even if one row is deleted', () => {
+  expect(findActivityAnimal(record, [{...cow,birthday:'2020-04-06'}], [])).toBeNull();
+  expect(findActivityAnimal(record, [cow,{...cow,id:81,syncId:'other-sync'}], [])).toBeNull();
+  expect(findActivityAnimal(record, [cow,{...cow,id:81,deletedAt:'2026-11-03'}], [])).toBeNull();
+});

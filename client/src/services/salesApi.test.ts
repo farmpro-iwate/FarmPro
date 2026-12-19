@@ -50,3 +50,10 @@ describe('Issue #947: sale and calf identity collision protection', () => {
     expect(matchingCalves(sale({}), correct)).toEqual(correct);
   });
 });
+
+it('does not fall back to sex or mother when a sale explicitly identifies another calf',()=>{
+  const record={...emptySaleInput,id:'fixture',targetType:'子牛' as const,targetNumber:'0012',targetName:'別牛',
+    birthday:'2026-01-01',sex:'雌',motherName:'母牛',calvingId:'',createdAt:'',updatedAt:''};
+  const other={id:5,calfNumber:'0013',name:'別牛',birthday:'2026-01-01',sex:'雌',motherName:'母牛'};
+  expect(matchingCalves(record,[other])).toEqual([]);
+});

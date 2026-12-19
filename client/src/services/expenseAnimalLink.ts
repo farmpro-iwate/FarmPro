@@ -1,4 +1,6 @@
 import {hasSaleAnimalLink,resolveSaleAnimal,bindNewSaleAnimal} from './saleAnimalLink';
+import { sameAnimalUid } from './animalUidIdentity';
+import { promotionSourceSyncId } from './animalPromotionIdentity';
 type Row=Record<string,any>;
 function saleShape(row:Row):Row{return {targetType:row.animalType==='calf'?'子牛':row.animalType==='cattle'?'成牛':'その他',targetAnimalKind:row.animalUid!==undefined||row.animalSyncId!==undefined?row.animalType:undefined,targetAnimalUid:row.animalUid,targetAnimalSyncId:row.animalSyncId,targetNumber:row.animalEarTag,targetName:row.animalName,calfId:row.animalType==='calf'?row.animalId:undefined,cattleId:row.animalType==='cattle'?row.animalId:undefined};}
 export const hasExpenseAnimalLink=(row:Row)=>hasSaleAnimalLink(saleShape(row));
@@ -75,4 +77,46 @@ export function localizeReceivedExpenseAnimal<T extends Row>(row:T,original:Row|
   text(row.animalName)&&text(sale.targetName)===text(row.animalName)&&text(animal.name)===text(row.animalName)&&
   date(sale.birthday)&&date(sale.birthday)===date(animal.birthday||animal.birthDate));
  return {...row,animalId:confirmed||settlementConfirmed?text(animal?.id):undefined};
+}
+
+/** Whole-ledger matching for individual history and live (not frozen) costs.
+ * 'uncertain' is not zero cost. The caller must show a review state, not
+ * silently allocate or drop a potentially related expense. */
+export function expenseAnimalMatchForLedger(
+ row: Row, ledger: readonly Row[], kind: 'calf' | 'cattle',
+ selectedId: string, selectedTag = '',
+): 'match' | 'other' | 'uncertain' {
+ if (row.animalType !== kind || row.deletedAt) return 'other';
+ const text = (value: unknown) => String(value ?? '').trim();
+ const numbers = (record: Row) => [record.earTag,record.identificationNumber,
+   ...(kind === 'calf' ? [record.calfNumber,record.temporaryCalfNumber] : [])].map(text).filter(Boolean);
+ const sameId = text(row.animalId) === text(selectedId) && !!text(selectedId);
+ const targetRows = ledger.filter(animal => text(animal.id) === text(selectedId));
+ const selected = targetRows.length === 1 ? targetRows[0] : undefined;
+ const tag = text(row.animalEarTag);
+ const sameTag = Boolean(tag && (selected ? numbers(selected).includes(tag) : tag === text(selectedTag)));
+ if (hasExpenseAnimalLink(row)) {
+   const bound = resolveSaleAnimal(saleShape(row), ledger, kind);
+   if (bound) return selected && !selected.deletedAt && text(bound.id) === text(selectedId) ? 'match' : 'other';
+   const samePortable = selected && (sameAnimalUid(row.animalUid, selected.animalUid) ||
+     (row.animalSyncId && (kind === 'calf' ? promotionSourceSyncId(selected as any) : selected.syncId) === row.animalSyncId));
+   return samePortable || sameTag || sameId ? 'uncertain' : 'other';
+ }
+ if (tag) {
+   if (!sameTag) return 'other'; // a conflicting recorded tag defeats a numeric key
+   // A local, never-synced record claiming a different local key is a
+   // contradictory selection. Do not reinterpret it as a remote key.
+   if (!row.cloudUpdatedAt && text(row.animalId) && !sameId) return 'uncertain';
+   const matches = ledger.filter(animal => numbers(animal).includes(tag));
+   if (!selected || selected.deletedAt || matches.length !== 1 || text(matches[0].id) !== text(selectedId)) return 'uncertain';
+   if (text(row.animalName) && text(selected.name) && text(row.animalName) !== text(selected.name)) return 'uncertain';
+   const date = text(row.paymentDate).slice(0,10), birth = text(selected.birthday || selected.birthDate).slice(0,10);
+   if (date && birth && date < birth) return 'uncertain';
+   return 'match';
+ }
+ if (!sameId) return 'other';
+ if (!selected || selected.deletedAt || row.cloudUpdatedAt ||
+     (text(row.animalName) && text(selected.name) && text(row.animalName) !== text(selected.name))) return 'uncertain';
+ // A never-synchronized local/Free expense can retain its local selection.
+ return 'match';
 }

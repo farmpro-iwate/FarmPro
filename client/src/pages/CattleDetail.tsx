@@ -1,4 +1,5 @@
 import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
+import { resolveHistoryCalvingCow, resolveHistorySaleCow } from '../services/legacyHistoryAnimal';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { AnimalActivityRecords } from '../components/AnimalActivityRecords';
 import { medicationHistoryDetail, resolveTreatmentAnimal, TreatmentHistoryPanel, treatmentHistoryEditPath } from '../components/TreatmentHistory';
@@ -40,7 +41,6 @@ type SoldCostBreakdown = {
   total?: number;
 };
 
-const emptyExpenseTotals: AnimalExpenseTotals = { medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 };
 
 function value(v: unknown) {
   return v === undefined || v === null || v === '' ? '-' : String(v);
@@ -227,12 +227,13 @@ export function CattleDetail() {
   const [treatments, setTreatments] = useState<AnyRow[]>([]);
   const [verifiedTreatmentIds, setVerifiedTreatmentIds] = useState<Set<string>>(new Set());
   const [treatmentIdentityHints, setTreatmentIdentityHints] = useState<string[]>([]);
+  const [historyIdentityHoldCount, setHistoryIdentityHoldCount] = useState(0);
   const [treatmentLoadWarning, setTreatmentLoadWarning] = useState(false);
   const [calvings, setCalvings] = useState<AnyRow[]>([]);
   const [calves, setCalves] = useState<AnyRow[]>([]);
   const [sales, setSales] = useState<AnyRow[]>([]);
   const [feedCostTotal, setFeedCostTotal] = useState<number | null>(null);
-  const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals>(emptyExpenseTotals);
+  const [expenseTotals, setExpenseTotals] = useState<AnimalExpenseTotals | null>(null);
   const [farmExpenseAllocation, setFarmExpenseAllocation] = useState(0);
   const [acquisitionAllocation, setAcquisitionAllocation] = useState<BreedingCattleUnallocatedAcquisitionCost | null>(null);
   const [loading, setLoading] = useState(true);
@@ -244,9 +245,11 @@ export function CattleDetail() {
       if (!id) return;
       setLoading(true);
       setFeedCostTotal(null);
+      setExpenseTotals(null);
       setReadError('');
       setPlanSnapshot(null);
       setTreatmentIdentityHints([]);
+      setHistoryIdentityHoldCount(0);
       setTreatmentLoadWarning(false);
       const cattleData = await getCattle(id);
       if (!active) return;
@@ -254,7 +257,7 @@ export function CattleDetail() {
       const selected = cattleData as AnyRow;
       const [feedCost, animalExpenses, unallocatedAcquisitionCost, allocatedFarmExpense] = await Promise.all([
         getAnimalFeedCostTotal('cattle', id, String(selected.earTag || '')).catch(() => null),
-        getAnimalExpenseTotals('cattle', id, String(selected.earTag || '')).catch(() => emptyExpenseTotals),
+        getAnimalExpenseTotals('cattle', id, String(selected.earTag || '')).catch(() => null),
         getBreedingCattleUnallocatedAcquisitionCost(cattleData as Cattle).catch(() => null),
         Promise.all([
           getCattleFarmExpenseAllocation(id).catch(() => 0),
@@ -301,9 +304,17 @@ export function CattleDetail() {
         if (row.recordType !== '投薬' && row.recordType !== '経過観察') return sameCow(row, selected);
         return matchesSelected(row);
       }));
-      setCalvings(calvingData.filter((row) => hasBreedingAnimalLink(row)?String(resolveBoundBreedingCow(row,cattleLedger)?.id??'')===String(selected.id):sameCow(row, selected)));
+      const calvingHistory = calvingData.map(row => ({row, cow: resolveHistoryCalvingCow(row, cattleLedger)}));
+      const saleHistory = salesData.map(row => ({row, cow: resolveHistorySaleCow(row, calfData, cattleLedger)}));
+      const selectedHistory = (entry: {row: AnyRow; cow: Readonly<Record<string, any>> | undefined}) =>
+        entry.cow && String(entry.cow.id) === String(selected.id);
+      setCalvings(calvingHistory.filter(selectedHistory).map(entry => entry.row));
       setCalves((calfData as AnyRow[]).filter((row) => isChildOf(row, selected)));
-      setSales(salesData.filter((row) => sameCow(row, selected)));
+      setSales(saleHistory.filter(selectedHistory).map(entry => entry.row));
+      setHistoryIdentityHoldCount([...calvingHistory,...saleHistory].filter(entry =>
+        !entry.cow && (sameCow(entry.row, selected) ||
+          (entry.row.targetType === '子牛' && String(entry.row.motherName || '').trim() !== '' &&
+           String(entry.row.motherName).trim() === String(selected.name || '').trim()))).length);
       setLoading(false);
     }
     void load().catch(() => {
@@ -679,7 +690,7 @@ export function CattleDetail() {
   const query = new URLSearchParams({ targetNumber: cattle.earTag || '', targetName: cattle.name || '', cattleId: cattle.id || '', returnTo: `/cattle/${cattle.id}` }).toString();
   const breedingCheckQuery = new URLSearchParams({ targetNumber: cattle.earTag || '', targetName: cattle.name || '', cattleId: cattle.id || '', recordType: '繁殖治療', entry: 'breeding-check', returnTo: `/cattle/${cattle.id}` }).toString();
   const compactCellSx = { py: 0.45, px: 1.25 };
-  const productionCostTotal = feedCostTotal === null ? null : feedCostTotal + expenseTotals.nonFeedTotal + farmExpenseAllocation;
+  const productionCostTotal = feedCostTotal === null || expenseTotals === null ? null : feedCostTotal + expenseTotals.nonFeedTotal + farmExpenseAllocation;
   const acquisitionCostValue = numericValue(cattle.acquisitionCost ?? cattle.acquisitionPrice) ?? 0;
   const acquisitionDateValue = dateOnly(cattle.acquisitionDate);
   const hasAcquisitionInfo = Boolean(cattle.acquisitionMethod || acquisitionDateValue || acquisitionCostValue > 0);
@@ -765,6 +776,7 @@ export function CattleDetail() {
             createPath={canRegisterActivity ? `/treatments/new?${query}` : undefined}
             loadError={treatmentLoadWarning ? '治療・投薬の一覧を読み込めませんでした。履歴がないわけではありません。画面を開き直して確認してください。' : undefined}
             canEdit={!isSold} canDeleteRecord={row => verifiedTreatmentIds.has(String(row.id))} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} />
+          {historyIdentityHoldCount > 0 && <Alert severity="warning" className="no-print">個体との紐付けが確認できない販売・分娩記録が{historyIdentityHoldCount}件あります。元の記録は各一覧に保持しています。</Alert>}
           {treatmentIdentityHints.length > 0 && <Alert severity="warning" className="no-print"><Typography fontWeight={800}>個体との照合を確認できない投薬・経過観察記録があります</Typography>{treatmentIdentityHints.map((hint, index) => <Typography key={index} variant="body2">{hint}</Typography>)}<Typography variant="body2">元の記録と子牛台帳の移行元を確認してください。安全のため記録は自動的に結合していません。</Typography></Alert>}
         </CardContent></Card>
         {isSold && soldCostBreakdown && soldSalePrice !== null && soldProductionCost !== null && soldProfit !== null && (
@@ -822,6 +834,7 @@ export function CattleDetail() {
               <Stack spacing={0.6}>
                 <Typography fontWeight={900}>生産費</Typography>
                 {feedCostTotal === null && <Alert severity="warning">飼料費を確認できないため生産費は要確認です。</Alert>}
+                {expenseTotals === null && <Alert severity="warning">個体別経費を確認できないため生産費は要確認です。経費管理で確認してください。</Alert>}
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 0.75, sm: 3 }} alignItems={{ sm: 'flex-end' }}>
                   <Stack spacing={0.05} sx={{ minWidth: 120 }}>
                     <Typography variant="body2" color="text.secondary">飼料費</Typography>
@@ -829,13 +842,13 @@ export function CattleDetail() {
                   </Stack>
                   <Stack spacing={0.05} sx={{ minWidth: 150 }}>
                     <Typography variant="body2" color="text.secondary">診療・医薬品費</Typography>
-                    <Typography fontWeight={800}>{Math.round(expenseTotals.medical).toLocaleString('ja-JP')}円</Typography>
+                    <Typography fontWeight={800}>{expenseTotals === null ? '要確認' : `${Math.round(expenseTotals.medical).toLocaleString('ja-JP')}円`}</Typography>
                   </Stack>
                   <Stack spacing={0.05} sx={{ minWidth: 120 }}>
                     <Typography variant="body2" color="text.secondary">繁殖費</Typography>
-                    <Typography fontWeight={800}>{Math.round(expenseTotals.breeding).toLocaleString('ja-JP')}円</Typography>
+                    <Typography fontWeight={800}>{expenseTotals === null ? '要確認' : `${Math.round(expenseTotals.breeding).toLocaleString('ja-JP')}円`}</Typography>
                   </Stack>
-                  {expenseTotals.other > 0 && (
+                  {expenseTotals !== null && expenseTotals.other > 0 && (
                     <Stack spacing={0.05} sx={{ minWidth: 120 }}>
                       <Typography variant="body2" color="text.secondary">その他</Typography>
                       <Typography fontWeight={800}>{Math.round(expenseTotals.other).toLocaleString('ja-JP')}円</Typography>

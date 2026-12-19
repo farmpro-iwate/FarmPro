@@ -68,7 +68,7 @@ describe('shared breeding plans in real list and detail components', () => {
     vi.spyOn(scheduleApi, 'getScheduleList').mockResolvedValue([]);
     vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([]);
     vi.spyOn(salesApi, 'getSalesList').mockResolvedValue([]);
-    vi.spyOn(repository, 'getAllRecords').mockImplementation(async (store) => (store === 'calvings' ? calvingRows : []) as any);
+    vi.spyOn(repository, 'getAllRecords').mockImplementation(async (store) => (store === 'calvings' ? calvingRows : store === 'cattle' ? [cow] : []) as any);
     vi.spyOn(settingsApi, 'getFarmSettingsForPageOpen').mockResolvedValue({ estrousCycleDays: 21 } as any);
     vi.spyOn(feedApi, 'getAnimalFeedCostTotal').mockResolvedValue(23175);
     vi.spyOn(expensesApi, 'getAnimalExpenseTotals').mockResolvedValue({ medical: 0, breeding: 0, other: 0, nonFeedTotal: 0 });
@@ -275,7 +275,7 @@ describe('shared breeding plans in real list and detail components', () => {
   it('keeps manual care and shipping tasks and production costs alongside breeding plans', async () => {
     vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([{ id: 't1', cattleId: cow.id, progress: '要再診', nextScheduledDate: '2026-10-03' }] as any);
     vi.mocked(scheduleApi.getScheduleList).mockResolvedValue([{ id: 's1', cattleId: cow.id, title: '体重確認', dueDate: '2026-10-04', status: '未完了' }] as any);
-    vi.mocked(salesApi.getSalesList).mockResolvedValue([{ id: 'sale1', cattleId: cow.id, targetType: '成牛', status: '出荷予定', shippingPlanDate: '2026-10-05' }] as any);
+    vi.mocked(salesApi.getSalesList).mockResolvedValue([{ id: 'sale1', cattleId: cow.id, targetType: '成牛', targetNumber: cow.earTag, targetName: cow.name, birthday: cow.birthday, status: '出荷予定', shippingPlanDate: '2026-10-05' }] as any);
     const detail = await openDetail();
     const card = within(detail.block);
     expect(card.getByText('発情予定日')).toBeInTheDocument();

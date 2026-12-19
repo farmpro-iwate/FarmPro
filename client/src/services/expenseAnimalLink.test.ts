@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {bindExpenseAnimal,localizeExpenseAnimal,localizeReceivedExpenseAnimal,expenseWire,expenseMatchesAnimal,expenseSourceKey} from './expenseAnimalLink';
+import {bindExpenseAnimal,localizeExpenseAnimal,localizeReceivedExpenseAnimal,expenseWire,expenseMatchesAnimal,expenseSourceKey,expenseAnimalMatchForLedger} from './expenseAnimalLink';
 const uid='11111111-1111-4111-8111-111111111111';
 const calf={id:14,animalUid:uid,syncRecordId:'manual-calf:one',calfNumber:'6408',name:'Fixture'};
 const row={id:'expense:one',animalType:'calf',animalId:'14',animalEarTag:'6408',animalName:'Fixture'};
@@ -47,4 +47,34 @@ it('localizes newly created settlement expenses using a confirmed sale, never th
  expect(localizeReceivedExpenseAnimal(remote,undefined,[local],[],[{...sale,cloudSyncPending:true}]).animalId).toBeUndefined();
  expect(localizeReceivedExpenseAnimal(remote,undefined,[local],[],[]).animalId).toBeUndefined();
  expect(remote.animalId).toBe('sender-key');
+});
+
+describe('whole-ledger expense history and live cost identity',()=>{
+ const legacy={id:'expense-fixture',animalId:'14',animalType:'calf',animalEarTag:'0034',animalName:'検証子牛',amount:'6000',
+   paymentDate:'2026-02-01',cloudUpdatedAt:'2026-02-02T00:00:00Z'};
+ const actual={id:99,calfNumber:'0034',name:'検証子牛',birthday:'2026-01-01'};
+ const reused={id:14,calfNumber:'0077',name:'別子牛',birthday:'2026-01-01'};
+ it('does not allocate a historical expense to another calf occupying its sender ID',()=>{
+  const ledger=[actual,reused];
+  expect(expenseAnimalMatchForLedger(legacy,ledger,'calf','14','0077')).toBe('other');
+  expect(expenseAnimalMatchForLedger(legacy,ledger,'calf','99','0034')).toBe('match');
+  expect(legacy.animalId).toBe('14');
+  expect(expenseAnimalMatchForLedger({...legacy,cloudUpdatedAt:undefined},ledger,'calf','99','0034')).toBe('uncertain');
+ });
+ it('holds duplicate numbers, renamed or chronologically impossible matches instead of declaring zero cost',()=>{
+  expect(expenseAnimalMatchForLedger(legacy,[actual,{...actual,id:100}],'calf','99')).toBe('uncertain');
+  expect(expenseAnimalMatchForLedger(legacy,[{...actual,name:'改名'}],'calf','99')).toBe('uncertain');
+  expect(expenseAnimalMatchForLedger({...legacy,paymentDate:'2025-01-01'},[actual],'calf','99')).toBe('uncertain');
+ });
+ it('holds a synchronized numeric-key-only reference but retains a local-only selection',()=>{
+  const record={...legacy,animalId:'99',animalEarTag:undefined};
+  expect(expenseAnimalMatchForLedger(record,[actual],'calf','99')).toBe('uncertain');
+  expect(expenseAnimalMatchForLedger({...record,cloudUpdatedAt:undefined},[actual],'calf','99')).toBe('match');
+ });
+ it('validates the full immutable identity against all ledger rows, not just the selected row',()=>{
+  const linked=bindExpenseAnimal(row,[calf],[]);
+  expect(expenseAnimalMatchForLedger(linked,[{...calf,id:99}],'calf','99')).toBe('match');
+  expect(expenseAnimalMatchForLedger(linked,[calf,{...calf,id:99}],'calf','99')).toBe('uncertain');
+  expect(expenseAnimalMatchForLedger(linked,[{...calf,animalUid:'22222222-2222-4222-8222-222222222222'}],'calf','14')).toBe('uncertain');
+ });
 });
