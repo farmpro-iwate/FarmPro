@@ -110,7 +110,7 @@ export function QrPenManagementPage() {
     {snapshot && <>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         <Button variant="outlined" component={RouterLink} to="/qr-management/scan" sx={{ minHeight: 44 }}>QRを読み取る</Button>
-        {activeOwner && <Button variant="outlined" component={RouterLink} to="/qr-management/labels" sx={{ minHeight: 44 }}>QR発行・印刷</Button>}
+        {activeOwner && <Button variant="outlined" component={RouterLink} to="/qr-management/labels?batch=1" sx={{ minHeight: 44 }}>QR一括発行・印刷</Button>}
       </Stack>
       {!activeOwner && <Alert severity="info">牛房の確認・QR読み取りができます。牛房の作成と配置変更は農場の代表者のみ行えます。</Alert>}
       {activeOwner && <Card variant="outlined"><CardContent><Stack spacing={1.5}>

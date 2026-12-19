@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { allowsQrPilot } from '../qrPilot';
 import { readLedgerAnimals, isUnambiguous, isQrAnimalId, type LedgerAnimal } from '../qrCloudAnimals';
-import { resolveCurrentFarmQrToken, rotateCurrentFarmQrToken, revokeCurrentFarmQrTokens, currentFarmQrLabelIssued } from '../qrTokenStore';
+import { resolveCurrentFarmQrToken, rotateCurrentFarmQrToken, revokeCurrentFarmQrTokens, currentFarmQrLabelIssued, currentFarmIssuedQrSubjects, issueCurrentFarmQrLabels, type LabelSubject } from '../qrTokenStore';
 import { createQrPen, moveQrPenAnimal, readQrPenRoster } from '../qrPenStore';
 import { validPenAnimalIdentity, samePenAnimalIdentity, placementIdentityMatches,
   type PenAnimalRef, type PenAnimalIdentity, type PenRoster } from '../qrPenRoster';
@@ -112,6 +112,48 @@ qrPenRouter.post(['/labels/status', '/labels/issue', '/labels/rotate'], async (r
       return;
     }
     res.status(503).json({ message: 'QRの状態を確認できませんでした。' });
+  }
+});
+
+/** Read-only list of already issued targets; no token or digest is disclosed. */
+qrPenRouter.get('/labels/issued', async (_req, res) => {
+  if (res.locals.authUser?.role !== 'owner') { res.status(403).json({message:'農場代表者のみ利用できます。'}); return; }
+  try { res.json({subjects:(await currentFarmIssuedQrSubjects()).filter(isLabelSubject)}); }
+  catch { res.status(503).json({message:'QRの発行状態を確認できませんでした。'}); }
+});
+
+function isLabelSubject(value: unknown): value is LabelSubject {
+  if (!value || typeof value !== 'object') return false;
+  const s = value as Partial<LabelSubject>;
+  return (s.kind === 'pen' || s.kind === 'cattle' || s.kind === 'calf') && typeof s.recordId === 'string' &&
+    (s.kind === 'pen' ? /^[0-9a-f-]{36}$/i.test(s.recordId) : isQrAnimalId(s.recordId));
+}
+const labelSubjectKey = (s: LabelSubject) => s.kind + ':' + s.recordId;
+
+/** Batch first issuance. Validate every target before any write. */
+qrPenRouter.post('/labels/batch-issue', async (req, res) => {
+  if (res.locals.authUser?.role !== 'owner') { res.status(403).json({message:'農場代表者のみ利用できます。'}); return; }
+  const subjects: unknown = req.body?.subjects;
+  if (!Array.isArray(subjects) || !subjects.length || subjects.length > 500 ||
+      !subjects.every(isLabelSubject) || new Set(subjects.map(labelSubjectKey)).size !== subjects.length) {
+    res.status(400).json({message:'発行対象を確認してください（500件まで）。'}); return;
+  }
+  try {
+    const roster = await readQrPenRoster();
+    const rows = subjects.some(s => s.kind !== 'pen') ? await readLedgerAnimals() : [];
+    const view = managementView(roster, rows);
+    const allowed = new Set([...view.pens.map(p => 'pen:' + p.id),
+      ...view.animals.filter(a => a.active).map(a => a.kind + ':' + a.id)]);
+    if (subjects.some(s => !allowed.has(labelSubjectKey(s)))) {
+      res.status(409).json({message:'発行対象が変更されました。最新の一覧をご確認ください。'}); return;
+    }
+    const labels = await issueCurrentFarmQrLabels(subjects);
+    res.status(201).json({labels});
+  } catch (error) {
+    if (error instanceof Error && error.message === 'QR_ALREADY_ISSUED') {
+      res.status(409).json({message:'すでに発行されたQRが含まれています。新規発行は行っていません。'}); return;
+    }
+    res.status(503).json({message:'一括発行の結果を確認できませんでした。'}); 
   }
 });
 
