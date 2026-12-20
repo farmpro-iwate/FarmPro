@@ -19,7 +19,8 @@ export function QrBatchLabelPrintPage() {
   const [error,setError]=useState('');
   const [reload,setReload]=useState(0);
   const [refreshRequired,setRefreshRequired]=useState(false);
-  const [review,setReview]=useState(false);
+  const [review,setReview]=useState<'print'|'rotate'|null>(null);
+  const [resultMode,setResultMode]=useState<'print'|'rotate'>('print');
   const mounted=useRef(false);
   const busy=useRef(false);
   const mutation=useRef<AbortController|null>(null);
@@ -36,20 +37,23 @@ export function QrBatchLabelPrintPage() {
     .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
   },[reload]);
-  // Issued tokens cannot be retrieved again. Protect accidental full-page
-  // reload/close while a successful batch remains available for printing.
+  // Keep the operation from being interrupted while its result is pending.
   useEffect(()=>{
-    if (!labels.length&&!issuing) return;
+    if (!issuing) return;
     const guard=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};
     window.addEventListener('beforeunload',guard);
     return ()=>window.removeEventListener('beforeunload',guard);
-  },[labels.length,issuing]);
+  },[issuing]);
 
   const current=Boolean(view&&isQrPenSessionCurrent(view.session));
-  const available=view?view.subjects.filter(s=>!view.issued.has(qrBatchKey(s))):[];
+  const available=view?.subjects??[];
+  const fresh=available.filter(s=>!view?.issued.has(qrBatchKey(s)));
   const chosen=available.filter(s=>selected.has(qrBatchKey(s)));
+  const freshChosen=fresh.filter(s=>selected.has(qrBatchKey(s))).length;
+  const issuedCount=chosen.length-freshChosen;
   const ready=current&&!loading&&!issuing&&!refreshRequired;
   const canIssue=ready&&chosen.length>0&&chosen.length<=MAX_QR_BATCH;
+  const canRotate=canIssue&&issuedCount===chosen.length;
   const pages=qrBatchPages(labels);
   function toggle(items:readonly QrBatchSubject[], checked:boolean) {
     if(!ready)return;
@@ -60,20 +64,21 @@ export function QrBatchLabelPrintPage() {
     });
   }
   async function issue() {
-    if(!view||!review||!canIssue||busy.current)return;
+    if(!view||!review||!canIssue||(review==='rotate'&&!canRotate)||busy.current)return; 
+    const mode=review;
     busy.current=true;
     const controller=new AbortController(); mutation.current=controller;
-    setReview(false);setIssuing(true);setError('');
+    setReview(null);setIssuing(true);setError('');
     try{
-      const result=await issueQrBatch(view.session,chosen,controller.signal);
+      const result=await issueQrBatch(view.session,chosen,controller.signal,{issued:view.issued,revision:view.revision,mode});
       if(!mounted.current||controller.signal.aborted)return;
-      setLabels(result);
+      setResultMode(mode);setLabels(result);
       setSelected(new Set());
       setView({...view,issued:new Set([...view.issued,...result.map(qrBatchKey)])});
     }catch(e){
       if(mounted.current&&!controller.signal.aborted){
         setError((e instanceof Error?e.message:'一括発行の結果を確認できませんでした。')+
-          '　発行状態を確認し直してください。既存のラベルを無効にする操作は行わないでください。');
+          '　発行状態を確認し直してください。');
         setRefreshRequired(true);
       }
     }finally{
@@ -93,35 +98,37 @@ export function QrBatchLabelPrintPage() {
       {view&&!current&&<Alert severity="warning">ログイン先を確認し、画面を開き直してください。</Alert>}
       {(!view&&!loading||refreshRequired)&&<Button variant="outlined" disabled={issuing} onClick={()=>setReload(n=>n+1)}>最新の発行状態を確認する</Button>}
       {!labels.length&&view&&current&&<>
-        <Typography color="text.secondary">印刷する対象を選んでください。発行済みのQRは変更しません。</Typography>
+        <Typography color="text.secondary">印刷する牛・牛房を選んでください。発行済みのQRも印刷できます。</Typography>
         {view.excludedCount>0&&<Alert severity="warning">{view.excludedCount}件は台帳との照合等ができないため発行対象外です。</Alert>}
         <Paper variant="outlined" sx={{p:1.5}}>
           <Stack direction={{xs:'column',sm:'row'}} spacing={1} justifyContent="space-between" alignItems={{sm:'center'}}>
             <FormControlLabel control={<Checkbox checked={available.length>0&&chosen.length===available.length}
               indeterminate={chosen.length>0&&chosen.length<available.length} disabled={!ready||!available.length}
-              onChange={(_,v)=>toggle(available,v)}/>} label="未発行をすべて選ぶ"/>
+              onChange={(_,v)=>toggle(available,v)}/>} label="すべて選ぶ"/>
+            <FormControlLabel control={<Checkbox checked={fresh.length>0&&freshChosen===fresh.length}
+              indeterminate={freshChosen>0&&freshChosen<fresh.length} disabled={!ready||!fresh.length}
+              onChange={(_,v)=>toggle(fresh,v)}/>} label="未発行をすべて選ぶ"/>
             <Typography fontWeight={900}>選択 {chosen.length}件 ／ A4 {Math.ceil(chosen.length/6)}枚</Typography>
           </Stack>
         </Paper>
         {GROUPS.map(group=>{
           const rows=view.subjects.filter(s=>s.kind===group.kind);
-          const fresh=rows.filter(s=>!view.issued.has(qrBatchKey(s)));
-          const count=fresh.filter(s=>selected.has(qrBatchKey(s))).length;
+          const count=rows.filter(s=>selected.has(qrBatchKey(s))).length;
           if(!rows.length)return null;
           return <Paper key={group.kind} variant="outlined" sx={{p:1.5}}>
             <Stack spacing={0.5}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
                 <Typography fontWeight={900}>{group.name}（{rows.length}件）</Typography>
-                <FormControlLabel control={<Checkbox checked={fresh.length>0&&count===fresh.length}
-                  indeterminate={count>0&&count<fresh.length} disabled={!ready||!fresh.length}
-                  onChange={(_,v)=>toggle(fresh,v)}/>} label={group.name+'の未発行を選ぶ'}/>
+                <FormControlLabel control={<Checkbox checked={rows.length>0&&count===rows.length}
+                  indeterminate={count>0&&count<rows.length} disabled={!ready||!rows.length}
+                  onChange={(_,v)=>toggle(rows,v)}/>} label={group.name+'をすべて選ぶ'}/>
               </Stack>
               <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',sm:'repeat(2,minmax(0,1fr))'},gap:0.5}}>
                 {rows.map(s=>{
                   const key=qrBatchKey(s),issued=view.issued.has(key);
                   return <Box key={key} sx={{display:'flex',alignItems:'center',justifyContent:'space-between',border:1,borderColor:'divider',borderRadius:1,px:1,minWidth:0}}>
                     <FormControlLabel sx={{m:0,minWidth:0,flex:1,overflowWrap:'anywhere'}}
-                      control={<Checkbox checked={!issued&&selected.has(key)} disabled={!ready||issued} onChange={(_,v)=>toggle([s],v)}/>}
+                      control={<Checkbox checked={selected.has(key)} disabled={!ready} onChange={(_,v)=>toggle([s],v)}/>}
                       label={s.label}/>
                     {issued&&<Chip size="small" label="発行済み"/>}
                   </Box>;
@@ -130,23 +137,32 @@ export function QrBatchLabelPrintPage() {
             </Stack>
           </Paper>;
         })}
-        {!available.length&&<Alert severity="info">未発行のQRはありません。発行済みのラベルをお使いください。</Alert>}
+        {!available.length&&<Alert severity="info">印刷できる対象はありません。</Alert>}
         {chosen.length>MAX_QR_BATCH&&<Alert severity="warning">一度に発行できるのは500件までです。対象を減らしてください。</Alert>}
-        <Button variant="contained" size="large" disabled={!canIssue} onClick={()=>setReview(true)} sx={{minHeight:48}}>
-          {issuing?'発行中…':chosen.length+'件のQRを発行する'}
+        <Button variant="contained" size="large" disabled={!canIssue} onClick={()=>setReview('print')} sx={{minHeight:48}}>
+          {issuing?'処理中…':chosen.length+(issuedCount?'件のQRを表示する':'件のQRを発行する')}
         </Button>
+        {issuedCount>0&&<Box component="details">
+          <Typography component="summary" sx={{cursor:'pointer',color:'text.secondary'}}>紛失・交換のための再発行</Typography>
+          <Stack spacing={1} sx={{mt:1}}>
+            <Alert severity="warning">再発行すると、選択した対象の古いQRはすべて無効になります。通常の印刷では無効になりません。</Alert>
+            {!canRotate&&<Typography variant="body2">発行済みの対象だけを選んでください。</Typography>}
+            <Button variant="outlined" color="error" disabled={!canRotate} onClick={()=>setReview('rotate')}>選択したQRを再発行する</Button>
+          </Stack>
+        </Box>}
         {issuing&&<CircularProgress size={24}/>}
       </>}
       {labels.length>0&&current&&<>
-        <Alert severity="success">{labels.length}件のQRを発行しました（A4 {pages.length}枚）。</Alert>
+        <Alert severity="success">{labels.length}件のQRを{resultMode==='rotate'?'再発行':'印刷用に表示'}しました（A4 {pages.length}枚）。</Alert>
         <Button variant="contained" size="large" onClick={print} sx={{minHeight:48}}>まとめて印刷する</Button>
-        <Alert severity="info">必要な枚数を印刷またはPDF保存してから画面を閉じてください。発行済みQRは再表示できません。</Alert>
+        <Typography color="text.secondary">必要な枚数を印刷、またはPDF保存できます。</Typography>
+        <Button variant="outlined" onClick={()=>{setLabels([]);setReload(n=>n+1);}}>対象一覧に戻る</Button>
       </>}
       <Stack direction={{xs:'column',sm:'row'}} spacing={1}>
         <Button disabled={issuing} component={RouterLink} to="/qr-management/labels" variant="outlined"
-          onClick={e=>{if(labels.length&&!window.confirm('必要なQRを印刷・保存しましたか？'))e.preventDefault();}}>1件ずつ発行する</Button>
+          >1件ずつ発行する</Button>
         <Button disabled={issuing} component={RouterLink} to="/qr-management" variant="outlined"
-          onClick={e=>{if(labels.length&&!window.confirm('必要なQRを印刷・保存しましたか？'))e.preventDefault();}}>牛房管理へ戻る</Button>
+          >牛房管理へ戻る</Button>
       </Stack>
     </Stack>
     {current&&pages.length>0&&<Box sx={{mt:2,'@media print':{mt:0}}}>
@@ -163,12 +179,13 @@ export function QrBatchLabelPrintPage() {
         </Paper>)}
       </Box>)}
     </Box>}
-    <Dialog open={review} onClose={()=>setReview(false)} fullWidth maxWidth="xs">
-      <DialogTitle>{chosen.length}件のQRを発行しますか？</DialogTitle>
-      <DialogContent><Typography>未発行の対象だけを発行します。A4用紙に6件ずつまとめて印刷できます。</Typography>
-        <Alert severity="info" sx={{mt:1}}>発行後、この画面で印刷またはPDF保存してください。</Alert>
+    <Dialog open={!!review} onClose={()=>setReview(null)} fullWidth maxWidth="xs">
+      <DialogTitle>{chosen.length}件のQRを{review==='rotate'?'再発行':issuedCount?'表示':'発行'}しますか？</DialogTitle>
+      <DialogContent>
+        {review==='rotate'?<Alert severity="warning">選択した{chosen.length}件の古いQRはすべて読み取れなくなります。新しいラベルに貼り替えてください。</Alert>:
+          <Typography>{issuedCount?'発行済みQRはそのまま利用できます。従来の再表示できないQRは、古いQRを無効にせず、印刷用のQRを追加で作ります。':'未発行の対象だけを発行します。'} A4用紙に6件ずつ印刷できます。</Typography>}
       </DialogContent>
-      <DialogActions><Button onClick={()=>setReview(false)}>キャンセル</Button><Button variant="contained" disabled={!canIssue} onClick={()=>void issue()}>発行する</Button></DialogActions>
+      <DialogActions><Button onClick={()=>setReview(null)}>キャンセル</Button><Button variant="contained" color={review==='rotate'?'error':'primary'} disabled={!canIssue||(review==='rotate'&&!canRotate)} onClick={()=>void issue()}>{review==='rotate'?'再発行する':issuedCount?'表示する':'発行する'}</Button></DialogActions>
     </Dialog>
   </Box>;
 }

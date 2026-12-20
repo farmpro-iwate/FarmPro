@@ -9,7 +9,7 @@ import { createFarmProQrMatrix, qrMatrixToSvgPath } from '../utils/qrCodeMatrix'
 
 type Kind = 'pen' | 'cattle' | 'calf';
 type Subject = { kind: Kind; id: string; label: string; tag?: string; name?: string; deviceReady: boolean };
-type Action = 'issue' | 'rotate' | 'revoke';
+type Action = 'issue' | 'print' | 'rotate' | 'revoke';
 const isRealTag = (value?: string) => Boolean(value && !/^TEMP-/i.test(value));
 const displaySubject = (s: Subject) => s.kind === 'pen' ? s.label : [isRealTag(s.tag) ? '耳標 ' + s.tag : '', s.name].filter(Boolean).join('　');
 function printableSubject(s: Subject, showTag: boolean, showName: boolean) {
@@ -23,16 +23,24 @@ function subjectsFor(snapshot: QrPenManagementSnapshot, kind: Kind): Subject[] {
 }
 async function labelRequest(session: QrPenSession, subject: Subject, action: Action | 'status', signal?: AbortSignal) {
   if (!isQrPenSessionCurrent(session) || session.role !== 'owner') throw new Error('ログイン先を確認し、画面を開き直してください。');
-  const response = await fetch('/api/qr-management/labels/' + action, {
+  const response = await fetch('/api/qr-management/labels/' + (action==='print'?'batch-print':action), {
     method: 'POST', cache: 'no-store', redirect: 'error', signal,
     headers: {Authorization: 'Bearer ' + session.token, 'Content-Type': 'application/json'},
-    body: JSON.stringify({kind:subject.kind, recordId:subject.id}),
+    body: JSON.stringify(action==='print'?{mode:'print',subjects:[{kind:subject.kind,recordId:subject.id,issued:true}]}:{kind:subject.kind, recordId:subject.id}),
   });
   if (!isQrPenSessionCurrent(session)) throw new Error('ログイン先の農場が変わりました。画面を開き直してください。');
   if (!response.ok) throw new Error(response.status === 403 ? 'QR管理試用版と農場代表者の権限が必要です。' :
     response.status === 409 ? 'すでにQRが発行されています。以前のラベルは引き続き使えます。' :
     'QRの状態を確認できませんでした。');
-  return response.json();
+  const body=await response.json();
+  if(!isQrPenSessionCurrent(session))throw new Error('ログイン先の農場が変わりました。');
+  if(action==='print'){
+    const labels=body?.labels;
+    if(!Array.isArray(labels)||labels.length!==1||labels[0]?.kind!==subject.kind||labels[0]?.recordId!==subject.id||typeof labels[0]?.token!=='string')
+      throw new Error('QRの再表示結果を確認できませんでした。');
+    return labels[0];
+  }
+  return body;
 }
 
 /** A new navigation must not carry the previous label or selected subject. */
@@ -112,7 +120,7 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
 
   async function mutate(action: Action) {
     if (!chosen || !chosenReady || !canIssue || !session || busy.current || loading || statusLoading || issued === null ||
-        (action === 'issue' ? issued : !issued) || (action !== 'issue' && confirmation !== action)) return;
+        (action === 'issue' ? issued : !issued) || ((action==='rotate'||action==='revoke') && confirmation !== action)) return;
     busy.current = true;
     setConfirmation(null); setLoading(true); setToken(''); setError(''); setNotice('');
     try {
@@ -133,7 +141,7 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
         const nextToken = typeof body.token === 'string' ? body.token : '';
         createFarmProQrMatrix(buildFarmProQrLabelUrl(nextToken));
         setStatus({id:chosen.id, issued:true}); setToken(nextToken);
-        setNotice('QRを発行しました。この画面で印刷してください。');
+        setNotice(action==='print'?'QRを表示しました。以前のラベルも引き続き使えます。':'QRを発行しました。この画面で印刷してください。');
       }
     } catch (cause) {
       if (mounted.current) {
@@ -178,7 +186,10 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
         {chosen && issued === null && !loading && !statusLoading && chosenReady &&
           <Button variant="outlined" onClick={() => setReload(v=>v+1)}>発行状態を確認し直す</Button>}
         {chosen && issued === false && <Button disabled={disabled} variant="contained" size="large" sx={{minHeight:48}} onClick={() => void mutate('issue')}>QRを発行する</Button>}
-        {chosen && issued === true && !path && <Alert severity="success">QRは発行済みです。印刷済みのラベルをそのままお使いください。</Alert>}
+        {chosen && issued === true && !path && <>
+          <Button disabled={disabled} variant="contained" size="large" sx={{minHeight:48}} onClick={()=>void mutate('print')}>QRを再表示する</Button>
+          <Typography color="text.secondary" variant="body2">以前のラベルはそのまま使えます。従来のQRは印刷用のQRを追加します。</Typography>
+        </>}
         {notice && <Alert severity="success">{notice}</Alert>}
       </Stack>
       {chosen && path && canIssue && (
@@ -190,7 +201,7 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
           <Typography fontSize={11}>QRを読み取るとFarm Proが開きます</Typography>
           <Box className="qr-controls" sx={{ mt: 2 }}>
             <Button variant="contained" size="large" onClick={() => window.print()} sx={{minHeight:48}}>このラベルを印刷</Button>
-            <Typography color="text.secondary" variant="body2" sx={{mt:1}}>画面を閉じるとQRを再表示できません。必要な枚数を印刷してください。</Typography>
+            <Typography color="text.secondary" variant="body2" sx={{mt:1}}>必要な枚数を印刷してください。あとから再表示できます。</Typography>
           </Box>
         </Paper>
       )}
@@ -203,7 +214,7 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
         {issued === true && <Box component="details" sx={{color:'text.secondary'}}>
           <Typography component="summary" sx={{cursor:'pointer',py:1}}>ラベルの紛失・交換時の操作</Typography>
           <Stack spacing={1}>
-            <Typography variant="body2">発行済みQRは再表示できません。再発行すると以前のラベルは使えなくなります。</Typography>
+            <Typography variant="body2">紛失や交換のときだけ再発行してください。以前のラベルは使えなくなります。</Typography>
             <Button variant="outlined" disabled={disabled} onClick={() => setConfirmation('rotate')}>QRを再発行する</Button>
             <Button variant="outlined" color="error" disabled={disabled} onClick={() => setConfirmation('revoke')}>QRを無効にする</Button>
           </Stack>

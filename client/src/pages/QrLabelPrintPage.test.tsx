@@ -16,6 +16,7 @@ const token='fpqr1_'+'a'.repeat(43);
 function api(issued:boolean) {
   mocks.fetch.mockImplementation(async (url:string) => {
     if (url.endsWith('/status')) return {ok:true,json:async()=>({issued})};
+    if(url.endsWith('/batch-print')) return {ok:true,json:async()=>({labels:[{kind:'pen',recordId:pen.id,token}]})};
     return {ok:true,json:async()=>({token})};
   });
 }
@@ -43,7 +44,7 @@ it('selects the chart animal directly and only issues after the explicit click',
 it('preserves an issued pen label until an explicit separate confirmation',async()=>{
   api(true);
   open({kind:'pen',id:pen.id,name:pen.name});
-  expect(await screen.findByText('QRは発行済みです。印刷済みのラベルをそのままお使いください。')).toBeInTheDocument();
+  expect(await screen.findByRole('button',{name:'QRを再表示する'})).toBeInTheDocument();
   expect(screen.queryByRole('button',{name:'QRを発行する'})).not.toBeInTheDocument();
   const summary=screen.getByText('ラベルの紛失・交換時の操作');
   expect(summary.closest('details')).not.toHaveAttribute('open');
@@ -62,4 +63,14 @@ it('does not select a reused local number with a different stable key',async()=>
   expect(await screen.findByText(/対象の台帳情報を安全に照合できません/)).toBeInTheDocument();
   expect(mocks.fetch).not.toHaveBeenCalled();
   expect(screen.queryByRole('button',{name:'QRを発行する'})).not.toBeInTheDocument();
+});
+
+it('reprints an already issued pen without rotation or revocation',async()=>{
+  api(true);
+  open({kind:'pen',id:pen.id,name:pen.name});
+  fireEvent.click(await screen.findByRole('button',{name:'QRを再表示する'}));
+  expect(await screen.findByRole('button',{name:'このラベルを印刷'})).toBeInTheDocument();
+  const call=mocks.fetch.mock.calls.find(([url])=>String(url).endsWith('/batch-print'))!;
+  expect(JSON.parse(call[1].body)).toEqual({mode:'print',subjects:[{kind:'pen',recordId:pen.id,issued:true}]});
+  expect(mocks.fetch.mock.calls.some(([url])=>/rotate|revoke/.test(String(url)))).toBe(false);
 });
