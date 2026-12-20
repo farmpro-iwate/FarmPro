@@ -88,6 +88,7 @@ export function OperatorQrBankTransfersPage(){
     }
   }
   return <Stack spacing={2} sx={{width:'100%',maxWidth:900,mx:'auto'}}>
+    <Alert severity="warning">試験専用・架空データです。実際の振込は行わないでください。</Alert>
     <Typography variant="h5" fontWeight={800}>QR銀行振込申込管理</Typography>
     <Typography color="text.secondary">QR管理 年払い（9,680円・税込）の申込みと入金確認</Typography>
     {error&&<Alert severity="warning">{error}</Alert>}

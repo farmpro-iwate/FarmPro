@@ -95,6 +95,17 @@ if (isProduction) {
 normalizeLegacyReportFields();
 
 app.use(cors({ origin: allowedOrigin }));
+
+// This branch is exclusively for synthetic QR bank acceptance. Disable all
+// unrelated API mutations before they reach the real application routes.
+app.use((req,res,next)=>{
+  if (!req.path.startsWith('/api/') || ['GET','HEAD','OPTIONS'].includes(req.method)) return next();
+  if (req.method==='POST' && (req.path==='/api/auth/login' ||
+    /^\/api\/billing\/qr-bank\/applications(?:\/[A-Za-z0-9_-]+\/cancel)?$/.test(req.path) ||
+    /^\/api\/billing\/qr-bank\/operator\/applications\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/confirm$/.test(req.path))) return next();
+  return res.status(403).json({message:'銀行振込の試験環境では利用できない操作です。'});
+});
+
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);
 app.post('/api/stripe/qr-test-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardTestWebhook);
 app.use(express.json({ limit: '20mb' }));

@@ -56,6 +56,7 @@ export function QrContractPage(){
   };
   const data=session&&isQrContractSessionCurrent(session)?snapshot:null;
   return <Stack spacing={2} sx={{maxWidth:760,mx:'auto',width:'100%'}}>
+    <Alert severity="warning">試験専用・架空データです。実際の振込は行わないでください。</Alert>
     <Typography variant="h5" fontWeight={800}>QR管理・契約</Typography>
     {error&&<Alert severity="warning">{error}</Alert>}
     {!data&&!error&&<Typography>契約状況を確認しています…</Typography>}
