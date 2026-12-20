@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { once } from 'node:events';
+import express from 'express';
+import type { AuthUser } from './authStore';
+import { runWithFarm } from './farmContext';
+import { QR_CONTRACT_FILE } from './qrContractLedger';
+import { applyForQrBank } from './qrBankTransferStore';
+import { allowsQrManagement } from './qrManagementAccess';
+import { createQrCardTestCheckout, processQrCardTestEvent, qrCardTestConfig, verifyQrTestSignature } from './qrStripeCardTest';
+import { stripePortalRouter } from './routes/stripePortal';
+import { qrCardTestWebhook } from './routes/qrCardTest';
+
+const owner:AuthUser={id:'33333333-3333-4333-8333-333333333333',farmId:'qr-card-isolated',
+ farmName:'試験農場',name:'試験代表者',email:'qr-test@example.invalid',role:'owner',active:true,plan:'standard'};
+const secret='whsec_QrTestFixture';
+const envKeys=['FARMPRO_DATA_DIR','FARMPRO_QR_STRIPE_TEST_ENABLED','FARMPRO_QR_STRIPE_TEST_FARM_ID','FARMPRO_QR_STRIPE_TEST_KEY',
+ 'FARMPRO_QR_STRIPE_TEST_WEBHOOK_SECRET','FARMPRO_QR_STRIPE_TEST_PRICE_ID','FARMPRO_QR_STRIPE_TEST_RETURN_ORIGIN',
+ 'FARMPRO_QR_ADDON_ACCESS_ENABLED','FARMPRO_QR_PILOT_FARM_ID','FARMPRO_QR_PILOT_UNTIL'];
+let saved:Record<string,string|undefined>,root:string,now:number;
+const realFetch=globalThis.fetch;
+let calls:{route:string;method:string;key:string|null;form:URLSearchParams}[];
+let customers:Record<string,Record<string,any>>,sessions:Record<string,Record<string,any>>,subscriptions:Record<string,Record<string,any>>;
+let idem:Map<string,Record<string,any>>,loseSession:boolean,priceAmount:number;
+const price=()=>({id:'price_QrMonthlyFixture',livemode:false,active:true,currency:'jpy',unit_amount:priceAmount,
+  type:'recurring',billing_scheme:'per_unit',tax_behavior:'inclusive',recurring:{interval:'month',interval_count:1}});
+const ledgerPath=()=>path.join(root,'farms',owner.farmId,QR_CONTRACT_FILE);
+const within=<T>(fn:()=>T)=>runWithFarm(owner.farmId,fn);
+const ok=(obj:unknown)=>new Response(JSON.stringify(obj),{status:200,headers:{'content-type':'application/json'}});
+function metadata(form:URLSearchParams,prefix='metadata'){
+ const m:Record<string,string>={};
+ for(const [key,value] of form){if(key.startsWith(prefix+'[')&&key.endsWith(']'))m[key.slice(prefix.length+1,-1)]=value;}
+ return m;
+}
+function latestSession(){const rows=Object.values(sessions);return rows[rows.length-1]!;}
+function latestAttempt(){return fs.readFile(ledgerPath(),'utf8').then(raw=>((rows:any[])=>rows[rows.length-1])(JSON.parse(raw).attempts));}
+const access=(actor=owner,ms=now*1000)=>runWithFarm(actor.farmId,()=>allowsQrManagement(actor,process.env,ms));
+const checkout=()=>within(()=>createQrCardTestCheckout(owner,now));
+const fakeFetch:typeof fetch=async(input,init)=>{
+ const u=new URL(String(input));assert.equal(u.origin,'https://api.stripe.com');
+ const h=new Headers(init?.headers);assert.equal(h.get('Authorization'),'Bearer sk_test_QrFixture');
+ assert.equal(h.get('Stripe-Version'),'2024-06-20');assert.equal(init?.redirect,'error');
+ const route=u.pathname.slice('/v1/'.length);
+ const method=init?.method||'GET';const key=h.get('Idempotency-Key');
+ const form=new URLSearchParams(init?.body instanceof URLSearchParams?init.body.toString():'');
+ calls.push({route,method,key,form});
+ if(route==='prices/price_QrMonthlyFixture')return ok(price());
+ if(method==='POST'&&key&&idem.has(key))return ok(idem.get(key));
+ if(route==='customers'&&method==='POST'){
+  assert(key&&key.endsWith('-customer'));const id='cus_QrFixture'+(Object.keys(customers).length+1);
+  const data={id,livemode:false,metadata:metadata(form)};customers[id]=data;idem.set(key,data);return ok(data);
+ }
+ if(route==='checkout/sessions'&&method==='POST'){
+  assert(key&&key.endsWith('-checkout'));
+  assert.equal(form.get('mode'),'subscription');assert.equal(form.get('payment_method_types[0]'),'card');
+  assert.equal(form.get('line_items[0][quantity]'),'1');assert.equal(form.get('line_items[0][price]'),price().id);
+  assert.equal(form.get('automatic_tax[enabled]'),'false');assert.equal(form.get('allow_promotion_codes'),'false');
+  assert.equal(form.get('success_url'),'https://isolated.example.invalid/settings?qrCardTest=returned');
+  const m=metadata(form);assert.deepEqual(metadata(form,'subscription_data[metadata]'),m);
+  assert.deepEqual(customers[form.get('customer')!].metadata,m);
+  const id='cs_test_QrFixture'+(Object.keys(sessions).length+1);
+  const data={id,livemode:false,mode:'subscription',customer:form.get('customer'),client_reference_id:form.get('client_reference_id'),
+    currency:'jpy',amount_total:880,expires_at:Number(form.get('expires_at')),payment_method_types:['card'],
+    metadata:m,status:'open',payment_status:'unpaid',subscription:null,url:'https://checkout.stripe.com/c/pay/'+id};
+  sessions[id]=data;idem.set(key,data);
+  if(loseSession){loseSession=false;throw new Error('simulated lost response');}
+  return ok(data);
+ }
+ if(route.startsWith('checkout/sessions/'))return ok(sessions[route.split('/')[2]]);
+ if(route.startsWith('customers/'))return ok(customers[route.split('/')[1]]);
+ if(route.startsWith('subscriptions/')){assert.equal(u.searchParams.get('expand[]'),'latest_invoice');return ok(subscriptions[route.split('/')[1]]);}
+ throw Error('unexpected Stripe route: '+route);
+};
+function complete(s=latestSession()){
+ const subId='sub_QrFixture'+(Object.keys(subscriptions).length+1);
+ Object.assign(s,{status:'complete',payment_status:'paid',subscription:subId,url:null});
+ const sub={id:subId,customer:s.customer,livemode:false,currency:'jpy',collection_method:'charge_automatically',
+  metadata:s.metadata,cancel_at_period_end:false,status:'active',items:{has_more:false,data:[{quantity:1,price:price()}]},
+  latest_invoice:{livemode:false,customer:s.customer,subscription:subId,currency:'jpy',status:'paid',paid:true,
+    amount_paid:880,amount_due:880},current_period_end:now+30*86400};
+ subscriptions[subId]=sub;return sub;
+}
+const event=(type:string,obj:Record<string,any>,id='evt_QrFixture')=>({id,type,livemode:false,created:now,data:{object:obj}});
+const dispatch=(e:unknown,at=now)=>processQrCardTestEvent(e,at,async()=>owner);
+const signature=(raw:Buffer,t=now)=>'t='+t+',v1='+crypto.createHmac('sha256',secret).update(String(t)+'.').update(raw).digest('hex');
+beforeEach(async()=>{
+ root=await fs.mkdtemp(path.join(os.tmpdir(),'qr-card-test-'));
+ saved=Object.fromEntries(envKeys.map(k=>[k,process.env[k]]));now=Math.floor(Date.now()/1000);
+ Object.assign(process.env,{FARMPRO_DATA_DIR:root,FARMPRO_QR_STRIPE_TEST_ENABLED:'true',FARMPRO_QR_STRIPE_TEST_FARM_ID:owner.farmId,
+  FARMPRO_QR_STRIPE_TEST_KEY:'sk_test_QrFixture',FARMPRO_QR_STRIPE_TEST_WEBHOOK_SECRET:secret,
+  FARMPRO_QR_STRIPE_TEST_PRICE_ID:'price_QrMonthlyFixture',FARMPRO_QR_STRIPE_TEST_RETURN_ORIGIN:'https://isolated.example.invalid'});
+ for(const key of ['FARMPRO_QR_ADDON_ACCESS_ENABLED','FARMPRO_QR_PILOT_FARM_ID','FARMPRO_QR_PILOT_UNTIL'])delete process.env[key];
+ calls=[];customers={};sessions={};subscriptions={};idem=new Map();loseSession=false;priceAmount=880;
+ globalThis.fetch=fakeFetch;
+});
+afterEach(async()=>{
+ globalThis.fetch=realFetch;
+ for(const k of envKeys){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k];}
+ await fs.rm(root,{recursive:true,force:true});
+});
+test('only isolated test configuration, exact monthly price and eligible farm can start checkout',async()=>{
+ process.env.FARMPRO_QR_STRIPE_TEST_KEY='sk_live_Forbidden';
+ assert.equal(qrCardTestConfig(),null);await assert.rejects(checkout(),/TEST_DISABLED/);assert.equal(calls.length,0);
+ process.env.FARMPRO_QR_STRIPE_TEST_KEY='sk_test_QrFixture';
+ process.env.FARMPRO_QR_STRIPE_TEST_RETURN_ORIGIN='https://app.farmpro-app.jp';
+ assert.equal(qrCardTestConfig(),null);
+ process.env.FARMPRO_QR_STRIPE_TEST_RETURN_ORIGIN='https://isolated.example.invalid';
+ for(const a of [{...owner,plan:'free' as const},{...owner,role:'member' as const},{...owner,farmId:'other'}])
+  await assert.rejects(within(()=>createQrCardTestCheckout(a,now)),/OWNER_REQUIRED/);
+ assert.equal(calls.length,0);
+ priceAmount=881;await assert.rejects(checkout(),/PRICE_MISMATCH/);
+ await assert.rejects(fs.stat(ledgerPath()),{code:'ENOENT'});
+});
+test('reservation persists before calls; retries and parallel clicks reuse same customer/session; no access before payment',async()=>{
+ loseSession=true;await assert.rejects(checkout(),/simulated lost response/);
+ let a=await latestAttempt();assert.equal(a.stage,'reserved');assert(a.customerId);assert.equal(a.sessionId,undefined);
+ assert.equal(await access(),false);
+ const [x,y]=await Promise.all([checkout(),checkout()]);assert.equal(x.url,y.url);assert.equal(x.amountJpy,880);assert.equal(x.testMode,true);
+ assert.equal(Object.keys(customers).length,1);assert.equal(Object.keys(sessions).length,1);
+ assert.equal(new Set(calls.filter(c=>c.route==='checkout/sessions'&&c.method==='POST').map(c=>c.key)).size,1);
+ a=await latestAttempt();assert.equal(a.stage,'open');
+ await assert.rejects(within(()=>applyForQrBank(owner,new Date(now*1000))),/REVIEW_REQUIRED/);
+ assert.equal(await access(),false);
+});
+test('only Stripe-confirmed expired checkout can be replaced; completed or unknown checkout cannot be duplicated',async()=>{
+ await checkout();const s=latestSession();
+ now=s.expires_at;await assert.rejects(checkout(),/CHECKOUT_REVIEW/);
+ s.status='expired';const next=await checkout();assert.equal(next.testMode,true);
+ assert.equal(Object.keys(sessions).length,2);
+ const raw=JSON.parse(await fs.readFile(ledgerPath(),'utf8'));assert.equal(raw.attempts[0].stage,'expired');
+ const completed=latestSession();complete(completed);
+ await assert.rejects(checkout(),/CHECKOUT_REVIEW/);
+ assert.equal(Object.keys(sessions).length,2);
+});
+test('signed-notification processing verifies provider session, customer, price and paid latest invoice; duplicate/late events use current state',async()=>{
+ await checkout();const s=latestSession();const sub=complete(s);
+ const e=event('checkout.session.completed',s);
+ const original=await fs.readFile(ledgerPath(),'utf8');
+ sub.items.data[0].price.unit_amount=1;await assert.rejects(dispatch(e),/SUBSCRIPTION_MISMATCH/);
+ assert.equal(await fs.readFile(ledgerPath(),'utf8'),original);assert.equal(await access(),false);
+ sub.items.data[0].price=price();
+ assert.equal(await dispatch({...e,data:{object:{...s,customer:'cus_Wrong'}}}).catch(()=> 'rejected'),'rejected');
+ assert.equal(await dispatch(e),'applied');assert.equal(await access(),true);
+ const activated=await fs.readFile(ledgerPath(),'utf8');
+ assert.equal(await dispatch(e),'duplicate');assert.equal(await fs.readFile(ledgerPath(),'utf8'),activated);
+ assert.equal(await access({...owner,plan:'free'}),false);assert.equal(await access({...owner,id:'wrong'}),false);
+ process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED='true';delete process.env.FARMPRO_QR_STRIPE_TEST_ENABLED;
+ assert.equal(await access(),false);process.env.FARMPRO_QR_STRIPE_TEST_ENABLED='true';
+ assert.equal(await access(owner,sub.current_period_end*1000),false);
+ // Renewal event, then cancellation scheduled, then payment failure.
+ now+=29*86400;sub.current_period_end=now+30*86400;sub.cancel_at_period_end=true;
+ const invoice={...sub.latest_invoice,subscription_details:{metadata:s.metadata}};
+ assert.equal(await dispatch(event('invoice.paid',invoice,'evt_QrRenewal')),'applied');assert.equal(await access(),true);
+ assert.equal((await latestAttempt()).cancelAtPeriodEnd,true);
+ sub.status='past_due';sub.latest_invoice={...sub.latest_invoice,paid:false,status:'open',amount_paid:0};
+ assert.equal(await dispatch(event('invoice.payment_failed',{...invoice},'evt_QrFailed')),'applied');
+ assert.equal(await access(),false);
+ // A delayed completion cannot activate an unpaid subscription.
+ assert.equal(await dispatch(e),'duplicate');assert.equal(await access(),false);
+ sub.status='canceled';assert.equal(await dispatch(event('customer.subscription.deleted',sub,'evt_QrCancel')),'duplicate');
+ assert.equal(await access(),false);await assert.rejects(checkout(),/ALREADY_EXISTS/);
+});
+test('bank application blocks Stripe checkout before network; signature binds exact raw bytes and timestamp',async()=>{
+ await within(()=>applyForQrBank(owner,new Date(now*1000)));
+ await assert.rejects(checkout(),/REVIEW_REQUIRED/);assert.equal(calls.length,0);
+ const raw=Buffer.from('{"fixture":true}');
+ assert.equal(verifyQrTestSignature(raw,signature(raw),secret,now),true);
+ assert.equal(verifyQrTestSignature(Buffer.from('{"fixture":false}'),signature(raw),secret,now),false);
+ assert.equal(verifyQrTestSignature(raw,signature(raw,now-301),secret,now),false);
+});
+test('HTTP checkout and dedicated raw webhook, invalid signatures never call Stripe or grant entitlement',async()=>{
+ const users=JSON.stringify([{...owner,passwordHash:'fixture',passwordSalt:'fixture'}]);
+ await fs.writeFile(path.join(root,'users.json'),users);
+ await fs.writeFile(path.join(root,'stripeSubscriptions.json'),'[{"id":"base-sub"}]');
+ await fs.writeFile(path.join(root,'bank-transfer-applications.json'),'[{"id":"base-bank"}]');
+ const app=express();
+ app.post('/api/stripe/qr-test-webhook',express.raw({type:'application/json'}),qrCardTestWebhook);
+ app.use(express.json());
+ app.use('/api/billing',(req,res,next)=>{if(req.header('X-Test-Actor')==='owner'){
+   res.locals.authUser=owner;runWithFarm(owner.farmId,next);
+ }else next();},stripePortalRouter);
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+ const addr=server.address();assert(addr&&typeof addr!=='string');
+ const origin='http://127.0.0.1:'+addr.port;
+ const post=(url:string,body:unknown,headers:Record<string,string>={})=>realFetch(origin+url,{
+   method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
+ try{
+  const p='/api/billing/qr-card/test-checkout';
+  assert.equal((await post(p,{confirmedAmountJpy:880,acceptTerms:true})).status,401);
+  assert.equal((await post(p,{confirmedAmountJpy:1,acceptTerms:true},{'X-Test-Actor':'owner'})).status,400);
+  const res=await post(p,{confirmedAmountJpy:880,acceptTerms:true},{'X-Test-Actor':'owner'});assert.equal(res.status,200);
+  const response=await res.json();assert.equal(response.testMode,true);
+  const s=latestSession();complete(s);const e=event('checkout.session.completed',s,'evt_HttpFixture');
+  const before=calls.length;
+  assert.equal((await post('/api/stripe/qr-test-webhook',e,{'stripe-signature':'t=1,v1=invalid'})).status,400);
+  assert.equal(calls.length,before);assert.equal(await access(),false);
+  const sig=signature(Buffer.from(JSON.stringify(e)),Math.floor(Date.now()/1000));
+  const webhook=await post('/api/stripe/qr-test-webhook',e,{'stripe-signature':sig});
+  assert.equal(webhook.status,200);assert.equal((await webhook.json()).outcome,'applied');
+  assert.equal(await access(),true);
+  assert.equal(await fs.readFile(path.join(root,'users.json'),'utf8'),users);
+  assert.equal(await fs.readFile(path.join(root,'stripeSubscriptions.json'),'utf8'),'[{"id":"base-sub"}]');
+  assert.equal(await fs.readFile(path.join(root,'bank-transfer-applications.json'),'utf8'),'[{"id":"base-bank"}]');
+ }finally{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
+});

@@ -1,6 +1,6 @@
 import type { AuthUser } from './authStore';
 import { currentFarmId } from './farmContext';
-import { readQrLedger, validStripeLedger } from './qrContractLedger';
+import { readQrLedger } from './qrContractLedger';
 import { isActiveQrBankContract } from './qrBankTransferStore';
 
 /**
@@ -36,7 +36,7 @@ export function isActiveQrAddonContract(
     Date.parse(c.expiresAt) > now.getTime();
 }
 
-/** Read only the exact farm's verified Stripe or bank ledger; never initialize or migrate a file. */
+/** Read only the exact farm's verified bank ledger; never initialize or migrate a file. */
 export async function hasActiveQrAddon(
   user: AuthUser,
   now = new Date(),
@@ -46,10 +46,9 @@ export async function hasActiveQrAddon(
       (user.plan !== 'standard' && user.plan !== 'pro')) return false;
   try {
     const stored = await readQrLedger();
-    return (validStripeLedger(stored, farmId) &&
-      stored.qrLifecycle.userId === user.id &&
-      isActiveQrAddonContract(user, stored, now)) ||
-      isActiveQrBankContract(user,stored,now.getTime());
+    // Previous candidate Stripe ledgers did not bind to a checkout/mode.
+    // Never interpret them or a test card ledger as a public paid contract.
+    return isActiveQrBankContract(user,stored,now.getTime());
   } catch {
     return false;
   }

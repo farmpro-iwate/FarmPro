@@ -1,6 +1,7 @@
 import { qrPenRouter } from './routes/qrPen';
 import { runQrLegacyPromotionRepair } from './qrLegacyPromotionRepair';
 import { stripePortalRouter } from './routes/stripePortal';
+import { qrCardTestWebhook } from './routes/qrCardTest';
 import { lineSessionRouter } from './routes/lineSession';
 import { linePreviewSignupRouter } from './routes/linePreviewSignup';
 import { linePreviewSignupPageRouter } from './routes/linePreviewSignupPage';
@@ -95,6 +96,7 @@ normalizeLegacyReportFields();
 
 app.use(cors({ origin: allowedOrigin }));
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);
+app.post('/api/stripe/qr-test-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardTestWebhook);
 app.use(express.json({ limit: '20mb' }));
 
 app.get('/api/health', (_req, res) => {

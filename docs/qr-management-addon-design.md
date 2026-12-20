@@ -44,3 +44,11 @@
 - 関口さんの指定: 本体と同様に**カード月払い880円／銀行振込年払い9,680円（税込）**。年額カードCheckoutは設定が残っていても停止。
 - QR銀行振込は本体とは独立した受付と入金確認を実装。農場別QR契約と同一ファイル/ロックを使用し、同時申込みや別支払方法による重複を拒否。QR年契約は運営者が9,680円の実入金を確認した時点から1年間、期限後はアクセス停止。未入金・取消・期限切れは権限を付与しない。過去の申込・確認記録は保存。
 - 銀行振込受付は一般提供許可とQR銀行振込受付許可の両方が明示された場合のみ。開発段階では両方ともOFF。実際の決済・通知・メール・利用者向け画面、運営者確認画面はまだ未公開。早期更新、支払方法切替、Stripeテストモードは次の設計で対応。
+
+## 2026-12-20 QRカード月払いのStripe試験連携
+- 月880円（税込）のカード月払いのみ。QR専用のStripeテスト顧客、価格、Checkout、Webhookを使用。本体の支払先やカード情報は流用しない。署名済みQR通知を本体の金額判定Webhookから除外する。
+- 一般公開やlive keyは**未対応**。専用test key・test価格・webhook secret・隔離農場ID・隔離HTTPS戻り先を設定し、FARMPRO_QR_STRIPE_TEST_ENABLED=true のときのみ試験受付。既存本番ドメインへの戻り先は禁止。
+- 農場別QR契約台帳にCheckout事前予約を保存し、Stripeへの同一パラメータ・冪等キーで再試行。未確定の決済がある場合は新規申込を停止。期限切れはStripe側確認後だけ再申込可。銀行振込と同一台帳/ロック。
+- QR署名付き通知から最新のCheckout・Customer・Subscriptionを取得し、農場/代表者/試験ID・価格・カード・支払済みinvoice・契約期間を確認後のみ権限。Stripe REST schemaは2024-06-20固定。イベント順や同一秒の順番に依存しない。test契約は専用試験設定の対象農場のみ利用でき、一般権限へ昇格しない。
+- 公式仕様: https://docs.stripe.com/api/checkout/sessions/create ; https://docs.stripe.com/api/idempotent_requests ; https://docs.stripe.com/webhooks ; https://docs.stripe.com/api/versioning ; https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-subscription-current-period-start-and-end
+- 本物のStripe Sandboxで商品/価格/署名イベントの実機受入、カード解約画面・再契約・支払方法切替、申込画面と通知、live運用と全体受入は残る。実決済・本番環境変更は禁止継続。

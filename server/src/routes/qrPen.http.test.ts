@@ -262,7 +262,7 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
 });
 
 
-test('paid QR access remains disabled until rollout; verified contract enables only its eligible owner and expires safely', async () => {
+test('legacy unbound test Stripe ledger never grants public QR access; pilot remains independent', async () => {
   const ledgerPath = fixturePath(farmB, 'qr-addon-contract.json');
   const access = async (actor: string) => (await (await request(actor, '/access')).json()).available;
   process.env.FARMPRO_QR_PILOT_UNTIL = '2099-01-01T00:00:00Z';
@@ -290,10 +290,8 @@ test('paid QR access remains disabled until rollout; verified contract enables o
   assert.equal(await access('owner-b'), false);
   assert.equal(await access('owner-a'), true);
   process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED = 'true';
-  assert.equal(await access('owner-b'), true);
-  const view = await request('owner-b','/pens/management');
-  assert.equal(view.status,200);
-  assert.deepEqual((await view.json()).animals.map((row:{name:string})=>row.name),['別農場の牛']);
+  assert.equal(await access('owner-b'), false);
+  assert.equal((await request('owner-b','/pens/management')).status,403);
   // All authorization reads leave the verified ledger byte-for-byte unchanged.
   assert.equal(await fs.readFile(ledgerPath,'utf8'),before);
   assert.equal(await access('member-a'),false);
@@ -318,10 +316,10 @@ test('paid QR access remains disabled until rollout; verified contract enables o
     assert.equal(await access('owner-b'),false);
   }
   await fs.writeFile(ledgerPath,before);
-  // Ending the pilot doesn't affect a legitimately paid contract.
+  // Ending the pilot doesn't grant access through an unbound candidate ledger.
   process.env.FARMPRO_QR_PILOT_UNTIL='2020-01-01T00:00:00Z';
   assert.equal(await access('owner-a'),false);
-  assert.equal(await access('owner-b'),true);
+  assert.equal(await access('owner-b'),false);
   const ended = {...event,status:'canceled',eventId:'evt_QrAccessEnded',eventCreated:now+1,periodEnd:null};
   assert.equal(await runWithFarm(farmB,()=>recordVerifiedQrSubscription(ended,{...verified,currentPeriodEnd:null},now+1)),'applied');
   assert.equal(await access('owner-b'),false);
