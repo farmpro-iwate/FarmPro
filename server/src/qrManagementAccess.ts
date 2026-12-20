@@ -2,7 +2,7 @@ import type { AuthUser } from './authStore';
 import { currentFarmId } from './farmContext';
 import { allowsQrPilot } from './qrPilot';
 import { hasActiveQrAddon } from './qrAddonEntitlement';
-import { hasQrCardTestAccess } from './qrStripeCardTest';
+import { hasQrCardTestAccess, hasQrCardLiveAccess } from './qrStripeCardTest';
 
 /** The owner-only pilot remains independent of paid rollout.
  * The paid access switch is OFF unless explicitly set to true after approval.
@@ -18,5 +18,6 @@ export async function allowsQrManagement(
   if (!actor) return false;
   if (await hasQrCardTestAccess(actor,env,now)) return true;
   if (env.FARMPRO_QR_ADDON_ACCESS_ENABLED !== 'true') return false;
+  if(await hasQrCardLiveAccess(actor,env,now))return true;
   return hasActiveQrAddon(actor, new Date(now));
 }

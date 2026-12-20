@@ -3,6 +3,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AuthUser, FarmProUser } from './authStore';
 import { atomicWrite, lifecycleLock, operatorEmail, runtimeRoot, safeId, saveCompletions, strictRead, withdrawalCompletions, type WithdrawalCompletion } from './accountLifecycle';
+import { qrCardWithdrawalSafe } from './qrStripeCardTest';
+import { validQrBankLedger } from './qrBankTransferStore';
+import { QR_CONTRACT_FILE } from './qrContractLedger';
 import { withFarmRequest } from './farmRequestGate';
 
 type Proof = { id: string; actorId: string; userId: string; farmId: string; fingerprint: string; expiresAt: number };
@@ -107,10 +110,23 @@ async function inspect(root: string, actor: Pick<AuthUser,'id'|'farmId'>, target
   const stripe = [...await arrayAt(root, 'stripeSubscriptions.json'), ...await arrayAt(root, 'farms/farm-demo/stripeSubscriptions.json')].filter(x => x.userId === target.id);
   try { await stripeEnded(stripe); }
   catch { blocked('カード契約の終了と未処理の請求を確認できません。運営者がStripeで確認し、サーバーの確認設定を整えてから再確認してください。'); }
+  // A QR subscription is separate from the base plan, including its invoices.
+  // Retain the farm ledger until the last contract is terminal and settled.
+  const qr = await strictRead(root, path.join('farms',target.farmId,QR_CONTRACT_FILE), true);
+  if(qr!==undefined){
+    let settled=false;
+    if(validQrBankLedger(qr,target.farmId)){
+      const a=qr.applications[qr.applications.length-1];
+      settled=a.userId===target.id&&(a.status==='cancelled'||a.status==='expired'||(a.status==='active'&&Date.parse(a.expiresAt!)<=Date.now()));
+    }else if(qr?.paymentSource==='stripe-card-live'){
+      settled=await qrCardWithdrawalSafe(qr,target.farmId,target.id);
+    }
+    if(!settled)blocked('QR管理の契約終了・入金状況を確認してください。契約の確認が完了するまで退会を確定できません。');
+  }
   const requests = await strictRead(root, 'withdrawal-requests.json', true);
   if (requests !== undefined && (!requests || requests.version !== 1 || !Array.isArray(requests.requests))) throw new Error('WITHDRAWAL_STORAGE_UNAVAILABLE');
   const ownRequests = (requests?.requests || []).filter((x: any) => x.userId === target.id);
-  const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ target, bank, stripe, requests: ownRequests })).digest('hex');
+  const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ target, bank, stripe, qr, requests: ownRequests })).digest('hex');
   return { caller, target, reason, fingerprint };
 }
 const publicUser = (user: FarmProUser) => ({ id: user.id, farmId: user.farmId, farmName: user.farmName, name: user.name, email: user.email });

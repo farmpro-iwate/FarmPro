@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Dialog, DialogTitle, DialogContent, DialogActions, Stack, Typography } from '@mui/material';
 import { applyQrBank, cancelQrBank, captureQrContractSession, getQrContractOverview, isQrContractSessionCurrent,
-  startQrTestCard, openQrTestPortal, type QrContractOverview, type QrSession } from '../services/qrContractApi';
+  startQrTestCard, openQrTestPortal, startQrLiveCard, openQrLivePortal, type QrContractOverview, type QrSession } from '../services/qrContractApi';
 import { QR_ADDON_OFFER } from '../plans/qr-addon';
 
 const statusLabel:Record<QrContractOverview['status'],string>={
@@ -45,8 +45,8 @@ export function QrContractPage(){
     if(lock.current||!action||!session||!snapshot||!isQrContractSessionCurrent(session))return;
     lock.current=true;setBusy(true);setError('');
     try{
-      if(action==='card'&&snapshot.testMode&&snapshot.canStartCard)await startQrTestCard(session);
-      else if(action==='portal'&&snapshot.testMode&&snapshot.canManageCard)await openQrTestPortal(session);
+      if(action==='card'&&snapshot.canStartCard)await (snapshot.testMode?startQrTestCard(session):startQrLiveCard(session));
+      else if(action==='portal'&&snapshot.canManageCard)await (snapshot.testMode?openQrTestPortal(session):openQrLivePortal(session));
       else if(action==='bank'&&snapshot.canApplyBank)await applyQrBank(session);
       else if(action==='cancel'&&snapshot.canCancelBank&&snapshot.applicationId)await cancelQrBank(session,snapshot.applicationId);
       else throw Error('申込状況を確認してください。');
@@ -70,7 +70,7 @@ export function QrContractPage(){
         {date(data.expiresAt)&&<Typography>{data.endsAtPeriodEnd?'利用終了日':'利用期限'}：{date(data.expiresAt)}</Typography>}
         {date(data.dueAt)&&<Typography>入金期限：{date(data.dueAt)}</Typography>}
         {data.payment==='card'&&data.access&&!data.endsAtPeriodEnd&&!data.canManageCard&&<Typography variant="body2" color="text.secondary">カード変更・解約手続きの画面は準備中です。</Typography>}
-        {data.testMode&&data.canManageCard&&<Button variant="outlined" disabled={busy} onClick={()=>setAction('portal')}>{data.access?'カード変更・解約（試験）':'支払方法を確認（試験）'}</Button>}
+        {data.canManageCard&&<Button variant="outlined" disabled={busy} onClick={()=>setAction('portal')}>{(data.access?'カード変更・解約':data.testMode?'支払方法を確認':'支払方法・解約を確認')+(data.testMode?'（試験）':'')}</Button>}
         {portalReturned&&<Alert severity="info">Stripeでの手続き後の契約状況を確認します。反映に時間がかかる場合は「契約状況を更新」を押してください。</Alert>}
         {data.endsAtPeriodEnd&&<Alert severity="info">解約予約済みです。利用期限まではQR管理を利用できます。</Alert>}
         {returned&&!data.access&&<Alert severity="info">決済の戻り先です。まだ有効化を確認できない場合は、再び支払わず「契約状況を更新」を押してください。</Alert>}
@@ -97,7 +97,7 @@ export function QrContractPage(){
         <Stack spacing={1}>
           <Typography fontWeight={700}>カード月払い　{QR_ADDON_OFFER.monthlyTaxIncluded.toLocaleString('ja-JP')}円（税込）/月</Typography>
           <Button variant="contained" disabled={busy||!data.canStartCard} onClick={()=>setAction('card')}>
-            {!data.canStartCard?'受付準備中':data.status==='checkout_pending'?'前回の決済を確認':data.status==='review'?'前回契約を確認して再申込み':'カードで申し込む（試験）'}
+            {!data.canStartCard?'受付準備中':data.status==='checkout_pending'?'前回の決済を確認':data.status==='review'?'前回契約を確認して再申込み':(data.testMode?'カードで申し込む（試験）':'カードで申し込む')}
           </Button>
         </Stack>
         <Stack spacing={1}>
@@ -112,7 +112,7 @@ export function QrContractPage(){
     <Dialog open={Boolean(action)} onClose={()=>{if(!busy)setAction(null);}} fullWidth maxWidth="xs">
       <DialogTitle>{action==='cancel'?'申込みの取消確認':action==='portal'?'QR契約の管理':'申込内容の確認'}</DialogTitle>
       <DialogContent>
-        {action==='portal'?'Stripeでカード情報の変更、または契約期間末での解約を手続きできます。この画面では変更・解約されません。':action==='card'?'カード月払い 880円（税込）。Stripeのテスト決済へ進みます。':action==='bank'?'銀行振込年払い 9,680円（税込）。入金確認後に1年間利用できます。申込後の画面で振込先と期限を確認してください。':'入金していないことを確認してから、申込みを取り消してください。'}
+        {action==='portal'?'Stripeでカード情報の変更、または契約期間末での解約を手続きできます。この画面では変更・解約されません。':action==='card'?(data?.testMode?'カード月払い 880円（税込）。Stripeのテスト決済へ進みます。':'カード月払い 880円（税込）。解約されるまで毎月自動更新されます。Stripeの決済画面へ進みます。'):action==='bank'?'銀行振込年払い 9,680円（税込）。入金確認後に1年間利用できます。申込後の画面で振込先と期限を確認してください。':'入金していないことを確認してから、申込みを取り消してください。'}
       </DialogContent>
       <DialogActions><Button disabled={busy} onClick={()=>setAction(null)}>戻る</Button><Button variant="contained" disabled={busy} onClick={run}>{busy?'処理中…':action==='cancel'?'取り消す':'確認して進む'}</Button></DialogActions>
     </Dialog>

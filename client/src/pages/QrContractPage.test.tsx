@@ -7,7 +7,7 @@ import { QrContractPage } from './QrContractPage';
 import * as api from '../services/qrContractApi';
 vi.mock('../services/qrContractApi',()=>({
  captureQrContractSession:vi.fn(),isQrContractSessionCurrent:vi.fn(),
- getQrContractOverview:vi.fn(),startQrTestCard:vi.fn(),openQrTestPortal:vi.fn(),applyQrBank:vi.fn(),cancelQrBank:vi.fn(),
+ getQrContractOverview:vi.fn(),startQrTestCard:vi.fn(),openQrTestPortal:vi.fn(),startQrLiveCard:vi.fn(),openQrLivePortal:vi.fn(),applyQrBank:vi.fn(),cancelQrBank:vi.fn(),
 }));
 const session={token:'fixture',userId:'user',farmId:'farm'};
 const base:api.QrContractOverview={visible:true,testMode:false,status:'none',access:false,payment:null,expiresAt:null,dueAt:null,
@@ -52,6 +52,22 @@ describe('QR contract page',()=>{
   expect(api.startQrTestCard).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByText('確認して進む'));
   await waitFor(()=>expect(api.startQrTestCard).toHaveBeenCalledWith(session));
+ });
+ it('live checkout requires confirmation and cannot call the test endpoint',async()=>{
+  mount({canStartCard:true});
+  fireEvent.click(await screen.findByText('カードで申し込む'));
+  expect(api.startQrLiveCard).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText('確認して進む'));
+  await waitFor(()=>expect(api.startQrLiveCard).toHaveBeenCalledWith(session));
+  expect(api.startQrTestCard).not.toHaveBeenCalled();
+ });
+ it('live portal requires confirmation and cannot call the test endpoint',async()=>{
+  mount({status:'active',access:true,payment:'card',canManageCard:true});
+  fireEvent.click(await screen.findByText('カード変更・解約'));
+  expect(api.openQrLivePortal).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText('確認して進む'));
+  await waitFor(()=>expect(api.openQrLivePortal).toHaveBeenCalledWith(session));
+  expect(api.openQrTestPortal).not.toHaveBeenCalled();
  });
  it('shows bank details only for the received pending guide; does not enable access',async()=>{
   mount({payment:'bank',status:'pending_payment',dueAt:'2026-12-27T14:59:59Z',applicationId:'app-a',bankGuide:{

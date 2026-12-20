@@ -4,7 +4,7 @@ import { safeId } from './accountLifecycle';
 import { QR_ADDON_JPY } from './qrCheckoutPreflight';
 import { readQrLedger } from './qrContractLedger';
 import { validQrBankLedger, isActiveQrBankContract } from './qrBankTransferStore';
-import { qrCardTestContractView } from './qrStripeCardTest';
+import { qrCardTestContractView, qrCardLiveContractView } from './qrStripeCardTest';
 import { configuredQrBankDestination, qrBankPaymentGuide } from './qrBankInstructions';
 import { allowsQrPilot } from './qrPilot';
 
@@ -53,7 +53,23 @@ export async function getQrContractOverview(actor:AuthUser|undefined,env=process
     }
     const eligibleBank=bankEnabled&&!!configuredQrBankDestination(env)&&typeof actor.email==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(actor.email)&&
       Boolean(actor.name?.trim()&&actor.farmName?.trim());
-    if(raw===undefined){result.canApplyBank=eligibleBank&&!pilot;return result;}
+    if(raw===undefined){
+      result.canApplyBank=eligibleBank&&!pilot;
+      result.canStartCard=!pilot&&qrCardLiveContractView(actor,undefined,env,now)?.canRequest===true;
+      return result;
+    }
+    if(raw&&typeof raw==='object'&&(raw as {paymentSource?:unknown}).paymentSource==='stripe-card-live'){
+      const card=qrCardLiveContractView(actor,raw,env,now);
+      result.payment='card';
+      if(!card){result.status='review';return result;}
+      result.status=card.status;
+      result.access=pilot||card.status==='active';
+      result.expiresAt=card.expiresAt;
+      result.endsAtPeriodEnd=card.endsAtPeriodEnd;
+      result.canStartCard=card.canRequest&&!pilot;
+      result.canManageCard=card.canManage;
+      return result;
+    }
     if(!validQrBankLedger(raw,farmId)){result.status='review';return result;}
     const a=raw.applications[raw.applications.length-1];
     if(a.userId!==actor.id){result.status='review';return result;}

@@ -45,21 +45,25 @@ export async function getQrContractOverview(s:QrSession,signal?:AbortSignal):Pro
   }
   return d;
 }
-export async function startQrTestCard(s:QrSession){
-  const data=await request(s,'qr-card/test-checkout',{confirmedAmountJpy:880,acceptTerms:true});
+export async function startQrTestCard(s:QrSession){return startQrCard(s,true);}
+export async function startQrLiveCard(s:QrSession){return startQrCard(s,false);}
+async function startQrCard(s:QrSession,testMode:boolean){
+  const data=await request(s,testMode?'qr-card/test-checkout':'qr-card/live-checkout',{confirmedAmountJpy:880,acceptTerms:true});
   const url=new URL(data.url);
-  if(data.testMode!==true||data.amountJpy!==880||url.protocol!=='https:'||
+  if(data.testMode!==testMode||data.amountJpy!==880||url.protocol!=='https:'||
     url.hostname!=='checkout.stripe.com'||url.port||url.username||url.password)
-    throw Error('安全な試験決済先を確認できません。');
+    throw Error('安全な決済先を確認できません。');
   if(!isQrContractSessionCurrent(s))throw Error('ログインが変わりました。');
   window.location.assign(url.href);
 }
-export async function openQrTestPortal(s:QrSession){
-  const data=await request(s,'qr-card/test-portal',{});
+export async function openQrTestPortal(s:QrSession){return openQrPortal(s,true);}
+export async function openQrLivePortal(s:QrSession){return openQrPortal(s,false);}
+async function openQrPortal(s:QrSession,testMode:boolean){
+  const data=await request(s,testMode?'qr-card/test-portal':'qr-card/live-portal',{});
   const url=new URL(data.url);
-  if(data.testMode!==true||data.cancellationMode!=='at_period_end'||url.protocol!=='https:'||
+  if(data.testMode!==testMode||data.cancellationMode!=='at_period_end'||url.protocol!=='https:'||
      url.hostname!=='billing.stripe.com'||url.port||url.username||url.password||!/^\/p\/session(?:\/|$)/.test(url.pathname))
-    throw Error('安全な試験契約管理先を確認できません。');
+    throw Error('安全な契約管理先を確認できません。');
   if(!isQrContractSessionCurrent(s))throw Error('ログインが変わりました。');
   window.location.assign(url.href);
 }
