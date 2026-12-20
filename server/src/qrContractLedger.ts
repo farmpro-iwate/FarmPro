@@ -1,5 +1,6 @@
+import fs from 'node:fs/promises';
 import { currentFarmId, runWithFarm } from './farmContext';
-import { readJson, writeJson } from './jsonStore';
+import { dataPath, writeJson } from './jsonStore';
 import type { QrContractState, QrSubscriptionUpdate } from './qrSubscriptionLifecycle';
 import { transitionQrSubscription } from './qrSubscriptionLifecycle';
 import type { VerifiedQrSubscription } from './qrStripeSubscriptionVerification';
@@ -27,7 +28,8 @@ type BankQrContract = {
   expiresAt: string;
 };
 
-const FILE = 'qr-addon-contract.json';
+export const QR_CONTRACT_FILE = 'qr-addon-contract.json';
+const FILE = QR_CONTRACT_FILE;
 const queues = new Map<string, Promise<void>>();
 
 export function validStripeLedger(raw: unknown, farmId: string): raw is StripeQrContract {
@@ -67,7 +69,7 @@ function validBankLedger(raw: unknown, farmId: string): raw is BankQrContract {
  * cursor and the entitlement in ONE atomic JSON file. Multi-instance delivery
  * will require a shared database transaction before launch.
  */
-async function inFarmQueue<T>(farmId: string, operation: () => Promise<T>): Promise<T> {
+export async function inFarmQueue<T>(farmId: string, operation: () => Promise<T>): Promise<T> {
   const previous = queues.get(farmId) || Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>(resolve => { release = resolve; });
@@ -78,6 +80,21 @@ async function inFarmQueue<T>(farmId: string, operation: () => Promise<T>): Prom
   finally {
     release();
     if (queues.get(farmId) === tail) queues.delete(farmId);
+  }
+}
+
+/** Strict read, no initialization or legacy migration. A JSON null is malformed,
+ * not evidence that an application or contract may be silently overwritten. */
+export async function readQrLedger(): Promise<unknown | undefined> {
+  if (!currentFarmId()) throw new Error('QR_FARM_REQUIRED');
+  const target = dataPath(FILE);
+  try {
+    const stat = await fs.lstat(target);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4 * 1024 * 1024) throw new Error('QR_LEDGER_INVALID');
+    return JSON.parse(await fs.readFile(target,'utf8')) as unknown;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
 }
 
@@ -95,13 +112,13 @@ export async function recordVerifiedQrSubscription(
   const farmId = currentFarmId();
   if (!farmId || farmId !== verified.farmId || update.farmId !== farmId) return 'rejected';
   return inFarmQueue(farmId, () => runWithFarm(farmId, async () => {
-    const raw = await readJson<unknown>(FILE, null);
-    if (raw !== null && !validStripeLedger(raw, farmId)) {
+    const raw = await readQrLedger();
+    if (raw !== undefined && !validStripeLedger(raw, farmId)) {
       // Do not take over a bank-confirmed contract or malformed ledger.
       if (validBankLedger(raw, farmId)) return 'rejected';
       return 'rejected';
     }
-    const current = raw as StripeQrContract | null;
+    const current = raw as StripeQrContract | undefined;
     const prior = current?.qrLifecycle || null;
     const next = transitionQrSubscription(prior, update, verified, nowSeconds);
     if (!next) return 'rejected';

@@ -10,6 +10,8 @@ export const QR_ADDON_OFFER = Object.freeze({
   monthlyTaxIncluded: 880,
   yearlyTaxIncluded: 9680,
   currency: 'JPY' as const,
+  monthlyPayment: 'card' as const,
+  yearlyPayment: 'bank' as const,
   supportedPlans: ['standard', 'pro'] as const,
 });
 

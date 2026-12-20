@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { createStripePortal } from '../stripePortalStore';
 import { qrCheckoutPreflight } from '../qrCheckoutPreflight';
+import { qrBankTransferRouter } from './qrBankTransfer';
 export const stripePortalRouter = Router();
 stripePortalRouter.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+stripePortalRouter.use('/qr-bank',qrBankTransferRouter);
 const attempts = new Map<string,{ count:number; until:number }>();
 stripePortalRouter.post('/portal',async(req,res)=>{
   if (!req.body || Array.isArray(req.body) || typeof req.body !== 'object' || Object.keys(req.body).length) { res.status(400).json({message:'契約管理の対象はログイン中の本人です。画面を開き直してください。'});return; }

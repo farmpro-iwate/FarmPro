@@ -6,6 +6,8 @@ describe('QR management paid addon policy', () => {
     expect(qrAddonPrice('monthly')).toBe(880);
     expect(qrAddonPrice('yearly')).toBe(9680);
     expect(QR_ADDON_OFFER.supportedPlans).toEqual(['standard', 'pro']);
+    expect(QR_ADDON_OFFER.monthlyPayment).toBe('card');
+    expect(QR_ADDON_OFFER.yearlyPayment).toBe('bank');
   });
   it('never grants a Free user QR access', () => {
     expect(isQrAddonPlanEligible('free')).toBe(false);

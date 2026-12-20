@@ -122,7 +122,7 @@ test('QR purchase preflight reports the agreed prices but never creates checkout
     for (const [period,displayedAmountJpy] of [['monthly',880],['yearly',9680]] as const) {
       const res=await call('/fixture/owner',{period});assert.equal(res.status,200);
       assert.equal(res.headers.get('cache-control'),'no-store');
-      assert.deepEqual(await res.json(),{available:false,code:'QR_CHECKOUT_NOT_LIVE',period,displayedAmountJpy});
+      assert.deepEqual(await res.json(),{available:false,code:period==='monthly'?'QR_CHECKOUT_NOT_LIVE':'QR_BANK_TRANSFER_REQUIRED',period,paymentMethod:period==='monthly'?'card':'bank',displayedAmountJpy});
     }
     assert.equal(calls.length,0);
     assert.equal(await fs.readFile(path.join(root,'stripeSubscriptions.json'),'utf8'),baseBefore);

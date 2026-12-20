@@ -5,11 +5,11 @@ import { qrCheckoutPreflight, QR_ADDON_JPY, configuredQrPriceId } from './qrChec
 test('QR checkout remains unavailable even for an eligible owner', () => {
   assert.deepEqual(qrCheckoutPreflight({ plan: 'standard', role: 'owner' }, 'monthly'), {
     available: false, code: 'QR_CHECKOUT_NOT_LIVE',
-    period: 'monthly', displayedAmountJpy: 880,
+    period: 'monthly', paymentMethod: 'card', displayedAmountJpy: 880,
   });
   assert.deepEqual(qrCheckoutPreflight({ plan: 'pro', role: 'owner' }, 'yearly'), {
-    available: false, code: 'QR_CHECKOUT_NOT_LIVE',
-    period: 'yearly', displayedAmountJpy: 9680,
+    available: false, code: 'QR_BANK_TRANSFER_REQUIRED',
+    period: 'yearly', paymentMethod: 'bank', displayedAmountJpy: 9680,
   });
   assert.deepEqual(QR_ADDON_JPY, { monthly: 880, yearly: 9680 });
 });
@@ -31,4 +31,11 @@ test('configured price identifiers require strict Stripe price IDs', () => {
     if (old === undefined) delete process.env.FARMPRO_QR_STRIPE_MONTHLY_PRICE_ID;
     else process.env.FARMPRO_QR_STRIPE_MONTHLY_PRICE_ID = old;
   }
+});
+
+
+test('yearly card checkout is disabled even if an old annual Stripe price is configured',()=>{
+ const old=process.env.FARMPRO_QR_STRIPE_YEARLY_PRICE_ID;
+ try {process.env.FARMPRO_QR_STRIPE_YEARLY_PRICE_ID='price_QrYear123';assert.equal(configuredQrPriceId('yearly'),null);}
+ finally {if(old===undefined)delete process.env.FARMPRO_QR_STRIPE_YEARLY_PRICE_ID;else process.env.FARMPRO_QR_STRIPE_YEARLY_PRICE_ID=old;}
 });
