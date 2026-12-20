@@ -88,3 +88,13 @@ describe('QR pen management API', () => {
     expect(mocks.records).not.toHaveBeenCalled();
   });
 });
+
+it('takes the growing stage from the matched cattle ledger and counts unmatched growing cattle without issuing',async()=>{
+  mocks.records.mockImplementation(async (store:string)=>store==='cattle'?
+    [{...local,stage:'育成牛'},{...local,id:88,earTag:'9002',identificationNumber:'official-9002',syncId:'ear:9002',stage:'育成牛'}]:[]);
+  const snapshot=await getQrPenManagementSnapshot();
+  expect(snapshot.animals).toHaveLength(1);
+  expect(snapshot.animals[0]).toMatchObject({kind:'cattle',id:remoteId,stage:'育成牛',canPlace:true});
+  expect(snapshot.unavailableGrowingCount).toBe(1);
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
+});

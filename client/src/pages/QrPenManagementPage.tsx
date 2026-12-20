@@ -10,7 +10,7 @@ function visibleId(animal: QrPlacementCandidate) {
   return animal.earTag && !/^TEMP-/i.test(animal.earTag) ? '耳標 ' + animal.earTag : '個体識別番号 ' + animal.identificationNumber;
 }
 function animalLabel(animal: QrPlacementCandidate) {
-  return visibleId(animal) + ' ／ ' + animal.name + ' ／ ' + (animal.kind === 'cattle' ? '牛台帳' : '子牛') + '・' + animal.sex;
+  return visibleId(animal) + ' ／ ' + animal.name + ' ／ ' + (animal.kind === 'cattle' ? animal.stage === '育成牛' ? '育成牛' : '繁殖牛' : '子牛') + '・' + animal.sex;
 }
 function penName(snapshot: QrPenManagementSnapshot, id: string | null) {
   return id === null ? '未配置' : snapshot.pens.find(p => p.id === id)?.name || '確認不能';

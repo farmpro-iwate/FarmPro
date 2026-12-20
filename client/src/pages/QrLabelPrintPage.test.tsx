@@ -74,3 +74,29 @@ it('reprints an already issued pen without rotation or revocation',async()=>{
   expect(JSON.parse(call[1].body)).toEqual({mode:'print',subjects:[{kind:'pen',recordId:pen.id,issued:true}]});
   expect(mocks.fetch.mock.calls.some(([url])=>/rotate|revoke/.test(String(url)))).toBe(false);
 });
+
+it('opens the individual QR from a growing cattle chart without changing its kind',async()=>{
+  mocks.snapshot.mockResolvedValue({...snapshot,animals:snapshot.animals.map(a=>({...a,stage:'育成牛'}))});
+  api(false);
+  open(qrAnimalLabelTarget('cattle',cow));
+  expect(await screen.findByRole('button',{name:'QRを発行する'})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'QRを発行する'}));
+  expect(await screen.findByRole('button',{name:'このラベルを印刷'})).toBeInTheDocument();
+  const call=mocks.fetch.mock.calls.find(([url])=>String(url).endsWith('/issue'))!;
+  expect(JSON.parse(call[1].body)).toEqual({kind:'cattle',recordId:snapshot.animals[0].id});
+});
+
+it('offers a separate growing cattle choice in the single-label screen',async()=>{
+  mocks.snapshot.mockResolvedValue({...snapshot,animals:snapshot.animals.map(a=>({...a,stage:'育成牛'}))});
+  api(false);
+  render(<StrictMode><MemoryRouter initialEntries={['/qr-management/labels']}><QrLabelPrintPage/></MemoryRouter></StrictMode>);
+  const type=await screen.findByRole('combobox',{name:'QRの種類'});
+  await waitFor(()=>expect(type).not.toHaveAttribute('aria-disabled','true'));
+  fireEvent.mouseDown(type);
+  fireEvent.click(await screen.findByRole('option',{name:'育成牛・個体QR'}));
+  const subject=await screen.findByRole('combobox',{name:'発行対象'});
+  await waitFor(()=>expect(subject).not.toHaveAttribute('aria-disabled','true'));
+  fireEvent.mouseDown(subject);
+  fireEvent.click(await screen.findByRole('option',{name:/耳標 9001\s+試験牛/}));
+  expect(await screen.findByRole('button',{name:'QRを発行する'})).toBeInTheDocument();
+});
