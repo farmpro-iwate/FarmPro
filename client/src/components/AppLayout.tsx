@@ -33,13 +33,18 @@ export function AppLayout({ children }: Props) {
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
   const [activityAnchor, setActivityAnchor] = useState<null | HTMLElement>(null);
   const [isOperator, setIsOperator] = useState(false);
+  const [qrBankOperatorToken, setQrBankOperatorToken] = useState('');
   const authUser = getStoredAuthUser();
   const authToken = getAuthToken();
   const qrSessionKey = authUser?.active && authUser.role === 'owner' && authUser.plan !== 'free' && authToken
     ? authUser.id + ':' + authUser.farmId + ':' + authToken : '';
   const [qrAllowedSession, setQrAllowedSession] = useState('');
+  const [qrContractSession, setQrContractSession] = useState('');
+  const [qrContractActive, setQrContractActive] = useState(false);
   useEffect(() => {
     setQrAllowedSession('');
+    setQrContractSession('');
+    setQrContractActive(false);
     if (!qrSessionKey || !authToken) return;
     const controller = new AbortController();
     void fetch('/api/qr-management/access', { headers: {Authorization: 'Bearer ' + authToken},
@@ -48,8 +53,15 @@ export function AppLayout({ children }: Props) {
         if (!controller.signal.aborted && r?.available === true && getAuthToken() === authToken)
           setQrAllowedSession(qrSessionKey);
       }).catch(()=>{});
+    void fetch('/api/billing/qr-contract', {headers:{Authorization:'Bearer '+authToken},
+      cache:'no-store',redirect:'error',signal:controller.signal})
+      .then(r=>r.ok?r.json():null).then(r=>{
+        if(!controller.signal.aborted&&r?.visible===true&&getAuthToken()===authToken){
+          setQrContractSession(qrSessionKey);setQrContractActive(r.access===true&&r.status==='active'&&r.testMode!==true);
+        }
+      }).catch(()=>{});
     return ()=>controller.abort();
-  }, [qrSessionKey, authToken]);
+  }, [qrSessionKey, authToken, location.pathname]);
   const planLabel = authUser?.plan === 'pro'
     ? 'Pro / クラウド対応'
     : authUser?.plan === 'standard'
@@ -218,6 +230,8 @@ export function AppLayout({ children }: Props) {
 
   useEffect(() => {
     const token = getAuthToken();
+    setQrBankOperatorToken('');
+    setIsOperator(false);
     if (!token) {
       setIsOperator(false);
       return;
@@ -233,7 +247,14 @@ export function AppLayout({ children }: Props) {
         return response.json() as Promise<{ operator?: boolean }>;
       })
       .then((data) => {
-        if (!cancelled) setIsOperator(Boolean(data?.operator));
+        if (cancelled || getAuthToken() !== token) return;
+        setIsOperator(Boolean(data?.operator));
+        if (data?.operator === true) {
+          void fetch('/api/billing/qr-bank/operator/availability', { cache:'no-store', redirect:'error',
+            headers:{Authorization:'Bearer '+token} }).then(r=>r.ok?r.json():null).then(r=>{
+              if(!cancelled&&getAuthToken()===token&&r?.available===true)setQrBankOperatorToken(token);
+            }).catch(()=>{});
+        }
       })
       .catch(() => {
         if (!cancelled) setIsOperator(false);
@@ -242,7 +263,7 @@ export function AppLayout({ children }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [authUser?.id]);
+  }, [authUser?.id, authToken]);
 
   const isAnimalDetailPage =
     /^\/cattle\/[^/]+$/.test(location.pathname) ||
@@ -277,7 +298,7 @@ export function AppLayout({ children }: Props) {
       label: '牛・繁殖',
       items: [
         { label: '育成牛台帳', path: '/cattle/growing' },
-        ...(qrSessionKey && qrAllowedSession === qrSessionKey ? [{ label: 'QR牛房管理（試用）', path: '/qr-management' }] : []),
+        ...(qrSessionKey && qrAllowedSession === qrSessionKey ? [{ label: qrContractSession===qrSessionKey&&qrContractActive?'QR牛房管理':'QR牛房管理（試用）', path: '/qr-management' }] : []),
         { label: '分娩記録', path: '/calvings' },
         { label: '活動記録', path: '/activities' },
       ],
@@ -309,6 +330,7 @@ export function AppLayout({ children }: Props) {
         { label: '印刷', path: '/print' },
         { label: '設定', path: '/settings' },
         { label: '有料プラン申込', path: '/paid-plan' },
+        ...(qrSessionKey&&qrContractSession===qrSessionKey?[{label:'QR管理・契約',path:'/qr-contract'}]:[]),
         { label: 'ヘルプ', path: '/help' },
         { label: 'ログアウト', path: '/logout' },
       ],
@@ -327,6 +349,7 @@ export function AppLayout({ children }: Props) {
           items: [
             { label: '利用者管理', path: '/operator/users' },
             { label: '銀行振込申込管理', path: '/operator/bank-transfers' },
+            ...(authToken&&qrBankOperatorToken===authToken?[{label:'QR銀行振込申込管理',path:'/operator/qr-bank-transfers'}]:[]),
           ],
         }]
       : []),
@@ -741,3 +764,5 @@ export function AppLayout({ children }: Props) {
     </Box>
   );
 }
+
+

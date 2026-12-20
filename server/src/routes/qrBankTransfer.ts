@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import { requireOperator } from '../operatorAccess';
 import { findActiveUserById } from '../authStore';
 import { safeId } from '../accountLifecycle';
+import { configuredQrBankDestination } from '../qrBankInstructions';
 import { QR_ADDON_JPY } from '../qrCheckoutPreflight';
 import { applyForQrBank, getOwnQrBankApplication, cancelPendingQrBank,
   confirmQrBankPayment, listQrBankApplications } from '../qrBankTransferStore';
@@ -45,6 +46,9 @@ qrBankTransferRouter.post('/applications',async(req,res)=>{
   if(!exactBody(req,{confirmedAmountJpy:QR_ADDON_JPY.yearly,acceptTerms:true})){
     res.status(400).json({code:'QR_BANK_INVALID_REQUEST'});return;
   }
+  if(!configuredQrBankDestination()){
+    res.status(503).json({code:'QR_BANK_CONFIGURATION_REQUIRED',message:'QR銀行振込の受付設定を確認中です。まだお振込みなさらないでください。'});return;
+  }
   try{
     const result=await applyForQrBank(res.locals.authUser!);
     res.status(result.created?201:200).json(result);
@@ -57,6 +61,7 @@ qrBankTransferRouter.post('/applications/:id/cancel',async(req,res)=>{
   try {res.json({application:await cancelPendingQrBank(res.locals.authUser!,req.params.id)});}
   catch(e){fail(res,e);}
 });
+qrBankTransferRouter.get('/operator/availability',requireOperator,(_req,res)=>{res.json({available:true});});
 qrBankTransferRouter.get('/operator/applications',requireOperator,async(_req,res)=>{
   try {res.json({applications:await listQrBankApplications()});}catch(e){fail(res,e);}
 });

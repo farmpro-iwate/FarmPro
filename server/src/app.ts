@@ -95,6 +95,15 @@ if (isProduction) {
 normalizeLegacyReportFields();
 
 app.use(cors({ origin: allowedOrigin }));
+
+// Dedicated QR sandbox: allow only test authentication, portal, and signed
+// QR webhook; no base billing, registration, or new Checkout is permitted.
+app.use((req,res,next)=>{
+ if(!req.path.startsWith('/api/')||['GET','HEAD','OPTIONS'].includes(req.method))return next();
+ if(req.method==='POST'&&['/api/auth/login','/api/billing/qr-card/test-portal','/api/stripe/qr-test-webhook'].includes(req.path))return next();
+ return res.status(403).json({message:'QR契約管理の試験環境では利用できない操作です。'});
+});
+
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);
 app.post('/api/stripe/qr-test-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardTestWebhook);
 app.use(express.json({ limit: '20mb' }));

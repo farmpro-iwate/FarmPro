@@ -6,6 +6,7 @@ import { runtimeRoot, safeId } from './accountLifecycle';
 import { currentFarmId, runWithFarm } from './farmContext';
 import { writeJson } from './jsonStore';
 import { inFarmQueue, readQrLedger, QR_CONTRACT_FILE } from './qrContractLedger';
+import { qrBankDestinationFingerprint } from './qrBankInstructions';
 import { QR_ADDON_JPY } from './qrCheckoutPreflight';
 
 export type QrBankStatus = 'pending_payment' | 'active' | 'cancelled' | 'expired';
@@ -14,7 +15,7 @@ export type QrBankApplication = {
   amountJpy: number; billing: 'yearly'; status: QrBankStatus;
   createdAt: string; dueAt: string | null;
   confirmedAt?: string; expiresAt?: string; confirmedBy?: string; receivedAmountJpy?: number;
-  closedAt?: string;
+  closedAt?: string; bankDestinationFingerprint?:string;
 };
 export type QrBankLedger = {
   version: 1; farmId: string; paymentSource: 'bank-transfer'; applications: QrBankApplication[];
@@ -37,6 +38,7 @@ function isApplication(value: unknown, farmId: string): value is QrBankApplicati
   if (!safeId(a.id) || a.farmId !== farmId || !safeId(a.userId) ||
       !textField(a.farmName) || !textField(a.name) || !textField(a.email) ||
       a.amountJpy !== QR_ADDON_JPY.yearly || a.billing !== 'yearly' ||
+      (a.bankDestinationFingerprint!==undefined&&(typeof a.bankDestinationFingerprint!=='string'||!/^[0-9a-f]{64}$/.test(a.bankDestinationFingerprint))) ||
       !timestamp(a.createdAt) || !(a.dueAt === null || (timestamp(a.dueAt) && Date.parse(a.dueAt) >= Date.parse(a.createdAt)))) return false;
   if (a.status === 'active') {
     return timestamp(a.confirmedAt) && timestamp(a.expiresAt) &&
@@ -137,10 +139,12 @@ export async function applyForQrBank(actor: Owner, now = new Date()) {
         ledger.applications[ledger.applications.length-1]={...a,status:'expired',closedAt:now.toISOString()};
       }
     }
+    const fingerprint=qrBankDestinationFingerprint();
     const application: QrBankApplication={
       id:crypto.randomUUID(),farmId:actor.farmId,userId:actor.id,farmName:actor.farmName,
       name:actor.name,email:actor.email,amountJpy:QR_ADDON_JPY.yearly,billing:'yearly',
       status:'pending_payment',createdAt:now.toISOString(),dueAt:applicationDue(now),
+      ...(fingerprint?{bankDestinationFingerprint:fingerprint}:{}),
     };
     ledger.applications.push(application);
     await persist(ledger);

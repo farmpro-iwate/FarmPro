@@ -6,6 +6,7 @@ import { safeId } from './accountLifecycle';
 import { inFarmQueue, readQrLedger, QR_CONTRACT_FILE } from './qrContractLedger';
 import { writeJson } from './jsonStore';
 import { QR_ADDON_JPY } from './qrCheckoutPreflight';
+import { isStripePortalUrl } from './stripePortalStore';
 
 /** Isolated QR card integration. A live Stripe key is NEVER accepted. */
 type Config = { farmId:string; key:string; secret:string; priceId:string; origin:string };
@@ -249,6 +250,62 @@ async function confirmClosedSubscription(c:Config,a:Attempt,now:number){
   if(lists.some(list=>list.object!=='list'||list.has_more!==false||!Array.isArray(list.data)||list.data.length!==0))
     throw Error('QR_CARD_CHECKOUT_REVIEW');
 }
+/** No default or shared portal configuration. QR-only test customer, price
+ * and configuration are freshly verified before opening a Stripe session. */
+function qrPortalId(env=process.env){
+  const id=env.FARMPRO_QR_STRIPE_TEST_PORTAL_CONFIGURATION_ID;
+  return matches(id,/^bpc_[A-Za-z0-9]+$/)?id:null;
+}
+export async function createQrCardTestPortal(actor:AuthUser,now=Math.floor(Date.now()/1000)){
+  const c=qrCardTestConfig(),id=qrPortalId();
+  if(!c||!id)throw Error('QR_CARD_PORTAL_DISABLED');
+  if(!eligible(actor,c)||actor.farmId!==currentFarmId())throw Error('QR_CARD_OWNER_REQUIRED');
+  if(!int(now))throw Error('QR_CARD_PORTAL_REVIEW');
+  return inFarmQueue(c.farmId,async()=>{
+    const raw=await readQrLedger();
+    if(!validLedger(raw,c.farmId))throw Error('QR_CARD_PORTAL_REVIEW');
+    const a=latest(raw);
+    if(a.userId!==actor.id||a.priceId!==c.priceId||a.origin!==c.origin||
+       !['active','inactive'].includes(a.stage)||!a.customerId||!a.sessionId||!a.subscriptionId)
+      throw Error('QR_CARD_PORTAL_REVIEW');
+    const [session,customer,sub,list,config]=await Promise.all([
+      api(c,'checkout/sessions/'+a.sessionId),api(c,'customers/'+a.customerId),
+      api(c,'subscriptions/'+a.subscriptionId+'?expand%5B%5D=latest_invoice'),
+      api(c,'subscriptions?'+new URLSearchParams({customer:a.customerId,status:'all',limit:'100'})),
+      api(c,'billing_portal/configurations/'+id),
+    ]);
+    if(!verifySession(session,a,c.farmId)||session.status!=='complete'||session.payment_status!=='paid'||
+       session.subscription!==a.subscriptionId||!verifyCustomer(customer,a,c.farmId))
+      throw Error('QR_CARD_PORTAL_REVIEW');
+    verifySubscription(sub,a,c.farmId,a.subscriptionId,now);
+    if(!['active','past_due','unpaid'].includes(String(sub.status)))throw Error('QR_CARD_PORTAL_REVIEW');
+    // A portal can expose the whole customer's subscription history.
+    const rows=list.data;
+    if(list.object!=='list'||list.has_more!==false||!Array.isArray(rows)||rows.length!==1)
+      throw Error('QR_CARD_PORTAL_REVIEW');
+    const listed=record(rows[0]);
+    if(!listed||listed.id!==a.subscriptionId||listed.customer!==a.customerId||
+       listed.livemode!==false||!matchesMetadata(listed.metadata,a,c.farmId))
+      throw Error('QR_CARD_PORTAL_REVIEW');
+    const f=record(config.features),cancel=record(f?.subscription_cancel);
+    if(config.id!==id||config.active!==true||config.livemode!==false||config.is_default!==false||
+       record(config.metadata)?.farmpro_product!=='qr_management'||
+       record(config.login_page)?.enabled!==false||
+       cancel?.enabled!==true||cancel.mode!=='at_period_end'||cancel.proration_behavior!=='none'||
+       record(f?.subscription_pause)?.enabled===true||
+       record(f?.subscription_update)?.enabled!==false||record(f?.customer_update)?.enabled!==false||
+       record(f?.payment_method_update)?.enabled!==true||record(f?.invoice_history)?.enabled!==true)
+      throw Error('QR_CARD_PORTAL_DISABLED');
+    const result=await api(c,'billing_portal/sessions',new URLSearchParams({
+      customer:a.customerId,configuration:id,return_url:c.origin+'/qr-contract?portal=returned',locale:'ja',
+    }));
+    if(result.customer!==a.customerId||result.configuration!==id||result.livemode!==false||
+       !isStripePortalUrl(result.url))throw Error('QR_CARD_PORTAL_REVIEW');
+    // Creating a portal session never changes the local ledger. Stripe
+    // confirmation and verified webhook processing govern entitlement.
+    return {url:result.url,testMode:true as const,cancellationMode:'at_period_end' as const};
+  });
+}
 const recognized=new Set(['checkout.session.completed','checkout.session.expired',
   'customer.subscription.created','customer.subscription.updated','customer.subscription.deleted',
   'invoice.paid','invoice.payment_failed']);
@@ -347,4 +404,26 @@ export function verifyQrTestSignature(raw:Buffer,header:string,secret:string,now
   const expected=crypto.createHmac('sha256',secret).update(String(t)+'.').update(raw).digest();
   return parts.filter(p=>/^v1=[0-9a-fA-F]{64}$/.test(p))
     .some(p=>crypto.timingSafeEqual(Buffer.from(p.slice(3),'hex'),expected));
+}
+
+/** Minimal presentation-only status. No Stripe API calls, identifiers or writes. */
+export function qrCardTestContractView(actor:AuthUser,raw:unknown,env=process.env,now=Date.now()){
+  const c=qrCardTestConfig(env);
+  if(!c||!eligible(actor,c)||currentFarmId()!==c.farmId)return null;
+  if(raw===undefined)return {status:'none' as const,canRequest:true,canManage:false,expiresAt:null,endsAtPeriodEnd:false};
+  if(!validLedger(raw,c.farmId))return null;
+  const a=latest(raw);
+  if(a.userId!==actor.id||a.priceId!==c.priceId||a.origin!==c.origin)return null;
+  const active=a.stage==='active'&&int(a.paidThrough)&&a.paidThrough*1000>now;
+  return {
+    status:active?'active' as const:
+      a.stage==='reserved'||a.stage==='open'?'checkout_pending' as const:
+      a.stage==='expired'||a.stage==='closed'?'ended' as const:'review' as const,
+    // Inactive does not prove cancellation. The POST still re-verifies terminal
+    // status and outstanding invoices before it can create any new charge.
+    canRequest:a.stage!=='active',
+    canManage:!!qrPortalId(env)&&['active','inactive'].includes(a.stage),
+    expiresAt:active?new Date(a.paidThrough!*1000).toISOString():null,
+    endsAtPeriodEnd:active&&a.cancelAtPeriodEnd===true,
+  };
 }

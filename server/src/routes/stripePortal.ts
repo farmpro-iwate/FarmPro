@@ -3,8 +3,13 @@ import { createStripePortal } from '../stripePortalStore';
 import { qrCheckoutPreflight } from '../qrCheckoutPreflight';
 import { qrBankTransferRouter } from './qrBankTransfer';
 import { qrCardTestRouter } from './qrCardTest';
+import { getQrContractOverview } from '../qrContractOverview';
 export const stripePortalRouter = Router();
 stripePortalRouter.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+stripePortalRouter.get('/qr-contract', async (_req,res)=>{
+  if(!res.locals.authUser?.active){res.status(401).json({code:'QR_LOGIN_REQUIRED'});return;}
+  res.json(await getQrContractOverview(res.locals.authUser));
+});
 stripePortalRouter.use('/qr-bank',qrBankTransferRouter);
 stripePortalRouter.use('/qr-card',qrCardTestRouter);
 const attempts = new Map<string,{ count:number; until:number }>();
