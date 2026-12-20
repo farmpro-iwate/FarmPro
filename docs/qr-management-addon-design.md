@@ -52,3 +52,9 @@
 - QR署名付き通知から最新のCheckout・Customer・Subscriptionを取得し、農場/代表者/試験ID・価格・カード・支払済みinvoice・契約期間を確認後のみ権限。Stripe REST schemaは2024-06-20固定。イベント順や同一秒の順番に依存しない。test契約は専用試験設定の対象農場のみ利用でき、一般権限へ昇格しない。
 - 公式仕様: https://docs.stripe.com/api/checkout/sessions/create ; https://docs.stripe.com/api/idempotent_requests ; https://docs.stripe.com/webhooks ; https://docs.stripe.com/api/versioning ; https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-subscription-current-period-start-and-end
 - 本物のStripe Sandboxで商品/価格/署名イベントの実機受入、カード解約画面・再契約・支払方法切替、申込画面と通知、live運用と全体受入は残る。実決済・本番環境変更は禁止継続。
+
+## 2026-12-20 Stripeサンドボックス実地受入・再契約準備
+- 関口さんが専用サンドボックス／隔離試験農場で確認。税込880円のカード決済後にQRが有効、二重申込みは拒否、更新決済失敗後に無効、同一請求書の正常カードによる決済復旧後に有効、期間末解約予約後も有効、即時解約による契約終了後に無効となった。期間末までの実時間経過ではなく即時解約で終了を再現した。本体契約・本番データ・実支払いは対象外。
+- 再契約：従来は無効な既存契約があると一律再申込不可だった。新規Checkoutは、前回の認証済みCheckout・顧客・価格・契約の一致、Stripeの最終的なcanceled状態、最終請求書の決済済みまたは無効化、未精算（draft/open/uncollectible）の請求書なしを再照合したときだけ許可。契約終了履歴は保持。支払失敗・解約予約・照会不明・未精算の場合は新規決済を拒否し、従来の契約を優先する。
+- 前回契約を終了済みとして保存してから新規予約し、同時申込み・応答消失は既存の農場別キューと冪等キーで処理。終了済み契約の遅延通知は新契約を変更しない。自動テストで検証。Stripe実機での再申込みについては、試験環境の既存契約台帳を保持できる構成で別途受入する。
+- 一般公開・live key対応・本番反映は引き続き未実施。本体決済や牛台帳には変更しない。
