@@ -115,8 +115,18 @@ const portal=own[0]||await api('billing_portal/configurations',new URLSearchPara
  'features[subscription_update][enabled]':'false','login_page[enabled]':'false',
  'metadata[farmpro_product]':'qr_management','metadata[farmpro_acceptance]':'20261220',
 }));
-if(!id(portal.id,/^bpc_[A-Za-z0-9]+$/)||portal.livemode!==false||portal.is_default!==false||portal.active!==true||
- portal.metadata?.farmpro_product!=='qr_management')fail();
+// Stripe may automatically designate the first sandbox configuration as default.
+ // Permit that only when this dedicated sandbox has no other active configuration.
+ const f=portal.features;
+ const validDefault=portal.is_default===false||(portal.is_default===true&&configs.every(v=>v.id===portal.id));
+ if(!id(portal.id,/^bpc_[A-Za-z0-9]+$/)||portal.livemode!==false||!validDefault||portal.active!==true||
+ portal.metadata?.farmpro_product!=='qr_management'||portal.metadata?.farmpro_acceptance!=='20261220'||
+ f?.payment_method_update?.enabled!==true||f?.subscription_cancel?.enabled!==true||
+ f?.subscription_cancel?.mode!=='at_period_end'||f?.subscription_update?.enabled!==false||
+ f?.customer_update?.enabled!==false||portal.login_page?.enabled!==false){
+ console.log('QR portal configuration guard: test='+String(portal.livemode===false)+' active='+String(portal.active===true)+' ownership='+String(portal.metadata?.farmpro_product==='qr_management'&&portal.metadata?.farmpro_acceptance==='20261220')+' acceptableDefault='+String(validDefault)+' features='+String(f?.payment_method_update?.enabled===true&&f?.subscription_cancel?.enabled===true&&f?.subscription_cancel?.mode==='at_period_end'&&f?.subscription_update?.enabled===false&&f?.customer_update?.enabled===false)+' loginDisabled='+String(portal.login_page?.enabled===false));
+ fail();
+ }
 process.env.FARMPRO_QR_STRIPE_TEST_PORTAL_CONFIGURATION_ID=portal.id;
 console.log('QR portal sandbox: dedicated test configuration ready');
 await import('./app');
