@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isolatedEnvironment } from './run-tests.mjs';
+import { seedBrowserFixture, runBrowserSyncSmoke } from './browser-sync-smoke.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const sandbox = mkdtempSync(join(tmpdir(), 'farmpro-release-smoke-'));
@@ -27,6 +28,7 @@ try {
     FARMPRO_QR_ADDON_ACCESS_ENABLED: 'true', FARMPRO_QR_BANK_APPLICATION_ENABLED: 'true',
     FARMPRO_QR_STRIPE_LIVE_ENABLED: 'false', FARMPRO_QR_STRIPE_LIVE_CHECKOUT_ENABLED: 'false',
   };
+  const account = seedBrowserFixture(sandbox);
   child = spawn(process.execPath, ['--import', 'tsx', 'src/app.ts'], { cwd: root, env, stdio: 'inherit' });
   let childError;
   child.once('error', error => { childError = error; });
@@ -63,6 +65,7 @@ try {
   assert.equal(webhook.status, 503, 'QR live webhook must be disabled without live configuration');
   assert.equal((await request('/api/health')).status, 200);
   console.log('FarmPro isolated production startup, assets, auth and payment-off smoke checks passed');
+  await runBrowserSyncSmoke({ origin, sandbox, account, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
     const closed = new Promise(resolve => child.once('close', resolve));
