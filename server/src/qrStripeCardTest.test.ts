@@ -15,6 +15,7 @@ import { createQrCardTestCheckout, createQrCardTestPortal, processQrCardTestEven
 import { getQrContractOverview } from './qrContractOverview';
 import { stripePortalRouter } from './routes/stripePortal';
 import { qrCardTestWebhook } from './routes/qrCardTest';
+import { qrPenRouter } from './routes/qrPen';
 
 const owner:AuthUser={id:'33333333-3333-4333-8333-333333333333',farmId:'qr-card-isolated',
  farmName:'試験農場',name:'試験代表者',email:'qr-test@example.invalid',role:'owner',active:true,plan:'standard'};
@@ -360,4 +361,61 @@ test('portal denies unsafe configuration, shared customer, wrong price, live key
  process.env.FARMPRO_QR_STRIPE_TEST_KEY='sk_test_QrFixture';assert.equal(count(),0);
  portalUrl='https://billing.stripe.com.evil.example/p/session/test';await assert.rejects(portal(),/PORTAL_REVIEW/);assert.equal(count(),1);
  assert.equal(await fs.readFile(ledgerPath(),'utf8'),before);
+});
+
+test('scheduled period end stops actual QR HTTP routes at the exact millisecond, even without a webhook; preserves records',async t=>{
+ await checkout();const session=latestSession();const subscription=complete(session);
+ await dispatch(event('checkout.session.completed',session,'evt_ExpiryPaid'));
+ subscription.cancel_at_period_end=true;
+ await dispatch(event('customer.subscription.updated',subscription,'evt_ExpiryScheduled'));
+ const expires=subscription.current_period_end*1000;
+ let virtualNow=expires-1;
+ t.mock.method(Date,'now',()=>virtualNow);
+ const farmDir=path.dirname(ledgerPath());
+ const fixtures:Record<string,string>={
+  [path.join(root,'users.json')]:JSON.stringify([{...owner,passwordHash:'test-only',passwordSalt:'test-only'}]),
+  [path.join(root,'stripeSubscriptions.json')]:'[{"id":"base-subscription"}]',
+  [path.join(farmDir,'cattle-record-sync.json')]:JSON.stringify([{id:'ear:9001',earTag:'9001',identificationNumber:'official-9001',name:'試験牛',birthday:'2020-01-01',sex:'雌'}]),
+  [path.join(farmDir,'calves-sync.json')]:'[]',
+ };
+ for(const [file,contents] of Object.entries(fixtures))await fs.writeFile(file,contents);
+ const app=express();app.use(express.json());
+ app.use((_req,res,next)=>{res.locals.authUser=owner;runWithFarm(owner.farmId,next);});
+ app.use('/api/billing',stripePortalRouter);app.use('/api/qr-management',qrPenRouter);
+ const server=app.listen(0,'127.0.0.1');await once(server,'listening');
+ const addr=server.address();assert(addr&&typeof addr!=='string');
+ const origin='http://127.0.0.1:'+addr.port;
+ const request=(url:string,body?:unknown)=>realFetch(origin+url,body===undefined?undefined:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const base='/api/qr-management',overview='/api/billing/qr-contract';
+ try{
+  const before=await (await request(overview)).json();
+  assert.equal(before.status,'active');assert.equal(before.access,true);assert.equal(before.endsAtPeriodEnd,true);
+  assert.equal(before.expiresAt,new Date(expires).toISOString());
+  assert.deepEqual(await (await request(base+'/access')).json(),{available:true});
+  const create=await request(base+'/pens',{name:'期限試験牛房',expectedRevision:0});assert.equal(create.status,201);
+  const penId=(await create.json()).pens[0].id;
+  const issue=await request(base+'/labels/issue',{kind:'pen',recordId:penId});assert.equal(issue.status,201);
+  const token=(await issue.json()).token;
+  assert.equal((await request(base+'/resolve',{token})).status,200);
+  assert.equal((await request(base+'/pens/management')).status,200);
+  const original=Object.fromEntries(await Promise.all([ledgerPath(),path.join(farmDir,'qr-pen-roster.json'),path.join(farmDir,'qr-tokens.json'),...Object.keys(fixtures)].map(async file=>[file,await fs.readFile(file,'utf8')])));
+  const verifyStopped=async()=>{
+   const view=await (await request(overview)).json();assert.equal(view.access,false);
+   assert.deepEqual(await (await request(base+'/access')).json(),{available:false});
+   for(const [url,body] of [[base+'/pens/management',undefined],[base+'/labels/issued',undefined],[base+'/resolve',{token}],[base+'/labels/rotate',{kind:'pen',recordId:penId}],[base+'/labels/batch-print',{subjects:[{kind:'pen',recordId:penId,issued:true}],mode:'print'}],[base+'/pens',{name:'拒否される牛房',expectedRevision:1}]] as const){
+    assert.equal((await request(url,body)).status,403,url);
+   }
+  };
+  const providerCalls=calls.length;
+  virtualNow=expires;await verifyStopped();
+  virtualNow=expires+1;await verifyStopped();
+  assert.equal(calls.length,providerCalls,'expiry must not depend on Stripe or a webhook');
+  for(const [file,contents] of Object.entries(original))assert.equal(await fs.readFile(file,'utf8'),contents,file);
+  // A delayed provider cancellation confirms the end, without reviving access.
+  now=Math.floor(virtualNow/1000);subscription.status='canceled';
+  await dispatch(event('customer.subscription.deleted',subscription,'evt_ExpiryEnded'));
+  await verifyStopped();
+  for(const [file,contents] of Object.entries(original))if(file!==ledgerPath())assert.equal(await fs.readFile(file,'utf8'),contents,file);
+  assert.equal(owner.plan,'standard');
+ }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
