@@ -1,9 +1,11 @@
+import { QrContractPage } from './pages/QrContractPage';
+import { rememberQrContractReturn, qrCheckoutReturnPath } from './utils/qrContractReturn';
 import { QrPenPage } from './pages/QrPenPage';
 import { QrPenManagementPage } from './pages/QrPenManagementPage';
 import { QrLabelPrintPage } from './pages/QrLabelPrintPage';
 import { QrScanPage } from './pages/QrScanPage';
 import { rememberPendingQrLogin } from './utils/qrPendingLogin';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppLayout } from './components/AppLayout';
 import { SupplyInventoryPage } from './pages/SupplyInventoryPage';
 import { SupplyInventoryForm } from './pages/SupplyInventoryForm';
@@ -103,6 +105,9 @@ function RequireRegistration({ children }: { children: React.ReactNode }) {
     // Remove the bearer-style locator from browser history before redirect.
     window.history.replaceState(window.history.state, '', '/qr-management/scan');
   }
+  if (!registered && window.location.pathname === '/qr-contract') {
+    rememberQrContractReturn(window.sessionStorage, window.location.search);
+  }
   return registered ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
@@ -130,6 +135,12 @@ function EmbryoTransferPlanWithVideoHelp() {
   return <><VideoHelpLink href="https://youtube.com/shorts/uiI0W72GoL8" label="▶ ET予定登録の動画を見る（約35秒）" /><EmbryoTransferPlanForm /></>;
 }
 
+function SettingsRoute() {
+  const location = useLocation();
+  const path = qrCheckoutReturnPath(location.search);
+  return path ? <Navigate to={path} replace /> : <RequireRegistration><AppLayout><SettingsPage /></AppLayout></RequireRegistration>;
+}
+
 export default function App() {
   return (
     <Routes>
@@ -152,7 +163,8 @@ export default function App() {
       <Route path="/help" element={<RequireRegistration><AppLayout><HelpPage /></AppLayout></RequireRegistration>} />
       <Route path="/past-data-entry" element={<RequireRegistration><AppLayout><PastDataEntryPage /></AppLayout></RequireRegistration>} />
       <Route path="/ai-help" element={<RequireRegistration><AppLayout><AiHelpPage /></AppLayout></RequireRegistration>} />
-      <Route path="/settings" element={<RequireRegistration><AppLayout><SettingsPage /></AppLayout></RequireRegistration>} />
+      <Route path="/settings" element={<SettingsRoute />} />
+      <Route path="/qr-contract" element={<RequireRegistration><AppLayout><QrContractPage /></AppLayout></RequireRegistration>} />
       <Route path="/masters" element={<RequireRegistration><AppLayout><MastersPage /></AppLayout></RequireRegistration>} />
       <Route path="/animal-import" element={<RequireRegistration><AppLayout><AnimalImportWithVideoHelp /></AppLayout></RequireRegistration>} />
       <Route path="/reports" element={<RequireRegistration><AppLayout><ReportPage /></AppLayout></RequireRegistration>} />
@@ -250,3 +262,4 @@ export default function App() {
     </Routes>
   );
 }
+

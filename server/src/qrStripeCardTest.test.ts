@@ -12,6 +12,7 @@ import { QR_CONTRACT_FILE } from './qrContractLedger';
 import { applyForQrBank } from './qrBankTransferStore';
 import { allowsQrManagement } from './qrManagementAccess';
 import { createQrCardTestCheckout, processQrCardTestEvent, qrCardTestConfig, verifyQrTestSignature } from './qrStripeCardTest';
+import { getQrContractOverview } from './qrContractOverview';
 import { stripePortalRouter } from './routes/stripePortal';
 import { qrCardTestWebhook } from './routes/qrCardTest';
 
@@ -247,6 +248,11 @@ test('HTTP checkout and dedicated raw webhook, invalid signatures never call Str
    method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)});
  try{
   const p='/api/billing/qr-card/test-checkout';
+  const overview='/api/billing/qr-contract';
+  assert.equal((await realFetch(origin+overview)).status,401);
+  const status=await realFetch(origin+overview,{headers:{'X-Test-Actor':'owner'}});
+  assert.equal(status.status,200);assert.equal(status.headers.get('cache-control'),'no-store');
+  assert.equal((await status.json()).status,'none');assert.equal(calls.length,0);
   assert.equal((await post(p,{confirmedAmountJpy:880,acceptTerms:true})).status,401);
   assert.equal((await post(p,{confirmedAmountJpy:1,acceptTerms:true},{'X-Test-Actor':'owner'})).status,400);
   const res=await post(p,{confirmedAmountJpy:880,acceptTerms:true},{'X-Test-Actor':'owner'});assert.equal(res.status,200);
@@ -259,8 +265,28 @@ test('HTTP checkout and dedicated raw webhook, invalid signatures never call Str
   const webhook=await post('/api/stripe/qr-test-webhook',e,{'stripe-signature':sig});
   assert.equal(webhook.status,200);assert.equal((await webhook.json()).outcome,'applied');
   assert.equal(await access(),true);
+  const active=await realFetch(origin+overview,{headers:{'X-Test-Actor':'owner'}});
+  assert.equal((await active.json()).access,true);
   assert.equal(await fs.readFile(path.join(root,'users.json'),'utf8'),users);
   assert.equal(await fs.readFile(path.join(root,'stripeSubscriptions.json'),'utf8'),'[{"id":"base-sub"}]');
   assert.equal(await fs.readFile(path.join(root,'bank-transfer-applications.json'),'utf8'),'[{"id":"base-bank"}]');
  }finally{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
+});
+
+test('contract overview is read-only, test-only, owner/farm scoped and tracks verified access',async()=>{
+ const overview=()=>within(()=>getQrContractOverview(owner,process.env,now*1000));
+ let status=await overview();
+ assert.equal(status.visible,true);assert.equal(status.testMode,true);assert.equal(status.status,'none');
+ assert.equal(status.canStartCard,true);assert.equal(status.canApplyBank,false);assert.equal(calls.length,0);
+ await assert.rejects(fs.stat(ledgerPath()),{code:'ENOENT'});
+ await checkout();status=await overview();assert.equal(status.status,'checkout_pending');assert.equal(status.access,false);
+ const s=latestSession();const sub=complete(s);await dispatch(event('checkout.session.completed',s));
+ const before=await fs.readFile(ledgerPath(),'utf8');const count=calls.length;
+ status=await overview();assert.equal(status.status,'active');assert.equal(status.access,true);assert.equal(status.canStartCard,false);
+ assert.equal(status.expiresAt,new Date(sub.current_period_end*1000).toISOString());
+ assert.equal(calls.length,count);assert.equal(await fs.readFile(ledgerPath(),'utf8'),before);
+ assert.equal((await within(()=>getQrContractOverview({...owner,plan:'free'}))).visible,false);
+ assert.equal((await within(()=>getQrContractOverview({...owner,farmId:'other'}))).visible,false);
+ delete process.env.FARMPRO_QR_STRIPE_TEST_ENABLED;process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED='true';
+ status=await overview();assert.equal(status.testMode,false);assert.equal(status.access,false);assert.equal(status.canApplyBank,false);
 });

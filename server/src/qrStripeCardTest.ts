@@ -348,3 +348,24 @@ export function verifyQrTestSignature(raw:Buffer,header:string,secret:string,now
   return parts.filter(p=>/^v1=[0-9a-fA-F]{64}$/.test(p))
     .some(p=>crypto.timingSafeEqual(Buffer.from(p.slice(3),'hex'),expected));
 }
+
+/** Minimal presentation-only status. No Stripe API calls, identifiers or writes. */
+export function qrCardTestContractView(actor:AuthUser,raw:unknown,env=process.env,now=Date.now()){
+  const c=qrCardTestConfig(env);
+  if(!c||!eligible(actor,c)||currentFarmId()!==c.farmId)return null;
+  if(raw===undefined)return {status:'none' as const,canRequest:true,expiresAt:null,endsAtPeriodEnd:false};
+  if(!validLedger(raw,c.farmId))return null;
+  const a=latest(raw);
+  if(a.userId!==actor.id||a.priceId!==c.priceId||a.origin!==c.origin)return null;
+  const active=a.stage==='active'&&int(a.paidThrough)&&a.paidThrough*1000>now;
+  return {
+    status:active?'active' as const:
+      a.stage==='reserved'||a.stage==='open'?'checkout_pending' as const:
+      a.stage==='expired'||a.stage==='closed'?'ended' as const:'review' as const,
+    // Inactive does not prove cancellation. The POST still re-verifies terminal
+    // status and outstanding invoices before it can create any new charge.
+    canRequest:a.stage!=='active',
+    expiresAt:active?new Date(a.paidThrough!*1000).toISOString():null,
+    endsAtPeriodEnd:active&&a.cancelAtPeriodEnd===true,
+  };
+}
