@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from 'express';
-import { createQrCardTestCheckout, processQrCardTestEvent, qrCardTestConfig, verifyQrTestSignature } from '../qrStripeCardTest';
+import { createQrCardTestCheckout, createQrCardTestPortal, processQrCardTestEvent, qrCardTestConfig, verifyQrTestSignature } from '../qrStripeCardTest';
 export const qrCardTestRouter=Router();
 qrCardTestRouter.post('/test-checkout',async(req,res)=>{
   res.set('Cache-Control','no-store');
@@ -22,6 +22,25 @@ qrCardTestRouter.post('/test-checkout',async(req,res)=>{
       QR_CARD_PRICE_MISMATCH:[503,'QR料金の設定を確認できません。'],
     };
     const msg=reasons[code]||[503,'QRの決済を確認できませんでした。時間をおいて再確認してください。'];
+    res.status(msg[0]).json({code:reasons[code]?code:'QR_CARD_UNAVAILABLE',message:msg[1]});
+  }
+});
+qrCardTestRouter.post('/test-portal',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const actor=res.locals.authUser;
+  if(!actor?.active){res.status(401).json({code:'QR_LOGIN_REQUIRED'});return;}
+  if(!req.body||typeof req.body!=='object'||Array.isArray(req.body)||Object.keys(req.body).length!==0){
+    res.status(400).json({code:'QR_CARD_INVALID_REQUEST'});return;
+  }
+  try{res.json(await createQrCardTestPortal(actor));}
+  catch(error){
+    const code=error instanceof Error?error.message:'';
+    const reasons:Record<string,[number,string]>={
+      QR_CARD_PORTAL_DISABLED:[403,'QR契約管理の試験設定を確認してください。'],
+      QR_CARD_OWNER_REQUIRED:[403,'対象の農場代表者と契約状態を確認してください。'],
+      QR_CARD_PORTAL_REVIEW:[409,'QR契約を確認できません。契約状況を更新するか運営者へご確認ください。'],
+    };
+    const msg=reasons[code]||[503,'QR契約管理を開けませんでした。時間をおいて再確認してください。'];
     res.status(msg[0]).json({code:reasons[code]?code:'QR_CARD_UNAVAILABLE',message:msg[1]});
   }
 });

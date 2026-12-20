@@ -7,7 +7,7 @@ export type QrContractOverview={
   status:'none'|'active'|'checkout_pending'|'pending_payment'|'ended'|'review'|'pilot';
   access:boolean;payment:'card'|'bank'|null;expiresAt:string|null;dueAt:string|null;
   endsAtPeriodEnd:boolean;applicationId:string|null;
-  canStartCard:boolean;canApplyBank:boolean;canCancelBank:boolean;
+  canStartCard:boolean;canManageCard?:boolean;canApplyBank:boolean;canCancelBank:boolean;
   bankGuide?:QrBankGuide|null;
   amounts:{monthly:880;yearly:9680};
 };
@@ -51,6 +51,15 @@ export async function startQrTestCard(s:QrSession){
   if(data.testMode!==true||data.amountJpy!==880||url.protocol!=='https:'||
     url.hostname!=='checkout.stripe.com'||url.port||url.username||url.password)
     throw Error('安全な試験決済先を確認できません。');
+  if(!isQrContractSessionCurrent(s))throw Error('ログインが変わりました。');
+  window.location.assign(url.href);
+}
+export async function openQrTestPortal(s:QrSession){
+  const data=await request(s,'qr-card/test-portal',{});
+  const url=new URL(data.url);
+  if(data.testMode!==true||data.cancellationMode!=='at_period_end'||url.protocol!=='https:'||
+     url.hostname!=='billing.stripe.com'||url.port||url.username||url.password||!/^\/p\/session(?:\/|$)/.test(url.pathname))
+    throw Error('安全な試験契約管理先を確認できません。');
   if(!isQrContractSessionCurrent(s))throw Error('ログインが変わりました。');
   window.location.assign(url.href);
 }

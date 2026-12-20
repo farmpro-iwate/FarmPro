@@ -11,7 +11,7 @@ import { runWithFarm } from './farmContext';
 import { QR_CONTRACT_FILE } from './qrContractLedger';
 import { applyForQrBank } from './qrBankTransferStore';
 import { allowsQrManagement } from './qrManagementAccess';
-import { createQrCardTestCheckout, processQrCardTestEvent, qrCardTestConfig, verifyQrTestSignature } from './qrStripeCardTest';
+import { createQrCardTestCheckout, createQrCardTestPortal, processQrCardTestEvent, qrCardTestConfig, verifyQrTestSignature } from './qrStripeCardTest';
 import { getQrContractOverview } from './qrContractOverview';
 import { stripePortalRouter } from './routes/stripePortal';
 import { qrCardTestWebhook } from './routes/qrCardTest';
@@ -20,7 +20,7 @@ const owner:AuthUser={id:'33333333-3333-4333-8333-333333333333',farmId:'qr-card-
  farmName:'試験農場',name:'試験代表者',email:'qr-test@example.invalid',role:'owner',active:true,plan:'standard'};
 const secret='whsec_QrTestFixture';
 const envKeys=['FARMPRO_DATA_DIR','FARMPRO_QR_STRIPE_TEST_ENABLED','FARMPRO_QR_STRIPE_TEST_FARM_ID','FARMPRO_QR_STRIPE_TEST_KEY',
- 'FARMPRO_QR_STRIPE_TEST_WEBHOOK_SECRET','FARMPRO_QR_STRIPE_TEST_PRICE_ID','FARMPRO_QR_STRIPE_TEST_RETURN_ORIGIN',
+ 'FARMPRO_QR_STRIPE_TEST_PORTAL_CONFIGURATION_ID','FARMPRO_QR_STRIPE_TEST_WEBHOOK_SECRET','FARMPRO_QR_STRIPE_TEST_PRICE_ID','FARMPRO_QR_STRIPE_TEST_RETURN_ORIGIN',
  'FARMPRO_QR_ADDON_ACCESS_ENABLED','FARMPRO_QR_PILOT_FARM_ID','FARMPRO_QR_PILOT_UNTIL'];
 let saved:Record<string,string|undefined>,root:string,now:number;
 const realFetch=globalThis.fetch;
@@ -28,6 +28,9 @@ let calls:{route:string;method:string;key:string|null;form:URLSearchParams}[];
 let customers:Record<string,Record<string,any>>,sessions:Record<string,Record<string,any>>,subscriptions:Record<string,Record<string,any>>;
 let idem:Map<string,Record<string,any>>,loseSession:boolean,priceAmount:number;
 let outstandingInvoiceStatus:string|null,invoiceLookupFails:boolean;
+let portalConfig:Record<string,any>,portalUrl:string;
+const portalId='bpc_QrTestFixture';
+const portal=()=>within(()=>createQrCardTestPortal(owner,now));
 const price=()=>({id:'price_QrMonthlyFixture',livemode:false,active:true,currency:'jpy',unit_amount:priceAmount,
   type:'recurring',billing_scheme:'per_unit',tax_behavior:'inclusive',recurring:{interval:'month',interval_count:1}});
 const ledgerPath=()=>path.join(root,'farms',owner.farmId,QR_CONTRACT_FILE);
@@ -75,6 +78,17 @@ const fakeFetch:typeof fetch=async(input,init)=>{
  if(route.startsWith('checkout/sessions/'))return ok(sessions[route.split('/')[2]]);
  if(route.startsWith('customers/'))return ok(customers[route.split('/')[1]]);
  if(route.startsWith('subscriptions/')){assert.equal(u.searchParams.get('expand[]'),'latest_invoice');return ok(subscriptions[route.split('/')[1]]);}
+ if(route==='subscriptions'){
+  assert.equal(u.searchParams.get('status'),'all');assert.equal(u.searchParams.get('limit'),'100');
+  return ok({object:'list',has_more:false,data:Object.values(subscriptions).filter(x=>x.customer===u.searchParams.get('customer'))});
+ }
+ if(route==='billing_portal/configurations/'+portalId)return ok(portalConfig);
+ if(route==='billing_portal/sessions'&&method==='POST'){
+  assert.equal(form.get('configuration'),portalId);
+  assert.equal(form.get('return_url'),'https://isolated.example.invalid/qr-contract?portal=returned');
+  assert.equal(form.get('locale'),'ja');assert.equal(form.get('customer'),latestSession().customer);
+  return ok({customer:form.get('customer'),configuration:portalId,livemode:false,url:portalUrl});
+ }
  if(route==='invoices'){
   assert(subscriptions[u.searchParams.get('subscription')!]);assert.equal(u.searchParams.get('limit'),'1');
   const status=u.searchParams.get('status');assert(['draft','open','uncollectible'].includes(status!));
@@ -104,6 +118,11 @@ beforeEach(async()=>{
  for(const key of ['FARMPRO_QR_ADDON_ACCESS_ENABLED','FARMPRO_QR_PILOT_FARM_ID','FARMPRO_QR_PILOT_UNTIL'])delete process.env[key];
  calls=[];customers={};sessions={};subscriptions={};idem=new Map();loseSession=false;priceAmount=880;
  outstandingInvoiceStatus=null;invoiceLookupFails=false;
+ delete process.env.FARMPRO_QR_STRIPE_TEST_PORTAL_CONFIGURATION_ID;
+ portalConfig={id:portalId,active:true,livemode:false,is_default:false,metadata:{farmpro_product:'qr_management'},login_page:{enabled:false},
+   features:{subscription_cancel:{enabled:true,mode:'at_period_end',proration_behavior:'none'},subscription_update:{enabled:false},
+   customer_update:{enabled:false},payment_method_update:{enabled:true},invoice_history:{enabled:true}}};
+ portalUrl='https://billing.stripe.com/p/session/test_fixture';
  globalThis.fetch=fakeFetch;
 });
 afterEach(async()=>{
@@ -267,6 +286,13 @@ test('HTTP checkout and dedicated raw webhook, invalid signatures never call Str
   assert.equal(await access(),true);
   const active=await realFetch(origin+overview,{headers:{'X-Test-Actor':'owner'}});
   assert.equal((await active.json()).access,true);
+  const portalPath='/api/billing/qr-card/test-portal';
+  assert.equal((await post(portalPath,{})).status,401);
+  assert.equal((await post(portalPath,{customer:'cus_Wrong'},{'X-Test-Actor':'owner'})).status,400);
+  assert.equal((await post(portalPath,{},{'X-Test-Actor':'owner'})).status,403);
+  process.env.FARMPRO_QR_STRIPE_TEST_PORTAL_CONFIGURATION_ID=portalId;
+  const managed=await post(portalPath,{},{'X-Test-Actor':'owner'});assert.equal(managed.status,200);
+  assert.equal(managed.headers.get('cache-control'),'no-store');assert.equal((await managed.json()).testMode,true);
   assert.equal(await fs.readFile(path.join(root,'users.json'),'utf8'),users);
   assert.equal(await fs.readFile(path.join(root,'stripeSubscriptions.json'),'utf8'),'[{"id":"base-sub"}]');
   assert.equal(await fs.readFile(path.join(root,'bank-transfer-applications.json'),'utf8'),'[{"id":"base-bank"}]');
@@ -289,4 +315,49 @@ test('contract overview is read-only, test-only, owner/farm scoped and tracks ve
  assert.equal((await within(()=>getQrContractOverview({...owner,farmId:'other'}))).visible,false);
  delete process.env.FARMPRO_QR_STRIPE_TEST_ENABLED;process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED='true';
  status=await overview();assert.equal(status.testMode,false);assert.equal(status.access,false);assert.equal(status.canApplyBank,false);
+});
+
+test('QR-only portal: explicit test configuration, isolated customer, no local mutation, recovery of failed card payments',async()=>{
+ await assert.rejects(portal(),/PORTAL_DISABLED/);assert.equal(calls.length,0);
+ process.env.FARMPRO_QR_STRIPE_TEST_PORTAL_CONFIGURATION_ID=portalId;
+ await assert.rejects(portal(),/PORTAL_REVIEW/);assert.equal(calls.length,0);
+ await checkout();const s=latestSession();const sub=complete(s);
+ await dispatch(event('checkout.session.completed',s));
+ const before=await fs.readFile(ledgerPath(),'utf8');
+ const count=calls.length;
+ await assert.rejects(within(()=>createQrCardTestPortal({...owner,role:'member'},now)),/OWNER_REQUIRED/);
+ await assert.rejects(within(()=>createQrCardTestPortal({...owner,id:'44444444-4444-4444-8444-444444444444'},now)),/PORTAL_REVIEW/);
+ assert.equal(calls.length,count);
+ assert.equal((await within(()=>getQrContractOverview(owner,process.env,now*1000))).canManageCard,true);
+ const result=await portal();assert.equal(result.url,portalUrl);assert.equal(result.testMode,true);
+ assert.equal(result.cancellationMode,'at_period_end');
+ assert.equal(await fs.readFile(ledgerPath(),'utf8'),before);assert.equal(await access(),true);
+ sub.status='past_due';await dispatch(event('customer.subscription.updated',sub,'evt_PortalFailed'));
+ assert.equal(await access(),false);
+ assert.equal((await within(()=>getQrContractOverview(owner,process.env,now*1000))).canManageCard,true);
+ await portal();assert.equal(await access(),false);
+ sub.status='canceled';await dispatch(event('customer.subscription.deleted',sub,'evt_PortalCanceled'));
+ await assert.rejects(portal(),/PORTAL_REVIEW/);
+});
+test('portal denies unsafe configuration, shared customer, wrong price, live key and external response URL',async()=>{
+ process.env.FARMPRO_QR_STRIPE_TEST_PORTAL_CONFIGURATION_ID=portalId;
+ await checkout();const s=latestSession();const sub=complete(s);await dispatch(event('checkout.session.completed',s));
+ const before=await fs.readFile(ledgerPath(),'utf8');
+ const count=()=>calls.filter(x=>x.route==='billing_portal/sessions').length;
+ const original=structuredClone(portalConfig);
+ for(const modify of [
+   (c:any)=>{c.livemode=true},(c:any)=>{c.is_default=true},(c:any)=>{c.metadata={}},(c:any)=>{c.features.subscription_pause={enabled:true}},(c:any)=>{c.login_page.enabled=true},
+   (c:any)=>{c.features.subscription_update.enabled=true},(c:any)=>{c.features.subscription_cancel.mode='immediately'},
+   (c:any)=>{c.features.subscription_cancel.proration_behavior='create_prorations'},(c:any)=>{c.features.payment_method_update.enabled=false},
+ ]){
+  portalConfig=structuredClone(original);modify(portalConfig);await assert.rejects(portal(),/PORTAL_DISABLED/);
+ }
+ portalConfig=original;
+ subscriptions.sub_Other={...sub,id:'sub_Other'};await assert.rejects(portal(),/PORTAL_REVIEW/);delete subscriptions.sub_Other;
+ sub.items.data[0].price={...price(),unit_amount:1650};await assert.rejects(portal(),/SUBSCRIPTION_MISMATCH/);
+ sub.items.data[0].price=price();
+ process.env.FARMPRO_QR_STRIPE_TEST_KEY='sk_live_Forbidden';await assert.rejects(portal(),/PORTAL_DISABLED/);
+ process.env.FARMPRO_QR_STRIPE_TEST_KEY='sk_test_QrFixture';assert.equal(count(),0);
+ portalUrl='https://billing.stripe.com.evil.example/p/session/test';await assert.rejects(portal(),/PORTAL_REVIEW/);assert.equal(count(),1);
+ assert.equal(await fs.readFile(ledgerPath(),'utf8'),before);
 });

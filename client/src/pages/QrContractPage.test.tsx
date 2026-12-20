@@ -7,7 +7,7 @@ import { QrContractPage } from './QrContractPage';
 import * as api from '../services/qrContractApi';
 vi.mock('../services/qrContractApi',()=>({
  captureQrContractSession:vi.fn(),isQrContractSessionCurrent:vi.fn(),
- getQrContractOverview:vi.fn(),startQrTestCard:vi.fn(),applyQrBank:vi.fn(),cancelQrBank:vi.fn(),
+ getQrContractOverview:vi.fn(),startQrTestCard:vi.fn(),openQrTestPortal:vi.fn(),applyQrBank:vi.fn(),cancelQrBank:vi.fn(),
 }));
 const session={token:'fixture',userId:'user',farmId:'farm'};
 const base:api.QrContractOverview={visible:true,testMode:false,status:'none',access:false,payment:null,expiresAt:null,dueAt:null,
@@ -61,6 +61,22 @@ describe('QR contract page',()=>{
   await screen.findByText('お振込先（QR管理年払い）');
   expect(screen.getByText('銀行名：試験銀行')).toBeTruthy();
   expect(screen.queryByText('QR管理を開く')).toBeNull();
+ });
+ it('opens only the test QR portal after explicit owner confirmation',async()=>{
+  mount({testMode:true,status:'active',access:true,payment:'card',canManageCard:true});
+  fireEvent.click(await screen.findByText('カード変更・解約（試験）'));
+  expect(api.openQrTestPortal).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText('確認して進む'));
+  await waitFor(()=>expect(api.openQrTestPortal).toHaveBeenCalledWith(session));
+  expect(api.startQrTestCard).not.toHaveBeenCalled();
+ });
+ it('does not grant access or submit any payment on portal return',async()=>{
+  mount({testMode:true,payment:'card',status:'review',canManageCard:true,canStartCard:true},'/qr-contract?portal=returned');
+  expect(await screen.findByText('支払方法を確認（試験）')).toBeTruthy();
+  expect(screen.queryByText('QR管理を開く')).toBeNull();
+  expect(screen.queryByText('前回契約を確認して再申込み')).toBeNull();
+  expect(api.openQrTestPortal).not.toHaveBeenCalled();
+  expect(api.startQrTestCard).not.toHaveBeenCalled();
  });
  it('does not show prices or submit actions to ineligible accounts',async()=>{
   mount({visible:false});

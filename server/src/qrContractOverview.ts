@@ -13,13 +13,13 @@ export type QrContractOverview={
   visible:boolean; testMode:boolean; status:Status; access:boolean;
   payment:'card'|'bank'|null; expiresAt:string|null; dueAt:string|null;
   endsAtPeriodEnd:boolean; applicationId:string|null;
-  canStartCard:boolean; canApplyBank:boolean; canCancelBank:boolean;
+  canStartCard:boolean; canManageCard:boolean; canApplyBank:boolean; canCancelBank:boolean;
   bankGuide:ReturnType<typeof qrBankPaymentGuide>;
   amounts:typeof QR_ADDON_JPY;
 };
 const blank=():QrContractOverview=>({visible:false,testMode:false,status:'none',access:false,
   payment:null,expiresAt:null,dueAt:null,endsAtPeriodEnd:false,applicationId:null,
-  canStartCard:false,canApplyBank:false,canCancelBank:false,bankGuide:null,amounts:QR_ADDON_JPY});
+  canStartCard:false,canManageCard:false,canApplyBank:false,canCancelBank:false,bankGuide:null,amounts:QR_ADDON_JPY});
 
 /** Authentication context supplies the farm, never URL/body parameters.
  * No provider network requests or file creation; unknown records fail closed. */
@@ -48,6 +48,7 @@ export async function getQrContractOverview(actor:AuthUser|undefined,env=process
       result.expiresAt=card.expiresAt;
       result.endsAtPeriodEnd=card.endsAtPeriodEnd;
       result.canStartCard=card.canRequest&&!pilot;
+      result.canManageCard=card.canManage;
       return result;
     }
     const eligibleBank=bankEnabled&&!!configuredQrBankDestination(env)&&typeof actor.email==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(actor.email)&&
