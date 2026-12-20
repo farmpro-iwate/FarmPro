@@ -27,7 +27,7 @@ if (process.env.FARMPRO_QR_STRIPE_TEST_ENABLED === 'true' &&
 const password = process.env.FARMPRO_QR_TEST_FIXTURE_PASSWORD || crypto.randomBytes(32).toString('hex');
 if (password.length < 16) throw Error('QR_SANDBOX_FIXTURE_PASSWORD_TOO_SHORT');
 process.env.FARMPRO_AUTH_SECRET ||= crypto.randomBytes(48).toString('hex');
-const { createUser, updateUserPasswordById } = await import('./authStore');
+const { createUser, createPasswordHash, updateUserPasswordById } = await import('./authStore');
 const { runWithFarm } = await import('./farmContext');
 const { QR_CONTRACT_FILE, readQrLedger } = await import('./qrContractLedger');
 const { writeJson } = await import('./jsonStore');
@@ -40,14 +40,13 @@ let users: unknown;
 try { users = JSON.parse(await fs.readFile(path.join(dataDir,'users.json'),'utf8')); }
 catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 if (users === undefined) {
-  await createUser({farmId, farmName:'QR決済試験農場（架空）', name:'試験利用者', email, password, role:'owner', plan:'standard'});
   if(restore){
-    // Only the just-created fictitious fixture is rebound, never existing users.
-    const created=JSON.parse(await fs.readFile(path.join(dataDir,'users.json'),'utf8'));
-    if(!Array.isArray(created)||created.length!==1||created[0]?.farmId!==farmId||created[0]?.email!==email||
-       created[0]?.role!=='owner'||created[0]?.plan!=='standard')throw Error('QR_SANDBOX_FIXTURE_MISMATCH');
-    await writeJson('users.json',[{...created[0],id:restore.userId}]);
-  }
+    // Initialize the empty, isolated user store with the verified synthetic
+    // owner ID. Do not rewrite any existing user ID or loosen writeJson guards.
+    const credentials=createPasswordHash(password);
+    await writeJson('users.json',[{id:restore.userId,farmId,farmName:'QR決済試験農場（架空）',
+      name:'試験利用者',email,...credentials,role:'owner',plan:'standard',active:true}]);
+  }else await createUser({farmId, farmName:'QR決済試験農場（架空）', name:'試験利用者', email, password, role:'owner', plan:'standard'});
 } else {
   if (!Array.isArray(users) || users.length !== 1 || users[0]?.farmId !== farmId ||
       users[0]?.email !== email || users[0]?.role !== 'owner' || users[0]?.plan !== 'standard') throw Error('QR_SANDBOX_FIXTURE_MISMATCH');
