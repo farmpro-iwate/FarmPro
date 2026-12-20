@@ -43,17 +43,18 @@ function eligible(a:AuthUser|undefined,c:Config):a is AuthUser {
     a.farmId===c.farmId && matches(a.id,UUID) && typeof a.email==='string' &&
     a.email.length<=320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a.email);
 }
-type Stage='reserved'|'open'|'active'|'inactive'|'expired';
+type Stage='reserved'|'open'|'active'|'inactive'|'expired'|'closed';
 type Attempt={id:string;userId:string;email:string;priceId:string;origin:string;
   createdAt:number;checkoutExpiresAt:number;stage:Stage;customerId?:string;sessionId?:string;
-  subscriptionId?:string;paidThrough?:number|null;cancelAtPeriodEnd?:boolean;lastEventId?:string};
+  subscriptionId?:string;paidThrough?:number|null;cancelAtPeriodEnd?:boolean;lastEventId?:string;closedAt?:number};
 type Ledger={version:1;farmId:string;paymentSource:'stripe-card-test';livemode:false;attempts:Attempt[]};
 function validAttempt(v:unknown):v is Attempt {
   const a=record(v);
   if(!a||!matches(a.id,UUID)||!matches(a.userId,UUID)||typeof a.email!=='string'||
      a.email.length>320||!matches(a.priceId,PRICE)||returnOrigin(a.origin)!==a.origin||
      !int(a.createdAt)||!int(a.checkoutExpiresAt)||a.checkoutExpiresAt!==a.createdAt+7200||
-     !['reserved','open','active','inactive','expired'].includes(String(a.stage)))return false;
+     !['reserved','open','active','inactive','expired','closed'].includes(String(a.stage)))return false;
+  if(a.stage==='closed'?(!int(a.closedAt)||a.closedAt<a.createdAt):a.closedAt!==undefined)return false;
   if(a.customerId!==undefined&&!matches(a.customerId,CUSTOMER))return false;
   if(a.stage==='reserved')return a.sessionId===undefined&&a.subscriptionId===undefined&&a.paidThrough===undefined;
   if(!matches(a.customerId,CUSTOMER)||!matches(a.sessionId,SESSION))return false;
@@ -69,9 +70,12 @@ function validLedger(raw:unknown,farmId:string):raw is Ledger {
   const ids=new Set<string>();
   for(let i=0;i<v.attempts.length;i++){
     const a=v.attempts[i];
-    if(!validAttempt(a)||ids.has(a.id)||(i<v.attempts.length-1&&a.stage!=='expired'))return false;
+    if(!validAttempt(a)||ids.has(a.id)||(i<v.attempts.length-1&&a.stage!=='expired'&&a.stage!=='closed'))return false;
     ids.add(a.id);
-    if(i>0&&a.createdAt<v.attempts[i-1].checkoutExpiresAt)return false;
+    if(i>0){
+      const prior=v.attempts[i-1] as Attempt;
+      if(a.createdAt<(prior.stage==='closed'?prior.closedAt!:prior.checkoutExpiresAt))return false;
+    }
   }
   return true;
 }
@@ -151,7 +155,13 @@ export async function createQrCardTestCheckout(actor:AuthUser,now=Math.floor(Dat
     let a=l.attempts.length?latest(l):undefined;
     if(a){
       if(a.userId!==actor.id||a.priceId!==c.priceId||a.origin!==c.origin)throw Error('QR_CARD_CHECKOUT_REVIEW');
-      if(a.stage==='active'||a.stage==='inactive')throw Error('QR_CONTRACT_ALREADY_EXISTS');
+      if(a.stage==='active')throw Error('QR_CONTRACT_ALREADY_EXISTS');
+      if(a.stage==='inactive'){
+        // Inactive also covers failed payment and other recoverable states.
+        // Only a fresh Stripe-confirmed terminal cancellation can be replaced.
+        await confirmClosedSubscription(c,a,now);
+        a.stage='closed';a.closedAt=now;await save(l);
+      }
       if(a.stage==='open'){
         const s=await api(c,'checkout/sessions/'+a.sessionId);
         if(!verifySession(s,a,c.farmId))throw Error('QR_CARD_CHECKOUT_REVIEW');
@@ -161,7 +171,7 @@ export async function createQrCardTestCheckout(actor:AuthUser,now=Math.floor(Dat
         a.stage='expired';await save(l);
       }
     }
-    if(!a||a.stage==='expired'){
+    if(!a||a.stage==='expired'||a.stage==='closed'){
       const price=await api(c,'prices/'+c.priceId);
       if(price.livemode!==false||!verifyPrice(price,c.priceId,true))throw Error('QR_CARD_PRICE_MISMATCH');
       a={id:crypto.randomUUID(),userId:actor.id,email:actor.email,priceId:c.priceId,origin:c.origin,
@@ -213,6 +223,32 @@ function verifySubscription(s:Record<string,unknown>,a:Attempt,farmId:string,sub
   return paid?{stage:'active' as const,paidThrough:end as number,cancelAtPeriodEnd:s.cancel_at_period_end}:
     {stage:'inactive' as const,paidThrough:null,cancelAtPeriodEnd:s.cancel_at_period_end};
 }
+/** A canceled subscription cannot resume. Its invoices must also be settled;
+ * payment failure, a scheduled cancellation, an unavailable API, or uncertain
+ * identity never authorizes another Checkout. Called under the farm queue. */
+async function confirmClosedSubscription(c:Config,a:Attempt,now:number){
+  if(!a.sessionId||!a.subscriptionId||!a.customerId)throw Error('QR_CARD_CHECKOUT_REVIEW');
+  const [session,customer,sub]=await Promise.all([
+    api(c,'checkout/sessions/'+a.sessionId),api(c,'customers/'+a.customerId),
+    api(c,'subscriptions/'+a.subscriptionId+'?expand%5B%5D=latest_invoice'),
+  ]);
+  if(!verifySession(session,a,c.farmId)||session.status!=='complete'||session.payment_status!=='paid'||
+     session.subscription!==a.subscriptionId||!verifyCustomer(customer,a,c.farmId))
+    throw Error('QR_CARD_CHECKOUT_REVIEW');
+  verifySubscription(sub,a,c.farmId,a.subscriptionId,now);
+  if(sub.status!=='canceled')throw Error('QR_CONTRACT_ALREADY_EXISTS');
+  const invoice=record(sub.latest_invoice);
+  if(!invoice||invoice.livemode!==false||invoice.customer!==a.customerId||
+     invoice.subscription!==a.subscriptionId||invoice.currency!=='jpy'||
+     !(invoice.status==='void'||(invoice.status==='paid'&&invoice.paid===true&&invoice.amount_remaining===0)))
+    throw Error('QR_CARD_CHECKOUT_REVIEW');
+  // Latest invoice alone is insufficient: earlier outstanding invoices could
+  // still be collected manually after cancellation. Check each unsettled state.
+  const lists=await Promise.all(['draft','open','uncollectible'].map(status=>
+    api(c,'invoices?'+new URLSearchParams({subscription:a.subscriptionId!,status,limit:'1'}))));
+  if(lists.some(list=>list.object!=='list'||list.has_more!==false||!Array.isArray(list.data)||list.data.length!==0))
+    throw Error('QR_CARD_CHECKOUT_REVIEW');
+}
 const recognized=new Set(['checkout.session.completed','checkout.session.expired',
   'customer.subscription.created','customer.subscription.updated','customer.subscription.deleted',
   'invoice.paid','invoice.payment_failed']);
@@ -247,12 +283,14 @@ export async function processQrCardTestEvent(input:unknown,now=Math.floor(Date.n
     const raw=await readQrLedger();
     if(!validLedger(raw,c.farmId))throw Error('QR_CARD_CHECKOUT_REVIEW');
     const a=latest(raw);
-    // Stale notifications for a known, confirmed-expired checkout are harmless.
-    if(a.id!==event.attemptId){
-      if(raw.attempts.some(old=>old.id===event.attemptId&&old.stage==='expired'&&
-        old.customerId===event.customerId&&old.userId===event.userId))return 'ignored';
-      throw Error('QR_CARD_EVENT_MISMATCH');
-    }
+    // Stale notifications for a confirmed terminal attempt must not touch the
+    // newer entitlement (including a delayed paid event for the old contract).
+    const archived=raw.attempts.find(old=>old.id===event.attemptId&&
+      (old.stage==='expired'||old.stage==='closed')&&old.customerId===event.customerId&&
+      old.userId===event.userId&&(!event.sessionId||event.sessionId===old.sessionId)&&
+      (!event.subId||event.subId===old.subscriptionId));
+    if(archived&&(a.id!==event.attemptId||a.stage==='closed'))return 'ignored';
+    if(a.id!==event.attemptId||a.stage==='closed')throw Error('QR_CARD_EVENT_MISMATCH');
     if(a.userId!==event.userId||a.customerId!==event.customerId||a.priceId!==c.priceId||
        (event.sessionId&&event.sessionId!==a.sessionId)||(a.subscriptionId&&event.subId&&a.subscriptionId!==event.subId))
       throw Error('QR_CARD_EVENT_MISMATCH');

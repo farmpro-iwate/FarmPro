@@ -26,6 +26,7 @@ const realFetch=globalThis.fetch;
 let calls:{route:string;method:string;key:string|null;form:URLSearchParams}[];
 let customers:Record<string,Record<string,any>>,sessions:Record<string,Record<string,any>>,subscriptions:Record<string,Record<string,any>>;
 let idem:Map<string,Record<string,any>>,loseSession:boolean,priceAmount:number;
+let outstandingInvoiceStatus:string|null,invoiceLookupFails:boolean;
 const price=()=>({id:'price_QrMonthlyFixture',livemode:false,active:true,currency:'jpy',unit_amount:priceAmount,
   type:'recurring',billing_scheme:'per_unit',tax_behavior:'inclusive',recurring:{interval:'month',interval_count:1}});
 const ledgerPath=()=>path.join(root,'farms',owner.farmId,QR_CONTRACT_FILE);
@@ -73,6 +74,12 @@ const fakeFetch:typeof fetch=async(input,init)=>{
  if(route.startsWith('checkout/sessions/'))return ok(sessions[route.split('/')[2]]);
  if(route.startsWith('customers/'))return ok(customers[route.split('/')[1]]);
  if(route.startsWith('subscriptions/')){assert.equal(u.searchParams.get('expand[]'),'latest_invoice');return ok(subscriptions[route.split('/')[1]]);}
+ if(route==='invoices'){
+  assert(subscriptions[u.searchParams.get('subscription')!]);assert.equal(u.searchParams.get('limit'),'1');
+  const status=u.searchParams.get('status');assert(['draft','open','uncollectible'].includes(status!));
+  if(invoiceLookupFails)return new Response('',{status:503});
+  return ok({object:'list',has_more:false,data:status===outstandingInvoiceStatus?[{id:'in_Unsettled'}]:[]});
+ }
  throw Error('unexpected Stripe route: '+route);
 };
 function complete(s=latestSession()){
@@ -81,7 +88,7 @@ function complete(s=latestSession()){
  const sub={id:subId,customer:s.customer,livemode:false,currency:'jpy',collection_method:'charge_automatically',
   metadata:s.metadata,cancel_at_period_end:false,status:'active',items:{has_more:false,data:[{quantity:1,price:price()}]},
   latest_invoice:{livemode:false,customer:s.customer,subscription:subId,currency:'jpy',status:'paid',paid:true,
-    amount_paid:880,amount_due:880},current_period_end:now+30*86400};
+    amount_paid:880,amount_due:880,amount_remaining:0},current_period_end:now+30*86400};
  subscriptions[subId]=sub;return sub;
 }
 const event=(type:string,obj:Record<string,any>,id='evt_QrFixture')=>({id,type,livemode:false,created:now,data:{object:obj}});
@@ -95,6 +102,7 @@ beforeEach(async()=>{
   FARMPRO_QR_STRIPE_TEST_PRICE_ID:'price_QrMonthlyFixture',FARMPRO_QR_STRIPE_TEST_RETURN_ORIGIN:'https://isolated.example.invalid'});
  for(const key of ['FARMPRO_QR_ADDON_ACCESS_ENABLED','FARMPRO_QR_PILOT_FARM_ID','FARMPRO_QR_PILOT_UNTIL'])delete process.env[key];
  calls=[];customers={};sessions={};subscriptions={};idem=new Map();loseSession=false;priceAmount=880;
+ outstandingInvoiceStatus=null;invoiceLookupFails=false;
  globalThis.fetch=fakeFetch;
 });
 afterEach(async()=>{
@@ -162,7 +170,56 @@ test('signed-notification processing verifies provider session, customer, price 
  // A delayed completion cannot activate an unpaid subscription.
  assert.equal(await dispatch(e),'duplicate');assert.equal(await access(),false);
  sub.status='canceled';assert.equal(await dispatch(event('customer.subscription.deleted',sub,'evt_QrCancel')),'duplicate');
- assert.equal(await access(),false);await assert.rejects(checkout(),/ALREADY_EXISTS/);
+ assert.equal(await access(),false);await assert.rejects(checkout(),/CHECKOUT_REVIEW/);
+});
+test('settled cancellation permits one new checkout; prior events cannot change its access',async()=>{
+ await checkout();const previous=latestSession();const sub=complete(previous);
+ const completeEvent=event('checkout.session.completed',previous,'evt_FirstPaid');
+ await dispatch(completeEvent);assert.equal(await access(),true);
+ sub.cancel_at_period_end=true;await dispatch(event('customer.subscription.updated',sub,'evt_Scheduled'));
+ await assert.rejects(checkout(),/ALREADY_EXISTS/);
+ sub.status='past_due';await dispatch(event('customer.subscription.updated',sub,'evt_Failed'));
+ await assert.rejects(checkout(),/ALREADY_EXISTS/);assert.equal(await access(),false);
+ sub.status='canceled';await dispatch(event('customer.subscription.deleted',sub,'evt_Closed'));
+ const before=await fs.readFile(ledgerPath(),'utf8');
+ // All unsettled states and unavailable Stripe data are fail-closed, even
+ // when the most recent invoice is paid.
+ for(const status of ['draft','open','uncollectible']){
+  outstandingInvoiceStatus=status;await assert.rejects(checkout(),/CHECKOUT_REVIEW/);
+  assert.equal(await fs.readFile(ledgerPath(),'utf8'),before);
+ }
+ outstandingInvoiceStatus=null;invoiceLookupFails=true;
+ await assert.rejects(checkout(),/STRIPE_UNAVAILABLE/);
+ assert.equal(await fs.readFile(ledgerPath(),'utf8'),before);invoiceLookupFails=false;
+ const correctCustomer=sub.customer;sub.customer='cus_Wrong';
+ await assert.rejects(checkout(),/SUBSCRIPTION_MISMATCH/);sub.customer=correctCustomer;
+ assert.equal(Object.keys(sessions).length,1);
+ // The previous checkout need not wait for its old two-hour expiry once the
+ // provider has confirmed a final, settled cancellation.
+ const [x,y]=await Promise.all([checkout(),checkout()]);assert.equal(x.url,y.url);
+ assert.equal(Object.keys(sessions).length,2);assert.equal(Object.keys(customers).length,2);
+ const raw=JSON.parse(await fs.readFile(ledgerPath(),'utf8'));
+ assert.equal(raw.attempts[0].stage,'closed');assert.equal(raw.attempts[0].closedAt,now);
+ assert.equal(raw.attempts[0].subscriptionId,sub.id);assert.equal(raw.attempts[1].stage,'open');
+ assert.equal(await access(),false);
+ assert.equal(await dispatch(completeEvent),'ignored');assert.equal(await access(),false);
+ const next=latestSession();complete(next);await dispatch(event('checkout.session.completed',next,'evt_Repaid'));
+ assert.equal(await access(),true);
+ const activated=await fs.readFile(ledgerPath(),'utf8');
+ assert.equal(await dispatch(event('customer.subscription.deleted',sub,'evt_OldCancel')),'ignored');
+ assert.equal(await dispatch(completeEvent),'ignored');assert.equal(await fs.readFile(ledgerPath(),'utf8'),activated);
+ assert.equal(await access(),true);await assert.rejects(checkout(),/ALREADY_EXISTS/);
+});
+test('closed marker survives a failed new price check; retries keep the old contract inert',async()=>{
+ await checkout();const s=latestSession();const sub=complete(s);
+ const e=event('checkout.session.completed',s,'evt_OldPaid');await dispatch(e);
+ sub.status='canceled';await dispatch(event('customer.subscription.deleted',sub,'evt_Closed'));
+ priceAmount=881;await assert.rejects(checkout(),/PRICE_MISMATCH/);
+ assert.equal((await latestAttempt()).stage,'closed');assert.equal(await access(),false);
+ assert.equal(await dispatch(e),'ignored');assert.equal(await access(),false);
+ priceAmount=880;loseSession=true;await assert.rejects(checkout(),/lost response/);
+ const x=await checkout();assert(x.url);assert.equal(Object.keys(sessions).length,2);
+ assert.equal((await latestAttempt()).stage,'open');assert.equal(await access(),false);
 });
 test('bank application blocks Stripe checkout before network; signature binds exact raw bytes and timestamp',async()=>{
  await within(()=>applyForQrBank(owner,new Date(now*1000)));
