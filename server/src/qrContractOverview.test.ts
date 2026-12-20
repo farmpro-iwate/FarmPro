@@ -22,7 +22,9 @@ test('overview gates public UI and bank receipt; never initializes, shares or re
   let summary=await read({...env,FARMPRO_QR_CONTRACT_UI_PREVIEW_ENABLED:'true'});
   assert.equal(summary.visible,true);assert.equal(summary.canApplyBank,false);assert.equal(summary.canStartCard,false);
   await assert.rejects(fs.stat(file),{code:'ENOENT'});
-  const live={FARMPRO_QR_ADDON_ACCESS_ENABLED:'true',FARMPRO_QR_BANK_APPLICATION_ENABLED:'true'};
+  const live={FARMPRO_QR_ADDON_ACCESS_ENABLED:'true',FARMPRO_QR_BANK_APPLICATION_ENABLED:'true',
+    FARMPRO_BANK_NAME:'試験銀行',FARMPRO_BANK_BRANCH:'試験支店',FARMPRO_BANK_ACCOUNT_TYPE:'普通',
+    FARMPRO_BANK_ACCOUNT_NUMBER:'0000000',FARMPRO_BANK_ACCOUNT_HOLDER:'試験口座',FARMPRO_BANK_TRANSFER_DUE_DAYS:'7'};
   summary=await read(live);assert.equal(summary.canApplyBank,true);
   assert.equal((await read(live,{...owner,plan:'free'})).visible,false);
   assert.equal((await read(live,{...owner,role:'member'})).visible,false);

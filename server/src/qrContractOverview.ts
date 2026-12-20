@@ -5,6 +5,7 @@ import { QR_ADDON_JPY } from './qrCheckoutPreflight';
 import { readQrLedger } from './qrContractLedger';
 import { validQrBankLedger, isActiveQrBankContract } from './qrBankTransferStore';
 import { qrCardTestContractView } from './qrStripeCardTest';
+import { configuredQrBankDestination, qrBankPaymentGuide } from './qrBankInstructions';
 import { allowsQrPilot } from './qrPilot';
 
 type Status='none'|'active'|'checkout_pending'|'pending_payment'|'ended'|'review'|'pilot';
@@ -13,11 +14,12 @@ export type QrContractOverview={
   payment:'card'|'bank'|null; expiresAt:string|null; dueAt:string|null;
   endsAtPeriodEnd:boolean; applicationId:string|null;
   canStartCard:boolean; canApplyBank:boolean; canCancelBank:boolean;
+  bankGuide:ReturnType<typeof qrBankPaymentGuide>;
   amounts:typeof QR_ADDON_JPY;
 };
 const blank=():QrContractOverview=>({visible:false,testMode:false,status:'none',access:false,
   payment:null,expiresAt:null,dueAt:null,endsAtPeriodEnd:false,applicationId:null,
-  canStartCard:false,canApplyBank:false,canCancelBank:false,amounts:QR_ADDON_JPY});
+  canStartCard:false,canApplyBank:false,canCancelBank:false,bankGuide:null,amounts:QR_ADDON_JPY});
 
 /** Authentication context supplies the farm, never URL/body parameters.
  * No provider network requests or file creation; unknown records fail closed. */
@@ -48,7 +50,7 @@ export async function getQrContractOverview(actor:AuthUser|undefined,env=process
       result.canStartCard=card.canRequest&&!pilot;
       return result;
     }
-    const eligibleBank=bankEnabled&&typeof actor.email==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(actor.email)&&
+    const eligibleBank=bankEnabled&&!!configuredQrBankDestination(env)&&typeof actor.email==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(actor.email)&&
       Boolean(actor.name?.trim()&&actor.farmName?.trim());
     if(raw===undefined){result.canApplyBank=eligibleBank&&!pilot;return result;}
     if(!validQrBankLedger(raw,farmId)){result.status='review';return result;}
@@ -63,7 +65,7 @@ export async function getQrContractOverview(actor:AuthUser|undefined,env=process
       result.status='pending_payment';
       result.dueAt=a.dueAt;
       result.canCancelBank=bankEnabled;
-      if(result.canCancelBank)result.applicationId=a.id;
+      if(result.canCancelBank){result.applicationId=a.id;result.bankGuide=qrBankPaymentGuide(a,env,now);}
     }else{
       result.status='ended';
       result.canApplyBank=eligibleBank&&!pilot;

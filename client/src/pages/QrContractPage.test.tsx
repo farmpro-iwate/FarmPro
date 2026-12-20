@@ -53,6 +53,15 @@ describe('QR contract page',()=>{
   fireEvent.click(await screen.findByText('確認して進む'));
   await waitFor(()=>expect(api.startQrTestCard).toHaveBeenCalledWith(session));
  });
+ it('shows bank details only for the received pending guide; does not enable access',async()=>{
+  mount({payment:'bank',status:'pending_payment',dueAt:'2026-12-27T14:59:59Z',applicationId:'app-a',bankGuide:{
+    bankName:'試験銀行',branchName:'試験支店',accountType:'普通',accountNumber:'0000000',accountHolder:'試験口座',
+    amountJpy:9680,dueAt:'2026-12-27T14:59:59Z',reference:'app-a'
+  }});
+  await screen.findByText('お振込先（QR管理年払い）');
+  expect(screen.getByText('銀行名：試験銀行')).toBeTruthy();
+  expect(screen.queryByText('QR管理を開く')).toBeNull();
+ });
  it('does not show prices or submit actions to ineligible accounts',async()=>{
   mount({visible:false});
   await screen.findByText('現在、このアカウントからQR管理を申し込むことはできません。');

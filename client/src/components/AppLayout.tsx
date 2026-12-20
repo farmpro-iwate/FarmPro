@@ -33,6 +33,7 @@ export function AppLayout({ children }: Props) {
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
   const [activityAnchor, setActivityAnchor] = useState<null | HTMLElement>(null);
   const [isOperator, setIsOperator] = useState(false);
+  const [qrBankOperatorToken, setQrBankOperatorToken] = useState('');
   const authUser = getStoredAuthUser();
   const authToken = getAuthToken();
   const qrSessionKey = authUser?.active && authUser.role === 'owner' && authUser.plan !== 'free' && authToken
@@ -229,6 +230,8 @@ export function AppLayout({ children }: Props) {
 
   useEffect(() => {
     const token = getAuthToken();
+    setQrBankOperatorToken('');
+    setIsOperator(false);
     if (!token) {
       setIsOperator(false);
       return;
@@ -244,7 +247,14 @@ export function AppLayout({ children }: Props) {
         return response.json() as Promise<{ operator?: boolean }>;
       })
       .then((data) => {
-        if (!cancelled) setIsOperator(Boolean(data?.operator));
+        if (cancelled || getAuthToken() !== token) return;
+        setIsOperator(Boolean(data?.operator));
+        if (data?.operator === true) {
+          void fetch('/api/billing/qr-bank/operator/availability', { cache:'no-store', redirect:'error',
+            headers:{Authorization:'Bearer '+token} }).then(r=>r.ok?r.json():null).then(r=>{
+              if(!cancelled&&getAuthToken()===token&&r?.available===true)setQrBankOperatorToken(token);
+            }).catch(()=>{});
+        }
       })
       .catch(() => {
         if (!cancelled) setIsOperator(false);
@@ -253,7 +263,7 @@ export function AppLayout({ children }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [authUser?.id]);
+  }, [authUser?.id, authToken]);
 
   const isAnimalDetailPage =
     /^\/cattle\/[^/]+$/.test(location.pathname) ||
@@ -339,6 +349,7 @@ export function AppLayout({ children }: Props) {
           items: [
             { label: '利用者管理', path: '/operator/users' },
             { label: '銀行振込申込管理', path: '/operator/bank-transfers' },
+            ...(authToken&&qrBankOperatorToken===authToken?[{label:'QR銀行振込申込管理',path:'/operator/qr-bank-transfers'}]:[]),
           ],
         }]
       : []),
@@ -753,4 +764,5 @@ export function AppLayout({ children }: Props) {
     </Box>
   );
 }
+
 

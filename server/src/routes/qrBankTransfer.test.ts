@@ -10,10 +10,13 @@ import { requireAuth } from '../authMiddleware';
 import { runWithFarm } from '../farmContext';
 import { stripePortalRouter } from './stripePortal';
 import { QR_CONTRACT_FILE } from '../qrContractLedger';
+import { getQrContractOverview } from '../qrContractOverview';
 import { allowsQrManagement } from '../qrManagementAccess';
 
 test('bank QR HTTP: disabled by default, applicant and operator authorization, exact confirmation; base subscription untouched',async()=>{
-  const envKeys=['FARMPRO_DATA_DIR','FARMPRO_QR_ADDON_ACCESS_ENABLED','FARMPRO_QR_BANK_APPLICATION_ENABLED','FARMPRO_OPERATOR_EMAILS','FARMPRO_QR_PILOT_FARM_ID','FARMPRO_QR_PILOT_UNTIL'];
+  const bankConfig={FARMPRO_BANK_NAME:'試験銀行',FARMPRO_BANK_BRANCH:'試験支店',FARMPRO_BANK_ACCOUNT_TYPE:'普通',
+    FARMPRO_BANK_ACCOUNT_NUMBER:'0000000',FARMPRO_BANK_ACCOUNT_HOLDER:'試験口座',FARMPRO_BANK_TRANSFER_DUE_DAYS:'7'};
+  const envKeys=[...Object.keys(bankConfig),'FARMPRO_DATA_DIR','FARMPRO_QR_ADDON_ACCESS_ENABLED','FARMPRO_QR_BANK_APPLICATION_ENABLED','FARMPRO_OPERATOR_EMAILS','FARMPRO_QR_PILOT_FARM_ID','FARMPRO_QR_PILOT_UNTIL'];
   const saved=Object.fromEntries(envKeys.map(k=>[k,process.env[k]]));
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'qr-bank-http-'));
   process.env.FARMPRO_DATA_DIR=root;
@@ -56,6 +59,12 @@ test('bank QR HTTP: disabled by default, applicant and operator authorization, e
     assert.equal((await request('owner','/applications',body)).status,403);
     await assert.rejects(fs.stat(file),{code:'ENOENT'});
     process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED='true';
+    for(const k of Object.keys(bankConfig))delete process.env[k];
+    assert.equal((await request('owner','/applications',body)).status,503);
+    await assert.rejects(fs.stat(file),{code:'ENOENT'});
+    Object.assign(process.env,bankConfig);
+    assert.equal((await request('owner','/operator/availability')).status,403);
+    assert.equal((await request('operator','/operator/availability')).status,200);
     assert.equal((await request('free','/applications',body)).status,403);
     assert.equal((await request('member','/applications',body)).status,403);
     assert.equal((await request('owner','/applications',{...body,amountJpy:1})).status,400);
@@ -64,6 +73,13 @@ test('bank QR HTTP: disabled by default, applicant and operator authorization, e
     assert.equal(response.headers.get('cache-control'),'no-store');
     const {application}=await response.json();
     assert.equal(application.status,'pending_payment');assert.equal(application.amountJpy,9680);
+    const guide=await runWithFarm(owner.farmId,()=>getQrContractOverview(owner));
+    assert.equal(guide.bankGuide?.bankName,'試験銀行');assert.equal(guide.bankGuide?.amountJpy,9680);
+    assert.equal(guide.bankGuide?.reference,application.id);
+    assert.equal((await runWithFarm(actors.other.farmId,()=>getQrContractOverview(actors.other))).bankGuide,null);
+    process.env.FARMPRO_BANK_NAME='変更銀行';
+    assert.equal((await runWithFarm(owner.farmId,()=>getQrContractOverview(owner))).bankGuide,null);
+    process.env.FARMPRO_BANK_NAME=bankConfig.FARMPRO_BANK_NAME;
     const duplicate=await request('owner','/applications',body);assert.equal(duplicate.status,200);
     assert.equal((await duplicate.json()).application.id,application.id);
     const receiptPath='/operator/applications/'+owner.farmId+'/'+application.id+'/confirm';
@@ -83,6 +99,7 @@ test('bank QR HTTP: disabled by default, applicant and operator authorization, e
     const second=await result.json();assert.equal(second.alreadyActive,true);
     assert.equal(second.application.expiresAt,active.application.expiresAt);
     assert.equal(await runWithFarm(owner.farmId,()=>allowsQrManagement(owner)),true);
+    assert.equal((await runWithFarm(owner.farmId,()=>getQrContractOverview(owner))).bankGuide,null);
     assert.equal(await runWithFarm(actors.other.farmId,()=>allowsQrManagement(actors.other)),false);
     assert.equal((await request('owner','/applications',body)).status,409);
     assert.equal((await request('owner','/applications/'+application.id+'/cancel',{confirmCancel:true})).status,409);

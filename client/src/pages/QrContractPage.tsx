@@ -70,7 +70,20 @@ export function QrContractPage(){
         {data.payment==='card'&&data.access&&!data.endsAtPeriodEnd&&<Typography variant="body2" color="text.secondary">カード変更・解約手続きの画面は準備中です。</Typography>}
         {data.endsAtPeriodEnd&&<Alert severity="info">解約予約済みです。利用期限まではQR管理を利用できます。</Alert>}
         {returned&&!data.access&&<Alert severity="info">決済の戻り先です。まだ有効化を確認できない場合は、再び支払わず「契約状況を更新」を押してください。</Alert>}
-        {data.status==='pending_payment'&&<Alert severity="info">申込みを受け付けています。運営者からの振込案内をお待ちください。入金確認後に利用できます。</Alert>}
+        {data.status==='pending_payment'&&<>
+          <Alert severity="info">入金確認後にQR管理を1年間利用できます。すでにお振込み済みの場合は、再度支払わず入金確認をお待ちください。</Alert>
+          {data.bankGuide?<Stack spacing={0.75} sx={{p:2,border:1,borderColor:'divider',borderRadius:1}}>
+            <Typography variant="h6" fontWeight={800}>お振込先（QR管理年払い）</Typography>
+            <Typography fontWeight={800}>振込金額：9,680円（税込）</Typography>
+            <Typography>銀行名：{data.bankGuide.bankName}</Typography>
+            <Typography>支店名：{data.bankGuide.branchName}</Typography>
+            <Typography>口座：{data.bankGuide.accountType} {data.bankGuide.accountNumber}</Typography>
+            <Typography>口座名義：{data.bankGuide.accountHolder}</Typography>
+            <Typography>振込期限：{date(data.bankGuide.dueAt)}</Typography>
+            <Typography variant="body2">登録された代表者名が分かる振込名義でお振込みください。本体料金とは別にお支払いください。</Typography>
+            <Typography variant="caption" sx={{overflowWrap:'anywhere'}}>受付番号：{data.bankGuide.reference}</Typography>
+          </Stack>:<Alert severity="warning">振込案内を確認できません。運営者からの案内があるまでお振込みなさらないでください。</Alert>}
+        </>}
         {data.status==='review'&&<Alert severity="warning">契約状態に不明な点があります。以前の契約・支払いを確認してください。</Alert>}
         {data.access&&<Button variant="contained" component={RouterLink} to="/qr-management">QR管理を開く</Button>}
         {data.canCancelBank&&<Button color="error" variant="outlined" disabled={busy} onClick={()=>setAction('cancel')}>入金前の申込みを取り消す</Button>}
@@ -95,7 +108,7 @@ export function QrContractPage(){
     <Dialog open={Boolean(action)} onClose={()=>{if(!busy)setAction(null);}} fullWidth maxWidth="xs">
       <DialogTitle>{action==='cancel'?'申込みの取消確認':'申込内容の確認'}</DialogTitle>
       <DialogContent>
-        {action==='card'?'カード月払い 880円（税込）。Stripeのテスト決済へ進みます。':action==='bank'?'銀行振込年払い 9,680円（税込）。入金確認後に1年間利用できます。振込案内は運営者からお送りします。':'入金していないことを確認してから、申込みを取り消してください。'}
+        {action==='card'?'カード月払い 880円（税込）。Stripeのテスト決済へ進みます。':action==='bank'?'銀行振込年払い 9,680円（税込）。入金確認後に1年間利用できます。申込後の画面で振込先と期限を確認してください。':'入金していないことを確認してから、申込みを取り消してください。'}
       </DialogContent>
       <DialogActions><Button disabled={busy} onClick={()=>setAction(null)}>戻る</Button><Button variant="contained" disabled={busy} onClick={run}>{busy?'処理中…':action==='cancel'?'取り消す':'確認して進む'}</Button></DialogActions>
     </Dialog>
