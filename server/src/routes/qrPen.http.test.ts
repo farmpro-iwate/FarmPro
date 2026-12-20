@@ -8,10 +8,11 @@ import type { Server } from 'node:http';
 import express from 'express';
 import { runWithFarm } from '../farmContext';
 import { qrPenRouter } from './qrPen';
-import { digestQrToken } from '../qrToken';
+import { createQrToken, digestQrToken } from '../qrToken';
 
 // Isolated HTTP integration tests; never start app.ts or touch production data.
 const previousDataDir = process.env.FARMPRO_DATA_DIR;
+const previousAuthSecret = process.env.FARMPRO_AUTH_SECRET;
 let temporaryDataDir = '';
 let server: Server;
 let origin = '';
@@ -40,6 +41,7 @@ const request = (actor: string | null, url: string, method = 'GET', body?: unkno
 before(async () => {
   temporaryDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-qr-http-'));
   process.env.FARMPRO_DATA_DIR = temporaryDataDir;
+  process.env.FARMPRO_AUTH_SECRET = 'isolated-qr-test-secret';
   process.env.FARMPRO_QR_PILOT_FARM_ID = farmA;
   process.env.FARMPRO_QR_PILOT_UNTIL = '2099-01-01T00:00:00Z';
   await putFixture(farmA, 'cattle-record-sync.json', [
@@ -76,6 +78,8 @@ after(async () => {
   delete process.env.FARMPRO_QR_PILOT_UNTIL;
   server?.closeAllConnections();
   if (server) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  if(previousAuthSecret===undefined)delete process.env.FARMPRO_AUTH_SECRET;
+  else process.env.FARMPRO_AUTH_SECRET=previousAuthSecret;
   if (previousDataDir === undefined) delete process.env.FARMPRO_DATA_DIR;
   else process.env.FARMPRO_DATA_DIR = previousDataDir;
   if (temporaryDataDir) await fs.rm(temporaryDataDir, { recursive: true, force: true });
@@ -165,9 +169,63 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
   const issuedList=await (await request('owner-a','/labels/issued')).json() as {subjects:Array<{kind:string;recordId:string}>};
   assert.equal(issuedList.subjects.length,4);
   assert.ok(issuedList.subjects.every(s=>Object.keys(s).length===2));
+  // Existing digest-only QR: normal reprint creates ONE new recoverable
+  // label, does not revoke the old one, and subsequent prints are read-only.
+  const legacyToken=createQrToken();
+  const oldRecords=JSON.parse(batchLedger) as Array<Record<string,unknown>>;
+  const cowRecord=oldRecords.find(r=>r.recordId===cow.id)!;
+  delete cowRecord.reprintNonce; cowRecord.tokenDigest=digestQrToken(legacyToken);
+  await putFixture(farmA,'qr-tokens.json',oldRecords);
+  const priorLegacy=await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8');
+  const print=(subjects:unknown,mode='print',revision?:string,actor='owner-a')=>request(actor,'/labels/batch-print','POST',{subjects,mode,revision});
+  const state=async()=>await (await request('owner-a','/labels/print-state')).json() as {subjects:Array<{kind:string;recordId:string}>,revision:string};
+  const issuedCow={...cowSubject,issued:true};
+  const issuedCalf={...calfSubject,issued:true};
+  assert.equal((await print([issuedCow],'print',undefined,'owner-b')).status,403);
+  assert.equal((await request(null,'/labels/print-state')).status,401);
+  assert.equal((await print([issuedCow,issuedCow])).status,400);
+  assert.equal((await print([issuedCow,{...calfSubject,issued:false}])).status,409);
+  assert.equal((await print([issuedCow],'rotate')).status,400);
+  assert.equal(await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8'),priorLegacy);
+  const reprints=await Promise.all([print([issuedCow,issuedCalf]), print([issuedCow,issuedCalf])]);
+  assert.deepEqual(reprints.map(r=>r.status),[200,200]);
+  const firstLabels=(await reprints[0].json() as {labels:Array<{kind:string;recordId:string;token:string}>}).labels;
+  assert.deepEqual(await reprints[1].json(),{labels:firstLabels});
+  const newCowToken=firstLabels[0].token;
+  assert.notEqual(newCowToken,legacyToken);
+  assert.equal(firstLabels[1].token,batchLabels.find(l=>l.kind==='calf')!.token);
+  assert.equal((await resolve(legacyToken)).status,200);
+  assert.equal((await resolve(newCowToken)).status,200);
+  const migratedLedger=await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8');
+  assert.equal(JSON.parse(migratedLedger).length,oldRecords.length+1);
+  assert.ok(!migratedLedger.includes(newCowToken));
+  assert.ok(!migratedLedger.includes(legacyToken));
+  assert.equal((await print([issuedCow])).status,200);
+  assert.equal(await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8'),migratedLedger);
+  // A stale/duplicate rotation cannot invalidate another newly issued label.
+  const version=(await state()).revision;
+  const rotations=await Promise.all([print([issuedCow],'rotate',version),print([issuedCow],'rotate',version)]);
+  assert.deepEqual(rotations.map(r=>r.status).sort(),[200,409]);
+  const rotatedCow=(await rotations.find(r=>r.status===200)!.json() as {labels:Array<{token:string}>}).labels[0].token;
+  assert.equal((await resolve(legacyToken)).status,404);
+  assert.equal((await resolve(newCowToken)).status,404);
+  assert.equal((await resolve(rotatedCow)).status,200);
+  assert.equal((await resolve(firstLabels[1].token)).status,200);
+  assert.equal((await resolve(penToken)).status,200);
+  // Changing the derivation secret never invalidates already printed labels;
+  // it makes a new reproducible copy if print is requested again.
+  process.env.FARMPRO_AUTH_SECRET='isolated-rotated-secret';
+  assert.equal((await resolve(rotatedCow)).status,200);
+  const newCopy=await print([issuedCow]);assert.equal(newCopy.status,200);
+  const rotatedSecretCopy=(await newCopy.json() as {labels:Array<{token:string}>}).labels[0].token;
+  assert.notEqual(rotatedSecretCopy,rotatedCow);
+  assert.equal((await resolve(rotatedCow)).status,200);
+  assert.equal((await resolve(rotatedSecretCopy)).status,200);
   const second=await issue('cattle',cow.id);assert.equal(second.status,201);
   const next=(await second.json() as {token:string}).token;
   assert.equal((await resolve(token)).status,404);
+  assert.equal((await resolve(rotatedCow)).status,404);
+  assert.equal((await resolve(rotatedSecretCopy)).status,404);
   assert.equal((await resolve(next)).status,200);
   assert.equal(await fs.readFile(fixturePath(farmA,'cattle-record-sync.json'),'utf8'),cattleBefore);
   assert.equal(await fs.readFile(fixturePath(farmA,'calves-sync.json'),'utf8'),calvesBefore);
@@ -178,6 +236,20 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
   assert.equal((await request('owner-a','/labels/revoke','POST',{kind:'cattle',recordId:cow.id})).status,200);
   assert.equal((await resolve(next)).status,404);
   assert.deepEqual(await (await status('cattle',cow.id)).json(),{issued:false});
+  const mixedPen=await request('owner-a','/pens','POST',{name:'混合印刷牛房',expectedRevision:3});
+  assert.equal(mixedPen.status,201);
+  const mixedRoster=await mixedPen.json() as {pens:Array<{id:string;name:string}>};
+  const mixedSubject={kind:'pen',recordId:mixedRoster.pens.find(p=>p.name==='混合印刷牛房')!.id,issued:false};
+  const beforeMixed=await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8');
+  delete process.env.FARMPRO_AUTH_SECRET;
+  assert.equal((await print([issuedCalf,mixedSubject])).status,503);
+  assert.equal(await fs.readFile(fixturePath(farmA,'qr-tokens.json'),'utf8'),beforeMixed);
+  process.env.FARMPRO_AUTH_SECRET='isolated-qr-test-secret';
+  const mixedPrint=await print([issuedCalf,mixedSubject]); assert.equal(mixedPrint.status,200);
+  const mixedLabels=(await mixedPrint.json() as {labels:Array<{kind:string;recordId:string;token:string}>}).labels;
+  assert.equal(mixedLabels[0].token,firstLabels[1].token);
+  assert.equal((await resolve(mixedLabels[1].token)).status,200);
+  assert.equal((await resolve(penToken)).status,200);
   process.env.FARMPRO_QR_PILOT_UNTIL='2020-01-01T00:00:00Z';
   assert.equal((await resolve(penToken)).status,403);
 });

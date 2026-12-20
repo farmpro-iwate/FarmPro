@@ -6,7 +6,7 @@ export type QrBatchKind = 'pen' | 'cattle' | 'calf';
 export type QrBatchRef = {kind:QrBatchKind; recordId:string};
 export type QrBatchSubject = QrBatchRef & {label:string; identity:string};
 export type QrBatchLabel = QrBatchSubject & {path:string};
-export type QrBatchView = {session:QrPenSession; subjects:QrBatchSubject[]; issued:Set<string>; excludedCount:number};
+export type QrBatchView = {session:QrPenSession; subjects:QrBatchSubject[]; issued:Set<string>; revision:string; excludedCount:number};
 export const MAX_QR_BATCH = 500;
 export const QR_LABELS_PER_PAGE = 6;
 export const qrBatchKey = (r:QrBatchRef) => r.kind + ':' + r.recordId;
@@ -39,31 +39,32 @@ function validRef(value:unknown):value is QrBatchRef {
 function assertOwner(session:QrPenSession) {
   if (session.role !== 'owner' || !isQrPenSessionCurrent(session)) throw new Error('ログイン先と農場代表者の権限を確認してください。');
 }
-async function request(session:QrPenSession, action:'issued'|'batch-issue', signal?:AbortSignal, subjects?:readonly QrBatchRef[]):Promise<unknown> {
+async function request(session:QrPenSession, action:'print-state'|'batch-issue'|'batch-print', signal?:AbortSignal, body?:unknown):Promise<unknown> {
   assertOwner(session);
   const response=await fetch('/api/qr-management/labels/'+action,{
-    method:subjects?'POST':'GET', cache:'no-store', redirect:'error',
-    headers:{Authorization:'Bearer '+session.token,...(subjects?{'Content-Type':'application/json'}:{})},
-    signal,...(subjects?{body:JSON.stringify({subjects})}:{}),
+    method:body?'POST':'GET', cache:'no-store', redirect:'error',
+    headers:{Authorization:'Bearer '+session.token,...(body?{'Content-Type':'application/json'}:{})},
+    signal,...(body?{body:JSON.stringify(body)}:{}),
   });
   assertOwner(session);
   if (!response.ok) throw new Error(response.status===403?'QR管理試用版と農場代表者の権限が必要です。':
-    response.status===409?'発行対象または発行状態が変わりました。新規発行は行っていません。最新の一覧をご確認ください。':
+    response.status===409?'発行対象または発行状態が変わりました。今回の操作は行っていません。最新の一覧をご確認ください。':
     'QRの発行状態を確認できませんでした。');
-  const body:unknown=await response.json();
+  const result:unknown=await response.json();
   assertOwner(session);
-  return body;
+  return result;
 }
 export async function loadQrBatchView(signal?:AbortSignal):Promise<QrBatchView> {
   const snapshot=await getQrPenManagementSnapshot(signal);
   const session=snapshot.session;
-  const body=await request(session,'issued',signal) as {subjects?:unknown};
-  if (!Array.isArray(body?.subjects)||!body.subjects.every(validRef)) throw new Error('発行済みのQR一覧を確認できませんでした。');
-  return {session,subjects:qrBatchSubjects(snapshot),issued:new Set(body.subjects.map(qrBatchKey)),excludedCount:snapshot.excludedCount};
+  const body=await request(session,'print-state',signal) as {subjects?:unknown;revision?:unknown};
+  if (!Array.isArray(body?.subjects)||!body.subjects.every(validRef)||typeof body.revision!=='string'||!/^[a-f0-9]{64}$/.test(body.revision)) throw new Error('発行済みのQR一覧を確認できませんでした。');
+  return {session,subjects:qrBatchSubjects(snapshot),issued:new Set(body.subjects.map(qrBatchKey)),revision:body.revision,excludedCount:snapshot.excludedCount};
 }
-/** No rotate/revoke endpoint is called here. Revalidate the selection just
- * before the single atomic request, and accept only a complete exact reply. */
-export async function issueQrBatch(session:QrPenSession, selected:readonly QrBatchSubject[], signal?:AbortSignal):Promise<QrBatchLabel[]> {
+/** Revalidate the selection just before the atomic request. Normal printing
+ * never rotates a token; explicit rotation requires a confirmed issued selection. */
+export async function issueQrBatch(session:QrPenSession, selected:readonly QrBatchSubject[], signal?:AbortSignal,
+  options?:{issued:ReadonlySet<string>;revision:string;mode:'print'|'rotate'}):Promise<QrBatchLabel[]> {
   assertOwner(session);
   const keys=new Set(selected.map(qrBatchKey));
   if (!keys.size||keys.size!==selected.length||keys.size>MAX_QR_BATCH) throw new Error('発行対象を選び直してください（500件まで）。');
@@ -74,7 +75,12 @@ export async function issueQrBatch(session:QrPenSession, selected:readonly QrBat
   if (selected.some(s=>now.get(qrBatchKey(s))?.identity!==s.identity))
     throw new Error('台帳または牛房の情報が変わりました。発行は中止しました。最新の一覧をご確認ください。');
   if (signal?.aborted) throw new Error('QR発行を中止しました。');
-  const body=await request(session,'batch-issue',signal,selected.map(({kind,recordId})=>({kind,recordId}))) as {labels?:unknown};
+  const refs=selected.map(({kind,recordId})=>({kind,recordId,issued:options?.issued.has(qrBatchKey({kind,recordId}))??false}));
+  const special=options&& (options.mode==='rotate'||refs.some(r=>r.issued));
+  if(options?.mode==='rotate'&&refs.some(r=>!r.issued))throw new Error('発行済みQRのみ選んでください。');
+  const body=await request(session,special?'batch-print':'batch-issue',signal,special?
+    {subjects:refs,mode:options?.mode,revision:options?.revision}:
+    {subjects:refs.map(({kind,recordId})=>({kind,recordId}))}) as {labels?:unknown};
   if (!Array.isArray(body?.labels)||body.labels.length!==selected.length) throw new Error('一括発行の結果を確認できませんでした。');
   const paths=new Map<string,string>(); const tokens=new Set<string>();
   for (const row of body.labels) {
