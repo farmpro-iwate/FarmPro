@@ -100,7 +100,7 @@ const outcome=await processQrCardTestEvent(next.event);
 if(!['applied','duplicate'].includes(outcome))fail();
 const actor=await findActiveUserById(next.m.user_id);if(!actor)throw Error('QR_PORTAL_ACCEPTANCE_OWNER');
 const state=await runWithFarm(farm,async()=>qrCardTestContractView(actor,await readQrLedger()));
-if(!state||!['active','review'].includes(state.status))fail();
+if(!state||!['active','review'].includes(state.status))throw Error('QR_PORTAL_ACCEPTANCE_REVIEW');
 console.log('QR portal sandbox: verified previous cancellation and latest subscription; access='+state.status);
 // Provision only one dedicated sandbox configuration. Never modify existing
 // configurations, never set a default, and never use a live API key.
