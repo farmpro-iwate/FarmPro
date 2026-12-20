@@ -4,6 +4,8 @@ import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { QrPenAnimalSelector, qrPenAnimalDetailPath, qrPenAnimalRecordPath, type QrPenAnimal } from '../components/QrPenAnimalSelector';
 import { getAuthToken, getStoredAuthUser } from '../services/authClient';
 import { fetchQrPenDetail } from '../services/qrPenApi';
+import { isQrPenSessionCurrent, type QrPenSession } from '../services/qrPenManagementApi';
+import { QrPenMoveDialog } from '../components/QrPenMoveDialog';
 import { getAllRecords } from '../storage/repository';
 import type { StoredRecord } from '../storage/types';
 import type { Cattle } from '../types/cattle';
@@ -18,7 +20,7 @@ type PenResponse = {
 };
 
 /**
- * Read-only QR pen member screen. The server authorizes the QR subscription,
+ * QR pen member screen. Reading requires no writes. The server authorizes the QR subscription,
  * pen membership and farm before responding. This screen never guesses a
  * local animal by a potentially conflicting server database ID.
  */
@@ -27,15 +29,19 @@ export function QrPenPage() {
   const navigate = useNavigate();
   const opening = useRef(false);
   const [openingAnimal,setOpeningAnimal] = useState(false);
-  const [data, setData] = useState<{ name: string; animals: QrPenAnimal[]; remote: QrServerAnimal[]; unavailableCount: number } | null>(null);
+  const [data, setData] = useState<{ penId: string; name: string; animals: QrPenAnimal[]; remote: QrServerAnimal[]; unavailableCount: number; session: QrPenSession } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
+  const [moveOpen,setMoveOpen] = useState(false);
+  const [reload,setReload] = useState(0);
+  const [notice,setNotice] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     const token = getAuthToken();
     const actor = getStoredAuthUser();
     setData(null);
+    setMoveOpen(false);
     setBusy(true);
     setError('');
 
@@ -66,17 +72,31 @@ export function QrPenPage() {
       }
       const matched = resolveQrPenAnimalsForDevice(result.animals, cattle, calves);
       const serverUnavailable = Number.isSafeInteger(result.unavailableCount) && (result.unavailableCount ?? 0) > 0 ? result.unavailableCount! : 0;
-      setData({ name: result.pen.name, animals: matched.animals, remote: result.animals, unavailableCount: matched.unavailableCount + serverUnavailable });
+      const session: QrPenSession = {token,userId:actor.id,farmId:actor.farmId,plan:actor.plan,role:actor.role};
+      if(!isQrPenSessionCurrent(session)) throw new Error('ログイン先の農場が変わりました。画面を開き直してください。');
+      setData({ penId, name: result.pen.name, animals: matched.animals, remote: result.animals, unavailableCount: matched.unavailableCount + serverUnavailable, session });
     }
 
     void load().catch(cause => {
       if (!cancelled) setError(cause instanceof Error ? cause.message : '牛房情報を取得できませんでした。');
     }).finally(() => { if (!cancelled) setBusy(false); });
     return () => { cancelled = true; };
-  }, [penId]);
+  }, [penId,reload]);
+  useEffect(()=>{setNotice('');},[penId]);
+  useEffect(()=>{
+    if(!data)return;
+    const check=()=>{
+      if(!isQrPenSessionCurrent(data.session)){
+        setData(null);setMoveOpen(false);setNotice('');
+        setError('ログイン先の農場が変わりました。画面を開き直してください。');
+      }
+    };
+    window.addEventListener('storage',check);window.addEventListener('focus',check);
+    return ()=>{window.removeEventListener('storage',check);window.removeEventListener('focus',check);};
+  },[data]);
 
   async function openAnimal(row: QrPenAnimal, record: boolean) {
-    if (!data || opening.current) return;
+    if (!data || data.penId!==penId || !isQrPenSessionCurrent(data.session) || moveOpen || opening.current) return;
     opening.current = true; setOpeningAnimal(true); setError('');
     const token = getAuthToken(), actor = getStoredAuthUser();
     try {
@@ -99,7 +119,8 @@ export function QrPenPage() {
       <Typography variant="h5" fontWeight={900}>QR牛房管理</Typography>
       {busy && <Stack direction="row" alignItems="center" spacing={1}><CircularProgress size={22} /><Typography>牛房情報を確認中</Typography></Stack>}
       {error && <Alert severity="warning">{error}</Alert>}
-      {data && !busy && !error && (
+      {notice && <Alert severity="success">{notice}</Alert>}
+      {data && data.penId===penId && isQrPenSessionCurrent(data.session) && !busy && !error && (
         <>
           {data.unavailableCount > 0 && (
             <Alert severity="warning">
@@ -107,11 +128,15 @@ export function QrPenPage() {
               異なる牛のカルテを開くことを防ぐため、個体情報と同期状態をご確認ください。
             </Alert>
           )}
-          <QrPenAnimalSelector penName={data.name} animals={data.animals} onOpen={(row,record)=>void openAnimal(row,record)} busy={openingAnimal} />
+          {data.session.role==='owner' && <Button variant="outlined" size="large" disabled={openingAnimal}
+            sx={{minHeight:48}} onClick={()=>{setNotice('');setMoveOpen(true);}}>この牛房へ配置・移動</Button>}
+          <QrPenAnimalSelector penName={data.name} animals={data.animals} onOpen={(row,record)=>void openAnimal(row,record)} busy={openingAnimal||moveOpen} />
         </>
       )}
       <Button component={RouterLink} to="/qr-management" variant="outlined">牛房管理へ戻る</Button>
       <Button component={RouterLink} to="/" variant="outlined">ホームへ戻る</Button>
+      {moveOpen && data && data.penId===penId && <QrPenMoveDialog penId={penId} penName={data.name} session={data.session}
+        onClose={()=>setMoveOpen(false)} onSaved={()=>{setMoveOpen(false);setNotice('牛房の配置を保存しました。');setReload(n=>n+1);}}/>}
     </Stack>
   );
 }
