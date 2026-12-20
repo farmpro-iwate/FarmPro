@@ -10,7 +10,7 @@ const statusLabel:Record<QrContractOverview['status'],string>={
   ended:'契約終了',review:'契約状況の確認が必要',pilot:'試用中',
 };
 function date(value:string|null){
-  return value&&Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',dateStyle:'long'}).format(new Date(value)):null;
+  return value&&Number.isFinite(Date.parse(value))?new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'long',day:'numeric'}).format(new Date(value)):null;
 }
 type Action='card'|'bank'|'cancel';
 export function QrContractPage(){

@@ -4,7 +4,7 @@ const TTL=15*60*1000;
 export const QR_CONTRACT_PATH='/qr-contract';
 export function qrCheckoutReturnPath(search:string){
   const p=new URLSearchParams(search);
-  if(p.size!==1)return null;
+  if([...p.keys()].length!==1)return null;
   const v=p.get('qrCardTest')||p.get('checkout');
   return v==='returned'||v==='cancelled'?QR_CONTRACT_PATH+'?checkout='+v:null;
 }
