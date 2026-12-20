@@ -1,7 +1,17 @@
 import { Router } from 'express';
 import { createStripePortal } from '../stripePortalStore';
+import { qrCheckoutPreflight } from '../qrCheckoutPreflight';
+import { qrBankTransferRouter } from './qrBankTransfer';
+import { qrCardTestRouter } from './qrCardTest';
+import { getQrContractOverview } from '../qrContractOverview';
 export const stripePortalRouter = Router();
 stripePortalRouter.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+stripePortalRouter.get('/qr-contract', async (_req,res)=>{
+  if(!res.locals.authUser?.active){res.status(401).json({code:'QR_LOGIN_REQUIRED'});return;}
+  res.json(await getQrContractOverview(res.locals.authUser));
+});
+stripePortalRouter.use('/qr-bank',qrBankTransferRouter);
+stripePortalRouter.use('/qr-card',qrCardTestRouter);
 const attempts = new Map<string,{ count:number; until:number }>();
 stripePortalRouter.post('/portal',async(req,res)=>{
   if (!req.body || Array.isArray(req.body) || typeof req.body !== 'object' || Object.keys(req.body).length) { res.status(400).json({message:'契約管理の対象はログイン中の本人です。画面を開き直してください。'});return; }
@@ -20,4 +30,20 @@ stripePortalRouter.post('/portal',async(req,res)=>{
     };
     res.status(messages[code]?409:503).json({message:messages[code] || 'Stripeの契約管理を開けません。時間をおいて再確認してください。',code:messages[code]?code:'STRIPE_PORTAL_UNAVAILABLE'});
   }
+});
+
+/** Read-only pricing and eligibility check. Stripe checkout cannot start. */
+stripePortalRouter.post('/qr-checkout/preflight', (req, res) => {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body) ||
+      Object.keys(req.body).some(key => key !== 'period')) {
+    res.status(400).json({ available: false, code: 'QR_INVALID_REQUEST' });
+    return;
+  }
+  const actor = res.locals.authUser;
+  if (!actor?.active) {
+    res.status(401).json({ available: false, code: 'QR_LOGIN_REQUIRED' });
+    return;
+  }
+  const result = qrCheckoutPreflight(actor, req.body.period);
+  res.status(result.code === 'QR_INVALID_PERIOD' ? 400 : 200).json(result);
 });

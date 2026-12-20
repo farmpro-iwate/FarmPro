@@ -218,6 +218,12 @@ export async function updateUserPlan(emailInput: string, planInput: string) {
   const updatedUsers = [...users];
   updatedUsers[index] = updatedUser;
   await writeJson(USERS_FILE, updatedUsers);
+  if(plan==='free'&&process.env.FARMPRO_QR_STRIPE_LIVE_ENABLED==='true'){
+    // The base plan change must not fail because Stripe's separate QR API
+    // is temporarily unavailable. A persisted-ledger scan retries the stop.
+    void import('./qrStripeCardTest').then(m=>m.reconcileQrCardFreePlan(updatedUser.farmId))
+      .catch(()=>console.error('FarmPro QR: renewal stop retry required'));
+  }
   return safeUser(updatedUser);
 }
 
@@ -232,6 +238,12 @@ export async function updateUserPlanById(userIdInput: string, planInput: string)
   const updatedUsers = [...users];
   updatedUsers[index] = updatedUser;
   await writeJson(USERS_FILE, updatedUsers);
+  if(plan==='free'&&process.env.FARMPRO_QR_STRIPE_LIVE_ENABLED==='true'){
+    // The base plan change must not fail because Stripe's separate QR API
+    // is temporarily unavailable. A persisted-ledger scan retries the stop.
+    void import('./qrStripeCardTest').then(m=>m.reconcileQrCardFreePlan(updatedUser.farmId))
+      .catch(()=>console.error('FarmPro QR: renewal stop retry required'));
+  }
   return safeUser(updatedUser);
 }
 

@@ -9,10 +9,14 @@ import express from 'express';
 import { runWithFarm } from '../farmContext';
 import { qrPenRouter } from './qrPen';
 import { createQrToken, digestQrToken } from '../qrToken';
+import { recordVerifiedQrSubscription } from '../qrContractLedger';
+import type { VerifiedQrSubscription } from '../qrStripeSubscriptionVerification';
+import type { QrSubscriptionUpdate } from '../qrSubscriptionLifecycle';
 
 // Isolated HTTP integration tests; never start app.ts or touch production data.
 const previousDataDir = process.env.FARMPRO_DATA_DIR;
 const previousAuthSecret = process.env.FARMPRO_AUTH_SECRET;
+const previousQrAccess = process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED;
 let temporaryDataDir = '';
 let server: Server;
 let origin = '';
@@ -20,7 +24,7 @@ const farmA = 'qr-test-farm-a';
 const farmB = 'qr-test-farm-b';
 type Actor = { active: boolean; id: string; farmId: string; plan: 'free' | 'standard' | 'pro'; role: 'owner' | 'member' };
 const ownerA: Actor = { id: 'owner-a', active: true, farmId: farmA, plan: 'standard', role: 'owner' };
-const ownerB: Actor = { id: 'owner-b', active: true, farmId: farmB, plan: 'pro', role: 'owner' };
+const ownerB: Actor = { id: '22222222-2222-4222-8222-222222222222', active: true, farmId: farmB, plan: 'pro', role: 'owner' };
 const memberA: Actor = { ...ownerA, id: 'member-a', role: 'member' };
 const actors: Record<string, Actor> = { 'owner-a': ownerA, 'owner-b': ownerB, 'member-a': memberA, free: { ...ownerA, id: 'free', plan: 'free' } };
 const fixturePath = (farm: string, name: string) => path.join(temporaryDataDir, 'farms', farm, name);
@@ -41,6 +45,7 @@ const request = (actor: string | null, url: string, method = 'GET', body?: unkno
 before(async () => {
   temporaryDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-qr-http-'));
   process.env.FARMPRO_DATA_DIR = temporaryDataDir;
+  delete process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED;
   process.env.FARMPRO_AUTH_SECRET = 'isolated-qr-test-secret';
   process.env.FARMPRO_QR_PILOT_FARM_ID = farmA;
   process.env.FARMPRO_QR_PILOT_UNTIL = '2099-01-01T00:00:00Z';
@@ -74,6 +79,8 @@ before(async () => {
   origin = 'http://127.0.0.1:' + address.port;
 });
 after(async () => {
+  if (previousQrAccess === undefined) delete process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED;
+  else process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED = previousQrAccess;
   delete process.env.FARMPRO_QR_PILOT_FARM_ID;
   delete process.env.FARMPRO_QR_PILOT_UNTIL;
   server?.closeAllConnections();
@@ -252,4 +259,69 @@ test('authenticated pilot access, cloud ledger placement, token rotation and fai
   assert.equal((await resolve(penToken)).status,200);
   process.env.FARMPRO_QR_PILOT_UNTIL='2020-01-01T00:00:00Z';
   assert.equal((await resolve(penToken)).status,403);
+});
+
+
+test('legacy unbound test Stripe ledger never grants public QR access; pilot remains independent', async () => {
+  const ledgerPath = fixturePath(farmB, 'qr-addon-contract.json');
+  const access = async (actor: string) => (await (await request(actor, '/access')).json()).available;
+  process.env.FARMPRO_QR_PILOT_UNTIL = '2099-01-01T00:00:00Z';
+  assert.equal(await access('owner-a'), true);
+  assert.equal(await access('owner-b'), false);
+  await assert.rejects(fs.stat(ledgerPath), {code:'ENOENT'});
+  process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED = 'true';
+  assert.equal(await access('owner-b'), false);
+  await assert.rejects(fs.stat(ledgerPath), {code:'ENOENT'});
+  assert.equal((await request('owner-b','/pens/management')).status,403);
+
+  const now = Math.floor(Date.now()/1000);
+  const verified: VerifiedQrSubscription = {
+    subscriptionId:'sub_QrAccessFixture', customerId:'cus_QrAccessFixture', farmId:farmB,
+    userId:ownerB.id, period:'monthly', currentPeriodEnd:now+30*86400,
+  };
+  const event: QrSubscriptionUpdate = {
+    subscriptionId:verified.subscriptionId, customerId:verified.customerId,
+    farmId:farmB, userId:ownerB.id, eventId:'evt_QrAccessFixture', eventCreated:now,
+    status:'active', cancelAtPeriodEnd:false, periodEnd:verified.currentPeriodEnd,livemode:false,
+  };
+  assert.equal(await runWithFarm(farmB,()=>recordVerifiedQrSubscription(event,verified,now)), 'applied');
+  const before = await fs.readFile(ledgerPath,'utf8');
+  delete process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED;
+  assert.equal(await access('owner-b'), false);
+  assert.equal(await access('owner-a'), true);
+  process.env.FARMPRO_QR_ADDON_ACCESS_ENABLED = 'true';
+  assert.equal(await access('owner-b'), false);
+  assert.equal((await request('owner-b','/pens/management')).status,403);
+  // All authorization reads leave the verified ledger byte-for-byte unchanged.
+  assert.equal(await fs.readFile(ledgerPath,'utf8'),before);
+  assert.equal(await access('member-a'),false);
+  assert.equal(await access('free'),false);
+  const savedActor = {...ownerB};
+  try {
+    for (const patch of [{plan:'free' as const},{active:false},{role:'member' as const},{id:'unmapped-owner'}]) {
+      Object.assign(ownerB,savedActor,patch);
+      assert.equal(await access('owner-b'),false);
+      assert.equal((await request('owner-b','/pens/management')).status,403);
+    }
+  } finally { Object.assign(ownerB,savedActor); }
+
+  const raw = JSON.parse(before);
+  for (const invalid of [
+    {...raw,farmId:farmA},
+    {...raw,qrLifecycle:undefined},
+    {...raw,expiresAt:'2020-01-01T00:00:00Z',qrLifecycle:{...raw.qrLifecycle,expiresAt:'2020-01-01T00:00:00Z'}},
+    {...raw,paymentSource:'bank-confirmed'},
+  ]) {
+    await putFixture(farmB,'qr-addon-contract.json',invalid);
+    assert.equal(await access('owner-b'),false);
+  }
+  await fs.writeFile(ledgerPath,before);
+  // Ending the pilot doesn't grant access through an unbound candidate ledger.
+  process.env.FARMPRO_QR_PILOT_UNTIL='2020-01-01T00:00:00Z';
+  assert.equal(await access('owner-a'),false);
+  assert.equal(await access('owner-b'),false);
+  const ended = {...event,status:'canceled',eventId:'evt_QrAccessEnded',eventCreated:now+1,periodEnd:null};
+  assert.equal(await runWithFarm(farmB,()=>recordVerifiedQrSubscription(ended,{...verified,currentPeriodEnd:null},now+1)),'applied');
+  assert.equal(await access('owner-b'),false);
+  assert.equal((await request('owner-b','/pens/management')).status,403);
 });

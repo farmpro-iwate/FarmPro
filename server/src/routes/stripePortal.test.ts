@@ -99,3 +99,32 @@ test('HTTP authentication and caller-supplied targets are rejected before Stripe
     const response=await call('/fixture/portal',{});assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
   }finally{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
 });
+
+
+test('QR purchase preflight reports the agreed prices but never creates checkout or modifies billing',async()=>{
+  const app=express();app.use(express.json());
+  app.use('/protected',requireAuth,stripePortalRouter);
+  app.use('/fixture/:mode',(req,res,next)=>{
+    const mode=req.params.mode;
+    res.locals.authUser={...actor,name:'fixture',email:'owner@example.invalid',farmName:'fixture',active:mode!=='inactive',plan:mode==='free'?'free':'standard',role:mode==='member'?'member':'owner'};
+    next();
+  },stripePortalRouter);
+  const server=app.listen(0,'127.0.0.1');await once(server,'listening');const address=server.address();assert(address&&typeof address!=='string');
+  const call=(route:string,body:unknown)=>realFetch(`http://127.0.0.1:${address.port}${route}/qr-checkout/preflight`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const baseBefore=await fs.readFile(path.join(root,'stripeSubscriptions.json'),'utf8');
+  try {
+    assert.equal((await call('/protected',{period:'monthly'})).status,401);
+    assert.equal((await call('/fixture/inactive',{period:'monthly'})).status,401);
+    assert.equal((await call('/fixture/owner',{period:'monthly',farmId:'other'})).status,400);
+    assert.equal((await call('/fixture/owner',{period:'quarterly'})).status,400);
+    assert.deepEqual(await (await call('/fixture/free',{period:'monthly'})).json(),{available:false,code:'QR_PLAN_REQUIRED'});
+    assert.deepEqual(await (await call('/fixture/member',{period:'monthly'})).json(),{available:false,code:'QR_OWNER_REQUIRED'});
+    for (const [period,displayedAmountJpy] of [['monthly',880],['yearly',9680]] as const) {
+      const res=await call('/fixture/owner',{period});assert.equal(res.status,200);
+      assert.equal(res.headers.get('cache-control'),'no-store');
+      assert.deepEqual(await res.json(),{available:false,code:period==='monthly'?'QR_CHECKOUT_NOT_LIVE':'QR_BANK_TRANSFER_REQUIRED',period,paymentMethod:period==='monthly'?'card':'bank',displayedAmountJpy});
+    }
+    assert.equal(calls.length,0);
+    assert.equal(await fs.readFile(path.join(root,'stripeSubscriptions.json'),'utf8'),baseBefore);
+  }finally{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
+});

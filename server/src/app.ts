@@ -1,6 +1,8 @@
 import { qrPenRouter } from './routes/qrPen';
 import { runQrLegacyPromotionRepair } from './qrLegacyPromotionRepair';
 import { stripePortalRouter } from './routes/stripePortal';
+import { qrCardTestWebhook, qrCardLiveWebhook } from './routes/qrCardTest';
+import { reconcileQrCardRenewals } from './qrStripeCardTest';
 import { lineSessionRouter } from './routes/lineSession';
 import { linePreviewSignupRouter } from './routes/linePreviewSignup';
 import { linePreviewSignupPageRouter } from './routes/linePreviewSignupPage';
@@ -95,6 +97,8 @@ normalizeLegacyReportFields();
 
 app.use(cors({ origin: allowedOrigin }));
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);
+app.post('/api/stripe/qr-test-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardTestWebhook);
+app.post('/api/stripe/qr-live-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardLiveWebhook);
 app.use(express.json({ limit: '20mb' }));
 
 app.get('/api/health', (_req, res) => {
@@ -237,6 +241,9 @@ app.listen(port, () => {
   void resumeAccountWithdrawals();
   void runBankTransferExpiryCheck();
   void runAutomaticPushCheckSafely();
+  void reconcileQrCardRenewals();
+  const qrTimer=setInterval(()=>{void reconcileQrCardRenewals();},60*1000);
+  qrTimer.unref();
 
   const bankTimer = setInterval(() => {
     void runBankTransferExpiryCheck();

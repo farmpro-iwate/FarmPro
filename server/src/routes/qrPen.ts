@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { allowsQrPilot } from '../qrPilot';
+import { allowsQrManagement } from '../qrManagementAccess';
 import { readLedgerAnimals, isUnambiguous, isQrAnimalId, type LedgerAnimal } from '../qrCloudAnimals';
 import { resolveCurrentFarmQrToken, rotateCurrentFarmQrToken, revokeCurrentFarmQrTokens, currentFarmQrLabelIssued, currentFarmIssuedQrSubjects, issueCurrentFarmQrLabels, currentFarmQrPrintState, printCurrentFarmQrLabels, type PrintLabelSubject, type LabelSubject } from '../qrTokenStore';
 import { createQrPen, moveQrPenAnimal, readQrPenRoster } from '../qrPenStore';
@@ -31,14 +31,14 @@ function managementView(roster: PenRoster, rows: readonly LedgerAnimal[]) {
 export const qrPenRouter = Router();
 qrPenRouter.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-qrPenRouter.get('/access', (_req, res) => {
-  res.json({ available: allowsQrPilot(res.locals.authUser) });
+qrPenRouter.get('/access', async (_req, res) => {
+  res.json({ available: await allowsQrManagement(res.locals.authUser) });
 });
-qrPenRouter.use((_req, res, next) => {
+qrPenRouter.use(async (_req, res, next) => {
   const actor = res.locals.authUser;
   if (!actor) { res.status(401).json({ message: 'ログインを確認してください。' }); return; }
-  if (!allowsQrPilot(actor)) {
-    res.status(403).json({ message: 'QR管理試用版の対象外です。' });
+  if (!(await allowsQrManagement(actor))) {
+    res.status(403).json({ message: 'QR管理の利用対象外です。' });
     return;
   }
   next();

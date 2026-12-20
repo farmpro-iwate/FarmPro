@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isQrMarkedStripeObject } from './qrStripeCardTest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Request, Response } from 'express';
@@ -277,6 +278,11 @@ export async function stripeWebhookHandler(req: Request, res: Response) {
   }
 
   try {
+    // QR add-on events never reach the legacy amount-based base-plan handler.
+    // QR has a separate signed webhook; do not mark these events processed here.
+    if (isQrMarkedStripeObject(event.data?.object)) {
+      res.json({received:true,qrAddonIgnored:true}); return;
+    }
     await processStripeEvent(event);
     res.json({ received: true });
   } catch (error) {

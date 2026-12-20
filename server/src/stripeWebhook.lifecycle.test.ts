@@ -80,3 +80,17 @@ test('monthly renewal and cancel-at-period-end preserve Standard until the contr
   assert.equal(await getActiveSubscriptionSummary(USER_ID), null);
   assert.equal(await fs.readFile(farmPath, 'utf8'), originalData);
 });
+
+
+test('signed QR events never enter legacy base-plan amount or lifecycle processing',async()=>{
+ const users=await fs.readFile(path.join(root,'users.json'),'utf8');
+ // Even a QR-marked event using a base-plan amount cannot change that plan.
+ await sendEvent('checkout.session.completed',{client_reference_id:USER_ID,currency:'jpy',amount_total:2750,
+  subscription:'sub_qr_fixture',metadata:{farmpro_product:'qr_management'}},'evt_qr_guard_checkout');
+ await sendEvent('customer.subscription.deleted',{id:SUB_ID,status:'canceled',
+  metadata:{farmpro_product:'qr_management'}},'evt_qr_guard_deleted');
+ await sendEvent('invoice.paid',{subscription:SUB_ID,subscription_details:{metadata:{farmpro_product:'qr_management'}}},'evt_qr_guard_invoice');
+ assert.equal(await fs.readFile(path.join(root,'users.json'),'utf8'),users);
+ await assert.rejects(fs.stat(path.join(root,'stripeSubscriptions.json')),{code:'ENOENT'});
+ await assert.rejects(fs.stat(path.join(root,'stripeWebhookEvents.json')),{code:'ENOENT'});
+});
