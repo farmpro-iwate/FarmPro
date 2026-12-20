@@ -52,6 +52,12 @@ export function explainTreatmentIdentity(row: Row, ledger: LifecycleAnimalLedger
   if (birthday && birthday.slice(0, 10) !== value(animal.birthday).slice(0, 10)) {
     return '保存された生年月日と台帳の生年月日が一致しません。';
   }
+  const references = ['cattleId', 'targetCattleId', 'calfId', 'targetCalfId', 'animalId']
+    .map(key => value(row[key])).filter(Boolean);
+  if (references.length &&
+      references.some(id => ![value(animal.id), value(animal.syncId), value(animal.syncRecordId)].includes(id))) {
+    return '記録に保存された個体参照IDが台帳の個体と一致しません。番号だけで紐付けず、元の投薬記録を確認してください。';
+  }
   return '耳標番号は見つかりましたが、保存された別の識別情報が一致しません。元の記録と台帳を確認してください。';
 }
 
