@@ -1,58 +1,56 @@
-name: Verify sync release candidate against live baseline
+name: FarmPro release verification
 on:
   pull_request:
     branches:
       - release/updates-only-from-live-20261215
-    paths:
-      - '.github/workflows/verify-sync-release-candidate.yml'
-      - 'client/src/services/marketBenchmark*.ts'
-      - 'client/src/services/feedAllocationIdentity*.ts'
-      - 'client/src/services/feedInventoryApi.ts'
-      - 'client/src/services/calfProductionCost.ts'
-      - 'client/src/services/cattleSaleProductionCost.ts'
-      - 'server/src/marketBenchmark*.ts'
-      - 'server/src/routes/marketBenchmarkSync.ts'
-      - 'client/src/services/master*.ts'
-      - 'client/src/pages/MastersPage*.tsx'
-      - 'server/src/masterRecordSyncStore*.ts'
-      - 'server/src/routes/masters.ts'
-      - 'server/package.json'
-      - 'server/src/qr*.ts'
-      - 'server/src/routes/qr*.ts'
-      - 'client/src/**/Qr*.tsx'
-      - 'client/src/**/qr*.ts'
-      - 'client/src/services/legacyHistoryAnimal*.ts'
-      - 'client/src/services/salesApi*.ts'
-      - 'client/src/services/expenseAnimalLink*.ts'
-      - 'client/src/services/expensesApi*.ts'
-      - 'client/src/services/cattleAcquisitionCost*.ts'
-      - 'client/src/utils/activityRecordAnimal*.ts'
-      - 'client/src/pages/CattleDetail.tsx'
-      - 'client/src/pages/CalfDetail.tsx'
+  push:
+    branches:
+      - release/updates-only-from-live-20261215
 permissions:
   contents: read
+concurrency:
+  group: farmpro-release-verification-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   regression:
-    name: ${{ matrix.revision }} / ${{ matrix.app }}
+    name: Full regression / ${{ matrix.app }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        revision: [baseline, candidate]
         app: [server, client]
     steps:
+      # On PRs this is the proposed merge commit, not the isolated head.
+      # On release-branch pushes it is the exact commit to be deployed.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.revision == 'baseline' && github.event.pull_request.base.sha || github.event.pull_request.head.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
       - run: git rev-parse HEAD
       - run: npm ci --prefix ${{ matrix.app }}
       - if: matrix.app == 'client'
         run: npm ci --prefix server
       - run: npm --prefix ${{ matrix.app }} test
-      - if: always()
-        run: npm --prefix ${{ matrix.app }} run build
+      - run: npm --prefix ${{ matrix.app }} run build
+      - if: matrix.app == 'client'
+        name: Isolated production startup and access checks
+        run: node server/scripts/release-smoke.mjs
+  release-gate:
+    name: FarmPro release gate
+    runs-on: ubuntu-latest
+    needs: regression
+    if: always()
+    timeout-minutes: 3
+    steps:
+      - name: Fail closed unless every regression job succeeded
+        env:
+          REGRESSION_RESULT: ${{ needs.regression.result }}
+        run: test "$REGRESSION_RESULT" = success
