@@ -85,6 +85,21 @@ describe('activity store version-4 compatibility', () => {
     expect(mocks.upload).not.toHaveBeenCalled();
   });
 
+  it('RED: startup snapshot receive must not clear a calf record-sync pending state', async () => {
+    // A cloud snapshot has identical business values, but the local calf
+    // still has an unacknowledged individual record-sync mutation.
+    local.stores.calves = [{
+      id: 14, calfNumber: 'FIXTURE-1111', calvingId: 'fixture-calving',
+      cloudSyncPending: true, milkEndDate: '',
+    }];
+    cloud = structuredClone(local);
+    delete cloud.stores.calves[0].cloudSyncPending;
+    expect((await getDeviceSyncPreview()).direction).toBe('same');
+    await expect(pullCloudToLocal(cloud, 35)).rejects.toThrow('未送信');
+    expect(mocks.restore).not.toHaveBeenCalled();
+    expect(local.stores.calves[0].cloudSyncPending).toBe(true);
+  });
+
   it.each(['changed', 'cloud-only'])('版互換があっても %s の業務差分を自動上書きしない', async difference => {
     if (difference === 'changed') cloud.stores.cattle[0].name = '別端末の修正';
     else cloud.stores.cattle.push({ id: 2, name: '別端末の追加牛' });
