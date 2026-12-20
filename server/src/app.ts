@@ -1,4 +1,5 @@
 import { qrPenRouter } from './routes/qrPen';
+import { runQrLegacyPromotionRepair } from './qrLegacyPromotionRepair';
 import { stripePortalRouter } from './routes/stripePortal';
 import { lineSessionRouter } from './routes/lineSession';
 import { linePreviewSignupRouter } from './routes/linePreviewSignup';
@@ -230,6 +231,9 @@ async function runAutomaticPushCheckSafely() {
 
 app.listen(port, () => {
   console.log(`FarmPro server running at http://localhost:${port}`);
+  if (process.env.FARMPRO_QR_LEGACY_PROMOTION_REPAIR) {
+    void runQrLegacyPromotionRepair().then(result => console.log('FarmPro QR legacy promotion repair:', JSON.stringify(result)));
+  }
   void resumeAccountWithdrawals();
   void runBankTransferExpiryCheck();
   void runAutomaticPushCheckSafely();
@@ -246,3 +250,4 @@ app.listen(port, () => {
   }, 5 * 60 * 1000);
   pushTimer.unref();
 });
+
