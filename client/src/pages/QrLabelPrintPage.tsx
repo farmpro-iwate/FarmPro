@@ -8,6 +8,7 @@ import { buildFarmProQrLabelUrl } from '../utils/qrLabelPayload';
 import { createFarmProQrMatrix, qrMatrixToSvgPath } from '../utils/qrCodeMatrix';
 
 type Kind = 'pen' | 'cattle' | 'calf';
+type Category = Kind | 'growing';
 type Subject = { kind: Kind; id: string; label: string; tag?: string; name?: string; deviceReady: boolean };
 type Action = 'issue' | 'print' | 'rotate' | 'revoke';
 const isRealTag = (value?: string) => Boolean(value && !/^TEMP-/i.test(value));
@@ -16,10 +17,13 @@ function printableSubject(s: Subject, showTag: boolean, showName: boolean) {
   if (s.kind === 'pen') return s.label;
   return [showTag && isRealTag(s.tag) ? '耳標 ' + s.tag : '', showName ? s.name || '' : ''].filter(Boolean).join('　') || '個体QR';
 }
-function subjectsFor(snapshot: QrPenManagementSnapshot, kind: Kind): Subject[] {
+function subjectsFor(snapshot: QrPenManagementSnapshot, category: Category, fixedTarget: boolean): Subject[] {
+  const kind = category === 'growing' ? 'cattle' : category;
   return kind === 'pen'
     ? snapshot.pens.map(p => ({kind, id:p.id, label:p.name, deviceReady:true}))
-    : snapshot.animals.filter(p=>p.kind===kind).map(p=>({kind,id:p.id,label:p.name,tag:p.earTag,name:p.name,deviceReady:p.canPlace}));
+    : snapshot.animals.filter(p=>p.kind===kind && (kind!=='cattle'||fixedTarget||
+      (category==='growing' ? p.stage==='育成牛' : p.stage!=='育成牛')))
+      .map(p=>({kind,id:p.id,label:p.name,tag:p.earTag,name:p.name,deviceReady:p.canPlace}));
 }
 async function labelRequest(session: QrPenSession, subject: Subject, action: Action | 'status', signal?: AbortSignal) {
   if (!isQrPenSessionCurrent(session) || session.role !== 'owner') throw new Error('ログイン先を確認し、画面を開き直してください。');
@@ -53,7 +57,7 @@ export function QrLabelPrintPage() {
 
 /** Raw tokens remain only in the current screen's memory, never in storage. */
 function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
-  const [kind, setKind] = useState<Kind>(target?.kind ?? 'pen');
+  const [category, setCategory] = useState<Category>(target?.kind ?? 'pen');
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [session, setSession] = useState<QrPenSession | null>(null);
   const [selectedId, setSelectedId] = useState('');
@@ -80,7 +84,7 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
       if (snapshot.session.role !== 'owner') throw new Error('QR発行は農場の代表者のみ利用できます。');
       if (controller.signal.aborted) return;
       setSession(snapshot.session);
-      const list = subjectsFor(snapshot, kind).filter(p => p.id && p.label);
+      const list = subjectsFor(snapshot, category, Boolean(target)).filter(p => p.id && p.label);
       setSubjects(list);
       if (target) {
         const id = matchQrLabelTarget(target, snapshot);
@@ -90,7 +94,7 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
     })().catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '取得できませんでした。'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [kind, target]);
+  }, [category, target]);
 
   const chosen = subjects.find(s => s.id === selectedId);
   const chosenReady = Boolean(chosen?.deviceReady);
@@ -165,8 +169,8 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
         <Typography variant="h5" fontWeight={900}>QR発行・印刷</Typography>
         {!target && <>
           <Button component={RouterLink} to="/qr-management/labels?batch=1" variant="contained" size="large" sx={{minHeight:48}}>まとめて発行・印刷</Button>
-          <TextField select label="QRの種類" value={kind} disabled={loading} onChange={e => { setKind(e.target.value as Kind); setToken(''); }} fullWidth>
-            <MenuItem value="pen">牛房QR</MenuItem><MenuItem value="cattle">牛台帳・個体QR</MenuItem><MenuItem value="calf">子牛台帳・個体QR</MenuItem>
+          <TextField select label="QRの種類" value={category} disabled={loading} onChange={e => { setCategory(e.target.value as Category); setToken(''); }} fullWidth>
+            <MenuItem value="pen">牛房QR</MenuItem><MenuItem value="cattle">繁殖牛・個体QR</MenuItem><MenuItem value="growing">育成牛・個体QR</MenuItem><MenuItem value="calf">子牛・個体QR</MenuItem>
           </TextField>
           <TextField select label="発行対象" value={selectedId} onChange={e => {
             setSelectedId(e.target.value); setToken(''); setError(''); setNotice(''); setStatus(null); setConfirmation(null);
@@ -206,7 +210,7 @@ function QrLabelScreen({ target }: { target: QrLabelTarget | null }) {
         </Paper>
       )}
       {chosen && chosenReady && <Stack className="qr-controls" spacing={1} sx={{my:2}}>
-        {kind !== 'pen' && (issued === false || !!path) && <Box component="details" sx={{color:'text.secondary'}}>
+        {category !== 'pen' && (issued === false || !!path) && <Box component="details" sx={{color:'text.secondary'}}>
           <Typography component="summary" sx={{cursor:'pointer',py:1}}>ラベル表示設定</Typography>
           <FormControlLabel control={<Switch checked={showTag} onChange={(_, value) => setShowTag(value)} />} label="耳標番号を印刷する" />
           <FormControlLabel control={<Switch checked={showName} onChange={(_, value) => setShowName(value)} />} label="名号を印刷する" />

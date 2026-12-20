@@ -4,11 +4,11 @@ import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogAct
 import { Link as RouterLink } from 'react-router-dom';
 import { isQrPenSessionCurrent } from '../services/qrPenManagementApi';
 import { issueQrBatch, loadQrBatchView, MAX_QR_BATCH, qrBatchKey, qrBatchPages,
-  type QrBatchKind, type QrBatchLabel, type QrBatchSubject, type QrBatchView } from '../services/qrBatchLabels';
+  type QrBatchGroup, type QrBatchLabel, type QrBatchSubject, type QrBatchView } from '../services/qrBatchLabels';
 import { QR_BATCH_PRINT_STYLE } from '../utils/qrBatchPrintStyle';
 
-const GROUPS: ReadonlyArray<{kind:QrBatchKind;name:string}>=[
-  {kind:'cattle',name:'牛台帳'},{kind:'calf',name:'子牛台帳'},{kind:'pen',name:'牛房'},
+const GROUPS: ReadonlyArray<{kind:QrBatchGroup;name:string}>=[
+  {kind:'cattle',name:'繁殖牛台帳'},{kind:'growing',name:'育成牛台帳'},{kind:'calf',name:'子牛台帳'},{kind:'pen',name:'牛房'},
 ];
 export function QrBatchLabelPrintPage() {
   const [view,setView]=useState<QrBatchView|null>(null);
@@ -112,9 +112,8 @@ export function QrBatchLabelPrintPage() {
           </Stack>
         </Paper>
         {GROUPS.map(group=>{
-          const rows=view.subjects.filter(s=>s.kind===group.kind);
+          const rows=view.subjects.filter(s=>s.group===group.kind);
           const count=rows.filter(s=>selected.has(qrBatchKey(s))).length;
-          if(!rows.length)return null;
           return <Paper key={group.kind} variant="outlined" sx={{p:1.5}}>
             <Stack spacing={0.5}>
               <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap">
@@ -123,6 +122,9 @@ export function QrBatchLabelPrintPage() {
                   indeterminate={count>0&&count<rows.length} disabled={!ready||!rows.length}
                   onChange={(_,v)=>toggle(rows,v)}/>} label={group.name+'をすべて選ぶ'}/>
               </Stack>
+              {group.kind==='growing'&&Boolean(view.unavailableGrowingCount)&&
+                <Alert severity="warning">端末の育成牛のうち{view.unavailableGrowingCount}件は、照合・管理状態により現在QRを発行できません。</Alert>}
+              {!rows.length&&<Typography variant="body2" color="text.secondary">対象なし</Typography>}
               <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',sm:'repeat(2,minmax(0,1fr))'},gap:0.5}}>
                 {rows.map(s=>{
                   const key=qrBatchKey(s),issued=view.issued.has(key);

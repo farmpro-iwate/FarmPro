@@ -4,9 +4,10 @@ import { createFarmProQrMatrix, qrMatrixToSvgPath } from '../utils/qrCodeMatrix'
 
 export type QrBatchKind = 'pen' | 'cattle' | 'calf';
 export type QrBatchRef = {kind:QrBatchKind; recordId:string};
-export type QrBatchSubject = QrBatchRef & {label:string; identity:string};
+export type QrBatchGroup = QrBatchKind | 'growing';
+export type QrBatchSubject = QrBatchRef & {label:string; identity:string; group:QrBatchGroup};
 export type QrBatchLabel = QrBatchSubject & {path:string};
-export type QrBatchView = {session:QrPenSession; subjects:QrBatchSubject[]; issued:Set<string>; revision:string; excludedCount:number};
+export type QrBatchView = {session:QrPenSession; subjects:QrBatchSubject[]; issued:Set<string>; revision:string; excludedCount:number; unavailableGrowingCount?:number};
 export const MAX_QR_BATCH = 500;
 export const QR_LABELS_PER_PAGE = 6;
 export const qrBatchKey = (r:QrBatchRef) => r.kind + ':' + r.recordId;
@@ -15,14 +16,14 @@ const real = (v:string) => Boolean(v && !/^TEMP-/i.test(v));
 /** Only current, server/device-verified animals are eligible. */
 export function qrBatchSubjects(snapshot:QrPenManagementSnapshot):QrBatchSubject[] {
   const pens:QrBatchSubject[] = snapshot.pens.map(p => ({
-    kind:'pen', recordId:p.id, label:p.name, identity:JSON.stringify([p.id,p.name]),
+    kind:'pen', group:'pen', recordId:p.id, label:p.name, identity:JSON.stringify([p.id,p.name]),
   }));
   const animals:QrBatchSubject[] = snapshot.animals.filter(a=>a.canPlace).map(a => ({
-    kind:a.kind, recordId:a.id, label:[real(a.earTag) ? '耳標 ' + a.earTag : '', a.name].filter(Boolean).join('　'),
+    kind:a.kind, group:a.kind==='cattle'&&a.stage==='育成牛'?'growing':a.kind, recordId:a.id, label:[real(a.earTag) ? '耳標 ' + a.earTag : '', a.name].filter(Boolean).join('　'),
     identity:JSON.stringify([a.id,a.localId,a.syncId,a.animalUid ?? '',a.earTag,a.identificationNumber,a.name,a.birthday,a.sex]),
   }));
-  const rank:Record<QrBatchKind,number>={cattle:0,calf:1,pen:2};
-  return [...pens,...animals].sort((a,b)=>rank[a.kind]-rank[b.kind] || a.label.localeCompare(b.label,'ja',{numeric:true}));
+  const rank:Record<QrBatchGroup,number>={cattle:0,growing:1,calf:2,pen:3};
+  return [...pens,...animals].sort((a,b)=>rank[a.group]-rank[b.group] || a.label.localeCompare(b.label,'ja',{numeric:true}));
 }
 export function qrBatchPages<T>(labels:readonly T[]):T[][] {
   const pages:T[][]=[];
@@ -59,7 +60,7 @@ export async function loadQrBatchView(signal?:AbortSignal):Promise<QrBatchView> 
   const session=snapshot.session;
   const body=await request(session,'print-state',signal) as {subjects?:unknown;revision?:unknown};
   if (!Array.isArray(body?.subjects)||!body.subjects.every(validRef)||typeof body.revision!=='string'||!/^[a-f0-9]{64}$/.test(body.revision)) throw new Error('発行済みのQR一覧を確認できませんでした。');
-  return {session,subjects:qrBatchSubjects(snapshot),issued:new Set(body.subjects.map(qrBatchKey)),revision:body.revision,excludedCount:snapshot.excludedCount};
+  return {session,subjects:qrBatchSubjects(snapshot),issued:new Set(body.subjects.map(qrBatchKey)),revision:body.revision,excludedCount:snapshot.excludedCount,unavailableGrowingCount:snapshot.unavailableGrowingCount};
 }
 /** Revalidate the selection just before the atomic request. Normal printing
  * never rotates a token; explicit rotation requires a confirmed issued selection. */
@@ -72,7 +73,7 @@ export async function issueQrBatch(session:QrPenSession, selected:readonly QrBat
   if (snapshot.session.token!==session.token||snapshot.session.userId!==session.userId||snapshot.session.farmId!==session.farmId)
     throw new Error('ログイン先の農場が変更されました。発行は中止しました。');
   const now=new Map(qrBatchSubjects(snapshot).map(p=>[qrBatchKey(p),p]));
-  if (selected.some(s=>now.get(qrBatchKey(s))?.identity!==s.identity))
+  if (selected.some(s=>now.get(qrBatchKey(s))?.identity!==s.identity||now.get(qrBatchKey(s))?.group!==s.group))
     throw new Error('台帳または牛房の情報が変わりました。発行は中止しました。最新の一覧をご確認ください。');
   if (signal?.aborted) throw new Error('QR発行を中止しました。');
   const refs=selected.map(({kind,recordId})=>({kind,recordId,issued:options?.issued.has(qrBatchKey({kind,recordId}))??false}));

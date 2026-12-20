@@ -112,3 +112,22 @@ it('requires confirmation and a current revision for explicit batch rotation',as
   expect(await screen.findByRole('button',{name:'まとめて印刷する'})).toBeInTheDocument();
   expect(mocks.fetch.mock.calls.filter(([url])=>String(url).endsWith('/batch-print'))).toHaveLength(1);
 });
+
+it('selects growing cattle independently while preserving the existing cattle QR reference',async()=>{
+  const grown={...animals[0],stage:'育成牛' as const};
+  mocks.snapshot.mockResolvedValue({...snapshot,animals:[grown,...animals.slice(1)],unavailableGrowingCount:1});
+  mocks.fetch.mockImplementation(async (url:string,options:RequestInit)=>{
+    if(url.endsWith('/print-state'))return {ok:true,json:async()=>({subjects:[{kind:'cattle',recordId:grown.id}],revision:'f'.repeat(64)})};
+    expect(JSON.parse(String(options.body)).subjects).toEqual([{kind:'cattle',recordId:grown.id,issued:true}]);
+    return {ok:true,json:async()=>({labels:[{kind:'cattle',recordId:grown.id,token:token(0)}]})};
+  });
+  open();
+  expect(await screen.findByText('育成牛台帳（1件）')).toBeInTheDocument();
+  expect(screen.getByText('繁殖牛台帳（5件）')).toBeInTheDocument();
+  expect(screen.getByText(/端末の育成牛のうち1件/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox',{name:'育成牛台帳をすべて選ぶ'}));
+  fireEvent.click(screen.getByRole('button',{name:'1件のQRを表示する'}));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button',{name:'表示する'}));
+  expect(await screen.findByRole('button',{name:'まとめて印刷する'})).toBeInTheDocument();
+  expect(mocks.fetch.mock.calls.filter(([url])=>String(url).endsWith('/batch-print'))).toHaveLength(1);
+});

@@ -1,7 +1,7 @@
 import { getAuthToken, getStoredAuthUser, type AuthUser } from './authClient';
 import { getAllRecords } from '../storage/repository';
 import type { StoredRecord } from '../storage/types';
-import type { Cattle } from '../types/cattle';
+import type { Cattle, CattleStage } from '../types/cattle';
 import type { Calf } from '../types/calf';
 import { isQrServerAnimal, resolveQrPenAnimalsForDevice, type QrServerAnimal } from '../utils/qrPenIdentity';
 
@@ -9,10 +9,12 @@ export type QrPenSession = { userId: string; farmId: string; token: string; plan
 type Identity = { earTag: string; identificationNumber: string; name: string; birthday: string; sex: string };
 export type QrManagementPen = { id: string; name: string; placementCount: number; unverifiedCount: number };
 export type QrRemoteCandidate = QrServerAnimal & Identity & { active: boolean; fromPenId: string | null };
-export type QrPlacementCandidate = QrRemoteCandidate & { localId: number; canPlace: boolean };
+export type QrPlacementCandidate = QrRemoteCandidate & { localId: number; canPlace: boolean; stage?: CattleStage };
 export type QrPenManagementSnapshot = {
   session: QrPenSession; revision: number; pens: QrManagementPen[]; animals: QrPlacementCandidate[];
   excludedCount: number;
+  /** Locally registered growing cattle that are not currently eligible for QR issuance. */
+  unavailableGrowingCount?: number;
 };
 
 const base = '/api/qr-management/pens';
@@ -69,7 +71,8 @@ function resolveCandidate(animal: QrRemoteCandidate, cattle: readonly LocalCattl
   const localActive = !local.lifecycle?.death && (animal.kind === 'cattle' ||
     (['販売予定', '育成中', '繁殖候補として留保'].includes((local as Calf).managementStatus) && !(local as Calf).promotedCattleId && !(local as Calf).promotedAt));
   // An already placed terminal animal may be removed but never put into a new pen.
-  return { ...animal, localId: match.id, canPlace: animal.active && localActive };
+  return { ...animal, localId: match.id, canPlace: animal.active && localActive,
+    ...(animal.kind === 'cattle' ? { stage: (local as Cattle).stage === '育成牛' ? '育成牛' : '繁殖牛' } : {}) };
 }
 
 function parseView(raw: unknown): { revision: number; pens: QrManagementPen[]; animals: QrRemoteCandidate[]; excludedCount: number } {
@@ -116,7 +119,13 @@ export async function getQrPenManagementSnapshot(signal?: AbortSignal): Promise<
     duplicateLocal.set(key, (duplicateLocal.get(key) || 0) + 1);
   }
   const animals = matched.filter(a => duplicateLocal.get(a.kind + ':' + a.localId) === 1 && (a.canPlace || a.fromPenId !== null));
-  return { session, revision: view.revision, pens: view.pens, animals, excludedCount: view.excludedCount + view.animals.length - animals.length };
+  // Stage is display metadata read from the matched device cattle ledger.
+  // It must never change stable QR identity or create a second record.
+  const eligibleGrowing = new Set(animals.filter(a => a.kind === 'cattle' && a.stage === '育成牛' && a.canPlace).map(a => a.localId));
+  const unavailableGrowingCount = cattle.filter(c => c.stage === '育成牛' && !c.deletedAt && !c.lifecycle?.death &&
+    !eligibleGrowing.has(c.id)).length;
+  return { session, revision: view.revision, pens: view.pens, animals, excludedCount: view.excludedCount + view.animals.length - animals.length,
+    unavailableGrowingCount };
 }
 function requireOwner(snapshot: QrPenManagementSnapshot) {
   assertSession(snapshot.session);
