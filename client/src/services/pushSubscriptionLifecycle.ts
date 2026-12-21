@@ -15,20 +15,32 @@ export async function withDevicePushLock<T>(task: () => Promise<T>): Promise<T> 
   return result;
 }
 
-export async function readDevicePushEnabled(): Promise<boolean> {
-  try {
-    if (typeof caches === 'undefined') return false;
-    return (await (await caches.open(CONTROL_CACHE)).match(CONTROL_PATH))?.headers.get('X-FarmPro-Push') === 'on';
-  } catch { return false; }
+export function validDevicePushBinding(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
-export async function writeDevicePushEnabled(enabled: boolean): Promise<boolean> {
+export async function readDevicePushBinding(): Promise<string | null> {
   try {
-    if (typeof caches === 'undefined') return false;
-    // SW and window use the same durable origin-local gate. Missing or
-    // unreadable state is disabled (also protects pre-upgrade subscriptions).
-    await (await caches.open(CONTROL_CACHE)).put(CONTROL_PATH,
-      new Response(null, { headers: { 'X-FarmPro-Push': enabled ? 'on' : 'off' } }));
+    if (typeof caches === 'undefined') return null;
+    const control = await (await caches.open(CONTROL_CACHE)).match(CONTROL_PATH);
+    const binding = control?.headers.get('X-FarmPro-Push-Binding');
+    return control?.headers.get('X-FarmPro-Push') === 'on' && validDevicePushBinding(binding)
+      ? binding : null;
+  } catch { return null; }
+}
+
+export async function readDevicePushEnabled(): Promise<boolean> {
+  return Boolean(await readDevicePushBinding());
+}
+
+export async function writeDevicePushEnabled(enabled: boolean, binding?: string): Promise<boolean> {
+  try {
+    if (typeof caches === 'undefined' || (enabled && !validDevicePushBinding(binding))) return false;
+    // SW and window share a durable account/registration-bound gate. Missing
+    // or unreadable binding is disabled, including pre-upgrade subscriptions.
+    const headers = new Headers({ 'X-FarmPro-Push': enabled ? 'on' : 'off' });
+    if (enabled && binding) headers.set('X-FarmPro-Push-Binding', binding);
+    await (await caches.open(CONTROL_CACHE)).put(CONTROL_PATH, new Response(null, { headers }));
     return true;
   } catch { return false; }
 }

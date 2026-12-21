@@ -206,3 +206,46 @@ test('Dated push alerts use the same seven-day overdue visibility as the app wit
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'farms/paid-farm/schedules.json'), 'utf8')), rows);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'farms/paid-farm/vaccines.json'), 'utf8')), vaccines);
 });
+
+test('Two real account subscriptions receive only their own 1/2 alert counts and registration binding', async () => {
+  const s = await request(standard, '/subscribe', subscription(standard, 's'));
+  const p = await request(pro, '/subscribe', subscription(pro, 'p'));
+  assert.equal(s.status, 200);
+  assert.equal(p.status, 200);
+  const sb = (await s.json()).deliveryBinding;
+  const pb = (await p.json()).deliveryBinding;
+  assert.match(sb, /^[a-f0-9]{64}$/);
+  assert.match(pb, /^[a-f0-9]{64}$/);
+  assert.notEqual(sb, pb);
+  assert.deepEqual(await (await request(standard, '/status', { endpoint: endpoint('s') })).json(),
+    { subscribed: true, deliveryBinding: sb });
+  assert.deepEqual(await (await request(standard, '/status', { endpoint: endpoint('p') })).json(),
+    { subscribed: false });
+  const schedule = (id: number) => ({ id, dueDate: day, status: '未完了' });
+  await save('farms/paid-farm/schedules-sync.json', [schedule(1)]);
+  await save('farms/other-farm/schedules-sync.json', [schedule(1), schedule(2)]);
+  const delivered: Record<string, { title: string, deliveryBinding: string }> = {};
+  assert.deepEqual(await runAutomaticPushAlertCheck(false, morning, async (item, raw) => {
+    const data = JSON.parse(raw);
+    delivered[item.endpoint] = { title: data.title, deliveryBinding: data.deliveryBinding };
+    assert(!raw.includes(item.farmId));
+  }), { notifiedFarms: 2 });
+  assert.deepEqual(delivered, {
+    [endpoint('s')]: { title: 'FarmPro アラート 1件', deliveryBinding: sb },
+    [endpoint('p')]: { title: 'FarmPro アラート 2件', deliveryBinding: pb },
+  });
+  let repeat = 0;
+  await runAutomaticPushAlertCheck(false, morning, async () => { repeat += 1; });
+  assert.equal(repeat, 0);
+  const changed = await request(pro, '/subscribe', subscription(pro, 's'));
+  const cb = (await changed.json()).deliveryBinding;
+  assert.notEqual(cb, sb);
+  assert.notEqual(cb, pb);
+  assert.deepEqual(await (await request(standard, '/status', { endpoint: endpoint('s') })).json(),
+    { subscribed: false });
+  let stale = 0;
+  assert.equal((await sendPushToFarm(pro.farmId, payload, {
+    endpoint: endpoint('s'), binding: sb, transport: async () => { stale += 1; },
+  })).sent, 0);
+  assert.equal(stale, 0);
+});

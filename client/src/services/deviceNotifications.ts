@@ -1,6 +1,7 @@
 import { getAuthToken, getStoredAuthUser } from './authClient';
 import {
   devicePushSupported, pushRegistration, readDevicePushEnabled, writeDevicePushEnabled,
+  readDevicePushBinding, validDevicePushBinding,
   stopDevicePushSubscription, stopDevicePushWithinLock, withDevicePushLock,
 } from './pushSubscriptionLifecycle';
 export type DevicePushState = 'active' | 'inactive' | 'unknown';
@@ -49,7 +50,8 @@ export async function getDevicePushState(): Promise<DevicePushState> {
   return withDevicePushLock<DevicePushState>(async () => {
     if (getAuthToken() !== token) return 'inactive';
     try {
-      if (!await readDevicePushEnabled()) return 'inactive';
+      const binding = await readDevicePushBinding();
+      if (!binding) return 'inactive';
       const registration = await pushRegistration();
       const subscription = await registration?.pushManager.getSubscription();
       if (!subscription) return 'inactive';
@@ -59,7 +61,8 @@ export async function getDevicePushState(): Promise<DevicePushState> {
       });
       if (getAuthToken() !== token) return 'inactive';
       if (!response.ok) return 'unknown';
-      return (await response.json())?.subscribed === true ? 'active' : 'inactive';
+      const result = await response.json();
+      return result?.subscribed === true && result.deliveryBinding === binding ? 'active' : 'inactive';
     } catch { return 'unknown'; }
   }).catch(() => 'unknown' as const);
 }
@@ -104,17 +107,22 @@ export async function registerServerPushSubscription() {
       await stopDevicePushWithinLock(token);
       return false;
     }
+    let binding: string;
     try {
       const response = await pushFetch('/api/push-notifications/subscribe', {
         method: 'POST', headers: authHeaders(token), body: JSON.stringify(subscription.toJSON()),
       });
       if (!response.ok) throw new Error('プッシュ通知の端末登録に失敗しました');
+      const result = await response.json();
+      if (result?.subscribed !== true || !validDevicePushBinding(result.deliveryBinding))
+        throw new Error('プッシュ通知の端末照合に失敗しました');
+      binding = result.deliveryBinding;
     } catch {
       // A failed response may have been committed on the server.
       await stopDevicePushWithinLock(token);
       throw new Error('プッシュ通知の端末登録を確認できませんでした。再登録してください。');
     }
-    if (getAuthToken() !== token || !paidPushAllowed() || !await writeDevicePushEnabled(true)) {
+    if (getAuthToken() !== token || !paidPushAllowed() || !await writeDevicePushEnabled(true, binding)) {
       await stopDevicePushWithinLock(token);
       return false;
     }

@@ -52,7 +52,10 @@ self.addEventListener('push', (event) => {
     // for missing, invalid or unreadable opt-in state.
     try {
       const control = await (await caches.open(PUSH_CONTROL_CACHE)).match(PUSH_CONTROL_PATH);
-      if (control?.headers.get('X-FarmPro-Push') !== 'on') return;
+      const binding = control?.headers.get('X-FarmPro-Push-Binding');
+      if (control?.headers.get('X-FarmPro-Push') !== 'on' ||
+          typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding) ||
+          payload.deliveryBinding !== binding) return;
     } catch { return; }
     await self.registration.showNotification(title, options);
   })());

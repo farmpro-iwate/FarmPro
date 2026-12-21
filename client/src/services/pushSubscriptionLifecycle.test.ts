@@ -7,6 +7,7 @@ describe('device push stop', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   let getSubscription: ReturnType<typeof vi.fn>;
   const endpoint = 'https://example.invalid/device';
+  const binding = 'a'.repeat(64);
   const restore: Array<() => void> = [];
   beforeEach(() => {
     marker = undefined;
@@ -23,8 +24,15 @@ describe('device push stop', () => {
     vi.stubGlobal('fetch', fetchMock);
   });
   afterEach(() => { vi.unstubAllGlobals(); restore.splice(0).forEach(fn => fn()); });
+  it('fails closed for an absent or malformed registration binding', async () => {
+    expect(await writeDevicePushEnabled(true)).toBe(false);
+    expect(await writeDevicePushEnabled(true, 'wrong')).toBe(false);
+    expect(await readDevicePushEnabled()).toBe(false);
+    expect(await writeDevicePushEnabled(true, binding)).toBe(true);
+    expect(await readDevicePushEnabled()).toBe(true);
+  });
   it('disables marker first, removes exactly this endpoint with old token', async () => {
-    await writeDevicePushEnabled(true);
+    await writeDevicePushEnabled(true, binding);
     unsubscribe.mockImplementation(async () => {
       expect(await readDevicePushEnabled()).toBe(false); return true;
     });

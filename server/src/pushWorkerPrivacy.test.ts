@@ -9,6 +9,8 @@ test('service worker does not display farm notifications when opt-in is absent o
   const displayed: string[] = [];
   const deleted: string[] = [];
   let marker: 'on' | 'off' | undefined;
+  const binding = 'a'.repeat(64);
+  let storedBinding: string | undefined;
   let fail = false;
   runInNewContext(src, {
     self: {
@@ -18,15 +20,15 @@ test('service worker does not display farm notifications when opt-in is absent o
     },
     caches: {
       open: async () => ({
-        match: async () => { if (fail) throw Error('cache unavailable'); return marker ? { headers: { get: () => marker } } : undefined; },
+        match: async () => { if (fail) throw Error('cache unavailable'); return marker ? { headers: { get: (key: string) => key === 'X-FarmPro-Push' ? marker : storedBinding } } : undefined; },
       }),
       keys: async () => ['farmpro-app-v5', 'farmpro-push-control-v1', 'old-cache'],
       delete: async (key: string) => { deleted.push(key); },
     },
   });
-  async function push() {
+  async function push(deliveryBinding = binding) {
     let work: Promise<unknown> | undefined;
-    events.get('push')!({ data: { json: () => ({ title: 'FarmPro アラート 2件' }) }, waitUntil: (p: Promise<unknown>) => { work = p; } });
+    events.get('push')!({ data: { json: () => ({ title: 'FarmPro アラート 2件', deliveryBinding }) }, waitUntil: (p: Promise<unknown>) => { work = p; } });
     await work;
   }
   await push();
@@ -34,6 +36,10 @@ test('service worker does not display farm notifications when opt-in is absent o
   fail = true; await push();
   assert.deepEqual(displayed, []);
   fail = false; marker = 'on'; await push();
+  storedBinding = binding;
+  await push('b'.repeat(64)); // queued message from another registration
+  assert.deepEqual(displayed, []);
+  await push();
   assert.deepEqual(displayed, ['FarmPro アラート 2件']);
   let activation: Promise<unknown> | undefined;
   events.get('activate')!({ waitUntil: (p: Promise<unknown>) => { activation = p; } });

@@ -71,7 +71,7 @@ function storeAuth(result: AuthResponse): AuthUser {
   const previous = readStoredAuthUserRaw();
   const previousToken = getAuthToken();
   // Direct sign-in must not inherit another account's endpoint.
-  if (previousToken && (!previous || previous.id !== user.id || previous.farmId !== user.farmId))
+  if (!previousToken || !previous || previous.id !== user.id || previous.farmId !== user.farmId)
     void stopDevicePushSubscription(previousToken);
   rememberCurrentFarmBeforeSwitch();
   clearInvalidLegacyDbClaim();

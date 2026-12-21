@@ -113,6 +113,12 @@ export function SettingsPage() {
     setNotificationMessage('');
     try {
       if (notificationStatus === 'granted') {
+        if (pushState === 'active') {
+          // Testing an existing registration must not rotate its binding.
+          await sendServerPushTest(10);
+          setNotificationMessage('10秒後にサーバー通知を送ります。FarmProを閉じて通知が届くか確認してください。');
+          return;
+        }
         const registered = await registerServerPushSubscription();
         if (!registered) {
           setPushState('inactive');
@@ -120,12 +126,7 @@ export function SettingsPage() {
           return;
         }
         setPushState('active');
-        if (pushState === 'active') {
-          await sendServerPushTest(10);
-          setNotificationMessage('10秒後にサーバー通知を送ります。FarmProを閉じて通知が届くか確認してください。');
-        } else {
-          setNotificationMessage('この端末の自動通知を有効にしました。テスト通知も確認できます。');
-        }
+        setNotificationMessage('この端末の自動通知を有効にしました。テスト通知も確認できます。');
         return;
       }
 
