@@ -34,7 +34,7 @@ import { calvingsRouter } from './routes/calvings';
 import { marketShippingPlanRouter } from './routes/marketShippingPlan';
 import { farmSettingsRouter } from './routes/farmSettings';
 import { alertSettingsRouter } from './routes/alertSettings';
-import { pushNotificationsRouter } from './routes/pushNotifications';
+import { getSubscribedFarmIds, pushNotificationsRouter } from './routes/pushNotifications';
 import settingsRouter from './routes/settings';
 import { mastersRouter } from './routes/masters';
 import { authRouter } from './routes/auth';
@@ -56,7 +56,8 @@ import { requireOperator } from './operatorAccess';
 import { normalizeLegacyReportFields } from './normalizeLegacyData';
 import { stripeWebhookHandler, getActiveSubscriptionSummary } from './stripeWebhook';
 import { updateUserPlanById } from './authStore';
-import { runAutomaticPushAlertCheck } from './automaticPushAlerts';
+import { collectFarmAlerts, runAutomaticPushAlertCheck } from './automaticPushAlerts';
+import { runWithFarm } from './farmContext';
 import {
   expireEndedBankTransferContracts,
   expireOverdueBankTransferApplications,
@@ -185,6 +186,20 @@ app.use('/api/account-withdrawals', accountWithdrawalsRouter);
 // This inspection route authenticates without creating missing data stores.
 app.use('/api/animal-uid-migration', animalUidMigrationRouter);
 app.use('/api', requireAuth);
+// Acceptance-only diagnostics; do not include endpoints, credentials or record titles.
+const fixtureLabels: Record<string, { label: string; expected: number }> = {
+  'farm-device-iphone-test': { label: 'iphone-standard', expected: 1 },
+  'farm-device-android-test': { label: 'android-pro', expected: 2 },
+};
+app.use('/api/push-notifications', (req, res, next) => {
+  const farm = fixtureLabels[res.locals.authUser?.farmId || ''];
+  if (!farm) { res.sendStatus(403); return; }
+  const operation = req.path.replace(/\\/$/, '');
+  if (['/subscribe', '/unsubscribe', '/status', '/test'].includes(operation)) {
+    res.on('finish', () => console.log('PUSH_DEVICE_OPERATION:', farm.label, operation, res.statusCode));
+  }
+  next();
+});
 app.use('/api/qr-management', qrPenRouter);
 app.use('/api/sale-statement-document-ai', saleStatementDocumentAiRouter);
 app.use('/api/feed-document-ai', feedDocumentAiRouter);
@@ -259,6 +274,12 @@ async function runBankTransferExpiryCheck() {
 
 async function runAutomaticPushCheckSafely() {
   try {
+    for (const farmId of await getSubscribedFarmIds()) {
+      const fixture = fixtureLabels[farmId];
+      if (!fixture) throw new Error('PUSH_DEVICE_UNKNOWN_FARM');
+      const alerts = await runWithFarm(farmId, () => collectFarmAlerts());
+      console.log('PUSH_DEVICE_CHECK:', fixture.label, 'expected=' + fixture.expected, 'count=' + alerts.length);
+    }
     const result = await runAutomaticPushAlertCheck();
     const notifiedFarms = result.notifiedFarms ?? 0;
     if (notifiedFarms > 0) {

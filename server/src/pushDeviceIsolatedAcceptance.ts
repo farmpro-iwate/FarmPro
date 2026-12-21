@@ -42,10 +42,11 @@ for (let i = 0; i < fixtures.length; i++) {
         await syncSchedule(id, { id, title: '通知試験の架空予定 ' + j, scheduleType: 'その他',
           dueDate: jstPushDate().date, status: '未完了', note: '実データではありません' });
       }
-      const alerts = await collectFarmAlerts(jstPushDate().date);
-      if (alerts.length !== f.count) throw Error('PUSH_DEVICE_FIXTURE_ALERT_COUNT');
     });
   }
+  const count = (await runWithFarm(f.farmId, () => collectFarmAlerts(jstPushDate().date))).length;
+  console.log('PUSH_DEVICE_FIXTURE:', f.plan, 'expected=' + f.count, 'count=' + count);
+  if (count !== f.count) throw Error('PUSH_DEVICE_FIXTURE_ALERT_COUNT');
 }
 console.log('PUSH_DEVICE_SANDBOX_READY: 2 synthetic farms; no live billing credentials; expected schedules 1 and 2');
 await import('./app');

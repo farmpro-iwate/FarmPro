@@ -13,7 +13,7 @@ type ClientPushSubscription = {
 type SavedSubscription = Account & {
   endpoint: string; expirationTime?: number | null;
   keys: { p256dh: string; auth: string };
-  createdAt: string; updatedAt: string;
+  createdAt: string; updatedAt: string; registrationNonce?: string;
 };
 type SubscriptionFile = { subscriptions: SavedSubscription[] };
 type VapidKeys = { publicKey: string; privateKey: string };
@@ -22,6 +22,7 @@ type SendOptions = {
   userId?: string;
   endpoint?: string;
   deliveryDate?: string;
+  binding?: string;
   /** Inject only from isolated tests, never from an HTTP request. */
   transport?: (subscription: SavedSubscription, payload: string) => Promise<unknown>;
 };
@@ -67,9 +68,17 @@ function validSubscription(item: SavedSubscription) {
     typeof item.keys?.p256dh === 'string' && typeof item.keys?.auth === 'string' &&
     (!item.expirationTime || item.expirationTime > Date.now());
 }
+// Opaque per-registration proof, never expose the endpoint or farm ID in a notification.
+// The old-format rows have a deterministic binding, but clients still need to opt in.
+function deliveryBinding(item: SavedSubscription) {
+  return crypto.createHash('sha256').update(JSON.stringify([
+    item.farmId, item.userId, item.endpoint, item.keys.p256dh, item.keys.auth,
+    item.updatedAt, item.registrationNonce ?? '',
+  ])).digest('hex');
+}
 function matches(a: SavedSubscription, b: SavedSubscription) {
   return a.endpoint === b.endpoint && accountKey(a) === accountKey(b) &&
-    a.updatedAt === b.updatedAt && a.keys?.p256dh === b.keys?.p256dh && a.keys?.auth === b.keys?.auth;
+    a.updatedAt === b.updatedAt && a.registrationNonce === b.registrationNonce && a.keys?.p256dh === b.keys?.p256dh && a.keys?.auth === b.keys?.auth;
 }
 async function writeSubscriptions(root: string, file: SubscriptionFile) {
   // Called only under the lifecycle lock, using the latest file contents.
@@ -102,7 +111,8 @@ async function eligibleSubscriptions(farmId?: string, options: SendOptions = {})
   for (const item of file.subscriptions) {
     if (!validSubscription(item) || counts.get(item.endpoint) !== 1 || !eligible.has(accountKey(item)) ||
       (farmId && item.farmId !== farmId) || (options.userId && item.userId !== options.userId) ||
-      (options.endpoint && item.endpoint !== options.endpoint)) continue;
+      (options.endpoint && item.endpoint !== options.endpoint) ||
+      (options.binding && deliveryBinding(item) !== options.binding)) continue;
     unique.set(item.endpoint, item);
   }
   return [...unique.values()];
@@ -167,14 +177,15 @@ export async function sendPushToFarm(farmId: string, input: PushPayload, options
   const transport = options.transport || ((item, payload) => webpush.sendNotification({
     endpoint: item.endpoint, keys: item.keys,
   }, payload, { TTL: 3600, timeout: 15000 }));
-  const payload = JSON.stringify({
-    title: input.title, body: input.body,
-    url: input.url || '/alerts', tag: input.tag || 'farmpro-alert-summary',
-  });
   let sent = 0, failed = 0, pending = false;
   for (const item of targets) {
     if (!await reserveCurrentSubscription(item, options.deliveryDate)) continue;
     try {
+      const payload = JSON.stringify({
+        title: input.title, body: input.body,
+        url: input.url || '/alerts', tag: input.tag || 'farmpro-alert-summary',
+        deliveryBinding: deliveryBinding(item),
+      });
       await transport(item, payload);
       sent += 1;
     } catch (error: any) {
@@ -235,18 +246,60 @@ router.post('/subscribe', async (req, res) => {
       const next: SavedSubscription = {
         ...account, endpoint, expirationTime: subscription.expirationTime ?? null,
         keys: { p256dh, auth }, createdAt: previous?.createdAt || now, updatedAt: now,
+        registrationNonce: crypto.randomBytes(32).toString('hex'),
       };
       // A device may be reassigned via an authenticated registration. Keep
       // one endpoint only, never write a stale snapshot over another device.
       await writeSubscriptions(root, {
         subscriptions: [...file.subscriptions.filter(item => item.endpoint !== endpoint), next],
       });
-      return true;
+      return deliveryBinding(next);
     });
     if (!saved) { res.status(403).json({ message: paidMessage }); return; }
-    res.json({ subscribed: true });
+    res.set('Cache-Control', 'no-store').json({ subscribed: true, deliveryBinding: saved });
   } catch {
     res.status(500).json({ message: '通知購読の保存に失敗しました' });
+  }
+});
+
+// Authenticated and idempotent. Never remove a different account's
+// subscription even if the same browser endpoint was reassigned later.
+export async function unsubscribePushForAccount(account: Account, endpoint: string) {
+  return lifecycleLock(async root => {
+    const file = await readSubscriptions(root);
+    const subscriptions = file.subscriptions.filter(item =>
+      item.endpoint !== endpoint || accountKey(item) !== accountKey(account));
+    if (subscriptions.length !== file.subscriptions.length) await writeSubscriptions(root, { subscriptions });
+  });
+}
+function validEndpoint(value: unknown): value is string {
+  return typeof value === 'string' && /^https:\/\//.test(value) && value.length <= 4096;
+}
+router.post('/unsubscribe', async (req, res) => {
+  try {
+    const account = getAuthContext(res);
+    if (!validEndpoint(req.body?.endpoint)) {
+      res.status(400).json({ message: '通知購読情報が不足しています' }); return;
+    }
+    // Also allowed after downgrade to Free; stopping never requires payment.
+    await unsubscribePushForAccount(account, req.body.endpoint);
+    res.json({ unsubscribed: true });
+  } catch {
+    res.status(500).json({ message: '通知購読の解除に失敗しました' });
+  }
+});
+router.post('/status', async (req, res) => {
+  try {
+    const account = getAuthContext(res);
+    if (!validEndpoint(req.body?.endpoint)) {
+      res.status(400).json({ message: '通知購読情報が不足しています' }); return;
+    }
+    const rows = await eligibleSubscriptions(account.farmId, { userId: account.userId, endpoint: req.body.endpoint });
+    res.set('Cache-Control', 'no-store').json(rows.length === 1
+      ? { subscribed: true, deliveryBinding: deliveryBinding(rows[0]) }
+      : { subscribed: false });
+  } catch {
+    res.status(500).json({ message: '通知購読の状態を確認できません' });
   }
 });
 
@@ -254,11 +307,16 @@ router.post('/test', async (req, res) => {
   try {
     const account = getAuthContext(res);
     if (!await hasEntitlement(account)) { res.status(403).json({ message: paidMessage }); return; }
-    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : undefined;
-    const options = { userId: account.userId, endpoint };
-    if (!(await eligibleSubscriptions(account.farmId, options)).length) {
+    if (!validEndpoint(req.body?.endpoint)) {
+      res.status(400).json({ message: '通知購読情報が不足しています' }); return;
+    }
+    const endpoint = req.body.endpoint;
+    const rows = await eligibleSubscriptions(account.farmId, { userId: account.userId, endpoint });
+    if (rows.length !== 1) {
       res.status(404).json({ message: 'この端末のプッシュ通知登録がありません' }); return;
     }
+    // A delayed test must not target a later registration of the same endpoint.
+    const options = { userId: account.userId, endpoint, binding: deliveryBinding(rows[0]) };
     const send = async () => {
       if (!await hasEntitlement(account)) return { sent: 0, missing: true };
       return sendPushToFarm(account.farmId, {
@@ -282,3 +340,4 @@ router.post('/test', async (req, res) => {
   }
 });
 export { router as pushNotificationsRouter };
+
