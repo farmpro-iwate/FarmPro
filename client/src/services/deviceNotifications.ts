@@ -1,8 +1,14 @@
-import { getAuthToken } from './authClient';
+import { getAuthToken, getStoredAuthUser } from './authClient';
 
 export type FarmProDeviceNotificationStatus = 'unsupported' | NotificationPermission;
 
 const NOTIFIED_KEY_PREFIX = 'farmpro-device-notified:';
+
+function paidPushAllowed() {
+  if (typeof window === 'undefined') return false;
+  const plan = getStoredAuthUser()?.plan;
+  return plan === 'standard' || plan === 'pro';
+}
 
 function urlBase64ToUint8Array(value: string) {
   const padding = '='.repeat((4 - (value.length % 4)) % 4);
@@ -26,6 +32,7 @@ export function getDeviceNotificationStatus(): FarmProDeviceNotificationStatus {
 }
 
 export async function registerServerPushSubscription() {
+  if (!paidPushAllowed()) return false;
   if (typeof window === 'undefined') return false;
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
   if (Notification.permission !== 'granted') return false;
@@ -57,10 +64,14 @@ export async function registerServerPushSubscription() {
 }
 
 export async function sendServerPushTest(delaySeconds = 0) {
+  if (!paidPushAllowed()) throw new Error('端末への自動通知はStandard・Proプランで利用できます');
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription) throw new Error('この端末のプッシュ通知登録がありません');
   const response = await fetch('/api/push-notifications/test', {
     method: 'POST',
     headers: authHeaders(),
-    body: JSON.stringify({ delaySeconds }),
+    body: JSON.stringify({ delaySeconds, endpoint: subscription.endpoint }),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { message?: string };
@@ -72,6 +83,7 @@ export async function sendServerPushTest(delaySeconds = 0) {
 export async function requestDeviceNotificationPermission(): Promise<FarmProDeviceNotificationStatus> {
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
 
+  if (!paidPushAllowed()) return Notification.permission;
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') return permission;
 
@@ -81,11 +93,7 @@ export async function requestDeviceNotificationPermission(): Promise<FarmProDevi
     tag: 'farmpro-notification-enabled',
   });
 
-  try {
-    await registerServerPushSubscription();
-  } catch (error) {
-    console.warn('FarmProのサーバープッシュ登録をスキップしました。', error);
-  }
+  if (!await registerServerPushSubscription()) throw new Error('この環境ではサーバープッシュ通知を登録できません。');
 
   return permission;
 }
@@ -119,10 +127,12 @@ export async function notifyFarmAlertOncePerDay(input: {
   body: string;
   url?: string;
 }) {
-  if (getDeviceNotificationStatus() !== 'granted') return false;
+  if (!paidPushAllowed() || getDeviceNotificationStatus() !== 'granted') return false;
 
-  const today = new Date().toISOString().slice(0, 10);
-  const key = `${NOTIFIED_KEY_PREFIX}${today}:${input.id}`;
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const farmId = getStoredAuthUser()?.farmId;
+  if (!farmId) return false;
+  const key = `${NOTIFIED_KEY_PREFIX}${farmId}:${today}:${input.id}`;
   if (localStorage.getItem(key)) return false;
 
   const shown = await showDeviceNotification(input.title, {
