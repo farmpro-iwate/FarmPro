@@ -1,0 +1,32 @@
+name: FarmPro server dependency remediation preview
+on:
+  push:
+    branches: [agent/push-dependency-audit-20261221]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Preview compatible lockfile fixes (no install, no force, no commit)
+        working-directory: server
+        shell: bash
+        run: |
+          code=0
+          npm audit fix --package-lock-only --ignore-scripts --no-fund --json > "$RUNNER_TEMP/server-fix.json" || code=$?
+          echo "FIX_EXIT=$code"
+          node -e 'const r=require(process.env.RUNNER_TEMP+"/server-fix.json");console.log(JSON.stringify({added:r.added,removed:r.removed,changed:r.changed,error:r.error,metadata:r.audit?.metadata??r.metadata},null,2))'
+          git diff --stat -- package.json package-lock.json
+          git diff -- package.json package-lock.json
+          audit_code=0
+          npm audit --package-lock-only --omit=dev --json > "$RUNNER_TEMP/server-after.json" || audit_code=$?
+          node -e 'const r=require(process.env.RUNNER_TEMP+"/server-after.json");if(r.error||!r.metadata)process.exit(1);console.log("SERVER_AFTER",JSON.stringify({totals:r.metadata.vulnerabilities,remaining:Object.entries(r.vulnerabilities||{}).map(([name,v])=>({name,severity:v.severity,range:v.range,fix:v.fixAvailable}))}))'
+          echo "AUDIT_EXIT=$audit_code"
+          echo "PREVIEW_ONLY_NO_COMMIT"
