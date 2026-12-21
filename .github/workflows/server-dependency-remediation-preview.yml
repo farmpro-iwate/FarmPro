@@ -23,6 +23,10 @@ jobs:
           npm audit fix --package-lock-only --ignore-scripts --no-fund --json > "$RUNNER_TEMP/server-fix.json" || code=$?
           echo "FIX_EXIT=$code"
           node -e 'const r=require(process.env.RUNNER_TEMP+"/server-fix.json");console.log(JSON.stringify({added:r.added,removed:r.removed,changed:r.changed,error:r.error,metadata:r.audit?.metadata??r.metadata},null,2))'
+          # Express 4.22.2 pins qs to the affected 6.15.x series.
+          # Narrow override only that Express dependency; no major upgrades.
+          npm pkg set 'overrides.express.qs=6.16.3'
+          npm install --package-lock-only --ignore-scripts --no-fund
           git diff --stat -- package.json package-lock.json
           git diff -- package.json package-lock.json
           audit_code=0
