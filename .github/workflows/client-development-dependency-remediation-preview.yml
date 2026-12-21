@@ -1,0 +1,43 @@
+name: Client development dependency remediation preview
+on:
+  push:
+    branches: [agent/client-dev-dependency-audit-20261221]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve supported Vite 6 and Vitest 4 security patches (preview only)
+        working-directory: client
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --package-lock-only --ignore-scripts --no-fund --save-dev --save-exact vite@6.4 vitest@4.1
+          npm update nanoid postcss semver source-map-js undici @vitest/mocker --package-lock-only --ignore-scripts --no-fund
+          for mode in prod all; do
+            file="$RUNNER_TEMP/dev-audit-$mode.json"
+            rc=0
+            if [ "$mode" = prod ]; then
+              npm audit --package-lock-only --omit=dev --json > "$file" || rc=$?
+            else
+              npm audit --package-lock-only --json > "$file" || rc=$?
+            fi
+            node - "$file" "$mode" "$rc" <<'JS'
+          const r=require(process.argv[2]);if(r.error||!r.metadata)process.exit(1);
+          console.log('DEV_AUDIT_REPORT',JSON.stringify({mode:process.argv[3],exitCode:Number(process.argv[4]),totals:r.metadata.vulnerabilities,remaining:Object.entries(r.vulnerabilities||{}).map(([name,v])=>({name,severity:v.severity,range:v.range,fix:v.fixAvailable,nodes:v.nodes}))}));
+          JS
+          done
+          echo "FINAL_DIFF_START"
+          git diff --stat -- package.json package-lock.json
+          git diff -- package.json package-lock.json
+          echo "FINAL_DIFF_END"
+          git hash-object package.json package-lock.json
+          echo "PREVIEW_ONLY_NO_COMMIT"
