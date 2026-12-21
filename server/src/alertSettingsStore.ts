@@ -27,7 +27,7 @@ function normalizeDays(value: unknown, fallback: number) {
   return Math.min(365, Math.max(0, Math.round(days)));
 }
 
-function normalizeSettings(input: Partial<AlertSettingsCloudRecord>): AlertSettingsCloudRecord {
+export function normalizeSettings(input: Partial<AlertSettingsCloudRecord>): AlertSettingsCloudRecord {
   return {
     scheduleDays: normalizeDays(input.scheduleDays, defaultSettings.scheduleDays),
     pregnancyCheckDays: normalizeDays(input.pregnancyCheckDays, defaultSettings.pregnancyCheckDays),
