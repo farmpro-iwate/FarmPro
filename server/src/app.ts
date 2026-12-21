@@ -93,6 +93,27 @@ if (isProduction) {
   requiredProductionValue('FARMPRO_DATA_DIR');
 }
 
+// Real-device acceptance branch only: refuse any non-test deployment.
+if (process.env.FARMPRO_PUSH_DEVICE_ACCEPTANCE !== 'true' ||
+    process.env.RENDER_EXTERNAL_URL !== 'https://farmpro-push-device-test-20261221.onrender.com' ||
+    process.env.FARMPRO_DATA_DIR !== '/tmp/farmpro-push-device-20261221') {
+  throw new Error('PUSH_DEVICE_ACCEPTANCE_BRANCH_DO_NOT_DEPLOY');
+}
+// The two precreated fixture accounts are the only login path. Never
+// open registration, password recovery, billing, withdrawal or operator APIs.
+app.use((req, res, next) => {
+  const p = req.path.toLowerCase().replace(/\/+$/, '');
+  if (p.startsWith('/api/auth/') &&
+      !((req.method === 'POST' && p === '/api/auth/login') ||
+        (req.method === 'GET' && ['/api/auth/me', '/api/auth/subscription'].includes(p)))) {
+    res.status(403).json({ message: '通知試験専用：新規登録・認証情報変更は無効です' }); return;
+  }
+  if (/^\/api\/(?:stripe|billing|bank-transfer-applications|operator|account-withdrawals|withdrawal-requests|qr-management|cattle-document-ai|sale-statement-document-ai|feed-document-ai|farm-ai|field-record-ai)(?:\/|$)/.test(p)) {
+    res.status(403).json({ message: '通知試験専用：決済・外部連携・運営操作は無効です' }); return;
+  }
+  next();
+});
+
 normalizeLegacyReportFields();
 
 app.use(cors({ origin: allowedOrigin }));
@@ -100,6 +121,21 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), strip
 app.post('/api/stripe/qr-test-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardTestWebhook);
 app.post('/api/stripe/qr-live-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardLiveWebhook);
 app.use(express.json({ limit: '20mb' }));
+// Ask the real OS push service only; a test login cannot use this endpoint
+// to direct server requests to unrelated URLs.
+app.use('/api/push-notifications/subscribe', (req, res, next) => {
+  try {
+    const endpoint = new URL(String(req.body?.endpoint || ''));
+    const host = endpoint.hostname;
+    if (req.method !== 'POST' || endpoint.protocol !== 'https:' ||
+      endpoint.username || endpoint.password || endpoint.port ||
+      !(host === 'fcm.googleapis.com' || host === 'android.googleapis.com' ||
+        host === 'web.push.apple.com' || host.endsWith('.push.apple.com'))) throw Error('INVALID_TEST_PUSH_ENDPOINT');
+  } catch {
+    res.status(400).json({ message: '通知試験はApple・Googleの通知先のみ利用できます' }); return;
+  }
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', app: '繁殖Farm Pro', version: '1.16.0-render-single-service' });
