@@ -95,6 +95,38 @@ async function save(page) {
   await page.getByRole('button', { name: '保存', exact: true }).click();
 }
 
+async function verifyHomeAnnouncement(page, origin, label) {
+  const announcement = page.getByRole('region', { name: 'お知らせ', exact: true });
+  await announcement.waitFor({ state: 'visible' });
+  assert.equal(await announcement.count(), 1, label + ': one announcement');
+  for (const copy of [
+    'QR管理を開始しました',
+    '牛房のQRをスマホで読み取ると、牛房の一覧から牛を選んでカルテを開けます。',
+    'Standard・Pro向けの有料オプション',
+  ]) {
+    assert.ok(await announcement.getByText(copy, { exact: true }).isVisible(), label + ': visible copy');
+  }
+  const link = announcement.getByRole('link', { name: '4コマを見る', exact: true });
+  assert.equal(await announcement.getByRole('link').count(), 1, label + ': only the comic is linked');
+  assert.equal(await link.getAttribute('href'), 'https://farmpro-app.jp/#qr-comic');
+  assert.equal(await link.getAttribute('target'), '_blank');
+  assert.equal(await announcement.getByRole('img').count(), 0, label + ': no embedded comic');
+  assert.equal(await page.getByRole('link', { name: '新機能・改善のお知らせ', exact: true }).count(), 0);
+  const fits = await announcement.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return element.scrollWidth <= element.clientWidth + 1 && rect.left >= -1 && rect.right <= innerWidth + 1;
+  });
+  assert.ok(fits, label + ': announcement must fit within viewport');
+  assert.ok((await link.boundingBox()).height >= 44, label + ': accessible touch area');
+  assert.equal(page.url(), origin + '/', label + ': remains on the home page');
+  const previewDir = process.env.FARMPRO_HOME_PREVIEW_DIR;
+  if (previewDir) {
+    mkdirSync(previewDir, { recursive: true });
+    await page.getByRole('region', { name: '利用者サポート', exact: true }).screenshot({ path: join(previewDir, label + '.png'), animations: 'disabled' });
+  }
+  console.log('Home announcement: ' + label + ' ' + page.viewportSize().width + 'px passed');
+}
+
 export async function runBrowserSyncSmoke({ origin, sandbox, account, playwrightModule }) {
   const local = new URL(origin);
   assert.equal(local.hostname, '127.0.0.1', 'browser verification must never target production');
@@ -120,6 +152,19 @@ export async function runBrowserSyncSmoke({ origin, sandbox, account, playwright
     // Both browsers authenticate independently through the real login form.
     await signIn(pc, origin, account);
     await signIn(phone, origin, account);
+    await verifyHomeAnnouncement(phone, origin, 'iphone-home');
+    await verifyHomeAnnouncement(pc, origin, 'desktop-home');
+    const androidContext = await desktop.newContext({ ...devices['Pixel 5'], serviceWorkers: 'block' });
+    try {
+      await routeLocalOnly(androidContext, origin);
+      const android = await androidContext.newPage();
+      await signIn(android, origin, account);
+      await verifyHomeAnnouncement(android, origin, 'android-home');
+      await android.setViewportSize({ width: 360, height: 800 });
+      await verifyHomeAnnouncement(android, origin, 'narrow-home');
+    } finally {
+      await androidContext.close();
+    }
     await pc.goto(origin + '/cattle');
     await pc.getByText('表示：0件 / 全0件', { exact: true }).waitFor({ state: 'visible' });
     await newCattle(pc, initialName);

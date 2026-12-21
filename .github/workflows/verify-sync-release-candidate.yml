@@ -50,7 +50,16 @@ jobs:
         name: Isolated production startup, access and real-browser sync checks
         env:
           FARMPRO_PLAYWRIGHT_MODULE: ${{ runner.temp }}/farmpro-browser/node_modules/playwright/index.mjs
+          FARMPRO_HOME_PREVIEW_DIR: ${{ runner.temp }}/farmpro-home-preview
         run: node server/scripts/release-smoke.mjs
+      - if: matrix.app == 'client' && always()
+        name: Upload home announcement screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: home-announcement-preview
+          path: ${{ runner.temp }}/farmpro-home-preview/*.png
+          if-no-files-found: warn
+          retention-days: 7
   release-gate:
     name: FarmPro release gate
     runs-on: ubuntu-latest
