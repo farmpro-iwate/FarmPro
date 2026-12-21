@@ -84,7 +84,7 @@ function pushIfInWindow(result: AlertItem[], input: AlertItem & { date?: string;
   if (!validDate(input.date)) return;
   const days = daysUntil(input.date);
   if (days === null || days < -7 || days > input.windowDays) return;
-  result.push({ ...input, days });
+  result.push({ ...input, days, level: days < 0 ? 'danger' : days <= 3 ? 'warning' : 'info' });
 }
 
 export async function collectFarmAlerts(): Promise<AlertItem[]> {
@@ -104,7 +104,7 @@ export async function collectFarmAlerts(): Promise<AlertItem[]> {
     if (row.status === '完了' || !validDate(row.dueDate)) continue;
     if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) continue;
     const days = daysUntil(row.dueDate);
-    if (days !== null && days <= settings.scheduleDays) {
+    if (days !== null && days >= -7 && days <= settings.scheduleDays) {
       result.push({
         id: `schedule-${row.id}`,
         title: row.title || row.scheduleType || '予定',
@@ -205,7 +205,7 @@ export async function collectFarmAlerts(): Promise<AlertItem[]> {
     if (row.status === '接種済み' || !validDate(row.nextDueDate)) continue;
     if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
     const days = daysUntil(row.nextDueDate);
-    if (days !== null && days <= settings.vaccineDays) {
+    if (days !== null && days >= -7 && days <= settings.vaccineDays) {
       result.push({
         id: `vaccine-${row.id}`,
         title: row.vaccineName || 'ワクチン予定',
