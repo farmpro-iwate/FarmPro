@@ -18,6 +18,7 @@ import {
 import { TodayTasks } from '../components/TodayTasks';
 import { HomeTaskSections, type HomeTaskItem } from '../components/HomeTaskSections';
 import { HomeTaskCard } from '../components/HomeTaskCard';
+import { HomeAnnouncement } from '../components/HomeAnnouncement';
 import { FarmStoryDisplaySettings } from '../components/FarmStoryDisplaySettings';
 import { medicationFarmStoryDetail, resolveTreatmentAnimal, treatmentHistoryEditPath } from '../components/TreatmentHistory';
 import { getCattleList, pullNewerCattleRecordsFromCloud } from '../services/api';
@@ -866,33 +867,13 @@ function HomeContent({ preferenceScope, onContextChanged }: {
               >
                 お問い合わせ・不具合を報告
               </Button>
-              <Button
-                component="a"
-                href="https://farmpro-app.jp/updates.html"
-                target="_blank"
-                rel="noopener noreferrer"
-                variant="outlined"
-                size="large"
-                sx={{ minHeight: 52, fontWeight: 800, display: { xs: 'none', md: 'inline-flex' } }}
-              >
-                新機能・改善のお知らせ
-              </Button>
             </Stack>
             <Typography variant="caption" color="text.secondary">
               Googleフォームが開きます。FarmProの農場データが自動送信されることはありません。
               個人情報やパスワードは送らないでください。
             </Typography>
-            <Button
-              component="a"
-              href="https://farmpro-app.jp/updates.html"
-              target="_blank"
-              rel="noopener noreferrer"
-              variant="outlined"
-              size="large"
-              sx={{ minHeight: 52, fontWeight: 800, display: { xs: 'inline-flex', md: 'none' } }}
-            >
-              新機能・改善のお知らせ
-            </Button>
+            <Divider />
+            <HomeAnnouncement />
           </Stack>
         </CardContent>
       </Card>
