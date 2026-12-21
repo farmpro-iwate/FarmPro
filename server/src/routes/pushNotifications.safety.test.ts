@@ -6,21 +6,22 @@ import path from 'node:path';
 import { once } from 'node:events';
 import express from 'express';
 import type { Server } from 'node:http';
+import { runWithFarm } from '../farmContext';
 import { getSubscribedFarmIds, pushNotificationsRouter, sendPushToFarm } from './pushNotifications';
-import { jstPushDate, runAutomaticPushAlertCheck } from '../automaticPushAlerts';
+import { collectFarmAlerts, jstPushDate, runAutomaticPushAlertCheck } from '../automaticPushAlerts';
 
 const previousRoot = process.env.FARMPRO_DATA_DIR;
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-push-regression-'));
 process.env.FARMPRO_DATA_DIR = root;
 const makeUser = (id: string, farmId: string, plan: string) => ({
-  id, farmId, plan, active: true, role: 'owner',
+  id, farmId, plan, active: true, role: 'owner' as 'owner' | 'member',
   farmName: 'Fixture', name: 'Fixture', email: id + '@example.invalid',
   passwordSalt: 'fixture', passwordHash: 'fixture',
 });
 const free = makeUser('free-user', 'free-farm', 'free');
 const standard = makeUser('standard-user', 'paid-farm', 'standard');
 const pro = makeUser('pro-user', 'other-farm', 'pro');
-const member = { ...makeUser('member-user', 'paid-farm', 'pro'), role: 'member' };
+const member = { ...makeUser('member-user', 'paid-farm', 'pro'), role: 'member' as const };
 const users = [free, standard, pro, member];
 const endpoint = (id: string) => 'https://example.invalid/push/' + id;
 const subscription = (user: typeof standard, id: string) => ({
@@ -188,4 +189,20 @@ test('JST morning gate, legacy day receipt, corrupt farm isolation and one check
   assert.deepEqual(delivered, [endpoint('s')]);
   await runAutomaticPushAlertCheck(true, morning, transport);
   assert.deepEqual(delivered, [endpoint('s')]);
+});
+
+test('Dated push alerts use the same seven-day overdue visibility as the app without editing records', async () => {
+  const old = new Date(morning.getTime() - 8 * 86400000);
+  const recent = new Date(morning.getTime() - 7 * 86400000);
+  const rows = [
+    { id: 1, title: '期限超過8日', dueDate: jstPushDate(old).date, status: '未完了' },
+    { id: 2, title: '期限超過7日', dueDate: jstPushDate(recent).date, status: '未完了' },
+  ];
+  const vaccines = rows.map(row => ({ id: row.id, vaccineName: row.title, nextDueDate: row.dueDate, status: '未接種' }));
+  await save('farms/paid-farm/schedules.json', rows);
+  await save('farms/paid-farm/vaccines.json', vaccines);
+  const alerts = await runWithFarm(standard.farmId, collectFarmAlerts);
+  assert.deepEqual(alerts.map(row => row.id).sort(), ['schedule-2', 'vaccine-2']);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'farms/paid-farm/schedules.json'), 'utf8')), rows);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'farms/paid-farm/vaccines.json'), 'utf8')), vaccines);
 });
