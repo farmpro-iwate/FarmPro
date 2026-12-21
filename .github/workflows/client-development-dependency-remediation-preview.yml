@@ -22,7 +22,9 @@ jobs:
           set -euo pipefail
           npm --version
           # Set only two manifest pins before asking npm to reconcile the existing lockfile.
-          npm pkg set 'devDependencies.vite=6.4.6' 'devDependencies.vitest=4.1.12'
+          npm view vitest@5.1.2 engines peerDependencies dependencies.vite --json
+          npm view vite@6.4.6 engines --json
+          npm pkg set 'devDependencies.vite=6.4.6' 'devDependencies.vitest=5.1.2'
           npm install --package-lock-only --ignore-scripts --no-fund
           npm update nanoid postcss semver source-map-js undici @vitest/mocker --package-lock-only --ignore-scripts --no-fund
           for mode in prod all; do
