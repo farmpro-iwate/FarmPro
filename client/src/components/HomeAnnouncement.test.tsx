@@ -12,6 +12,8 @@ describe('HomeAnnouncement', () => {
     expect(announcement.getByRole('heading', { name: 'QR管理を開始しました' })).toBeVisible();
     expect(announcement.getByText('牛房のQRをスマホで読み取ると、牛房の一覧から牛を選んでカルテを開けます。')).toBeVisible();
     expect(announcement.getByText('Standard・Pro向けの有料オプション')).toBeVisible();
+    expect(announcement.getByText('880円', { exact: true })).toBeVisible();
+    expect(announcement.getByText('銀行振込：年額9,680円（税込）')).toBeVisible();
     const links = announcement.getAllByRole('link');
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAccessibleName('4コマを見る');
@@ -21,3 +23,4 @@ describe('HomeAnnouncement', () => {
     expect(announcement.queryByRole('img')).not.toBeInTheDocument();
   });
 });
+
