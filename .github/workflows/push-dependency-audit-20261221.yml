@@ -1,0 +1,52 @@
+name: Push dependency audit (isolated, read only)
+on:
+  push:
+    branches: [agent/push-dependency-audit-20261221]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit locked dependencies without installing or changing them
+        shell: bash
+        run: |
+          set -u
+          for scope in server client; do
+            for mode in all prod; do
+              f="$RUNNER_TEMP/audit-$scope-$mode.json"
+              code=0
+              if [ "$mode" = prod ]; then
+                (cd "$scope" && npm audit --package-lock-only --omit=dev --json) > "$f" || code=$?
+              else
+                (cd "$scope" && npm audit --package-lock-only --json) > "$f" || code=$?
+              fi
+              node - "$scope" "$mode" "$f" "$code" <<'JS'
+          const fs = require('node:fs');
+          const [scope, mode, file, code] = process.argv.slice(2);
+          const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (report.error || !report.metadata || !report.metadata.vulnerabilities) {
+            console.error('AUDIT_FAILED', scope, mode, report.error || 'missing metadata');
+            process.exit(1);
+          }
+          console.log(JSON.stringify({
+            scope, mode, exitCode: Number(code),
+            totals: report.metadata.vulnerabilities,
+            vulnerabilities: Object.entries(report.vulnerabilities || {}).map(([name, v]) => ({
+              name, severity: v.severity, range: v.range, isDirect: v.isDirect,
+              via: v.via, fixAvailable: v.fixAvailable, nodes: v.nodes
+            }))
+          }, null, 2));
+          JS
+              if [ "$?" != 0 ]; then exit 1; fi
+            done
+          done
+          git diff --exit-code -- server/package-lock.json client/package-lock.json
+          echo "AUDIT_COMPLETE (not a zero-vulnerability assertion)"
