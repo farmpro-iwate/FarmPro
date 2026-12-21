@@ -1,4 +1,6 @@
 const CACHE_NAME = 'farmpro-app-v5';
+const PUSH_CONTROL_CACHE = 'farmpro-push-control-v1';
+const PUSH_CONTROL_PATH = '/__farmpro_push_enabled__';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -19,7 +21,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME)
+          .filter((key) => key !== CACHE_NAME && key !== PUSH_CONTROL_CACHE)
           .map((key) => caches.delete(key)),
       ),
     ),
@@ -44,7 +46,19 @@ self.addEventListener('push', (event) => {
     data: { url: payload.url || '/alerts' },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil((async () => {
+    // Offline logout/explicit stop disables the visible FarmPro message even
+    // if the push provider has a queued delivery. Never show farm details
+    // for missing, invalid or unreadable opt-in state.
+    try {
+      const control = await (await caches.open(PUSH_CONTROL_CACHE)).match(PUSH_CONTROL_PATH);
+      const binding = control?.headers.get('X-FarmPro-Push-Binding');
+      if (control?.headers.get('X-FarmPro-Push') !== 'on' ||
+          typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding) ||
+          payload.deliveryBinding !== binding) return;
+    } catch { return; }
+    await self.registration.showNotification(title, options);
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -105,3 +119,4 @@ self.addEventListener('fetch', (event) => {
     }),
   );
 });
+

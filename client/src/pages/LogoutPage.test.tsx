@@ -10,7 +10,7 @@ describe('LogoutPage', () => {
   });
 
   it('logoutを実行してログイン画面へ戻る', async () => {
-    const logout = vi.spyOn(authClient, 'logout').mockImplementation(() => {});
+    const logout = vi.spyOn(authClient, 'logout').mockResolvedValue(true);
 
     render(
       <MemoryRouter initialEntries={['/logout']}>
@@ -24,4 +24,16 @@ describe('LogoutPage', () => {
     expect(logout).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('ログイン画面へ戻った')).toBeInTheDocument();
   });
+
+  it('通知解除に失敗してもログアウトは完了し、端末設定の案内を出す', async () => {
+    vi.spyOn(authClient, 'logout').mockResolvedValue(false);
+    render(
+      <MemoryRouter initialEntries={['/logout']}>
+        <Routes><Route path="/logout" element={<LogoutPage />} /><Route path="/login" element={<div>ログイン</div>} /></Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('端末通知の停止を確認できませんでした');
+    expect(screen.getByRole('link', { name: 'ログイン画面へ' })).toBeInTheDocument();
+  });
 });
+

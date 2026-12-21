@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, test } from 'node:test';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
+import express from 'express';
+import type { Server } from 'node:http';
+import { runWithFarm } from '../farmContext';
+import { getSubscribedFarmIds, pushNotificationsRouter, sendPushToFarm } from './pushNotifications';
+import { collectFarmAlerts, jstPushDate, runAutomaticPushAlertCheck } from '../automaticPushAlerts';
+
+const previousRoot = process.env.FARMPRO_DATA_DIR;
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-push-regression-'));
+process.env.FARMPRO_DATA_DIR = root;
+const makeUser = (id: string, farmId: string, plan: string) => ({
+  id, farmId, plan, active: true, role: 'owner' as 'owner' | 'member',
+  farmName: 'Fixture', name: 'Fixture', email: id + '@example.invalid',
+  passwordSalt: 'fixture', passwordHash: 'fixture',
+});
+const free = makeUser('free-user', 'free-farm', 'free');
+const standard = makeUser('standard-user', 'paid-farm', 'standard');
+const pro = makeUser('pro-user', 'other-farm', 'pro');
+const member = { ...makeUser('member-user', 'paid-farm', 'pro'), role: 'member' as const };
+const users = [free, standard, pro, member];
+const endpoint = (id: string) => 'https://example.invalid/push/' + id;
+const subscription = (user: typeof standard, id: string) => ({
+  userId: user.id, farmId: user.farmId, endpoint: endpoint(id),
+  keys: { p256dh: 'fixture-key', auth: 'fixture-auth' },
+  createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+});
+const day = jstPushDate().date;
+const morning = new Date(day + 'T06:00:00+09:00');
+const payload = { title: 'Fixture', body: 'No real notification' };
+async function save(file: string, value: unknown) {
+  const target = path.join(root, file);
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, JSON.stringify(value));
+}
+async function saveUsers(rows = users) { await save('users.json', rows); }
+async function saveSubscriptions(rows: ReturnType<typeof subscription>[]) {
+  await save('push-subscriptions.json', { subscriptions: rows });
+}
+
+let server: Server;
+let origin: string;
+before(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/push', (req, res, next) => {
+    // Fixture authentication only. The router must independently check live
+    // entitlement, not trust the cached plan in this mock auth context.
+    const user = users.find(row => row.id === req.header('x-fixture-user'));
+    if (!user) { res.sendStatus(401); return; }
+    res.locals.authUser = { ...user, plan: 'pro' };
+    next();
+  }, pushNotificationsRouter);
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  origin = 'http://127.0.0.1:' + address.port;
+});
+beforeEach(async () => {
+  for (const file of await fs.readdir(root)) await fs.rm(path.join(root, file), { recursive: true, force: true });
+  await saveUsers();
+});
+after(async () => {
+  if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+  await fs.rm(root, { recursive: true, force: true });
+  if (previousRoot === undefined) delete process.env.FARMPRO_DATA_DIR;
+  else process.env.FARMPRO_DATA_DIR = previousRoot;
+});
+async function request(user: typeof standard, route: string, body?: object) {
+  return fetch(origin + '/push' + route, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'x-fixture-user': user.id, 'content-type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+test('Free cannot obtain keys, subscribe or test despite a stale paid client plan', async () => {
+  assert.equal((await request(free, '/vapid-public-key')).status, 403);
+  assert.equal((await request(free, '/subscribe', subscription(free, 'free'))).status, 403);
+  assert.equal((await request(free, '/test', { delaySeconds: 10 })).status, 403);
+  assert.equal((await request(standard, '/subscribe', subscription(standard, 's'))).status, 200);
+  assert.equal((await request(pro, '/subscribe', subscription(pro, 'p'))).status, 200);
+  assert.deepEqual((await getSubscribedFarmIds()).sort(), ['other-farm', 'paid-farm']);
+  await saveUsers([free, { ...standard, plan: 'free' }, pro, member]);
+  assert.deepEqual(await getSubscribedFarmIds(), ['other-farm']);
+  assert.equal((await request(standard, '/test', { delaySeconds: 10 })).status, 403);
+  // Another account's registered device cannot be used for a test.
+  assert.equal((await request(pro, '/test', { endpoint: endpoint('s'), delaySeconds: 10 })).status, 404);
+});
+
+test('Concurrent registrations keep all devices and one owner per endpoint', async () => {
+  const responses = await Promise.all([
+    request(standard, '/subscribe', subscription(standard, 's1')),
+    request(pro, '/subscribe', subscription(pro, 'p1')),
+    request(standard, '/subscribe', subscription(standard, 's2')),
+  ]);
+  assert(responses.every(r => r.status === 200));
+  assert.equal((await request(pro, '/subscribe', subscription(pro, 's1'))).status, 200);
+  const file = JSON.parse(await fs.readFile(path.join(root, 'push-subscriptions.json'), 'utf8'));
+  assert.equal(file.subscriptions.length, 3);
+  assert.equal(file.subscriptions.find((s: any) => s.endpoint === endpoint('s1')).farmId, pro.farmId);
+});
+
+test('The sender excludes free, inactive, withdrawn and wrong-farm subscriptions', async () => {
+  await saveUsers([free, standard, { ...pro, active: false }, member]);
+  await saveSubscriptions([
+    subscription(free, 'free'), subscription(standard, 's'),
+    { ...subscription(pro, 'inactive'), farmId: standard.farmId },
+    { ...subscription(standard, 'wrong'), farmId: pro.farmId },
+    subscription(member, 'closed'),
+  ]);
+  await save('account-withdrawals.json', { version: 1, operations: [{
+    id: 'fixture-withdrawal', userId: member.id, farmId: 'old-farm',
+    actorId: member.id, status: 'completed',
+    startedAt: '2026-01-01T00:00:00Z', completedAt: '2026-01-01T00:01:00Z',
+  }] });
+  const delivered: string[] = [];
+  const transport = async (item: { endpoint: string }) => { delivered.push(item.endpoint); };
+  assert.deepEqual(await getSubscribedFarmIds(), [standard.farmId]);
+  await sendPushToFarm(standard.farmId, payload, { transport });
+  assert.deepEqual(delivered, [endpoint('s')]);
+  assert.equal((await sendPushToFarm(pro.farmId, payload, { transport })).missing, true);
+});
+
+test('Daily device reservation survives repeated and concurrent checks; retry only explicit rate limits', async () => {
+  await saveSubscriptions([subscription(standard, 'ok'), subscription(standard, 'rate'), subscription(standard, 'uncertain')]);
+  const attempts = new Map<string, number>();
+  const transport = async (item: { endpoint: string }) => {
+    const n = (attempts.get(item.endpoint) || 0) + 1;
+    attempts.set(item.endpoint, n);
+    if (item.endpoint === endpoint('rate') && n === 1) throw { statusCode: 429 };
+    if (item.endpoint === endpoint('uncertain')) throw new Error('unknown delivery outcome');
+  };
+  const first = await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport });
+  assert.equal(first.sent, 1);
+  assert.equal(first.pending, true);
+  const results = await Promise.all([
+    sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport }),
+    sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport }),
+  ]);
+  assert.equal(results.reduce((sum, row) => sum + row.sent, 0), 1);
+  assert.equal(attempts.get(endpoint('ok')), 1);
+  assert.equal(attempts.get(endpoint('rate')), 2);
+  assert.equal(attempts.get(endpoint('uncertain')), 1);
+  const state = JSON.parse(await fs.readFile(path.join(root, 'push-daily-attempts.json'), 'utf8'));
+  assert.equal(state.keys.length, 3);
+  assert(!JSON.stringify(state).includes('example.invalid'));
+});
+
+test('Expired devices are removed without removing a concurrent replacement', async () => {
+  await saveSubscriptions([subscription(standard, 'expired'), subscription(standard, 'replace')]);
+  await sendPushToFarm(standard.farmId, payload, { transport: async item => {
+    if (item.endpoint === endpoint('replace')) {
+      assert.equal((await request(pro, '/subscribe', subscription(pro, 'replace'))).status, 200);
+    }
+    throw { statusCode: 410 };
+  } });
+  const file = JSON.parse(await fs.readFile(path.join(root, 'push-subscriptions.json'), 'utf8'));
+  assert.deepEqual(file.subscriptions.map((row: any) => [row.endpoint, row.farmId]), [[endpoint('replace'), pro.farmId]]);
+});
+
+test('JST morning gate, legacy day receipt, corrupt farm isolation and one check per day', async () => {
+  await saveSubscriptions([subscription(standard, 's'), subscription(pro, 'p')]);
+  const schedule = [{ id: 1, title: '予定', targetName: 'private-fixture-name', dueDate: day, status: '未完了' }];
+  await save('farms/paid-farm/schedules.json', schedule);
+  await save('farms/other-farm/schedules.json', schedule);
+  await fs.writeFile(path.join(root, 'farms/paid-farm/schedules.json'), '{invalid');
+  const delivered: string[] = [];
+  const transport = async (item: { endpoint: string }, message: string) => {
+    assert(!message.includes('private-fixture-name'));
+    delivered.push(item.endpoint);
+  };
+  assert.deepEqual(jstPushDate(new Date('2026-12-20T21:00:00Z')), { date: '2026-12-21', hour: 6 });
+  assert.equal(jstPushDate(new Date('2026-12-20T15:00:00Z')).hour, 0);
+  assert.deepEqual(await runAutomaticPushAlertCheck(false, new Date(morning.getTime() - 1000), transport), { skipped: 'before-6-jst' });
+  await save('push-alert-delivery.json', { 'other-farm': day });
+  await runAutomaticPushAlertCheck(false, morning, transport);
+  assert.deepEqual(delivered, []);
+  await save('farms/paid-farm/schedules.json', schedule);
+  await Promise.all([
+    runAutomaticPushAlertCheck(false, morning, transport),
+    runAutomaticPushAlertCheck(false, morning, transport),
+  ]);
+  assert.deepEqual(delivered, [endpoint('s')]);
+  await runAutomaticPushAlertCheck(true, morning, transport);
+  assert.deepEqual(delivered, [endpoint('s')]);
+});
+
+test('Dated push alerts use the same seven-day overdue visibility as the app without editing records', async () => {
+  const old = new Date(morning.getTime() - 8 * 86400000);
+  const recent = new Date(morning.getTime() - 7 * 86400000);
+  const rows = [
+    { id: 1, title: '期限超過8日', dueDate: jstPushDate(old).date, status: '未完了' },
+    { id: 2, title: '期限超過7日', dueDate: jstPushDate(recent).date, status: '未完了' },
+  ];
+  const vaccines = rows.map(row => ({ id: row.id, vaccineName: row.title, nextDueDate: row.dueDate, status: '未接種' }));
+  await save('farms/paid-farm/schedules.json', rows);
+  await save('farms/paid-farm/vaccines.json', vaccines);
+  const alerts = await runWithFarm(standard.farmId, collectFarmAlerts);
+  assert.deepEqual(alerts.map(row => row.id).sort(), ['schedule-2', 'vaccine-2']);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'farms/paid-farm/schedules.json'), 'utf8')), rows);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'farms/paid-farm/vaccines.json'), 'utf8')), vaccines);
+});
+
+test('Two real account subscriptions receive only their own 1/2 alert counts and registration binding', async () => {
+  const s = await request(standard, '/subscribe', subscription(standard, 's'));
+  const p = await request(pro, '/subscribe', subscription(pro, 'p'));
+  assert.equal(s.status, 200);
+  assert.equal(p.status, 200);
+  const sb = (await s.json()).deliveryBinding;
+  const pb = (await p.json()).deliveryBinding;
+  assert.match(sb, /^[a-f0-9]{64}$/);
+  assert.match(pb, /^[a-f0-9]{64}$/);
+  assert.notEqual(sb, pb);
+  assert.deepEqual(await (await request(standard, '/status', { endpoint: endpoint('s') })).json(),
+    { subscribed: true, deliveryBinding: sb });
+  assert.deepEqual(await (await request(standard, '/status', { endpoint: endpoint('p') })).json(),
+    { subscribed: false });
+  const schedule = (id: number) => ({ id, dueDate: day, status: '未完了' });
+  await save('farms/paid-farm/schedules-sync.json', [schedule(1)]);
+  await save('farms/other-farm/schedules-sync.json', [schedule(1), schedule(2)]);
+  const delivered: Record<string, { title: string, deliveryBinding: string }> = {};
+  assert.deepEqual(await runAutomaticPushAlertCheck(false, morning, async (item, raw) => {
+    const data = JSON.parse(raw);
+    delivered[item.endpoint] = { title: data.title, deliveryBinding: data.deliveryBinding };
+    assert(!raw.includes(item.farmId));
+  }), { notifiedFarms: 2 });
+  assert.deepEqual(delivered, {
+    [endpoint('s')]: { title: 'FarmPro アラート 1件', deliveryBinding: sb },
+    [endpoint('p')]: { title: 'FarmPro アラート 2件', deliveryBinding: pb },
+  });
+  let repeat = 0;
+  await runAutomaticPushAlertCheck(false, morning, async () => { repeat += 1; });
+  assert.equal(repeat, 0);
+  const changed = await request(pro, '/subscribe', subscription(pro, 's'));
+  const cb = (await changed.json()).deliveryBinding;
+  assert.notEqual(cb, sb);
+  assert.notEqual(cb, pb);
+  assert.deepEqual(await (await request(standard, '/status', { endpoint: endpoint('s') })).json(),
+    { subscribed: false });
+  let stale = 0;
+  assert.equal((await sendPushToFarm(pro.farmId, payload, {
+    endpoint: endpoint('s'), binding: sb, transport: async () => { stale += 1; },
+  })).sent, 0);
+  assert.equal(stale, 0);
+});
