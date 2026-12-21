@@ -20,7 +20,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm install --package-lock-only --ignore-scripts --no-fund --save-dev --save-exact vite@6.4 vitest@4.1
+          npm --version
+          # Set only two manifest pins before asking npm to reconcile the existing lockfile.
+          npm pkg set 'devDependencies.vite=6.4.6' 'devDependencies.vitest=4.1.12'
+          npm install --package-lock-only --ignore-scripts --no-fund
           npm update nanoid postcss semver source-map-js undici @vitest/mocker --package-lock-only --ignore-scripts --no-fund
           for mode in prod all; do
             file="$RUNNER_TEMP/dev-audit-$mode.json"
