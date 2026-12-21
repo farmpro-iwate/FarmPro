@@ -103,6 +103,8 @@ async function verifyHomeAnnouncement(page, origin, label) {
     'QR管理を開始しました',
     '牛房のQRをスマホで読み取ると、牛房の一覧から牛を選んでカルテを開けます。',
     'Standard・Pro向けの有料オプション',
+    '880円',
+    '銀行振込：年額9,680円（税込）',
   ]) {
     assert.ok(await announcement.getByText(copy, { exact: true }).isVisible(), label + ': visible copy');
   }
