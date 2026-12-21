@@ -4,11 +4,11 @@ const CONTROL_PATH = '/__farmpro_push_enabled__';
 const LOCK_NAME = 'farmpro-device-push-subscription';
 let queue: Promise<unknown> = Promise.resolve();
 
-export function withDevicePushLock<T>(task: () => Promise<T>): Promise<T> {
+export async function withDevicePushLock<T>(task: () => Promise<T>): Promise<T> {
   // Serialize across windows where Web Locks is available, and at least
   // within a window on older browsers.
   if (typeof navigator !== 'undefined' && navigator.locks?.request) {
-    return navigator.locks.request(LOCK_NAME, task);
+    return await navigator.locks.request(LOCK_NAME, task);
   }
   const result = queue.then(task, task);
   queue = result.catch(() => undefined);
