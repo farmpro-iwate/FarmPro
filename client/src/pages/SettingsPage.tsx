@@ -37,6 +37,8 @@ export function SettingsPage() {
   const [alertSaved, setAlertSaved] = useState(false);
   const [notificationStatus, setNotificationStatus] = useState<FarmProDeviceNotificationStatus>(() => getDeviceNotificationStatus());
   const [notificationMessage, setNotificationMessage] = useState('');
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const paidPush = accountUser?.plan === 'standard' || accountUser?.plan === 'pro';
 
   useEffect(() => {
     Promise.all([
@@ -97,6 +99,8 @@ export function SettingsPage() {
   };
 
   const handleNotificationPermission = async () => {
+    if (!paidPush || notificationBusy) return;
+    setNotificationBusy(true);
     setNotificationMessage('');
     try {
       if (notificationStatus === 'granted') {
@@ -120,9 +124,10 @@ export function SettingsPage() {
         setNotificationMessage('このブラウザでは端末通知を利用できません。iPhoneではFarmProをホーム画面に追加して開いてください。');
       }
     } catch (error) {
+      setNotificationStatus(getDeviceNotificationStatus());
       console.error('端末通知の設定に失敗しました。', error);
       setNotificationMessage(error instanceof Error ? error.message : '端末通知の設定に失敗しました。');
-    }
+    } finally { setNotificationBusy(false); }
   };
 
   if (loading) return <Typography>読み込み中...</Typography>;
@@ -255,14 +260,18 @@ export function SettingsPage() {
               <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
                 <Stack spacing={1.5}>
                   <Stack spacing={0.25}><Typography variant="h6" fontWeight={800}>アラート通知設定</Typography><Typography variant="body2" color="text.secondary">各予定を何日前からアラートに表示するか設定できます。</Typography></Stack>
-                  <Alert severity={notificationStatus === 'granted' ? 'success' : notificationStatus === 'denied' ? 'warning' : 'info'}>
+                  {paidPush ? <Alert severity={notificationStatus === 'granted' ? 'success' : notificationStatus === 'denied' ? 'warning' : 'info'}>
                     <Stack spacing={1}>
                       <Typography fontWeight={800}>{notificationStatusLabel(notificationStatus)}</Typography>
+                      <Typography variant="body2">同期済みの予定・アラートを毎朝6時以降に通知します。端末ごとに設定してください。</Typography>
                       <Typography variant="body2">{notificationStatus === 'granted' ? '10秒後のサーバー通知テストで、FarmProを閉じていても通知が届くか確認できます。' : '端末通知を使う場合は、下のボタンから通知を許可してください。'}</Typography>
                       {notificationMessage && <Typography variant="body2">{notificationMessage}</Typography>}
-                      <Button variant="outlined" onClick={handleNotificationPermission} disabled={notificationStatus === 'unsupported'} sx={{ alignSelf: 'flex-start' }}>{notificationStatus === 'granted' ? '10秒後にサーバー通知をテスト' : '端末通知を許可する'}</Button>
+                      <Button variant="outlined" onClick={handleNotificationPermission} disabled={notificationStatus === 'unsupported' || notificationBusy} sx={{ alignSelf: 'flex-start' }}>{notificationStatus === 'granted' ? '10秒後にサーバー通知をテスト' : '端末通知を許可する'}</Button>
                     </Stack>
-                  </Alert>
+                  </Alert> : <Alert severity="info">
+                    <Typography fontWeight={800}>端末への自動通知：Standard・Pro版の機能</Typography>
+                    <Typography variant="body2">Free版はアプリ内のアラート一覧を引き続き利用できます。</Typography>
+                  </Alert>}
                   <Grid container spacing={1.25}>
                     {alertFields.map((field) => <Grid item xs={12} sm={6} key={field.key}><TextField label={`${field.label}（日前）`} type="number" value={alertSettings[field.key]} onChange={(e) => setAlertValue(field.key, Number(e.target.value))} inputProps={{ min: 0, max: 365 }} size="small" fullWidth /></Grid>)}
                   </Grid>
