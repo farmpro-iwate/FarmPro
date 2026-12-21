@@ -177,4 +177,24 @@ describe('SettingsPage', () => {
     expect(screen.queryByText('端末への自動通知：Standard・Pro版の機能')).not.toBeInTheDocument();
   });
 
+  it('端末単位の通知停止と再登録ができる', async () => {
+    vi.spyOn(notifications, 'getDeviceNotificationStatus').mockReturnValue('granted');
+    vi.spyOn(notifications, 'getDevicePushState').mockResolvedValue('active');
+    const stop = vi.spyOn(notifications, 'stopDeviceNotifications').mockResolvedValue({
+      stopped: true, browserStopped: true, serverStopped: true,
+    });
+    const register = vi.spyOn(notifications, 'registerServerPushSubscription').mockResolvedValue(true);
+    const user = userEvent.setup();
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+    await screen.findByText('自動通知：有効');
+    await user.click(screen.getByRole('button', { name: 'この端末の通知を停止する' }));
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('自動通知：停止中・未登録')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'アラート設定を保存' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '端末通知を有効にする' }));
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('自動通知：有効')).toBeInTheDocument();
+  });
+
 });
+

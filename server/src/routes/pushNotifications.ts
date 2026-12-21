@@ -250,6 +250,45 @@ router.post('/subscribe', async (req, res) => {
   }
 });
 
+// Authenticated and idempotent. Never remove a different account's
+// subscription even if the same browser endpoint was reassigned later.
+export async function unsubscribePushForAccount(account: Account, endpoint: string) {
+  return lifecycleLock(async root => {
+    const file = await readSubscriptions(root);
+    const subscriptions = file.subscriptions.filter(item =>
+      item.endpoint !== endpoint || accountKey(item) !== accountKey(account));
+    if (subscriptions.length !== file.subscriptions.length) await writeSubscriptions(root, { subscriptions });
+  });
+}
+function validEndpoint(value: unknown): value is string {
+  return typeof value === 'string' && /^https:\/\//.test(value) && value.length <= 4096;
+}
+router.post('/unsubscribe', async (req, res) => {
+  try {
+    const account = getAuthContext(res);
+    if (!validEndpoint(req.body?.endpoint)) {
+      res.status(400).json({ message: '通知購読情報が不足しています' }); return;
+    }
+    // Also allowed after downgrade to Free; stopping never requires payment.
+    await unsubscribePushForAccount(account, req.body.endpoint);
+    res.json({ unsubscribed: true });
+  } catch {
+    res.status(500).json({ message: '通知購読の解除に失敗しました' });
+  }
+});
+router.post('/status', async (req, res) => {
+  try {
+    const account = getAuthContext(res);
+    if (!validEndpoint(req.body?.endpoint)) {
+      res.status(400).json({ message: '通知購読情報が不足しています' }); return;
+    }
+    const rows = await eligibleSubscriptions(account.farmId, { userId: account.userId, endpoint: req.body.endpoint });
+    res.set('Cache-Control', 'no-store').json({ subscribed: rows.length === 1 });
+  } catch {
+    res.status(500).json({ message: '通知購読の状態を確認できません' });
+  }
+});
+
 router.post('/test', async (req, res) => {
   try {
     const account = getAuthContext(res);
@@ -282,3 +321,4 @@ router.post('/test', async (req, res) => {
   }
 });
 export { router as pushNotificationsRouter };
+
