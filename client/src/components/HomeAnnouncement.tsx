@@ -8,20 +8,20 @@ export function HomeAnnouncement() {
   return (
     <Stack component="section" aria-label="お知らせ" spacing={1} sx={{ minWidth: 0 }}>
       <Typography component="h2" variant="h6" fontWeight={900}>お知らせ</Typography>
-      <Stack spacing={1.5} sx={{ minWidth: 0, p: { xs: 1.75, sm: 2.5 }, border: '1px solid #b7d5ed', borderLeft: '4px solid #1565c0', backgroundColor: '#eef6fd', borderRadius: 2 }}>
-        <Stack direction="row" spacing={1.5} alignItems="center">
-          <Box aria-hidden="true" sx={{ display: 'grid', placeItems: 'center', flexShrink: 0, width: 48, height: 48, borderRadius: 2, backgroundColor: '#1565c0', color: '#fff' }}>
-            <QrCode2Rounded sx={{ fontSize: 34 }} />
+      <Stack spacing={0.75} sx={{ minWidth: 0, p: { xs: 1.5, sm: 2 }, border: '1px solid #d5e4ef', backgroundColor: '#f5f9fc', borderRadius: 2 }}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Box aria-hidden="true" sx={{ display: 'grid', placeItems: 'center', flexShrink: 0, width: 28, height: 28, color: '#1565c0' }}>
+            <QrCode2Rounded sx={{ fontSize: 26 }} />
           </Box>
-          <Typography component="h3" variant="h5" fontWeight={900} sx={{ color: '#134c8a', lineHeight: 1.35, fontSize: { xs: '1.12rem', sm: '1.45rem' } }}>QR管理を開始しました</Typography>
+          <Typography component="h3" variant="subtitle1" fontWeight={700} sx={{ color: '#1565c0', lineHeight: 1.45 }}>QR管理を開始しました</Typography>
         </Stack>
-        <Typography sx={{ color: '#20334b', lineHeight: 1.65 }}>
+        <Typography sx={{ color: '#20334b', lineHeight: 1.6 }}>
           牛房のQRをスマホで読み取ると、牛房の一覧から牛を選んでカルテを開けます。
         </Typography>
         <Stack spacing={0.25}>
-          <Typography variant="body2" sx={{ color: '#34485f', fontWeight: 700 }}>Standard・Pro向けの有料オプション</Typography>
-          <Typography component="div" sx={{ color: '#134c8a', fontWeight: 800 }}>
-            カード月額 <Box component="span" sx={{ fontSize: '1.5rem', fontWeight: 900 }}>880円</Box> <Box component="span" sx={{ fontSize: '0.8rem' }}>（税込）</Box>
+          <Typography variant="body2" sx={{ color: '#4b5c6b' }}>Standard・Pro向けの有料オプション</Typography>
+          <Typography component="div" variant="body2" sx={{ color: '#34485f' }}>
+            カード月額 <Box component="span" sx={{ fontWeight: 700 }}>880円</Box> <Box component="span" sx={{ fontSize: 'inherit' }}>（税込）</Box>
           </Typography>
           <Typography variant="body2" sx={{ color: '#34485f' }}>銀行振込：年額9,680円（税込）</Typography>
         </Stack>
@@ -30,10 +30,9 @@ export function HomeAnnouncement() {
           href={QR_COMIC_URL}
           target="_blank"
           rel="noopener noreferrer"
-          variant="contained"
-          disableElevation
+          variant="text"
           endIcon={<OpenInNewRounded aria-hidden="true" fontSize="small" />}
-          sx={{ alignSelf: { xs: 'stretch', sm: 'flex-start' }, minHeight: 48, fontWeight: 800, px: 2.5 }}
+          sx={{ alignSelf: 'flex-start', minHeight: 44, fontWeight: 700, px: 0 }}
         >
           4コマを見る
         </Button>
