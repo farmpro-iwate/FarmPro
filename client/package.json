@@ -16,15 +16,15 @@
     "@mui/icons-material": "^5.15.20",
     "@mui/material": "^5.15.20",
     "@tesseract.js-data/jpn": "^1.0.0",
-    "axios": "^1.7.2",
+    "axios": "1.20.0",
     "dayjs": "^1.11.11",
     "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.23.1",
+    "react-router-dom": "7.18.8",
     "tesseract.js": "^6.0.1",
     "tesseract.js-core": "^6.0.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
@@ -36,7 +36,7 @@
     "fake-indexeddb": "^6.2.5",
     "jsdom": "^29.1.1",
     "typescript": "^5.8.3",
-    "vite": "^5.3.1",
-    "vitest": "^4.1.10"
+    "vite": "6.4.6",
+    "vitest": "5.1.2"
   }
 }
