@@ -1,0 +1,58 @@
+name: Client dependency remediation preview
+on:
+  push:
+    branches: [agent/client-dependency-audit-20261221]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Inventory client router and workbook APIs
+        working-directory: client
+        run: |
+          git grep -hE "from ['\"](react-router(-dom)?|xlsx)['\"]" -- src | sort -u || true
+      - name: Preview targeted compatible and runtime fixes (not committed)
+        working-directory: client
+        shell: bash
+        run: |
+          set -euo pipefail
+          report() {
+            local mode="$1" phase="$2" file="$RUNNER_TEMP/client-audit-$1-$2.json" rc=0
+            if [ "$mode" = prod ]; then
+              npm audit --package-lock-only --omit=dev --json > "$file" || rc=$?
+            else
+              npm audit --package-lock-only --json > "$file" || rc=$?
+            fi
+            node - "$file" "$phase" "$mode" "$rc" <<'JS'
+          const r=require(process.argv[2]);
+          if(r.error||!r.metadata) process.exit(1);
+          console.log('AUDIT_REPORT', JSON.stringify({phase:process.argv[3],mode:process.argv[4],exitCode:Number(process.argv[5]),totals:r.metadata.vulnerabilities,remaining:Object.entries(r.vulnerabilities||{}).map(([name,v])=>({name,severity:v.severity,range:v.range,fix:v.fixAvailable}))}));
+          JS
+          }
+          report prod baseline
+          report all baseline
+          rc=0
+          npm audit fix --package-lock-only --ignore-scripts --no-fund --json > "$RUNNER_TEMP/client-fix.json" || rc=$?
+          echo "COMPATIBLE_FIX_EXIT=$rc"
+          report prod compatible
+          report all compatible
+          echo "COMPATIBLE_DIFF_START"
+          git diff --stat -- package.json package-lock.json
+          echo "COMPATIBLE_DIFF_END"
+          npm install --package-lock-only --ignore-scripts --no-fund --save-exact axios@1.20.0 react-router-dom@7.18.3 xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+          report prod targeted
+          report all targeted
+          echo "FINAL_DIFF_START"
+          git diff --stat -- package.json package-lock.json
+          git diff -- package.json package-lock.json
+          echo "FINAL_DIFF_END"
+          git hash-object package.json package-lock.json
+          echo "PREVIEW_ONLY_NO_COMMIT"
