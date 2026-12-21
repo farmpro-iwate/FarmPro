@@ -47,7 +47,8 @@ jobs:
           echo "COMPATIBLE_DIFF_START"
           git diff --stat -- package.json package-lock.json
           echo "COMPATIBLE_DIFF_END"
-          npm install --package-lock-only --ignore-scripts --no-fund --save-exact axios@1.20.0 react-router-dom@7.18.3 xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+          npm install --package-lock-only --ignore-scripts --no-fund --save-exact axios@1.20.0 react-router-dom@7.18.8 xlsx@https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+          npm update follow-redirects --package-lock-only --ignore-scripts --no-fund
           report prod targeted
           report all targeted
           echo "FINAL_DIFF_START"
