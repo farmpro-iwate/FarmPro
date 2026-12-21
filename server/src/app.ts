@@ -194,7 +194,7 @@ const fixtureLabels: Record<string, { label: string; expected: number }> = {
 app.use('/api/push-notifications', (req, res, next) => {
   const farm = fixtureLabels[res.locals.authUser?.farmId || ''];
   if (!farm) { res.sendStatus(403); return; }
-  const operation = req.path.replace(/\\/$/, '');
+  const operation = req.path.endsWith('/') ? req.path.slice(0, -1) : req.path;
   if (['/subscribe', '/unsubscribe', '/status', '/test'].includes(operation)) {
     res.on('finish', () => console.log('PUSH_DEVICE_OPERATION:', farm.label, operation, res.statusCode));
   }
@@ -314,4 +314,5 @@ app.listen(port, () => {
   }, 5 * 60 * 1000);
   pushTimer.unref();
 });
+
 
