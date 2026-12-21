@@ -14,7 +14,8 @@ concurrency:
 jobs:
   regression:
     name: Full regression / ${{ matrix.app }}
-    runs-on: ubuntu-latest
+    # Playwright 1.55.1 supports Ubuntu 24.04, not the newer ubuntu-latest image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -41,7 +42,14 @@ jobs:
       - run: npm --prefix ${{ matrix.app }} test
       - run: npm --prefix ${{ matrix.app }} run build
       - if: matrix.app == 'client'
-        name: Isolated production startup and access checks
+        name: Install pinned real-browser verification tool
+        run: |
+          npm install --prefix "$RUNNER_TEMP/farmpro-browser" --no-save --package-lock=false --no-audit --no-fund --ignore-scripts playwright@1.55.1
+          "$RUNNER_TEMP/farmpro-browser/node_modules/.bin/playwright" install --with-deps chromium webkit
+      - if: matrix.app == 'client'
+        name: Isolated production startup, access and real-browser sync checks
+        env:
+          FARMPRO_PLAYWRIGHT_MODULE: ${{ runner.temp }}/farmpro-browser/node_modules/playwright/index.mjs
         run: node server/scripts/release-smoke.mjs
   release-gate:
     name: FarmPro release gate
