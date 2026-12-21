@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import path from 'node:path';
+import { atomicWrite, lifecycleLock, runtimeRoot, strictRead } from './accountLifecycle';
 import { runWithFarm } from './farmContext';
 import { listSchedules } from './scheduleStore';
 import { listBreedings } from './breedingStore';
@@ -19,18 +19,16 @@ type AlertItem = {
   level: 'danger' | 'warning' | 'info';
 };
 
-const dataDir = process.env.FARMPRO_DATA_DIR?.trim() || path.resolve(process.cwd(), 'data');
-const deliveryFile = path.join(dataDir, 'push-alert-delivery.json');
+const deliveryFile = 'push-alert-delivery.json';
 
-function jstNow() {
-  const now = new Date();
+export function jstPushDate(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Tokyo',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(now);
 
   const value = (type: string) => parts.find((part) => part.type === type)?.value || '';
@@ -44,7 +42,7 @@ function daysUntil(dateString?: string) {
   if (!dateString) return null;
   const target = new Date(`${dateString}T00:00:00+09:00`);
   if (Number.isNaN(target.getTime())) return null;
-  const todayString = jstNow().date;
+  const todayString = jstPushDate().date;
   const today = new Date(`${todayString}T00:00:00+09:00`);
   return Math.floor((target.getTime() - today.getTime()) / 86400000);
 }
@@ -54,46 +52,59 @@ function validDate(value: unknown): value is string {
   return !Number.isNaN(new Date(String(value)).getTime());
 }
 
-async function readDeliveryState(): Promise<DeliveryState> {
-  try {
-    const raw = await fs.readFile(deliveryFile, 'utf8');
-    return JSON.parse(raw) as DeliveryState;
-  } catch (error: any) {
-    if (error?.code === 'ENOENT') return {};
-    throw error;
+async function readDeliveryState(root = runtimeRoot()): Promise<DeliveryState> {
+  const value = await strictRead(root, deliveryFile, true);
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+    !Object.values(value).every(date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date))) {
+    throw new Error('PUSH_DELIVERY_STORE_INVALID');
   }
+  return value;
 }
 
-async function writeDeliveryState(value: DeliveryState) {
-  await fs.mkdir(dataDir, { recursive: true });
-  await fs.writeFile(deliveryFile, JSON.stringify(value, null, 2), 'utf8');
+async function markFarmChecked(farmId: string, date: string) {
+  await lifecycleLock(async root => {
+    const delivery = await readDeliveryState(root);
+    await fs.mkdir(root, { recursive: true });
+    await atomicWrite(root, deliveryFile, { ...delivery, [farmId]: date });
+  });
+}
+
+// A missing optional record file means no records yet. A damaged or
+// inaccessible file is not an empty list and must not mark the day delivered.
+async function emptyIfMissing<T>(read: () => Promise<T[]>): Promise<T[]> {
+  try { return await read(); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
 }
 
 function pushIfInWindow(result: AlertItem[], input: AlertItem & { date?: string; windowDays: number }) {
   if (!validDate(input.date)) return;
   const days = daysUntil(input.date);
   if (days === null || days < -7 || days > input.windowDays) return;
-  result.push({ ...input, days });
+  result.push({ ...input, days, level: days < 0 ? 'danger' : days <= 3 ? 'warning' : 'info' });
 }
 
 export async function collectFarmAlerts(): Promise<AlertItem[]> {
   const [schedules, breedings, vaccines, treatments, settings, ledger] = await Promise.all([
-    listSchedules().catch(() => []),
-    listBreedings().catch(() => []),
-    listVaccines().catch(() => []),
-    listTreatments().catch(() => []),
+    emptyIfMissing(listSchedules),
+    emptyIfMissing(listBreedings),
+    emptyIfMissing(listVaccines),
+    emptyIfMissing(listTreatments),
     getAlertSettingsFromCloud(),
     readLifecycleAlertLedger(),
   ]);
 
   const result: AlertItem[] = [];
-  const asOf = jstNow().date;
+  const asOf = jstPushDate().date;
 
   for (const row of schedules) {
     if (row.status === '完了' || !validDate(row.dueDate)) continue;
     if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) continue;
     const days = daysUntil(row.dueDate);
-    if (days !== null && days <= settings.scheduleDays) {
+    if (days !== null && days >= -7 && days <= settings.scheduleDays) {
       result.push({
         id: `schedule-${row.id}`,
         title: row.title || row.scheduleType || '予定',
@@ -194,7 +205,7 @@ export async function collectFarmAlerts(): Promise<AlertItem[]> {
     if (row.status === '接種済み' || !validDate(row.nextDueDate)) continue;
     if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
     const days = daysUntil(row.nextDueDate);
-    if (days !== null && days <= settings.vaccineDays) {
+    if (days !== null && days >= -7 && days <= settings.vaccineDays) {
       result.push({
         id: `vaccine-${row.id}`,
         title: row.vaccineName || 'ワクチン予定',
@@ -236,57 +247,50 @@ export async function collectFarmAlerts(): Promise<AlertItem[]> {
   return result;
 }
 
+// Device notifications may appear on a locked or shared screen. Full
+// individual details are available only after opening the authenticated app.
 function summaryBody(alerts: AlertItem[]) {
-  const top = alerts.slice(0, 3).map((item) => {
-    const target = item.target ? `${item.target} ` : '';
-    const days = item.days === 0 ? '今日' : item.days !== null && item.days !== undefined
-      ? item.days < 0 ? `${Math.abs(item.days)}日超過` : `あと${item.days}日`
-      : '';
-    return `${target}${item.title}${days ? `（${days}）` : ''}`;
-  });
-  const extra = alerts.length > 3 ? ` ほか${alerts.length - 3}件` : '';
-  return `${top.join(' / ')}${extra}`;
+  const urgent = alerts.filter(item => item.level === 'danger').length;
+  return urgent > 0
+    ? `注意が必要な予定が${urgent}件あります。FarmProで詳細を確認してください。`
+    : 'FarmProを開いて予定・アラートを確認してください。';
 }
 
-export async function runAutomaticPushAlertCheck(force = false) {
-  const now = jstNow();
+let running = false;
+export async function runAutomaticPushAlertCheck(force = false, clock = new Date(), transport?: NonNullable<Parameters<typeof sendPushToFarm>[2]>['transport']) {
+  const now = jstPushDate(clock);
   if (!force && now.hour < 6) return { skipped: 'before-6-jst' };
-
-  const farmIds = await getSubscribedFarmIds();
-  if (farmIds.length === 0) return { skipped: 'no-subscribers' };
-
-  const delivery = await readDeliveryState();
-  let notifiedFarms = 0;
-
-  for (const farmId of farmIds) {
-    if (!force && delivery[farmId] === now.date) continue;
-
-    let alerts: AlertItem[];
-    try { alerts = await runWithFarm(farmId, () => collectFarmAlerts()); }
-    catch (error) {
-      // Do not send stale work or mark the farm delivered when animal state
-      // could not be read. Other farms can continue and this farm can retry.
-      console.error('Automatic alerts could not read farm records', farmId, error);
-      continue;
+  // Startup and interval runs must not overlap. The persistent per-device
+  // reservation also covers restarts before a whole-farm receipt is saved.
+  if (running) return { skipped: 'already-running' };
+  running = true;
+  try {
+    const farmIds = await getSubscribedFarmIds();
+    if (farmIds.length === 0) return { skipped: 'no-subscribers' };
+    const delivery = await readDeliveryState();
+    let notifiedFarms = 0;
+    for (const farmId of farmIds) {
+      // Even a forced check must not resend an already handled day's alert.
+      if (delivery[farmId] === now.date) continue;
+      try {
+        const alerts = await runWithFarm(farmId, () => collectFarmAlerts());
+        if (alerts.length === 0) {
+          await markFarmChecked(farmId, now.date);
+          continue;
+        }
+        const result = await sendPushToFarm(farmId, {
+          title: `FarmPro アラート ${alerts.length}件`,
+          body: summaryBody(alerts), url: '/alerts',
+          tag: `farmpro-daily-alert-${now.date}`,
+        }, { deliveryDate: now.date, transport });
+        if (result.sent > 0) notifiedFarms += 1;
+        if (!result.pending) await markFarmChecked(farmId, now.date);
+      } catch {
+        // A broken farm file or delivery store must not stop other farms.
+        // Do not mark this farm checked; the next interval can retry.
+        console.error('FarmPro push: automatic check failed for one farm');
+      }
     }
-    if (alerts.length === 0) {
-      delivery[farmId] = now.date;
-      continue;
-    }
-
-    const result = await sendPushToFarm(farmId, {
-      title: `FarmPro アラート ${alerts.length}件`,
-      body: summaryBody(alerts),
-      url: '/alerts',
-      tag: `farmpro-daily-alert-${now.date}`,
-    });
-
-    if (result.sent > 0) {
-      delivery[farmId] = now.date;
-      notifiedFarms += 1;
-    }
-  }
-
-  await writeDeliveryState(delivery);
-  return { notifiedFarms };
+    return { notifiedFarms };
+  } finally { running = false; }
 }
