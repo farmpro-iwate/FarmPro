@@ -7,7 +7,7 @@ import { getStoredAuthUser, type AuthUser } from '../services/authClient';
 import { AccountSecurityCard } from '../components/AccountSecurityCard';
 import { AccountExitGuide } from '../components/AccountExitGuide';
 import { defaultAlertSettings, getAlertSettings, saveAlertSettings, type AlertSettings } from '../services/alertSettings';
-import { getDeviceNotificationStatus, registerServerPushSubscription, requestDeviceNotificationPermission, sendServerPushTest, type FarmProDeviceNotificationStatus } from '../services/deviceNotifications';
+import { getDeviceNotificationStatus, registerServerPushSubscription, requestDeviceNotificationPermission, sendServerPushTest, getDevicePushState, stopDeviceNotifications, type DevicePushState, type FarmProDeviceNotificationStatus } from '../services/deviceNotifications';
 
 const emptySettings: FarmSettings = {
   farmName: '', ownerName: '', staffName: '', phone: '', address: '', estrousCycleDays: 21, postCalvingHeatDays: 35,
@@ -36,7 +36,10 @@ export function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [alertSaved, setAlertSaved] = useState(false);
   const [notificationStatus, setNotificationStatus] = useState<FarmProDeviceNotificationStatus>(() => getDeviceNotificationStatus());
+  const [pushState, setPushState] = useState<DevicePushState>('unknown');
   const [notificationMessage, setNotificationMessage] = useState('');
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const paidPush = accountUser?.plan === 'standard' || accountUser?.plan === 'pro';
 
   useEffect(() => {
     Promise.all([
@@ -60,6 +63,14 @@ export function SettingsPage() {
       setNotificationStatus(getDeviceNotificationStatus());
     }).finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    if (paidPush && notificationStatus === 'granted') {
+      getDevicePushState().then(state => { if (mounted) setPushState(state); });
+    } else setPushState('inactive');
+    return () => { mounted = false; };
+  }, [paidPush, notificationStatus, accountUser?.id]);
 
   const setValue = (key: keyof FarmSettings, value: string | number | boolean | string[]) => {
     setSaved(false);
@@ -97,22 +108,32 @@ export function SettingsPage() {
   };
 
   const handleNotificationPermission = async () => {
+    if (!paidPush || notificationBusy) return;
+    setNotificationBusy(true);
     setNotificationMessage('');
     try {
       if (notificationStatus === 'granted') {
+        if (pushState === 'active') {
+          // Testing an existing registration must not rotate its binding.
+          await sendServerPushTest(10);
+          setNotificationMessage('10秒後にサーバー通知を送ります。FarmProを閉じて通知が届くか確認してください。');
+          return;
+        }
         const registered = await registerServerPushSubscription();
         if (!registered) {
+          setPushState('inactive');
           setNotificationMessage('この環境ではサーバープッシュ通知を登録できません。');
           return;
         }
-        await sendServerPushTest(10);
-        setNotificationMessage('10秒後にサーバー通知を送ります。FarmProを閉じて通知が届くか確認してください。');
+        setPushState('active');
+        setNotificationMessage('この端末の自動通知を有効にしました。テスト通知も確認できます。');
         return;
       }
 
       const status = await requestDeviceNotificationPermission();
       setNotificationStatus(status);
       if (status === 'granted') {
+        setPushState('active');
         setNotificationMessage('端末通知を許可しました。もう一度ボタンを押すと、10秒後のサーバー通知を確認できます。');
       } else if (status === 'denied') {
         setNotificationMessage('端末側で通知がブロックされています。端末の設定からFarmProの通知を許可してください。');
@@ -120,9 +141,27 @@ export function SettingsPage() {
         setNotificationMessage('このブラウザでは端末通知を利用できません。iPhoneではFarmProをホーム画面に追加して開いてください。');
       }
     } catch (error) {
+      setNotificationStatus(getDeviceNotificationStatus());
+      setPushState(await getDevicePushState());
       console.error('端末通知の設定に失敗しました。', error);
       setNotificationMessage(error instanceof Error ? error.message : '端末通知の設定に失敗しました。');
-    }
+    } finally { setNotificationBusy(false); }
+  };
+
+  const handleNotificationStop = async () => {
+    if (notificationBusy) return;
+    setNotificationBusy(true);
+    setNotificationMessage('');
+    try {
+      const result = await stopDeviceNotifications();
+      setPushState(result.stopped ? 'inactive' : 'unknown');
+      setNotificationMessage(result.stopped
+        ? 'この端末の自動通知を停止しました。アラート一覧は引き続き利用できます。'
+        : '通知停止を確認できません。再試行するか、端末の設定からFarmProの通知をオフにしてください。');
+    } catch {
+      setPushState('unknown');
+      setNotificationMessage('通知停止を確認できません。再試行するか、端末の設定からFarmProの通知をオフにしてください。');
+    } finally { setNotificationBusy(false); }
   };
 
   if (loading) return <Typography>読み込み中...</Typography>;
@@ -255,14 +294,25 @@ export function SettingsPage() {
               <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
                 <Stack spacing={1.5}>
                   <Stack spacing={0.25}><Typography variant="h6" fontWeight={800}>アラート通知設定</Typography><Typography variant="body2" color="text.secondary">各予定を何日前からアラートに表示するか設定できます。</Typography></Stack>
-                  <Alert severity={notificationStatus === 'granted' ? 'success' : notificationStatus === 'denied' ? 'warning' : 'info'}>
+                  {paidPush ? <Alert severity={notificationStatus === 'granted' ? 'success' : notificationStatus === 'denied' ? 'warning' : 'info'}>
                     <Stack spacing={1}>
                       <Typography fontWeight={800}>{notificationStatusLabel(notificationStatus)}</Typography>
-                      <Typography variant="body2">{notificationStatus === 'granted' ? '10秒後のサーバー通知テストで、FarmProを閉じていても通知が届くか確認できます。' : '端末通知を使う場合は、下のボタンから通知を許可してください。'}</Typography>
+                      <Typography variant="body2">同期済みの予定・アラートを毎朝6時以降に通知します。端末ごとに設定してください。</Typography>
+                      {notificationStatus === 'granted' && <Typography fontWeight={700}>自動通知：{pushState === 'active' ? '有効' : pushState === 'unknown' ? '状態を確認できません' : '停止中・未登録'}</Typography>}
+                      <Typography variant="body2">{notificationStatus === 'unsupported'
+                        ? 'iPhoneはiOS 16.4以降で、ホーム画面に追加したWebアプリから開いてください。Androidは通知対応ブラウザーで開いてください。'
+                        : notificationStatus === 'granted' && pushState === 'active' ? '10秒後のサーバー通知テストで、FarmProを閉じていても通知が届くか確認できます。'
+                        : '端末通知を使う場合は、下のボタンから設定してください。更新前に設定済みの端末も、停止中・未登録の場合は再度有効にしてください。'}</Typography>
                       {notificationMessage && <Typography variant="body2">{notificationMessage}</Typography>}
-                      <Button variant="outlined" onClick={handleNotificationPermission} disabled={notificationStatus === 'unsupported'} sx={{ alignSelf: 'flex-start' }}>{notificationStatus === 'granted' ? '10秒後にサーバー通知をテスト' : '端末通知を許可する'}</Button>
+                      <Button variant="outlined" onClick={handleNotificationPermission} disabled={notificationStatus === 'unsupported' || notificationBusy} sx={{ alignSelf: 'flex-start' }}>{notificationStatus === 'granted'
+                        ? (pushState === 'active' ? '10秒後にサーバー通知をテスト' : '端末通知を有効にする')
+                        : '端末通知を許可する'}</Button>
+                      {notificationStatus === 'granted' && <Button variant="outlined" onClick={handleNotificationStop} disabled={notificationBusy} sx={{ alignSelf: 'flex-start' }}>この端末の通知を停止する</Button>}
                     </Stack>
-                  </Alert>
+                  </Alert> : <Alert severity="info">
+                    <Typography fontWeight={800}>端末への自動通知：Standard・Pro版の機能</Typography>
+                    <Typography variant="body2">Free版はアプリ内のアラート一覧を引き続き利用できます。</Typography>
+                  </Alert>}
                   <Grid container spacing={1.25}>
                     {alertFields.map((field) => <Grid item xs={12} sm={6} key={field.key}><TextField label={`${field.label}（日前）`} type="number" value={alertSettings[field.key]} onChange={(e) => setAlertValue(field.key, Number(e.target.value))} inputProps={{ min: 0, max: 365 }} size="small" fullWidth /></Grid>)}
                   </Grid>
@@ -278,3 +328,4 @@ export function SettingsPage() {
     </Stack>
   );
 }
+

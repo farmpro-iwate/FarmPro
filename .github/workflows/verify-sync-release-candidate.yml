@@ -36,6 +36,8 @@ jobs:
             client/package-lock.json
             server/package-lock.json
       - run: git rev-parse HEAD
+      - name: Audit lockfile dependencies (including development)
+        run: npm audit --prefix ${{ matrix.app }} --audit-level=low
       - run: npm ci --prefix ${{ matrix.app }}
       - if: matrix.app == 'client'
         run: npm ci --prefix server

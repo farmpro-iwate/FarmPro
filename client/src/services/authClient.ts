@@ -1,4 +1,5 @@
 import type { FarmProPlanId } from '../plans/policy';
+import { stopDevicePushSubscription } from './pushSubscriptionLifecycle';
 import { clearInvalidLegacyDbClaim } from '../storage/legacyDbOwnership';
 
 export type AuthUser = {
@@ -67,6 +68,11 @@ function rememberCurrentFarmBeforeSwitch(): void {
 
 function storeAuth(result: AuthResponse): AuthUser {
   const user = normalizeAuthUser(result.user);
+  const previous = readStoredAuthUserRaw();
+  const previousToken = getAuthToken();
+  // Direct sign-in must not inherit another account's endpoint.
+  if (!previousToken || !previous || previous.id !== user.id || previous.farmId !== user.farmId)
+    void stopDevicePushSubscription(previousToken);
   rememberCurrentFarmBeforeSwitch();
   clearInvalidLegacyDbClaim();
   window.localStorage.setItem(AUTH_TOKEN_KEY, result.token);
@@ -77,6 +83,9 @@ function storeAuth(result: AuthResponse): AuthUser {
 
 function storeUser(userInput: Partial<AuthUser>): AuthUser {
   const user = normalizeAuthUser(userInput);
+  const previous = readStoredAuthUserRaw();
+  if (previous && previous.plan !== 'free' && user.plan === 'free')
+    void stopDevicePushSubscription(getAuthToken());
   window.localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
   if (user.farmId) window.localStorage.setItem(LAST_AUTH_FARM_ID_KEY, user.farmId);
   return user;
@@ -228,14 +237,23 @@ export async function changePassword(currentPassword: string, newPassword: strin
   if (!response.ok) throw new Error(await readErrorMessage(response));
 }
 
-export function clearAuthSession(): void {
+function clearLocalAuthSession(): void {
   rememberCurrentFarmBeforeSwitch();
   window.localStorage.removeItem(AUTH_TOKEN_KEY);
   window.localStorage.removeItem(AUTH_USER_KEY);
 }
 
-export function logout(): void {
-  clearAuthSession();
+export function clearAuthSession(): void {
+  void stopDevicePushSubscription(getAuthToken());
+  clearLocalAuthSession();
+}
+
+// Clear authentication immediately, but report whether notification
+// revocation was confirmed. Offline logout must still preserve local data.
+export async function logout(): Promise<boolean> {
+  const stopping = stopDevicePushSubscription(getAuthToken());
+  clearLocalAuthSession();
+  return (await stopping).stopped;
 }
 
 export function getAuthToken(): string | null {
@@ -270,6 +288,8 @@ export async function refreshAuthUser(): Promise<AuthUser | null> {
       headers: { Authorization: `Bearer ${token}` },
     });
 
+    // An old response must never clear or reassign a newer login.
+    if (getAuthToken() !== token) return getStoredAuthUser();
     if (response.status === 401) {
       clearAuthSession();
       return null;
@@ -278,6 +298,7 @@ export async function refreshAuthUser(): Promise<AuthUser | null> {
     if (!response.ok) return getStoredAuthUser();
 
     const result = await response.json() as MeResponse;
+    if (getAuthToken() !== token) return getStoredAuthUser();
     return storeUser(result.user);
   } catch {
     return getStoredAuthUser();
@@ -306,3 +327,4 @@ export async function refreshAuthUserForSync(signal?: AbortSignal): Promise<Auth
   }
   return storeUser({ ...current, plan: result.user.plan });
 }
+
