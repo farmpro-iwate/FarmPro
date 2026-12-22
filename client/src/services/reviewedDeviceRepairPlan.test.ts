@@ -1,3 +1,4 @@
+/* @vitest-environment node */
 import { describe, expect, it } from 'vitest';
 import type { FarmProBackup } from '../storage/backup';
 import type { StoredRecord } from '../storage/types';
