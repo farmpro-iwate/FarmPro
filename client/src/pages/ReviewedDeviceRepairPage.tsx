@@ -40,6 +40,8 @@ export function ReviewedDeviceRepairPage() {
     {!allowed ? <Alert severity="warning">Standard / Proの農場管理者のみ利用できます。</Alert> : <>
       <Alert severity="info">照合済みの古い重複と受領確認だけをこの端末で整理します。クラウドの元記録、販売・経費等の履歴、通常の同期設定は変更しません。</Alert>
       <Card><CardContent><Stack spacing={2}>
+        <Alert severity="info">バックアップを保存したときと同じFarmPro画面で操作してください。ホーム画面のFarmProアプリを使っている場合は、外部ブラウザやQRコードで開き直さず、アプリの「バックアップ」からこの整理画面へ進んでください。</Alert>
+        <Typography variant="body2">現在の表示：{(window.matchMedia?.('(display-mode: standalone)')?.matches || (window.navigator as Navigator & { standalone?: boolean }).standalone === true) ? 'ホーム画面のアプリ' : 'ブラウザ等'}（表示形式の目安）</Typography>
         <Typography>他のFarmPro画面・端末を閉じ、対象端末用の照合ファイルを選択してください。</Typography>
         <Button component="label" variant="outlined" disabled={busy}>照合ファイルを選択
           <input type="file" accept=".json,application/json" hidden disabled={busy} onChange={async event => {

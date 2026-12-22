@@ -107,6 +107,17 @@ describe('reviewed repair with actual IndexedDB and farm-scoped archive', () => 
     expect(request).not.toHaveBeenCalled();
     expect((await createFarmProBackup('test')).stores.feedInventory).toEqual([local]);
   });
+  it('same farm with different stored records is rejected with context guidance before preview or apply can read cloud', async () => {
+    const raw = await plan('farmpro-reviewed-device-repair-v2');
+    await writeOne('expenses', { id: 'other-context-expense', amount: 50 });
+    const before = await createFarmProBackup('test');
+    const request = mockRead();
+    await expect(previewReviewedDeviceRepair(raw)).rejects.toThrow('別の保存領域');
+    await expect(applyReviewedDeviceRepair(raw, true)).rejects.toThrow('経費2');
+    expect(request).not.toHaveBeenCalled();
+    expect(getBeforeReviewedDeviceRepairBackup()).toBeNull();
+    expect(exactRepairStores((await createFarmProBackup('test')).stores)).toBe(exactRepairStores(before.stores));
+  });
   it('v2 keeps exact transaction protection even when a timestamp changes during cloud read and retries using the same plan', async () => {
     const original = { id: 'farm-settings', farmName: 'Example', updatedAt: revision };
     await writeOne('metadata', original);

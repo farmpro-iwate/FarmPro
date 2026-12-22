@@ -44,8 +44,18 @@ async function prepare(plan: ReviewedDeviceRepairPlan, expected: Owner): Promise
   assertOwner(expected);
   const before = await createFarmProBackup(__APP_VERSION__);
   assertOwner(expected);
-  if (before.farm?.id !== plan.farmId || await repairSourceHash(before.stores, plan.format) !== plan.sourceSha256)
-    throw new Error('端末の最新記録が照合ファイルの保存時点と異なります。変更していません。最新バックアップを再保存してください。');
+  if (before.farm?.id !== plan.farmId) throw new Error('バックアップの農場が一致しません。変更していません。');
+  const currentHash = await repairSourceHash(before.stores, plan.format);
+  assertOwner(expected);
+  if (currentHash !== plan.sourceSha256) {
+    const stores = before.stores;
+    throw new Error('端末の記録が照合ファイルの保存時点と異なります。変更していません。' +
+      '別の保存領域（例：ホーム画面アプリとSafari）を開いていないか、先に確認してください。' +
+      '現在の件数：牛' + stores.cattle.length + '、子牛' + stores.calves.length + '、マスター' + stores.masters.length +
+      '、治療' + stores.treatments.length + '、ワクチン' + stores.vaccines.length + '、飼料在庫' + stores.feedInventory.length + '、経費' + stores.expenses.length + '。' +
+      'バックアップを保存したFarmProの「バックアップ」から整理画面を開き、同じ照合ファイルを選択してください。' +
+      '同じ画面で記録が実際に更新された場合だけ最新バックアップを保存してください。');
+  }
   const cloud: RepairCloud = { calves: [], masters: [], feedInventory: [] };
   if (plan.actions.some(a => a.kind === 'calf')) cloud.calves = await readCloud('/api/calves/record-sync', expected);
   if (plan.actions.some(a => a.kind === 'master')) cloud.masters = await readCloud('/api/masters/record-sync', expected);
