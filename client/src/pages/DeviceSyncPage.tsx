@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ReviewedDeviceRepairPage } from './ReviewedDeviceRepairPage';
 import { Alert, Backdrop, Button, Card, CardContent, CircularProgress, Stack, Table, TableBody, TableCell, TableRow, Typography } from '@mui/material';
 import { createFarmProBackup, downloadFarmProBackup } from '../storage/backup';
 import { getBeforeCloudReceiveBackup, receiveConfirmedCloudBackup } from '../services/cloudReceive';
@@ -53,7 +54,7 @@ const STORE_LABELS: Record<SyncStoreDiff['storeName'], string> = {
   metadata: '内部情報',
 };
 
-export function DeviceSyncPage() {
+function StandardDeviceSyncPage() {
   const plan = FARM_PRO_PLANS[getCurrentFarmProPlanId()];
   const authUser = getStoredAuthUser();
   const loggedIn = Boolean(authUser && hasAuthToken());
@@ -425,4 +426,10 @@ export function DeviceSyncPage() {
   );
 }
 
+export function DeviceSyncPage() {
+  return new URLSearchParams(window.location.search).get('repair') === 'legacy'
+    ? <ReviewedDeviceRepairPage /> : <StandardDeviceSyncPage />;
+}
+
 export default DeviceSyncPage;
+
