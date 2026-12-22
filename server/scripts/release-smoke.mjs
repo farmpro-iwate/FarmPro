@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isolatedEnvironment } from './run-tests.mjs';
 import { seedBrowserFixture, runBrowserSyncSmoke } from './browser-sync-smoke.mjs';
+import { runFeedBarcodeBrowserSmoke } from './feed-barcode-browser-smoke.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const sandbox = mkdtempSync(join(tmpdir(), 'farmpro-release-smoke-'));
@@ -66,6 +67,7 @@ try {
   assert.equal((await request('/api/health')).status, 200);
   console.log('FarmPro isolated production startup, assets, auth and payment-off smoke checks passed');
   await runBrowserSyncSmoke({ origin, sandbox, account, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
+  await runFeedBarcodeBrowserSmoke({ origin, sandbox, account, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
     const closed = new Promise(resolve => child.once('close', resolve));
