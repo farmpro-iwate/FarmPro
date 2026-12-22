@@ -1,0 +1,41 @@
+name: Targeted parse5 lock preview
+on:
+  push:
+    branches: [agent/parse5-lock-preview-20261222]
+permissions:
+  contents: read
+jobs:
+  lock-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Generate only parse5 lock update
+        working-directory: client
+        run: |
+          cp package-lock.json "$RUNNER_TEMP/old-lock.json"
+          npm update parse5 --package-lock-only --ignore-scripts --no-audit --no-fund
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const before = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/old-lock.json','utf8'));
+          const after = JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          const keys = [...new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])];
+          const changed = keys.filter(k => JSON.stringify(before.packages[k]) !== JSON.stringify(after.packages[k]));
+          console.log('CHANGED_PACKAGES', JSON.stringify(changed));
+          console.log('PARSE5_LOCK_ENTRY', JSON.stringify(after.packages['node_modules/parse5']));
+          if (changed.length !== 1 || changed[0] !== 'node_modules/parse5' || after.packages['node_modules/parse5'].version !== '8.1.1') process.exit(1);
+          NODE
+          git diff --exit-code -- package.json
+          git hash-object package-lock.json
+          sha256sum package-lock.json
+          npm audit --audit-level=low
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parse5-lock-preview
+          path: client/package-lock.json
+          retention-days: 3
