@@ -52,7 +52,7 @@ describe('feed inventory barcode workflow', () => {
     expect(onChange).not.toHaveBeenCalled();
     vi.mocked(createMaster).mockResolvedValue(feed);
     await user.type(screen.getByLabelText(/飼料名 \*/), feed.name);
-    await user.click(screen.getByRole('button', { name: '登録', exact: true }));
+    await user.click(screen.getByRole('button', { name: '登録' }));
     expect(createMaster).toHaveBeenCalledWith(expect.objectContaining({ name: feed.name, barcode: code, category: 'feed' }));
     expect(onChange).toHaveBeenCalledWith(feed.name);
   });
