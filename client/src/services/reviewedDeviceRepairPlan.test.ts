@@ -23,7 +23,7 @@ export function repairFixture() {
     transactionType: '出庫', transactionDate: '2026-01-02',
     costing: { calculatedAt: older, allocations: [{animalType: 'calf', animalId: '1', earTag: '1234567890', animalName: 'test', allocatedCost: 100}] },
   };
-  const stores = Object.fromEntries(['settings','masters','cattle','calves','breedings','calvings','treatments','vaccines','blvTests','schedules','activityRecords','feedings','feedingGuide','feedingAlertActions','feedInventory','supplyInventory','fatteningTransitions','sales','expenses','photos','metadata'].map(k => [k, []])) as FarmProBackup['stores'];
+  const stores = Object.fromEntries(['settings','masters','cattle','calves','breedings','calvings','treatments','vaccines','blvTests','schedules','activityRecords','feedings','feedingGuide','feedingAlertActions','feedInventory','supplyInventory','fatteningTransitions','sales','expenses','photos','metadata'].map(k => [k, []])) as unknown as FarmProBackup['stores'];
   stores.calves = [calf, oldCalf]; stores.masters = [master, oldMaster]; stores.feedInventory = [feed];
   stores.expenses = [{ id: 'expense-1', amount: 100, calfId: 1 }];
   const plan: ReviewedDeviceRepairPlan = {
@@ -59,18 +59,18 @@ describe('reviewed device repair plan', () => {
     expect(planReviewedDeviceRepair(stores, plan, cloud)).toHaveLength(2);
   });
   it.each([
-    ['cloud revision changes', (f: ReturnType<typeof repairFixture>) => f.cloud.calves[0].cloudUpdatedAt = older],
-    ['different canonical contents', (f: ReturnType<typeof repairFixture>) => f.cloud.calves[0].name = 'different'],
-    ['duplicate no longer older', (f: ReturnType<typeof repairFixture>) => f.stores.calves[1].cloudUpdatedAt = revision],
-    ['cloud tombstone', (f: ReturnType<typeof repairFixture>) => f.cloud.calves[0].deletedAt = older],
-    ['animal identity already assigned', (f: ReturnType<typeof repairFixture>) => f.stores.calves[1].animalUid = 'different'],
-    ['expense points at obsolete row', (f: ReturnType<typeof repairFixture>) => f.stores.expenses[0].calfId = 2],
-    ['master still referenced', (f: ReturnType<typeof repairFixture>) => f.stores.treatments.push({ id: 4, medicineMasterId: 11 })],
-    ['master fields conflict', (f: ReturnType<typeof repairFixture>) => f.stores.masters[1].code = 'different'],
-    ['feed cost differs', (f: ReturnType<typeof repairFixture>) => f.cloud.feedInventory[0].costing = { allocations: [] }],
-    ['another pending local update', (f: ReturnType<typeof repairFixture>) => f.stores.expenses[0].cloudSyncPending = true],
-    ['linked supply queue', (f: ReturnType<typeof repairFixture>) => f.stores.metadata.push({ id: 'supply-linked-sync:example' })],
-    ['ambiguous cloud duplicates', (f: ReturnType<typeof repairFixture>) => f.cloud.calves.push({ ...f.cloud.calves[0] })],
+    ['cloud revision changes', (f: ReturnType<typeof repairFixture>): void => { f.cloud.calves[0].cloudUpdatedAt = older; }],
+    ['different canonical contents', (f: ReturnType<typeof repairFixture>): void => { f.cloud.calves[0].name = 'different'; }],
+    ['duplicate no longer older', (f: ReturnType<typeof repairFixture>): void => { f.stores.calves[1].cloudUpdatedAt = revision; }],
+    ['cloud tombstone', (f: ReturnType<typeof repairFixture>): void => { f.cloud.calves[0].deletedAt = older; }],
+    ['animal identity already assigned', (f: ReturnType<typeof repairFixture>): void => { f.stores.calves[1].animalUid = 'different'; }],
+    ['expense points at obsolete row', (f: ReturnType<typeof repairFixture>): void => { f.stores.expenses[0].calfId = 2; }],
+    ['master still referenced', (f: ReturnType<typeof repairFixture>): void => { f.stores.treatments.push({ id: 4, medicineMasterId: 11 }); }],
+    ['master fields conflict', (f: ReturnType<typeof repairFixture>): void => { f.stores.masters[1].code = 'different'; }],
+    ['feed cost differs', (f: ReturnType<typeof repairFixture>): void => { f.cloud.feedInventory[0].costing = { allocations: [] }; }],
+    ['another pending local update', (f: ReturnType<typeof repairFixture>): void => { f.stores.expenses[0].cloudSyncPending = true; }],
+    ['linked supply queue', (f: ReturnType<typeof repairFixture>): void => { f.stores.metadata.push({ id: 'supply-linked-sync:example' }); }],
+    ['ambiguous cloud duplicates', (f: ReturnType<typeof repairFixture>): void => { f.cloud.calves.push({ ...f.cloud.calves[0] }); }],
   ] as const)('blocks %s without altering inputs', (_label, modify) => {
     const f = repairFixture(); modify(f);
     const before = exactRepairStores(f.stores);

@@ -234,9 +234,9 @@ export function planReviewedDeviceRepair(stores: Rows, plan: ReviewedDeviceRepai
   const changes: RepairChange[] = [];
   const touched = new Set<string>();
   for (const a of plan.actions) {
-    const group = a.kind === 'calf' ? calfChanges(stores, a, remoteFor(cloud.calves, a)) :
-      a.kind === 'master' ? masterChanges(stores, a, remoteFor(cloud.masters, a)) :
-      feedChanges(stores, a, remoteFor(cloud.feedInventory, a));
+    const group = a.kind === 'feed' ? feedChanges(stores, a, remoteFor(cloud.feedInventory, a)) :
+      a.kind === 'calf' ? calfChanges(stores, a, remoteFor(cloud.calves, a)) :
+      masterChanges(stores, a, remoteFor(cloud.masters, a));
     for (const change of group) {
       const key = change.store + ':' + JSON.stringify(change.before.id);
       if (touched.has(key)) return fail();
