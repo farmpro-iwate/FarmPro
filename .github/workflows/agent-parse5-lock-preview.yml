@@ -24,16 +24,20 @@ jobs:
           import fs from 'node:fs';
           const before = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/old-lock.json','utf8'));
           const after = JSON.parse(fs.readFileSync('package-lock.json','utf8'));
-          const keys = [...new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])];
-          const changed = keys.filter(k => JSON.stringify(before.packages[k]) !== JSON.stringify(after.packages[k]));
-          console.log('CHANGED_PACKAGES', JSON.stringify(changed));
-          console.log('PARSE5_LOCK_ENTRY', JSON.stringify(after.packages['node_modules/parse5']));
-          if (changed.length !== 1 || changed[0] !== 'node_modules/parse5' || after.packages['node_modules/parse5'].version !== '8.1.1') process.exit(1);
+          const keep = ['node_modules/parse5','node_modules/entities'];
+          for (const key of keep) before.packages[key] = after.packages[key];
+          console.log('TARGETED_LOCK_ENTRIES', JSON.stringify(Object.fromEntries(keep.map(k => [k, before.packages[k]]))));
+          if (before.packages['node_modules/parse5'].version !== '8.1.1' ||
+            !before.packages['node_modules/parse5'].dependencies.entities.startsWith('^9.') ||
+            !before.packages['node_modules/entities'].version.startsWith('9.')) process.exit(1);
+          fs.writeFileSync('package-lock.json', JSON.stringify(before, null, 2) + '\n');
           NODE
           git diff --exit-code -- package.json
           git hash-object package-lock.json
           sha256sum package-lock.json
           npm audit --audit-level=low
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm ls parse5 entities
       - uses: actions/upload-artifact@v4
         with:
           name: parse5-lock-preview
