@@ -1,243 +1,349 @@
-import { Router } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import path from 'node:path';
+import { Router } from 'express';
 import webpush from 'web-push';
-import { lifecycleLock, withdrawalCompletions } from '../accountLifecycle';
+import { isAllowedWebPushEndpoint } from '../pushEndpointPolicy';
+import { atomicWrite, lifecycleLock, runtimeRoot, safeId, strictRead, withdrawalCompletions } from '../accountLifecycle';
 
 const router = Router();
-
+type Account = { userId: string; farmId: string };
 type ClientPushSubscription = {
+  endpoint?: string; expirationTime?: number | null;
+  keys?: { p256dh?: string; auth?: string };
+};
+type SavedSubscription = Account & {
+  endpoint: string; expirationTime?: number | null;
+  keys: { p256dh: string; auth: string };
+  createdAt: string; updatedAt: string; registrationNonce?: string;
+};
+type SubscriptionFile = { subscriptions: SavedSubscription[] };
+type VapidKeys = { publicKey: string; privateKey: string };
+type PushPayload = { title: string; body: string; url?: string; tag?: string };
+type SendOptions = {
+  userId?: string;
   endpoint?: string;
-  expirationTime?: number | null;
-  keys?: {
-    p256dh?: string;
-    auth?: string;
-  };
+  deliveryDate?: string;
+  binding?: string;
+  /** Inject only from isolated tests, never from an HTTP request. */
+  transport?: (subscription: SavedSubscription, payload: string) => Promise<unknown>;
 };
 
-type SavedSubscription = {
-  farmId: string;
-  userId: string;
-  endpoint: string;
-  expirationTime?: number | null;
-  keys: {
-    p256dh: string;
-    auth: string;
-  };
-  createdAt: string;
-  updatedAt: string;
-};
+const subscriptionsFile = 'push-subscriptions.json';
+const vapidFile = 'push-vapid-keys.json';
+const attemptsFile = 'push-daily-attempts.json';
+type Attempts = { date: string; keys: string[] };
 
-type SubscriptionFile = {
-  subscriptions: SavedSubscription[];
-};
-
-type VapidKeys = {
-  publicKey: string;
-  privateKey: string;
-};
-
-type PushPayload = {
-  title: string;
-  body: string;
-  url?: string;
-  tag?: string;
-};
-
-const dataDir = process.env.FARMPRO_DATA_DIR?.trim() || path.resolve(process.cwd(), 'data');
-const subscriptionFile = path.join(dataDir, 'push-subscriptions.json');
-const vapidFile = path.join(dataDir, 'push-vapid-keys.json');
-
-async function ensureDataDir() {
-  await fs.mkdir(dataDir, { recursive: true });
+function getAuthContext(res: any): Account {
+  const user = res.locals.authUser;
+  if (!safeId(user?.id) || !safeId(user?.farmId)) throw new Error('AUTH_CONTEXT_MISSING');
+  return { userId: user.id, farmId: user.farmId };
 }
 
-async function readJsonFile<T>(file: string, fallback: T): Promise<T> {
-  try {
-    const raw = await fs.readFile(file, 'utf8');
-    return JSON.parse(raw) as T;
-  } catch (error: any) {
-    if (error?.code === 'ENOENT') return fallback;
-    throw error;
-  }
+// Always read current entitlement from the canonical store, never trust
+// cached client plan or an old subscription. Do not seed demo users.
+async function eligibleAccounts(root = runtimeRoot()): Promise<Set<string>> {
+  const rows = await strictRead(root, 'users.json', true);
+  if (rows !== undefined && !Array.isArray(rows)) throw new Error('PUSH_USER_STORE_INVALID');
+  const closed = await withdrawalCompletions(root);
+  const users = Array.isArray(rows) ? rows : [];
+  const counts = new Map<string, number>();
+  for (const row of users) if (safeId(row?.id)) counts.set(row.id, (counts.get(row.id) || 0) + 1);
+  return new Set(users.filter(row =>
+    safeId(row?.id) && safeId(row?.farmId) && counts.get(row.id) === 1 &&
+    row.active === true && ['owner', 'member'].includes(row.role) &&
+    ['standard', 'pro'].includes(row.plan) &&
+    !closed.some(x => x.userId === row.id || x.farmId === row.farmId)
+  ).map(row => accountKey({ userId: row.id, farmId: row.farmId })));
 }
+function accountKey(account: Account) { return JSON.stringify([account.farmId, account.userId]); }
 
-async function writeJsonFile<T>(file: string, value: T) {
-  await ensureDataDir();
-  const temp = `${file}.tmp`;
-  await fs.writeFile(temp, JSON.stringify(value, null, 2), 'utf8');
-  await fs.rename(temp, file);
+async function readSubscriptions(root = runtimeRoot()): Promise<SubscriptionFile> {
+  const value = await strictRead(root, subscriptionsFile, true);
+  if (value === undefined) return { subscriptions: [] };
+  if (!Array.isArray(value?.subscriptions)) throw new Error('PUSH_SUBSCRIPTION_STORE_INVALID');
+  return value;
 }
-
-async function getVapidKeys(): Promise<VapidKeys> {
-  const existing = await readJsonFile<VapidKeys | null>(vapidFile, null);
-  if (existing?.publicKey && existing?.privateKey) return existing;
-
-  const generated = webpush.generateVAPIDKeys();
-  const keys = { publicKey: generated.publicKey, privateKey: generated.privateKey };
-  await writeJsonFile(vapidFile, keys);
-  return keys;
+function validSubscription(item: SavedSubscription) {
+  return safeId(item?.farmId) && safeId(item?.userId) &&
+    isAllowedWebPushEndpoint(item.endpoint) &&
+    typeof item.keys?.p256dh === 'string' && typeof item.keys?.auth === 'string' &&
+    (!item.expirationTime || item.expirationTime > Date.now());
+}
+// Opaque per-registration proof, never expose the endpoint or farm ID in a notification.
+// The old-format rows have a deterministic binding, but clients still need to opt in.
+function deliveryBinding(item: SavedSubscription) {
+  return crypto.createHash('sha256').update(JSON.stringify([
+    item.farmId, item.userId, item.endpoint, item.keys.p256dh, item.keys.auth,
+    item.updatedAt, item.registrationNonce ?? '',
+  ])).digest('hex');
+}
+function matches(a: SavedSubscription, b: SavedSubscription) {
+  return a.endpoint === b.endpoint && accountKey(a) === accountKey(b) &&
+    a.updatedAt === b.updatedAt && a.registrationNonce === b.registrationNonce && a.keys?.p256dh === b.keys?.p256dh && a.keys?.auth === b.keys?.auth;
+}
+async function writeSubscriptions(root: string, file: SubscriptionFile) {
+  // Called only under the lifecycle lock, using the latest file contents.
+  const closed = await withdrawalCompletions(root);
+  await fs.mkdir(root, { recursive: true });
+  await atomicWrite(root, subscriptionsFile, {
+    subscriptions: file.subscriptions.filter(item => !closed.some(x => x.userId === item.userId || x.farmId === item.farmId)),
+  });
 }
 
 async function configureWebPush() {
-  const keys = await getVapidKeys();
-  webpush.setVapidDetails('mailto:support@farmpro-app.jp', keys.publicKey, keys.privateKey);
-  return keys;
-}
-
-async function readSubscriptions() {
-  return readJsonFile<SubscriptionFile>(subscriptionFile, { subscriptions: [] });
-}
-
-async function saveSubscriptions(value: SubscriptionFile) {
-  await lifecycleLock(async () => {
-    const closed = await withdrawalCompletions();
-    await writeJsonFile(subscriptionFile, { subscriptions: value.subscriptions.filter(item => !closed.some(x => x.userId === item.userId || x.farmId === item.farmId)) });
+  return lifecycleLock(async root => {
+    let keys: VapidKeys | undefined = await strictRead(root, vapidFile, true);
+    if (!keys) {
+      keys = webpush.generateVAPIDKeys();
+      await fs.mkdir(root, { recursive: true });
+      await atomicWrite(root, vapidFile, keys);
+    }
+    if (!keys.publicKey || !keys.privateKey) throw new Error('PUSH_VAPID_STORE_INVALID');
+    webpush.setVapidDetails('mailto:support@farmpro-app.jp', keys.publicKey, keys.privateKey);
+    return keys;
   });
 }
 
-function getAuthContext(res: any) {
-  const user = res.locals.authUser;
-  if (!user?.id || !user?.farmId) throw new Error('AUTH_CONTEXT_MISSING');
-  return { userId: String(user.id), farmId: String(user.farmId) };
+async function eligibleSubscriptions(farmId?: string, options: SendOptions = {}) {
+  const [file, eligible] = await Promise.all([readSubscriptions(), eligibleAccounts()]);
+  const unique = new Map<string, SavedSubscription>();
+  const counts = new Map<string, number>();
+  for (const item of file.subscriptions) if (typeof item?.endpoint === 'string') counts.set(item.endpoint, (counts.get(item.endpoint) || 0) + 1);
+  for (const item of file.subscriptions) {
+    if (!validSubscription(item) || counts.get(item.endpoint) !== 1 || !eligible.has(accountKey(item)) ||
+      (farmId && item.farmId !== farmId) || (options.userId && item.userId !== options.userId) ||
+      (options.endpoint && item.endpoint !== options.endpoint) ||
+      (options.binding && deliveryBinding(item) !== options.binding)) continue;
+    unique.set(item.endpoint, item);
+  }
+  return [...unique.values()];
 }
 
 export async function getSubscribedFarmIds() {
-  const file = await readSubscriptions();
-  return Array.from(new Set(file.subscriptions.map((item) => item.farmId).filter(Boolean)));
+  return [...new Set((await eligibleSubscriptions()).map(item => item.farmId))];
 }
 
-export async function sendPushToFarm(farmId: string, input: PushPayload) {
-  await configureWebPush();
-  const file = await readSubscriptions();
-  const targets = file.subscriptions.filter((item) => item.farmId === farmId);
-
-  if (targets.length === 0) return { sent: 0, missing: true };
-
-  const payload = JSON.stringify({
-    title: input.title,
-    body: input.body,
-    url: input.url || '/alerts',
-    tag: input.tag || 'farmpro-alert-summary',
+// A reservation is persisted BEFORE the network request. A restart or an
+// ambiguous transport failure must not resend a possibly accepted message.
+// Only an explicit rate-limit rejection can be retried that day.
+function attemptKey(item: SavedSubscription) {
+  return crypto.createHash('sha256').update(JSON.stringify([item.farmId, item.userId, item.endpoint])).digest('hex');
+}
+async function readAttempts(root: string, date: string): Promise<Attempts> {
+  const value = await strictRead(root, attemptsFile, true);
+  if (value === undefined) return { date, keys: [] };
+  if (typeof value?.date !== 'string' || !Array.isArray(value.keys) ||
+    !value.keys.every((key: unknown) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key))) {
+    throw new Error('PUSH_ATTEMPT_STORE_INVALID');
+  }
+  if (value.date > date) throw new Error('PUSH_CLOCK_MOVED_BACK');
+  return value.date === date ? value : { date, keys: [] };
+}
+async function reserveCurrentSubscription(item: SavedSubscription, date?: string) {
+  return lifecycleLock(async root => {
+    const [file, eligible] = await Promise.all([readSubscriptions(root), eligibleAccounts(root)]);
+    // Do not send to a device removed or reassigned while the check ran.
+    const current = file.subscriptions.filter(row => row?.endpoint === item.endpoint);
+    if (!eligible.has(accountKey(item)) || current.length !== 1 || !validSubscription(current[0]) || !matches(item, current[0])) return false;
+    if (!date) return true;
+    const state = await readAttempts(root, date);
+    const key = attemptKey(item);
+    if (state.keys.includes(key)) return false;
+    state.keys.push(key);
+    await fs.mkdir(root, { recursive: true });
+    await atomicWrite(root, attemptsFile, state);
+    return true;
   });
+}
+async function releaseRateLimitedAttempt(item: SavedSubscription, date: string) {
+  await lifecycleLock(async root => {
+    const state = await readAttempts(root, date);
+    state.keys = state.keys.filter(key => key !== attemptKey(item));
+    await atomicWrite(root, attemptsFile, state);
+  });
+}
+async function removeExpiredSubscription(item: SavedSubscription) {
+  await lifecycleLock(async root => {
+    const file = await readSubscriptions(root);
+    await writeSubscriptions(root, {
+      subscriptions: file.subscriptions.filter(row => !matches(item, row)),
+    });
+  });
+}
 
-  const expiredEndpoints = new Set<string>();
-  let sent = 0;
-
-  await Promise.all(targets.map(async (item) => {
+export async function sendPushToFarm(farmId: string, input: PushPayload, options: SendOptions = {}) {
+  const targets = await eligibleSubscriptions(farmId, options);
+  if (targets.length === 0) return { sent: 0, missing: true, pending: false, failed: 0 };
+  if (!options.transport) await configureWebPush();
+  const transport = options.transport || ((item, payload) => webpush.sendNotification({
+    endpoint: item.endpoint, keys: item.keys,
+  }, payload, { TTL: 3600, timeout: 15000 }));
+  let sent = 0, failed = 0, pending = false;
+  for (const item of targets) {
+    if (!await reserveCurrentSubscription(item, options.deliveryDate)) continue;
     try {
-      await webpush.sendNotification({
-        endpoint: item.endpoint,
-        keys: item.keys,
-      }, payload);
+      const payload = JSON.stringify({
+        title: input.title, body: input.body,
+        url: input.url || '/alerts', tag: input.tag || 'farmpro-alert-summary',
+        deliveryBinding: deliveryBinding(item),
+      });
+      await transport(item, payload);
       sent += 1;
     } catch (error: any) {
-      if (error?.statusCode === 404 || error?.statusCode === 410) {
-        expiredEndpoints.add(item.endpoint);
-        return;
+      const status = error?.statusCode;
+      if (status === 404 || status === 410) {
+        await removeExpiredSubscription(item);
+      } else {
+        failed += 1;
+        // 429 means the push service explicitly rejected the request.
+        // Do not retry timeouts/unknown responses: they may have delivered.
+        if (status === 429 && options.deliveryDate) {
+          await releaseRateLimitedAttempt(item, options.deliveryDate);
+          pending = true;
+        }
+        console.warn('FarmPro push: device delivery failed', Number.isInteger(status) ? status : 'unknown');
       }
-      throw error;
     }
-  }));
-
-  if (expiredEndpoints.size > 0) {
-    file.subscriptions = file.subscriptions.filter((item) => !expiredEndpoints.has(item.endpoint));
-    await saveSubscriptions(file);
   }
-
-  return { sent, missing: false };
+  return { sent, missing: false, pending, failed };
 }
 
-async function sendTestPushForFarm(farmId: string) {
-  return sendPushToFarm(farmId, {
-    title: 'FarmPro テスト通知',
-    body: 'FarmProを閉じていても受け取れるプッシュ通知のテストです。',
-    url: '/alerts',
-    tag: 'farmpro-server-push-test',
-  });
+const paidMessage = '端末への自動通知はStandard・Proプランで利用できます';
+async function hasEntitlement(account: Account) {
+  return (await eligibleAccounts()).has(accountKey(account));
 }
 
 router.get('/vapid-public-key', async (_req, res) => {
   try {
+    if (!await hasEntitlement(getAuthContext(res))) {
+      res.status(403).json({ message: paidMessage }); return;
+    }
     const keys = await configureWebPush();
-    res.json({ publicKey: keys.publicKey });
-  } catch (error) {
-    console.error('FarmPro push: VAPID key load failed', error);
+    res.set('Cache-Control', 'no-store').json({ publicKey: keys.publicKey });
+  } catch {
     res.status(500).json({ message: '通知設定の準備に失敗しました' });
   }
 });
 
 router.post('/subscribe', async (req, res) => {
   try {
-    const { userId, farmId } = getAuthContext(res);
+    const account = getAuthContext(res);
+    if (!await hasEntitlement(account)) {
+      res.status(403).json({ message: paidMessage }); return;
+    }
     const subscription = req.body as ClientPushSubscription;
-    const endpoint = String(subscription?.endpoint || '').trim();
-    const p256dh = String(subscription?.keys?.p256dh || '').trim();
-    const auth = String(subscription?.keys?.auth || '').trim();
-
-    if (!endpoint || !p256dh || !auth) {
-      res.status(400).json({ message: '通知購読情報が不足しています' });
-      return;
+    const endpoint = typeof subscription?.endpoint === 'string' ? subscription.endpoint : '';
+    const p256dh = typeof subscription?.keys?.p256dh === 'string' ? subscription.keys.p256dh.trim() : '';
+    const auth = typeof subscription?.keys?.auth === 'string' ? subscription.keys.auth.trim() : '';
+    if (!isAllowedWebPushEndpoint(endpoint)) {
+      res.status(400).json({ message: 'このブラウザーの通知送信先には対応していません' }); return;
     }
-
-    const file = await readSubscriptions();
-    const now = new Date().toISOString();
-    const next: SavedSubscription = {
-      farmId,
-      userId,
-      endpoint,
-      expirationTime: subscription.expirationTime ?? null,
-      keys: { p256dh, auth },
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const index = file.subscriptions.findIndex((item) => item.endpoint === endpoint);
-    if (index >= 0) {
-      next.createdAt = file.subscriptions[index].createdAt || now;
-      file.subscriptions[index] = next;
-    } else {
-      file.subscriptions.push(next);
+    if (!p256dh || !auth ||
+      p256dh.length > 1024 || auth.length > 1024) {
+      res.status(400).json({ message: '通知購読情報が不足しています' }); return;
     }
-
-    await saveSubscriptions(file);
-    res.json({ subscribed: true });
-  } catch (error) {
-    console.error('FarmPro push: subscription save failed', error);
+    const saved = await lifecycleLock(async root => {
+      if (!(await eligibleAccounts(root)).has(accountKey(account))) return false;
+      const file = await readSubscriptions(root);
+      const now = new Date().toISOString();
+      const previous = file.subscriptions.find(item => item.endpoint === endpoint);
+      const next: SavedSubscription = {
+        ...account, endpoint, expirationTime: subscription.expirationTime ?? null,
+        keys: { p256dh, auth }, createdAt: previous?.createdAt || now, updatedAt: now,
+        registrationNonce: crypto.randomBytes(32).toString('hex'),
+      };
+      // A device may be reassigned via an authenticated registration. Keep
+      // one endpoint only, never write a stale snapshot over another device.
+      await writeSubscriptions(root, {
+        subscriptions: [...file.subscriptions.filter(item => item.endpoint !== endpoint), next],
+      });
+      return deliveryBinding(next);
+    });
+    if (!saved) { res.status(403).json({ message: paidMessage }); return; }
+    res.set('Cache-Control', 'no-store').json({ subscribed: true, deliveryBinding: saved });
+  } catch {
     res.status(500).json({ message: '通知購読の保存に失敗しました' });
+  }
+});
+
+// Authenticated and idempotent. Never remove a different account's
+// subscription even if the same browser endpoint was reassigned later.
+export async function unsubscribePushForAccount(account: Account, endpoint: string) {
+  return lifecycleLock(async root => {
+    const file = await readSubscriptions(root);
+    const subscriptions = file.subscriptions.filter(item =>
+      item.endpoint !== endpoint || accountKey(item) !== accountKey(account));
+    if (subscriptions.length !== file.subscriptions.length) await writeSubscriptions(root, { subscriptions });
+  });
+}
+// Legacy unsupported rows must still be removable by their authenticated owner.
+// This syntax-only predicate is never used to authorize outbound requests.
+function validEndpoint(value: unknown): value is string {
+  return typeof value === 'string' && /^https:\/\//.test(value) && value.length <= 4096;
+}
+router.post('/unsubscribe', async (req, res) => {
+  try {
+    const account = getAuthContext(res);
+    if (!validEndpoint(req.body?.endpoint)) {
+      res.status(400).json({ message: '通知購読情報が不足しています' }); return;
+    }
+    // Also allowed after downgrade to Free; stopping never requires payment.
+    await unsubscribePushForAccount(account, req.body.endpoint);
+    res.json({ unsubscribed: true });
+  } catch {
+    res.status(500).json({ message: '通知購読の解除に失敗しました' });
+  }
+});
+router.post('/status', async (req, res) => {
+  try {
+    const account = getAuthContext(res);
+    if (!validEndpoint(req.body?.endpoint)) {
+      res.status(400).json({ message: '通知購読情報が不足しています' }); return;
+    }
+    const rows = await eligibleSubscriptions(account.farmId, { userId: account.userId, endpoint: req.body.endpoint });
+    res.set('Cache-Control', 'no-store').json(rows.length === 1
+      ? { subscribed: true, deliveryBinding: deliveryBinding(rows[0]) }
+      : { subscribed: false });
+  } catch {
+    res.status(500).json({ message: '通知購読の状態を確認できません' });
   }
 });
 
 router.post('/test', async (req, res) => {
   try {
-    const { farmId } = getAuthContext(res);
+    const account = getAuthContext(res);
+    if (!await hasEntitlement(account)) { res.status(403).json({ message: paidMessage }); return; }
+    if (!isAllowedWebPushEndpoint(req.body?.endpoint)) {
+      res.status(400).json({ message: 'このブラウザーの通知送信先には対応していません' }); return;
+    }
+    const endpoint = req.body.endpoint;
+    const rows = await eligibleSubscriptions(account.farmId, { userId: account.userId, endpoint });
+    if (rows.length !== 1) {
+      res.status(404).json({ message: 'この端末のプッシュ通知登録がありません' }); return;
+    }
+    // A delayed test must not target a later registration of the same endpoint.
+    const options = { userId: account.userId, endpoint, binding: deliveryBinding(rows[0]) };
+    const send = async () => {
+      if (!await hasEntitlement(account)) return { sent: 0, missing: true };
+      return sendPushToFarm(account.farmId, {
+        title: 'FarmPro テスト通知',
+        body: 'FarmProを閉じていても受け取れるプッシュ通知のテストです。',
+        url: '/alerts', tag: 'farmpro-server-push-test',
+      }, options);
+    };
     const requestedDelay = Number(req.body?.delaySeconds ?? 0);
-    const delaySeconds = Number.isFinite(requestedDelay)
-      ? Math.min(30, Math.max(0, Math.round(requestedDelay)))
-      : 0;
-
+    const delaySeconds = Number.isFinite(requestedDelay) ? Math.min(30, Math.max(0, Math.round(requestedDelay))) : 0;
     if (delaySeconds > 0) {
-      setTimeout(() => {
-        void sendTestPushForFarm(farmId).catch((error) => {
-          console.error('FarmPro push: delayed test send failed', error);
-        });
-      }, delaySeconds * 1000);
-
-      res.json({ scheduled: true, delaySeconds });
-      return;
+      setTimeout(() => void send().catch(() => console.error('FarmPro push: delayed test send failed')), delaySeconds * 1000);
+      res.json({ scheduled: true, delaySeconds }); return;
     }
-
-    const result = await sendTestPushForFarm(farmId);
-    if (result.missing) {
-      res.status(404).json({ message: 'この端末のプッシュ通知登録がありません' });
-      return;
-    }
-
+    const result = await send();
+    if (result.missing) { res.status(404).json({ message: 'この端末のプッシュ通知登録がありません' }); return; }
+    if (!result.sent) { res.status(502).json({ message: 'テスト通知の配信を確認できませんでした' }); return; }
     res.json({ sent: result.sent });
-  } catch (error) {
-    console.error('FarmPro push: test send failed', error);
+  } catch {
     res.status(500).json({ message: 'テスト通知の送信に失敗しました' });
   }
 });
-
 export { router as pushNotificationsRouter };
+

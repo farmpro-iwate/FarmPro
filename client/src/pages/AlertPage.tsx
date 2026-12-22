@@ -32,8 +32,9 @@ import { isTreatmentRecovered } from '../utils/treatmentRecovery';
 import { getCattleList } from '../services/api';
 import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { cattlePlanDestination, localCattlePlanToday } from '../utils/cattleBreedingPlans';
-import { breedingPlanDaysUntil, projectBreedingPlans } from '../utils/breedingPlans';
-import { addDays } from '../utils/breeding';
+import { breedingPlanDaysUntil, breedingPlanDate } from '../utils/breedingPlans';
+import { datedAlertDays, isDatedAlertVisible, marketPreparation, projectDatedBreedingAlerts } from '../../../server/src/shared/alertRules';
+export { isDatedAlertVisible } from '../../../server/src/shared/alertRules';
 import { getFarmSettingsForPageOpen } from '../services/settingsApi';
 import { homeCattleBreedingPlans, homeBreedingAttentionCount } from '../utils/homeBreedingAttention';
 import { isBreedingLifecycleSchedule, isLifecycleAlertSuppressed, type LifecycleAnimalKind } from '../utils/animalLifecycleAlerts';
@@ -52,16 +53,6 @@ type FarmAlert = {
   days?: number | null;
 };
 
-function daysUntil(dateString?: string) {
-  if (!dateString) return null;
-  const target = new Date(dateString);
-  if (Number.isNaN(target.getTime())) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  target.setHours(0, 0, 0, 0);
-  return Math.floor((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-}
-
 function daysLabel(days: number | null | undefined) {
   if (days === null || days === undefined) return '';
   if (days === 0) return '今日';
@@ -69,10 +60,7 @@ function daysLabel(days: number | null | undefined) {
   return `あと${days}日`;
 }
 
-function isDate(value: unknown) {
-  if (!value) return false;
-  return !Number.isNaN(new Date(String(value)).getTime());
-}
+function isDate(value: unknown) { return breedingPlanDate(value) !== null; }
 
 function severity(level: FarmAlert['level']) {
   if (level === 'danger') return 'error';
@@ -84,72 +72,6 @@ function levelLabel(level: FarmAlert['level']) {
   if (level === 'danger') return '要対応';
   if (level === 'warning') return '注意';
   return '確認';
-}
-
-/** Ordinary scheduled notices expire after 7 overdue calendar days; records are never deleted. */
-export function isDatedAlertVisible(days: number | null, leadDays: number): boolean {
-  return days !== null && days >= -7 && days <= leadDays;
-}
-
-function marketPreparation(days: number) {
-  if (!isDatedAlertVisible(days, 30)) return null;
-  if (days >= 29) return { title: '出荷候補確認', level: 'info' as const };
-  if (days >= 22) return { title: '削蹄確認', level: 'info' as const };
-  if (days >= 15) return { title: 'ワクチン・治療歴確認', level: 'info' as const };
-  if (days >= 8) return { title: '体重確認', level: 'info' as const };
-  if (days >= 4) return { title: '耳標・個体識別番号確認', level: 'info' as const };
-  if (days >= 1) return { title: '搬出準備', level: 'warning' as const };
-  if (days === 0) return { title: '市場出荷', level: 'warning' as const };
-  return { title: '市場出荷状況を確認', level: 'danger' as const };
-}
-
-function addBreedingAlert(
-  result: FarmAlert[],
-  row: AnyRow,
-  title: string,
-  dateValue: unknown,
-  windowDays: number,
-  category: '繁殖' | '分娩' = '繁殖',
-  link?: string,
-) {
-  if (!isDate(dateValue)) return;
-  const date = String(dateValue);
-  const days = daysUntil(date);
-  if (days === null || !isDatedAlertVisible(days, windowDays)) return;
-  const relatedLink = link || (title === '妊娠鑑定' || title === '再鑑定'
-    ? `/pregnancy-checks/${row.id}/edit`
-    : `/breedings/${row.id}/edit`);
-  result.push({
-    id: `breeding-${row.id}-${title}`,
-    category,
-    level: days < 0 ? 'danger' : days <= 3 ? 'warning' : 'info',
-    date,
-    title,
-    target: row.cowName || row.cowEarTag || '',
-    note: row.pregnancyResult || row.breedingStatus || '',
-    link: relatedLink,
-    days
-  });
-}
-
-function addFeedIncreaseAlert(result: FarmAlert[], row: AnyRow) {
-  if (!isDate(row.expectedCalvingDate)) return;
-  // The review is due 60 days before calving, not on the calving date.
-  // Show only one week before and one week after that review date.
-  const date = addDays(String(row.expectedCalvingDate).slice(0, 10), -60);
-  const days = daysUntil(date);
-  if (days === null || !isDatedAlertVisible(days, 7)) return;
-  result.push({
-    id: `breeding-${row.id}-増し飼い検討`,
-    category: '分娩',
-    level: days < 0 ? 'danger' : days <= 3 ? 'warning' : 'info',
-    date,
-    title: '増し飼い検討',
-    target: row.cowName || row.cowEarTag || '',
-    note: `分娩予定日：${String(row.expectedCalvingDate).slice(0, 10)}。増し飼いの開始日や給与量は母牛の体況・飼料内容・獣医師や飼料設計に応じて検討してください。`,
-    link: `/breedings/${row.id}/edit`,
-    days
-  });
 }
 
 export function AlertPage() {
@@ -226,7 +148,7 @@ export function AlertPage() {
       for (const row of scheduleData as AnyRow[]) {
         if (row.status === '完了' || !isDate(row.dueDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) continue;
-        const days = daysUntil(row.dueDate);
+        const days = datedAlertDays(row.dueDate, asOf);
         if (days !== null && isDatedAlertVisible(days, alertSettings.scheduleDays)) {
           result.push({
             id: `schedule-${row.id}`,
@@ -244,55 +166,27 @@ export function AlertPage() {
 
       for (const row of breedingData as AnyRow[]) {
         if (isLifecycleAlertSuppressed(row, ledger, { kind: 'cattle', breeding: true, asOf })) continue;
-        const pregnancyResult = String(row.pregnancyResult || '未鑑定');
-        const breedingStatus = String(row.breedingStatus || '');
-        const isCalved = breedingStatus === '分娩済み';
-        const isPregnant = ['受胎', '妊娠'].includes(pregnancyResult);
-        const isEmpty = ['空胎', '不受胎'].includes(pregnancyResult);
-        const needsRecheck = pregnancyResult === '再鑑定予定';
-        const hasPregnancyCheck = Boolean(row.pregnancyCheckDate || row.pregnancyDiagnosisDate);
-
-        if (isCalved) continue;
-
-        if (row.breedingMethod === '受精卵移植' && !row.transferDate && row.transferPlannedDate) {
-          addBreedingAlert(
-            result,
-            row,
-            '移植予定',
-            row.transferPlannedDate,
-            7,
-            '繁殖',
-            `/breedings/${row.id}/transfer?returnTo=/breedings`,
-          );
-        }
-
-        if (!isPregnant && !needsRecheck && !hasPregnancyCheck && breedingStatus !== '移植予定') {
-          // Use the same breeding projection as Home, including the computed
-          // diagnosis date when older records have no stored expected date.
-          const projected = projectBreedingPlans({ ...row, id: row.id ?? '' }, {
-            today: asOf,
-            cycleDays: farmSettings?.estrousCycleDays ?? 21,
-          }).plans.find((plan) => plan.kind === 'pregnancy-check');
-          if (projected?.date) {
-            addBreedingAlert(result, row, '妊娠鑑定', projected.date, alertSettings.pregnancyCheckDays);
-          }
-        }
-        if (isEmpty) {
-          addBreedingAlert(result, row, '次回発情確認', row.nextHeatExpectedDate, alertSettings.nextHeatDays);
-        }
-        if (needsRecheck) {
-          addBreedingAlert(result, row, '再鑑定', row.recheckExpectedDate, alertSettings.recheckDays);
-        }
-        if (isPregnant) {
-          addBreedingAlert(result, row, '分娩予定', row.expectedCalvingDate, alertSettings.calvingDays, '分娩');
-          addFeedIncreaseAlert(result, row);
+        for (const alert of projectDatedBreedingAlerts({ ...row, id: row.id ?? '' }, asOf, farmSettings?.estrousCycleDays ?? 21, alertSettings)) {
+          const link = alert.kind === 'transfer'
+            ? `/breedings/${row.id}/transfer?returnTo=/breedings`
+            : alert.kind === 'pregnancy-check' || alert.kind === 'recheck'
+              ? `/pregnancy-checks/${row.id}/edit` : `/breedings/${row.id}/edit`;
+          result.push({
+            id: alert.id, title: alert.title, date: alert.date, days: alert.days, level: alert.level,
+            target: row.cowName || row.cowEarTag || '',
+            category: alert.kind === 'calving' || alert.kind === 'feed-review' ? '分娩' : '繁殖',
+            note: alert.kind === 'feed-review'
+              ? `分娩予定日：${alert.relatedDate || ''}。増し飼いの開始日や給与量は母牛の体況・飼料内容・獣医師や飼料設計に応じて検討してください。`
+              : row.pregnancyResult || row.breedingStatus || '',
+            link,
+          });
         }
       }
 
       for (const row of vaccineData as AnyRow[]) {
         if (row.status === '接種済み' || !isDate(row.nextDueDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
-        const days = daysUntil(row.nextDueDate);
+        const days = datedAlertDays(row.nextDueDate, asOf);
         if (days !== null && isDatedAlertVisible(days, alertSettings.vaccineDays)) {
           result.push({
             id: `vaccine-${row.id}`,
@@ -340,12 +234,12 @@ export function AlertPage() {
             target: row.targetName || row.targetNumber || '',
             note: row.symptom || row.medicine || '',
             link: treatmentLink,
-            days: row.treatmentDate ? daysUntil(row.treatmentDate) : null
+            days: row.treatmentDate ? datedAlertDays(row.treatmentDate, asOf) : null
           });
         }
 
         if (isDate(row.withdrawalEndDate)) {
-          const days = daysUntil(row.withdrawalEndDate);
+          const days = datedAlertDays(row.withdrawalEndDate, asOf);
           if (days !== null && days >= 0) {
             result.push({
               id: `withdrawal-${row.id}`,
@@ -368,7 +262,7 @@ export function AlertPage() {
         if (completedPlanIds.has(String(row.id))) continue;
         if (row.status !== '出荷予定' || !isDate(row.shippingPlanDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
-        const days = daysUntil(row.shippingPlanDate);
+        const days = datedAlertDays(row.shippingPlanDate, asOf);
         if (days === null) continue;
         const preparation = marketPreparation(days);
         if (!preparation) continue;
