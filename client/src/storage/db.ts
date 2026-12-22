@@ -172,7 +172,13 @@ export async function deleteWithdrawnFarmDatabase(userId: string, farmId: string
     window.localStorage.removeItem(LEGACY_DB_OWNER_KEY);
     window.localStorage.removeItem('farmpro.legacyDbClaimVersion');
   }
+  // Repair archives are farm-scoped and must not outlive withdrawal.
+  const archivePrefix = `farmpro.beforeReviewedDeviceRepair.${encodeURIComponent(farmId)}.`;
+  for (const key of Object.keys(window.localStorage)) {
+    if (key.startsWith(archivePrefix)) window.localStorage.removeItem(key);
+  }
   for (const key of ['farmpro.syncBaseFingerprint', 'farmpro.cloudRevision', 'farmpro.localChangePending']) {
     window.localStorage.removeItem(`${key}.${encodeURIComponent(farmId)}`);
   }
 }
+
