@@ -29,6 +29,7 @@ const subscription = (user: typeof standard, id: string) => ({
   userId: user.id, farmId: user.farmId, endpoint: endpoint(id),
   keys: { p256dh: 'fixture-key', auth: 'fixture-auth' },
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+  registrationVersion: 2 as number | undefined, registrationNonce: 'a'.repeat(64) as string | undefined,
 });
 const day = jstPushDate().date;
 const morning = new Date(day + 'T06:00:00+09:00');
@@ -286,4 +287,35 @@ test('Previously saved unsupported destinations cannot be dispatched, even with 
   assert.equal((await request(standard, '/unsubscribe', { endpoint: legacy.endpoint })).status, 200);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'push-subscriptions.json'), 'utf8')).subscriptions,
     [subscription(pro, 'good')]);
+});
+
+test('Legacy registrations remain intact and silent until a current-version per-device opt-in', async () => {
+  const old = { ...subscription(standard, 'legacy-paid'), registrationVersion: undefined, registrationNonce: undefined };
+  const invalid = { ...subscription(standard, 'invalid-binding'), registrationNonce: 'invalid' };
+  const active = subscription(pro, 'active-paid');
+  await saveSubscriptions([old, invalid, active]);
+  const file = path.join(root, 'push-subscriptions.json');
+  const before = await fs.readFile(file, 'utf8');
+  assert.deepEqual(await getSubscribedFarmIds(), [pro.farmId]);
+  assert.deepEqual(await (await request(standard, '/status', { endpoint: old.endpoint })).json(), { subscribed: false });
+  let deliveries = 0;
+  assert.equal((await sendPushToFarm(standard.farmId, payload, {
+    transport: async () => { deliveries += 1; },
+  })).sent, 0);
+  assert.equal(deliveries, 0);
+  assert.equal((await request(standard, '/test', { endpoint: old.endpoint })).status, 404);
+  assert.equal((await request(standard, '/subscribe', old)).status, 409);
+  assert.equal(await fs.readFile(file, 'utf8'), before);
+  const renewed = await request(standard, '/subscribe', { ...old, registrationVersion: 2 });
+  assert.equal(renewed.status, 200);
+  const { deliveryBinding } = await renewed.json();
+  assert.match(deliveryBinding, /^[a-f0-9]{64}$/);
+  assert.deepEqual(await (await request(standard, '/status', { endpoint: old.endpoint })).json(), { subscribed: true, deliveryBinding });
+  assert.equal((await sendPushToFarm(standard.farmId, payload, {
+    transport: async item => { assert.equal(item.endpoint, old.endpoint); deliveries += 1; },
+  })).sent, 1);
+  assert.equal(deliveries, 1);
+  assert.equal((await request(standard, '/unsubscribe', { endpoint: invalid.endpoint })).status, 200);
+  assert.equal((await request(standard, '/unsubscribe', { endpoint: old.endpoint })).status, 200);
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')).subscriptions, [active]);
 });

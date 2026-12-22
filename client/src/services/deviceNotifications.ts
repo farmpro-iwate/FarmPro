@@ -110,7 +110,7 @@ export async function registerServerPushSubscription() {
     let binding: string;
     try {
       const response = await pushFetch('/api/push-notifications/subscribe', {
-        method: 'POST', headers: authHeaders(token), body: JSON.stringify(subscription.toJSON()),
+        method: 'POST', headers: authHeaders(token), body: JSON.stringify({ ...subscription.toJSON(), registrationVersion: 2 }),
       });
       if (!response.ok) throw new Error('プッシュ通知の端末登録に失敗しました');
       const result = await response.json();

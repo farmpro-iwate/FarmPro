@@ -8,6 +8,8 @@ import { atomicWrite, lifecycleLock, runtimeRoot, safeId, strictRead, withdrawal
 const router = Router();
 type Account = { userId: string; farmId: string };
 type ClientPushSubscription = {
+  // Opt-in protocol used by the client that stores its registration binding.
+  registrationVersion?: number;
   endpoint?: string; expirationTime?: number | null;
   keys?: { p256dh?: string; auth?: string };
 };
@@ -65,12 +67,15 @@ async function readSubscriptions(root = runtimeRoot()): Promise<SubscriptionFile
 }
 function validSubscription(item: SavedSubscription) {
   return safeId(item?.farmId) && safeId(item?.userId) &&
+    // Older saved rows did not have a per-registration binding. Keep them
+    // removable, but never send or report them active until renewed.
+    typeof item.registrationNonce === 'string' && /^[a-f0-9]{64}$/.test(item.registrationNonce) &&
     isAllowedWebPushEndpoint(item.endpoint) &&
     typeof item.keys?.p256dh === 'string' && typeof item.keys?.auth === 'string' &&
     (!item.expirationTime || item.expirationTime > Date.now());
 }
 // Opaque per-registration proof, never expose the endpoint or farm ID in a notification.
-// The old-format rows have a deterministic binding, but clients still need to opt in.
+// Only current registrations are eligible for a binding or delivery.
 function deliveryBinding(item: SavedSubscription) {
   return crypto.createHash('sha256').update(JSON.stringify([
     item.farmId, item.userId, item.endpoint, item.keys.p256dh, item.keys.auth,
@@ -232,6 +237,9 @@ router.post('/subscribe', async (req, res) => {
       res.status(403).json({ message: paidMessage }); return;
     }
     const subscription = req.body as ClientPushSubscription;
+    if (subscription?.registrationVersion !== 2) {
+      res.status(409).json({ message: 'FarmProを最新版に更新して、端末通知を有効にしてください' }); return;
+    }
     const endpoint = typeof subscription?.endpoint === 'string' ? subscription.endpoint : '';
     const p256dh = typeof subscription?.keys?.p256dh === 'string' ? subscription.keys.p256dh.trim() : '';
     const auth = typeof subscription?.keys?.auth === 'string' ? subscription.keys.auth.trim() : '';

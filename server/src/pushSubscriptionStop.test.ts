@@ -14,7 +14,7 @@ const accountA = { userId: 'user-a', farmId: 'farm-a' };
 const accountB = { userId: 'user-b', farmId: 'farm-b' };
 const stamp = '2026-12-21T00:00:00.000Z';
 function row(account: typeof accountA, endpoint: string) {
-  return { ...account, endpoint, expirationTime: null, keys: { p256dh: 'fixture', auth: 'fixture' }, createdAt: stamp, updatedAt: stamp };
+  return { ...account, endpoint, expirationTime: null, keys: { p256dh: 'fixture', auth: 'fixture' }, createdAt: stamp, updatedAt: stamp, registrationNonce: 'b'.repeat(64) };
 }
 
 test('unsubscribe is account/endpoint scoped, idempotent and prevents future sends', async () => {

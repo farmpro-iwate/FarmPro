@@ -302,7 +302,7 @@ export function SettingsPage() {
                       <Typography variant="body2">{notificationStatus === 'unsupported'
                         ? 'iPhoneはiOS 16.4以降で、ホーム画面に追加したWebアプリから開いてください。Androidは通知対応ブラウザーで開いてください。'
                         : notificationStatus === 'granted' && pushState === 'active' ? '10秒後のサーバー通知テストで、FarmProを閉じていても通知が届くか確認できます。'
-                        : '端末通知を使う場合は、下のボタンから設定してください。'}</Typography>
+                        : '端末通知を使う場合は、下のボタンから設定してください。更新前に設定済みの端末も、停止中・未登録の場合は再度有効にしてください。'}</Typography>
                       {notificationMessage && <Typography variant="body2">{notificationMessage}</Typography>}
                       <Button variant="outlined" onClick={handleNotificationPermission} disabled={notificationStatus === 'unsupported' || notificationBusy} sx={{ alignSelf: 'flex-start' }}>{notificationStatus === 'granted'
                         ? (pushState === 'active' ? '10秒後にサーバー通知をテスト' : '端末通知を有効にする')
