@@ -1,0 +1,30 @@
+name: Feed barcode focused browser proof
+on:
+  push:
+    branches: [agent/feed-barcode-browser-proof-20261222]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+      - run: npm ci --prefix client && npm ci --prefix server
+      - run: npm --prefix client run build
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/farmpro-browser" --no-save --package-lock=false --no-audit --no-fund --ignore-scripts playwright@1.55.1
+          "$RUNNER_TEMP/farmpro-browser/node_modules/.bin/playwright" install --with-deps chromium webkit
+      - name: Barcode browser proof in private local sandbox
+        env:
+          FARMPRO_PLAYWRIGHT_MODULE: ${{ runner.temp }}/farmpro-browser/node_modules/playwright/index.mjs
+        run: node server/scripts/release-smoke.mjs
