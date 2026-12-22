@@ -93,6 +93,36 @@ if (isProduction) {
   requiredProductionValue('FARMPRO_DATA_DIR');
 }
 
+// TEST ONLY: fail closed; do not use this branch for production.
+const acceptanceOrigin = 'https://farmpro-feed-barcode-test-20261222.onrender.com';
+const acceptanceRoot = '/tmp/farmpro-feed-barcode-20261222';
+function assertBarcodeDeviceIsolation() {
+  if (process.env.FARMPRO_BARCODE_DEVICE_ACCEPTANCE !== 'true' ||
+      process.env.RENDER_EXTERNAL_URL !== acceptanceOrigin ||
+      process.env.FARMPRO_ALLOWED_ORIGIN !== acceptanceOrigin ||
+      process.env.FARMPRO_DATA_DIR !== acceptanceRoot ||
+      process.env.RENDER_GIT_BRANCH !== 'agent/feed-barcode-device-isolated-20261222' ||
+      process.env.NODE_ENV !== 'production' ||
+      Object.keys(process.env).some(k => /^(STRIPE_|FARMPRO_STRIPE_|FARMPRO_QR_|FARMPRO_BANK_|FARMPRO_OPERATOR_|RESEND_|OPENAI_|LINE_LOGIN_|FARMPRO_LINE_|DATABASE_URL$|VAPID_|FARMPRO_PUSH_|SMTP_|SENDGRID_|MAILGUN_)/.test(k) && !!process.env[k])) {
+    throw new Error('BARCODE_DEVICE_ISOLATION_REQUIRED');
+  }
+}
+
+assertBarcodeDeviceIsolation();
+app.use((req,res,next) => {
+  res.set('X-Robots-Tag','noindex, nofollow');
+  const p = req.path.toLowerCase().replace(/\/+$/, '');
+  if (p.startsWith('/api/auth') &&
+      !((req.method === 'POST' && p === '/api/auth/login') ||
+        (req.method === 'GET' && ['/api/auth/me','/api/auth/subscription'].includes(p)))) {
+    res.status(403).json({ error: 'ACCEPTANCE_AUTH_WRITE_DISABLED' }); return;
+  }
+  if (/^\/api\/(?:stripe|billing|bank-transfer-applications|operator|account-withdrawals|withdrawal-requests|qr-management|push-notifications|cattle-document-ai|sale-statement-document-ai|feed-document-ai|farm-ai|field-record-ai)(?:\/|$)/.test(p)) {
+    res.status(403).json({ error: 'ACCEPTANCE_INTEGRATION_DISABLED' }); return;
+  }
+  next();
+});
+
 normalizeLegacyReportFields();
 
 app.use(cors({ origin: allowedOrigin }));
@@ -234,27 +264,5 @@ async function runAutomaticPushCheckSafely() {
 }
 
 app.listen(port, () => {
-  console.log(`FarmPro server running at http://localhost:${port}`);
-  if (process.env.FARMPRO_QR_LEGACY_PROMOTION_REPAIR) {
-    void runQrLegacyPromotionRepair().then(result => console.log('FarmPro QR legacy promotion repair:', JSON.stringify(result)));
-  }
-  void resumeAccountWithdrawals();
-  void runBankTransferExpiryCheck();
-  void runAutomaticPushCheckSafely();
-  void reconcileQrCardRenewals();
-  const qrTimer=setInterval(()=>{void reconcileQrCardRenewals();},60*1000);
-  qrTimer.unref();
-
-  const bankTimer = setInterval(() => {
-    void runBankTransferExpiryCheck();
-  }, HOURLY_CHECK_INTERVAL_MS);
-  bankTimer.unref();
-
-  // Recheck every five minutes so daily alerts go out soon after 06:00 JST,
-  // rather than at whichever minute the server last started.
-  const pushTimer = setInterval(() => {
-    void runAutomaticPushCheckSafely();
-  }, 5 * 60 * 1000);
-  pushTimer.unref();
+  console.log('BARCODE_DEVICE_ISOLATED_SERVER_READY: all billing, notification, and external integration timers disabled');
 });
-
