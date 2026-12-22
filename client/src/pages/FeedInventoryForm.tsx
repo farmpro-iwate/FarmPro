@@ -621,6 +621,7 @@ export function FeedInventoryForm() {
                   {savedPurchaseRecord ? <TextField label="飼料名" value={form.feedName} disabled fullWidth /> : <FeedSearchField
                     value={form.feedName}
                     onChange={(name) => updateField('feedName', name)}
+                    enableBarcode
                     required
                   />}
                 </Grid>

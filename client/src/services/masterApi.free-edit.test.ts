@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, getAllRecords, getRecordById, saveRecordPreservingTimestamps } from '../storage/repository';
 import * as repository from '../storage/repository';
 import * as database from '../storage/db';
-import { createMaster, getMasterListForPageOpen, updateMaster, restoreMissingMasters, type MasterSyncReview } from './masterApi';
+import { attachFeedBarcode, createMaster, getMasterListForPageOpen, updateMaster, restoreMissingMasters, type MasterSyncReview } from './masterApi';
 import type { Master } from '../types/master';
 
 const environment = vi.hoisted(() => ({ plan: 'standard', token: 'fixture-token', farmId: 'fixture-master-farm' }));
@@ -348,4 +348,34 @@ it('preserves an unacknowledged paid master edit from subsequent cloud reloads',
   cloud={...cloud!,note:'remote value',updatedAt:future};
   expect(await getMasterListForPageOpen()).toEqual([pending]);
   expect(requests.filter(row=>row.method==='PUT').every(row=>!('masterSyncPending' in row.body!))).toBe(true);
+});
+
+
+it('stores JAN separately and refuses duplicate JAN on the current device; legacy code is preserved', async () => {
+  const barcode = '4901234567894';
+  const created = await createMaster({ ...input, code: 'FEED-1', barcode });
+  expect(cloud?.barcode).toBe(barcode);
+  expect(cloud?.code).toBe('FEED-1');
+  const saved = await getRecordById<Stored>('masters', created.id);
+  expect(saved?.barcode).toBe(barcode);
+  // Simulate receiving on a separate device with no local master row.
+  await clearStore('masters');
+  const received = await getMasterListForPageOpen('feed');
+  expect(received[0]).toMatchObject({ barcode, code: 'FEED-1' });
+  environment.plan = 'free';
+  await expect(createMaster({ ...input, name: 'different name', barcode })).rejects.toThrow(/JAN/);
+  await expect(createMaster({ ...input, name: 'invalid barcode', barcode: '4901234567890' })).rejects.toThrow(/JAN/);
+  expect(await getAllRecords('masters')).toHaveLength(1);
+  const edited = await updateMaster(received[0].id, {...input, code: 'FEED-2'});
+  expect(edited.barcode).toBe(barcode);
+  expect(edited.code).toBe('FEED-2');
+});
+
+it('attaches JAN without losing existing content and never replaces an assigned JAN', async () => {
+  const original = await acknowledged();
+  const attached = await attachFeedBarcode(original.id, original.name, '4901234567894');
+  expect(attached).toMatchObject({ barcode: '4901234567894', note: original.note, unknownBusiness: original.unknownBusiness });
+  expect(cloud?.barcode).toBe('4901234567894');
+  await expect(attachFeedBarcode(original.id, original.name, '00000017')).rejects.toThrow(/状態が変わりました/);
+  expect((await getRecordById<Stored>('masters', original.id))?.barcode).toBe('4901234567894');
 });

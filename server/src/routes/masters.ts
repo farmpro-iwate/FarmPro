@@ -33,7 +33,7 @@ mastersRouter.post('/record-sync/create-only', async (req, res) => {
     res.status(201).json(await syncMasterRecord(id, req.body, { createOnly: true }));
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
-    if (code === 'MASTER_RECOVERY_CONFLICT' || code === 'MASTER_RECORD_CONFLICT' || code === 'DUPLICATED_MASTER') {
+    if (code === 'MASTER_RECOVERY_CONFLICT' || code === 'MASTER_RECORD_CONFLICT' || code === 'DUPLICATED_MASTER' || code === 'DUPLICATED_FEED_BARCODE') {
       res.status(409).json({ message: 'マスターの同期状態が変わりました。既存の記録は変更していません。' });
       return;
     }
@@ -54,6 +54,10 @@ mastersRouter.put('/record-sync/:id', async (req, res) => {
     res.json(await syncMasterRecord(id, req.body));
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
+    if (code === 'DUPLICATED_FEED_BARCODE') {
+      res.status(409).json({ message: '同じJANコードの飼料がすでに登録されています' });
+      return;
+    }
     if (code === 'DUPLICATED_MASTER') {
       res.status(409).json({ message: '同じカテゴリー・名称のマスターがすでに登録されています' });
       return;

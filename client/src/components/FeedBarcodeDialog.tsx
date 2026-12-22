@@ -1,0 +1,90 @@
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, TextField } from '@mui/material';
+import { attachFeedBarcode, getMasterListForPageOpen } from '../services/masterApi';
+import type { Master } from '../types/master';
+import { parseFeedBarcode, resolveFeedBarcode } from '../utils/feedBarcode';
+import { FeedBarcodeCamera } from './FeedBarcodeCamera';
+
+export function FeedBarcodeDialog({ onClose, onSelect, onNew, verifyOwner }: {
+  verifyOwner: () => boolean;
+  onClose: () => void;
+  onSelect: (feed: Master, all: Master[]) => void;
+  onNew: (code: string, all: Master[]) => void;
+}) {
+  const [input, setInput] = useState('');
+  const [existingId, setExistingId] = useState('');
+  const [attaching, setAttaching] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [syncWarning, setSyncWarning] = useState(false);
+  const [match, setMatch] = useState<{ feed?: Master; code: string; all: Master[] } | null>(null);
+  const request = useRef(0);
+  useEffect(() => () => { request.current++; }, []);
+  async function lookup(value: string) {
+    if (!verifyOwner()) return;
+    const code = parseFeedBarcode(value);
+    setMatch(null); setExistingId(''); setError(''); setSyncWarning(false);
+    if (!code) { setError('正しい8桁または13桁のJANコードを入力してください。'); return; }
+    const ticket = ++request.current;
+    setInput(code); setLoading(true);
+    try {
+      let offline = false;
+      const all = await getMasterListForPageOpen('feed', review => { offline = !!review.error; });
+      if (ticket === request.current) setSyncWarning(offline);
+      if (ticket !== request.current || !verifyOwner()) return;
+      const result = resolveFeedBarcode(code, all);
+      if (result.status === 'found') setMatch({ feed: result.feed, code, all });
+      else if (result.status === 'missing') setMatch({ code, all });
+      else setError(result.status === 'inactive' ? '無効な飼料マスターに登録済みです。マスター管理で確認してください。'
+        : 'JANコードまたは飼料名が複数のマスターに登録されています。誤選択を防ぐため処理を中止しました。');
+    } catch {
+      if (ticket === request.current) setError('飼料マスターを確認できませんでした。もう一度お試しください。');
+    } finally { if (ticket === request.current) setLoading(false); }
+  }
+  const eligible = match && !match.feed ? match.all.filter(feed => feed.active && !feed.barcode &&
+    !match.all.some(row => row.id !== feed.id && row.name.trim().toLocaleLowerCase() === feed.name.trim().toLocaleLowerCase())) : [];
+  async function attach() {
+    const feed = eligible.find(row => String(row.id) === existingId);
+    if (!match || !feed || attaching || !verifyOwner()) return;
+    setAttaching(true); setError('');
+    const ticket = ++request.current;
+    try {
+      const saved = await attachFeedBarcode(feed.id, feed.name, match.code);
+      if (ticket === request.current) onSelect(saved, match.all.map(row => row.id === saved.id ? saved : row));
+    } catch (cause) {
+      if (ticket === request.current) setError(cause instanceof Error ? cause.message : 'JANコードを登録できませんでした。');
+    } finally { if (ticket === request.current) setAttaching(false); }
+  }
+  return <Dialog open onClose={() => { if (!attaching) onClose(); }} fullWidth maxWidth="sm" PaperProps={{ sx: { m: 1, width: 'calc(100% - 16px)' } }}>
+    <DialogTitle>飼料バーコード読み取り</DialogTitle>
+    <DialogContent>
+      <Stack spacing={2} sx={{ pt: 1 }}>
+        <FeedBarcodeCamera disabled={loading || attaching || !!match} onScan={code => void lookup(code)} />
+        <TextField label="JANコード（8桁・13桁）" value={input} disabled={loading || attaching}
+          inputProps={{ inputMode: 'numeric', maxLength: 13 }}
+          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); if (!loading && !attaching && input.trim()) void lookup(input); } }}
+          onChange={event => { request.current++; setInput(event.target.value); setMatch(null); setError(''); setSyncWarning(false); }} fullWidth />
+        <Button type="button" variant="outlined" onClick={() => void lookup(input)} disabled={loading || attaching || !input.trim()}>
+          {loading ? '照合中…' : '照合する'}
+        </Button>
+        {syncWarning && <Alert severity="warning">クラウドを確認できないため、端末内の飼料を照合しました。別端末の登録内容は未確認です。</Alert>}
+        {error && <Alert severity="warning">{error}</Alert>}
+        {match?.feed && <Alert severity="success">登録済み：{match.feed.name}。商品を確認して選択してください。</Alert>}
+        {match && !match.feed && <Alert severity="info">未登録のJANコードです。既存の飼料に紐付けるか、新しい飼料として登録してください。</Alert>}
+        {eligible.length > 0 && <TextField select label="既存の飼料に紐付け" value={existingId}
+          onChange={event => setExistingId(event.target.value)} disabled={attaching} fullWidth>
+          <MenuItem value="">選択してください</MenuItem>
+          {eligible.map(feed => <MenuItem key={feed.id} value={String(feed.id)}>{feed.name}</MenuItem>)}
+        </TextField>}
+      </Stack>
+    </DialogContent>
+    <DialogActions sx={{ px: 2, pb: 2, flexWrap: 'wrap' }}>
+      <Button type="button" onClick={onClose} disabled={attaching}>キャンセル</Button>
+      {match?.feed && <Button type="button" variant="contained" onClick={() => onSelect(match.feed!, match.all)}>この飼料を選択</Button>}
+      {match && !match.feed && <>
+        {!!existingId && <Button type="button" variant="contained" disabled={attaching} onClick={() => void attach()}>{attaching ? '登録中…' : '既存飼料にJANを登録'}</Button>}
+        <Button type="button" variant={existingId ? 'outlined' : 'contained'} disabled={attaching || !!existingId} onClick={() => onNew(match.code, match.all)}>飼料を新規登録</Button>
+      </>}
+    </DialogActions>
+  </Dialog>;
+}
