@@ -1,4 +1,6 @@
 import { ChangeEvent, useMemo, useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
+import { getStoredAuthUser } from '../services/authClient';
 import {
   Alert,
   Button,
@@ -57,6 +59,8 @@ function formatDate(value?: string) {
 }
 
 export function BackupPage() {
+  const authUser = getStoredAuthUser();
+  const canReviewRepair = authUser?.active === true && authUser.role === 'owner' && ['standard', 'pro'].includes(authUser.plan);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [selectedFileName, setSelectedFileName] = useState('');
@@ -178,6 +182,11 @@ export function BackupPage() {
             <Alert severity="warning">
               スマホから削除されない場所へ移すか、メール・クラウド・パソコンなどにもコピーして保管してください。
             </Alert>
+            {canReviewRepair && <>
+              <Divider />
+              <Typography variant="body2" color="text.secondary">管理者から整理用の照合ファイルを受け取った場合は、バックアップを保存したこのFarmPro画面の中から進んでください。ホーム画面のアプリと外部ブラウザでは保存領域が異なることがあります。</Typography>
+              <Button variant="outlined" component={RouterLink} to="/device-sync?repair=legacy" disabled={downloading || restoring}>照合済み端末記録の整理</Button>
+            </>}
           </Stack>
         </CardContent>
       </Card>
