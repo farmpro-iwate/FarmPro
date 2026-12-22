@@ -7,7 +7,7 @@ type Duplicate = { kind: 'calf' | 'master'; syncId: string; keepId: number; obso
 type FeedAck = { kind: 'feed'; syncId: string; localId: string; revision: string };
 export type RepairAction = Duplicate | FeedAck;
 export type ReviewedDeviceRepairPlan = {
-  format: 'farmpro-reviewed-device-repair-v1';
+  format: 'farmpro-reviewed-device-repair-v1' | 'farmpro-reviewed-device-repair-v2';
   farmId: string;
   sourceSha256: string;
   actions: RepairAction[];
@@ -43,9 +43,27 @@ export function exactRepairStores(stores: Rows): string {
   return content(Object.fromEntries(Object.entries(stores).map(([name, rows]) =>
     [name, [...rows].sort((a, b) => order(JSON.stringify(a.id), JSON.stringify(b.id)))])));
 }
-export async function repairSourceHash(stores: Rows): Promise<string> {
+/** In v2 only the two observed bookkeeping timestamps of the farm-settings
+ * row can change when the app loads without a business edit. Do not ignore
+ * any other row/field, malformed timestamp, ID, or cloud record revision.
+ * Keep exactRepairStores for the transactional guard and full archive. */
+function repairSourceStores(stores: Rows, format: ReviewedDeviceRepairPlan['format']): string {
+  if (format === 'farmpro-reviewed-device-repair-v1') return exactRepairStores(stores);
+  const metadata = stores.metadata.map(row => {
+    if (row.id !== 'farm-settings') return row;
+    const copy = { ...row };
+    for (const key of ['updatedAt', 'cloudUpdatedAt']) {
+      const value = copy[key];
+      if (typeof value === 'string' && Number.isFinite(Date.parse(value)) &&
+          new Date(value).toISOString() === value) delete copy[key];
+    }
+    return copy;
+  });
+  return exactRepairStores({ ...stores, metadata });
+}
+export async function repairSourceHash(stores: Rows, format: ReviewedDeviceRepairPlan['format'] = 'farmpro-reviewed-device-repair-v1'): Promise<string> {
   if (!globalThis.crypto?.subtle) throw new Error('この環境では安全な照合値を作成できません。');
-  const result = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(exactRepairStores(stores)));
+  const result = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(repairSourceStores(stores, format)));
   return Array.from(new Uint8Array(result), v => v.toString(16).padStart(2, '0')).join('');
 }
 
@@ -53,7 +71,7 @@ export function parseReviewedDeviceRepairPlan(raw: string): ReviewedDeviceRepair
   if (raw.length > 20000) return fail();
   const v: unknown = JSON.parse(raw);
   if (!obj(v) || !keysAre(v, ['format', 'farmId', 'sourceSha256', 'actions']) ||
-    v.format !== 'farmpro-reviewed-device-repair-v1' || !str(v.farmId) ||
+    (v.format !== 'farmpro-reviewed-device-repair-v1' && v.format !== 'farmpro-reviewed-device-repair-v2') || !str(v.farmId) ||
     typeof v.sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(v.sourceSha256) ||
     !Array.isArray(v.actions) || !v.actions.length || v.actions.length > 8) return fail();
   const actions: RepairAction[] = []; const seen = new Set<string>();

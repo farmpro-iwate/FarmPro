@@ -44,7 +44,7 @@ async function prepare(plan: ReviewedDeviceRepairPlan, expected: Owner): Promise
   assertOwner(expected);
   const before = await createFarmProBackup(__APP_VERSION__);
   assertOwner(expected);
-  if (before.farm?.id !== plan.farmId || await repairSourceHash(before.stores) !== plan.sourceSha256)
+  if (before.farm?.id !== plan.farmId || await repairSourceHash(before.stores, plan.format) !== plan.sourceSha256)
     throw new Error('端末の最新記録が照合ファイルの保存時点と異なります。変更していません。最新バックアップを再保存してください。');
   const cloud: RepairCloud = { calves: [], masters: [], feedInventory: [] };
   if (plan.actions.some(a => a.kind === 'calf')) cloud.calves = await readCloud('/api/calves/record-sync', expected);
@@ -63,9 +63,13 @@ export async function previewReviewedDeviceRepair(raw: string): Promise<Reviewed
 function archivePrefix(expected: Owner) {
   return `farmpro.beforeReviewedDeviceRepair.${encodeURIComponent(expected.farmId)}.${encodeURIComponent(expected.userId)}.`;
 }
-function archiveBeforeRepair(preview: ReviewedRepairPreview, expected: Owner) {
+async function archiveBeforeRepair(preview: ReviewedRepairPreview, expected: Owner) {
   assertOwner(expected);
-  const prefix = archivePrefix(expected), key = prefix + preview.plan.sourceSha256;
+  // The v2 instruction hash may match multiple exact snapshots differing only
+  // in harmless settings timestamps. Archive separately under the exact hash.
+  const exactHash = await repairSourceHash(preview.before.stores);
+  assertOwner(expected);
+  const prefix = archivePrefix(expected), key = prefix + exactHash;
   const raw = JSON.stringify(preview.before);
   let existing = window.localStorage.getItem(key);
   if (existing === null) {
@@ -141,7 +145,7 @@ export async function applyReviewedDeviceRepair(raw: string, confirmed: boolean)
     const preview = await prepare(plan, expected);
     // Durable, independently readable pre-repair backup is mandatory. Any
     // quota/serialization/readback error prevents the transaction.
-    archiveBeforeRepair(preview, expected);
+    await archiveBeforeRepair(preview, expected);
     await commitLocal(preview, expected);
     return plan.actions.length;
   });

@@ -21,7 +21,7 @@ const local: StoredRecord = {
 };
 const remote = { ...local, id: 'example-feed', cloudUpdatedAt: revision, cloudSyncPending: false };
 const auth = { id: 'example-user', farmId, farmName: 'Example', name: 'Example', role: 'owner', active: true, plan: 'standard' };
-async function writeOne(store: 'feedInventory' | 'expenses', row: StoredRecord) {
+async function writeOne(store: 'feedInventory' | 'expenses' | 'metadata', row: StoredRecord) {
   const db = await openFarmProDatabase();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(store, 'readwrite');
@@ -30,10 +30,10 @@ async function writeOne(store: 'feedInventory' | 'expenses', row: StoredRecord) 
     tx.objectStore(store).put(row);
   });
 }
-async function plan() {
+async function plan(format: 'farmpro-reviewed-device-repair-v1' | 'farmpro-reviewed-device-repair-v2' = 'farmpro-reviewed-device-repair-v1') {
   const before = await createFarmProBackup('test');
-  return JSON.stringify({ format: 'farmpro-reviewed-device-repair-v1', farmId,
-    sourceSha256: await repairSourceHash(before.stores),
+  return JSON.stringify({ format, farmId,
+    sourceSha256: await repairSourceHash(before.stores, format),
     actions: [{kind: 'feed', syncId: 'example-feed', localId: 'local-feed', revision}],
   });
 }
@@ -55,11 +55,12 @@ describe('reviewed repair with actual IndexedDB and farm-scoped archive', () => 
     window.localStorage.setItem('farmpro.authToken', 'example-token');
     const db = await openFarmProDatabase();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(['feedInventory','expenses'], 'readwrite');
+      const tx = db.transaction(['feedInventory','expenses','metadata'], 'readwrite');
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
       tx.objectStore('feedInventory').clear();
       tx.objectStore('expenses').clear();
+      tx.objectStore('metadata').clear();
       tx.objectStore('feedInventory').put(local);
       tx.objectStore('expenses').put({ id: 'expense-1', amount: 100 });
     });
@@ -80,6 +81,45 @@ describe('reviewed repair with actual IndexedDB and farm-scoped archive', () => 
     expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls.every(([path]) => path === '/api/feed-inventory/record-sync')).toBe(true);
     await expect(applyReviewedDeviceRepair(raw, true)).rejects.toThrow('保存時点と異なります');
+  });
+  it('v2 tolerates startup timestamps changing between download, preview and apply, with exact backup and no other writes', async () => {
+    const original = { id: 'farm-settings', farmName: 'Example', updatedAt: '2026-01-01T00:00:00.000Z', cloudUpdatedAt: revision };
+    await writeOne('metadata', original);
+    const raw = await plan('farmpro-reviewed-device-repair-v2');
+    const reloaded = { id: 'farm-settings', farmName: 'Example', updatedAt: revision };
+    await writeOne('metadata', reloaded);
+    const request = mockRead();
+    expect((await previewReviewedDeviceRepair(raw)).changes).toHaveLength(1);
+    const newest = { ...reloaded, updatedAt: '2026-01-03T00:00:00.000Z' };
+    await writeOne('metadata', newest);
+    const before = await createFarmProBackup('test');
+    expect(await applyReviewedDeviceRepair(raw, true)).toBe(1);
+    expect((await createFarmProBackup('test')).stores.metadata).toEqual(before.stores.metadata);
+    expect(getBeforeReviewedDeviceRepairBackup()?.stores).toEqual(before.stores);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+  it('v2 still stops for a real settings edit before touching the cloud', async () => {
+    await writeOne('metadata', { id: 'farm-settings', farmName: 'Example', updatedAt: revision });
+    const raw = await plan('farmpro-reviewed-device-repair-v2');
+    await writeOne('metadata', { id: 'farm-settings', farmName: 'Changed', updatedAt: revision });
+    const request = mockRead();
+    await expect(previewReviewedDeviceRepair(raw)).rejects.toThrow('保存時点と異なります');
+    expect(request).not.toHaveBeenCalled();
+    expect((await createFarmProBackup('test')).stores.feedInventory).toEqual([local]);
+  });
+  it('v2 keeps exact transaction protection even when a timestamp changes during cloud read and retries using the same plan', async () => {
+    const original = { id: 'farm-settings', farmName: 'Example', updatedAt: revision };
+    await writeOne('metadata', original);
+    const raw = await plan('farmpro-reviewed-device-repair-v2');
+    const newest = { ...original, updatedAt: '2026-01-03T00:00:00.000Z' };
+    mockRead(() => writeOne('metadata', newest));
+    await expect(applyReviewedDeviceRepair(raw, true)).rejects.toThrow('確認後に端末の記録が変わりました');
+    expect((await createFarmProBackup('test')).stores.feedInventory).toEqual([local]);
+    // Archive must use the exact (not normalized) hash to avoid colliding
+    // with the retained pre-attempt backup after a legitimate timestamp change.
+    mockRead();
+    expect(await applyReviewedDeviceRepair(raw, true)).toBe(1);
+    expect(getBeforeReviewedDeviceRepairBackup()?.stores.metadata).toEqual([newest]);
   });
   it('rejects a write from another tab between original read and commit', async () => {
     const raw = await plan();

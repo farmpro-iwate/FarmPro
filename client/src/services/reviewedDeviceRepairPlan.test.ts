@@ -1,7 +1,8 @@
+/* @vitest-environment node */
 import { describe, expect, it } from 'vitest';
 import type { FarmProBackup } from '../storage/backup';
 import type { StoredRecord } from '../storage/types';
-import { exactRepairStores, parseReviewedDeviceRepairPlan, planReviewedDeviceRepair, type RepairCloud, type ReviewedDeviceRepairPlan } from './reviewedDeviceRepairPlan';
+import { exactRepairStores, repairSourceHash, parseReviewedDeviceRepairPlan, planReviewedDeviceRepair, type RepairCloud, type ReviewedDeviceRepairPlan } from './reviewedDeviceRepairPlan';
 
 const revision = '2026-01-02T00:00:00.000Z';
 const older = '2026-01-01T00:00:00.000Z';
@@ -90,5 +91,44 @@ describe('reviewed device repair plan', () => {
     expect(exactRepairStores(stores)).toBe(before);
     stores.calves[0].id = String(stores.calves[0].id);
     expect(exactRepairStores(stores)).not.toBe(before);
+  });
+});
+
+describe('v2 reviewed plan source integrity', () => {
+  const v2 = 'farmpro-reviewed-device-repair-v2';
+  it('tolerates ONLY canonical farm-settings bookkeeping timestamps seen during startup, preserving the exact snapshot', async () => {
+    const { stores, plan } = repairFixture();
+    stores.metadata.push({ id: 'farm-settings', updatedAt: older, cloudUpdatedAt: older, createdAt: older, farmName: 'example', productionCostSettingsConfirmed: true });
+    const original = exactRepairStores(stores);
+    const exact = await repairSourceHash(stores);
+    const reviewed = await repairSourceHash(stores, v2);
+    expect(exactRepairStores(stores)).toBe(original);
+    const reloaded = structuredClone(stores);
+    reloaded.metadata[0].updatedAt = revision;
+    delete reloaded.metadata[0].cloudUpdatedAt;
+    expect(await repairSourceHash(reloaded, v2)).toBe(reviewed);
+    expect(await repairSourceHash(reloaded)).not.toBe(exact);
+    expect(exactRepairStores(reloaded)).not.toBe(original);
+    expect(parseReviewedDeviceRepairPlan(JSON.stringify({ ...plan, format: v2, sourceSha256: reviewed })).format).toBe(v2);
+    expect(() => parseReviewedDeviceRepairPlan(JSON.stringify({ ...plan, format: 'other' }))).toThrow();
+  });
+  it.each([
+    ['createdAt', (stores: FarmProBackup['stores']) => { stores.metadata[0].createdAt = revision; }],
+    ['farm name', (stores: FarmProBackup['stores']) => { stores.metadata[0].farmName = 'other'; }],
+    ['business setting', (stores: FarmProBackup['stores']) => { stores.metadata[0].productionCostSettingsConfirmed = false; }],
+    ['other metadata timestamp', (stores: FarmProBackup['stores']) => { stores.metadata[1].updatedAt = revision; }],
+    ['malformed timestamp', (stores: FarmProBackup['stores']) => { stores.metadata[0].updatedAt = 'invalid'; }],
+    ['sync queue', (stores: FarmProBackup['stores']) => { stores.metadata.push({ id: 'linked-sync', pending: ['x'] }); }],
+    ['calf revision', (stores: FarmProBackup['stores']) => { stores.calves[0].cloudUpdatedAt = older; }],
+    ['expense value', (stores: FarmProBackup['stores']) => { stores.expenses[0].amount = 101; }],
+  ] as const)('still rejects changed %s', async (_label, modify) => {
+    const { stores } = repairFixture();
+    stores.metadata = [
+      { id: 'farm-settings', createdAt: older, updatedAt: older, cloudUpdatedAt: older, farmName: 'example', productionCostSettingsConfirmed: true },
+      { id: 'unrelated-meta', updatedAt: older },
+    ];
+    const hash = await repairSourceHash(stores, v2);
+    modify(stores);
+    expect(await repairSourceHash(stores, v2)).not.toBe(hash);
   });
 });
