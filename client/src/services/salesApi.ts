@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import {assertAnimalSyncContext,getAnimalSyncContext,sameAnimalSyncRecord,withAnimalSyncRequest,type AnimalSyncContext} from './animalRecordSyncSafety';
 import {openFarmProDatabase} from '../storage/db';
 import { resolveHistorySaleCalf, resolveHistorySaleCow } from './legacyHistoryAnimal';
@@ -441,7 +442,7 @@ export async function getSale(id: string): Promise<SaleRecord> {
   return record;
 }
 
-export async function createSale(input:SaleInput):Promise<SaleRecord>{return withSaleSync(context=>createSaleInternal(input,context));}
+export async function createSale(input:SaleInput):Promise<SaleRecord>{return observeUsageSave(()=>withSaleSync(context=>createSaleInternal(input,context)));}
 async function createSaleInternal(input:SaleInput,context:AnimalSyncContext):Promise<SaleRecord>{
   validateSaleInput(input);
 
@@ -475,7 +476,7 @@ async function createSaleInternal(input:SaleInput,context:AnimalSyncContext):Pro
   return saved;
 }
 
-export async function updateSale(id:string,input:SaleInput,options?:{preserveSoldCalfStatus?:boolean}):Promise<SaleRecord>{return withSaleSync(context=>updateSaleInternal(id,input,context,options));}
+export async function updateSale(id:string,input:SaleInput,options?:{preserveSoldCalfStatus?:boolean}):Promise<SaleRecord>{return observeUsageSave(()=>withSaleSync(context=>updateSaleInternal(id,input,context,options)));}
 async function updateSaleInternal(id:string,input:SaleInput,context:AnimalSyncContext,options?:{preserveSoldCalfStatus?:boolean}):Promise<SaleRecord>{
   if (options?.preserveSoldCalfStatus) input = { ...input, targetType: '子牛', status: '販売済み' };
   validateSaleInput(input);

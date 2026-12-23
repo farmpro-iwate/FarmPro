@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 ﻿import {
   deleteRecord,
   getAllRecords,
@@ -250,6 +251,7 @@ export async function getSchedule(id: string | number): Promise<Schedule> {
 }
 
 export async function createSchedule(input: ScheduleInput): Promise<Schedule> {
+  return observeUsageSave(async () => {
   const now = new Date().toISOString();
   const id = Date.now();
 
@@ -264,6 +266,7 @@ export async function createSchedule(input: ScheduleInput): Promise<Schedule> {
 
   await syncScheduleAfterLocalSave(saved);
   return saved;
+  });
 }
 
 export async function createSynchronizationProgramSchedules(
@@ -281,6 +284,7 @@ export async function createSynchronizationProgramSchedules(
 export async function createSynchronizationProgramSchedulesForCattle(
   input: SynchronizationProgramBatchInput,
 ): Promise<Schedule[]> {
+  return observeUsageSave(async () => {
   const existingSchedules = await getAllRecords<Schedule>(STORE_NAME);
   const requestedNumbers = new Set(input.targets.map((target) => target.targetNumber));
   const activeSynchronizationSchedules = existingSchedules.filter((item) =>
@@ -353,12 +357,14 @@ export async function createSynchronizationProgramSchedulesForCattle(
   const saved = await saveManyRecords<SyncedSchedule>(STORE_NAME, records);
   await Promise.all(saved.map((record) => syncScheduleAfterLocalSave(record)));
   return saved;
+  }, result=>result.length>0);
 }
 
 export async function updateSchedule(
   id: string | number,
   input: ScheduleInput,
 ): Promise<Schedule> {
+  return observeUsageSave(async () => {
   const current = await getRecordById<SyncedSchedule>(STORE_NAME, Number(id));
 
   if (!current) {
@@ -377,6 +383,7 @@ export async function updateSchedule(
 
   await syncScheduleAfterLocalSave(saved);
   return saved;
+  });
 }
 
 export async function completeSchedules(ids: Array<string | number>): Promise<Schedule[]> {

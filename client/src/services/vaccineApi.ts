@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 ﻿import {
   getAllRecords,
   getRecordById,
@@ -548,6 +549,7 @@ function prepareVaccineSave(
 }
 
 export async function createVaccine(input: VaccineInput): Promise<Vaccine> {
+  return observeUsageSave(async () => {
   return withVaccineSync(async (context) => {
     let id = Date.now();
     while (await getRecordById<SyncedVaccine>(STORE_NAME, id)) {
@@ -560,12 +562,14 @@ export async function createVaccine(input: VaccineInput): Promise<Vaccine> {
     assertVaccineSyncContext(context);
     return result;
   });
+  });
 }
 
 export async function updateVaccine(
   id: string | number,
   input: VaccineInput,
 ): Promise<Vaccine> {
+  return observeUsageSave(async () => {
   return withVaccineSync(async (context) => {
     const current = await getRecordById<SyncedVaccine>(STORE_NAME, Number(id));
     assertVaccineSyncContext(context);
@@ -578,6 +582,7 @@ export async function updateVaccine(
     const result = await syncVaccineAfterLocalSave(saved, context);
     assertVaccineSyncContext(context);
     return result;
+  });
   });
 }
 

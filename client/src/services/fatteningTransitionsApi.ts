@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import { createFeedingFatteningSync, type FeedingFatteningSyncContext, type FeedingFatteningSyncFields } from './feedingFatteningSync';
 
 export type FatteningTransitionStatus = '肥育中' | '出荷準備' | '出荷済み';
@@ -88,6 +89,6 @@ export async function getActiveFatteningTransition(
   );
 }
 
-export const createFatteningTransition = sync.create;
-export const updateFatteningTransition = sync.update;
+export const createFatteningTransition = (...args:Parameters<typeof sync.create>) => observeUsageSave(()=>sync.create(...args));
+export const updateFatteningTransition = (...args:Parameters<typeof sync.update>) => observeUsageSave(()=>sync.update(...args));
 export const deleteFatteningTransition = sync.remove;
