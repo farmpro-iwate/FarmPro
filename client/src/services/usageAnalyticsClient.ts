@@ -1,0 +1,47 @@
+import {getAuthToken,getStoredAuthUser} from './authClient';
+import {parseConsent,parseSummary,USAGE_NOTICE_VERSION} from './usageAnalyticsResponse';
+
+// Standalone fetch: does not use or modify the farm/sync/offline queue.
+// Never persist consent or generation on the browser. No automatic retries.
+async function request(accountId:string,route:string,body?:unknown,signal?:AbortSignal):Promise<unknown> {
+  const token=getAuthToken();
+  const same=()=>getStoredAuthUser()?.id===accountId && getAuthToken()===token;
+  if(!token || !same()) throw new Error('ログイン状態を確認できません');
+  const controller=new AbortController();
+  const abort=()=>controller.abort();
+  if(signal?.aborted) abort();
+  signal?.addEventListener('abort',abort,{once:true});
+  const timer=window.setTimeout(abort,6000);
+  try {
+    const response=await fetch('/api/usage-analytics'+route,{
+      method:body===undefined?'GET':'POST',
+      cache:'no-store',credentials:'same-origin',redirect:'error',signal:controller.signal,
+      headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},
+      body:body===undefined?undefined:JSON.stringify(body),
+    });
+    if(!same()) throw new Error('ログイン状態が変更されました');
+    if(!response.ok) {
+      if(response.status===403) throw new Error('この操作を利用する権限がありません');
+      if(response.status===503) throw new Error('利用状況の集計は準備中、または一時的に利用できません');
+      throw new Error('利用状況の確認に失敗しました');
+    }
+    const data:unknown=await response.json();
+    if(!same()) throw new Error('ログイン状態が変更されました');
+    return data;
+  }finally{
+    window.clearTimeout(timer);
+    signal?.removeEventListener('abort',abort);
+  }
+}
+export async function getUsageConsent(accountId:string,signal?:AbortSignal) {
+  return parseConsent(await request(accountId,'/consent',undefined,signal));
+}
+export async function setUsageConsent(accountId:string,enabled:boolean,signal?:AbortSignal) {
+  // Confirm the actual server state rather than optimistically changing the UI.
+  await request(accountId,'/consent',{enabled,version:USAGE_NOTICE_VERSION},signal);
+  return getUsageConsent(accountId,signal);
+}
+export async function getUsageSummary(accountId:string,periodDays:number,signal?:AbortSignal) {
+  if(![7,30,90].includes(periodDays)) throw new Error('集計期間を確認してください');
+  return parseSummary(await request(accountId,'/summary?periodDays='+periodDays,undefined,signal),periodDays);
+}
