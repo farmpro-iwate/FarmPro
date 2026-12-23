@@ -9,7 +9,7 @@ const rows: {key:MetricKey;label:string;unit:string;fixed?:string}[]=[
   {key:'atLimit',label:'④ 繁殖雌牛10頭上限到達者',unit:'人',fixed:'直近7日の端末判定'},
   {key:'standardViews',label:'⑤ Standard案内閲覧回数',unit:'回'},
   {key:'standardViewers',label:'⑤ Standard案内閲覧者数',unit:'人'},
-  {key:'standardConversions',label:'⑥ FreeからStandardへの移行',unit:'人'},
+  {key:'standardConversions',label:'⑥ 確認できたFreeからStandardへの移行',unit:'人'},
 ];
 export function OperatorUsageSummaryCard({accountId}:{accountId:string}){
   const [period,setPeriod]=useState(30);
@@ -58,6 +58,6 @@ export function OperatorUsageSummaryCard({accountId}:{accountId:string}){
       <Typography variant="body2">同意済みFree：{formatMetric(summary.metrics.consentingFree)} 人／牛の登録状態の観測対象：{formatMetric(summary.metrics.snapshotCoverage)} 人</Typography>
       <Typography variant="body2">記録の集計対象：{formatMetric(summary.metrics.recordCohort)} 人／案内閲覧の集計対象：{formatMetric(summary.metrics.viewCohort)} 人</Typography>
     </Stack>}
-    <Typography variant="caption" color="text.secondary">テスト・運営者・区分未確認アカウントを除外します。②〜⑤は現在Freeの同意済み利用者から観測できた情報であり、全登録者の実数ではありません。通信できない端末や未同期端末の情報は反映されない場合があります。移行数は確認できた契約移行のみを集計します。</Typography>
+    <Typography variant="caption" color="text.secondary">テスト・運営者・区分未確認アカウントを除外します。②〜⑤は現在Freeの同意済み利用者から観測できた情報であり、全登録者の実数ではありません。通信できない端末や未同期端末の情報は反映されない場合があります。⑥は同意済み利用者の確認できた移行者数（下限）です。契約更新・直接契約は含めず、欠測の可能性があるため0人とは判定しません。</Typography>
   </Stack></CardContent></Card>;
 }

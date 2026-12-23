@@ -57,7 +57,7 @@ export function UsageConsentCard({accountId}:{accountId:string}) {
         <li>重複集計を防ぐための計測専用識別情報、同意状況</li>
       </ul>
     </Typography>
-    <Typography variant="body2" color="text.secondary">登録数・プラン移行数は既存のアカウント・契約情報から集計します。牛の個体情報、農場の経営情報、記録内容はこの計測で収集しません。計測情報は最長90日を目安に削除し、同意はいつでも取り消せます。</Typography>
+    <Typography variant="body2" color="text.secondary">Free登録数は既存アカウント情報から集計します。同意した利用者がFreeからStandardへ移行した場合は、確認できた移行日だけを計測します。牛の個体情報、農場の経営情報、記録内容はこの計測で収集しません。計測情報は最長90日を目安に削除し、同意はいつでも取り消せます。</Typography>
     <Typography fontWeight={700} aria-live="polite">現在の同意：{loading?'確認中':status?(status.enabled?'同意済み':'未同意'):'確認できません'}</Typography>
     {status && !status.available && <Alert severity="info">計測は準備中・停止中、または計測対象外です。新規同意は受け付けていません。</Alert>}
     {error && <Alert severity="warning">{error}</Alert>}

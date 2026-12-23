@@ -21,7 +21,7 @@ function exact(v: unknown, required: string[], optional: string[] = []): v is Re
     Object.keys(v).every(k => required.includes(k) || optional.includes(k));
 }
 function validState(v: unknown): v is UsageState {
-  if (!exact(v,['consent','views'],['snapshot','recordDay']) ||
+  if (!exact(v,['consent','views'],['snapshot','recordDay','conversionDays']) ||
       !exact(v.consent,['version','generation','day']) ||
       v.consent.version !== CONSENT_VERSION || !isUuid(v.consent.generation) || !isDay(v.consent.day) ||
       !Array.isArray(v.views)) return false;
@@ -31,6 +31,9 @@ function validState(v: unknown): v is UsageState {
       !isDay(v.snapshot.day) || v.snapshot.day < day ||
       typeof v.snapshot.hasCattle !== 'boolean' || typeof v.snapshot.atLimit !== 'boolean' ||
       (v.snapshot.atLimit && !v.snapshot.hasCattle))) return false;
+  if (v.conversionDays !== undefined && (!Array.isArray(v.conversionDays) ||
+      v.conversionDays.some(d=>!isDay(d) || d<day) ||
+      new Set(v.conversionDays).size!==v.conversionDays.length)) return false;
   const ids = new Set<string>();
   for (const row of v.views) {
     if (!exact(row,['id','day']) || !isUuid(row.id) || !isDay(row.day) || row.day < day || ids.has(row.id)) return false;
@@ -145,6 +148,21 @@ export class UsageAnalyticsStore {
       if (!next) return false;
       if (next.views.filter(v=>v.day===day).length > MAX_DAILY_VIEWS) throw new Error('USAGE_RATE_LIMIT');
       ledger.states[key] = next;
+      await this.write(ledger);
+      return true;
+    });
+  }
+  /** Server-only, called after a confirmed plan write. No public event type.
+   * Revocation and expiry use the same independent store and queue. */
+  async recordConversion(key:string, day:number, eligible:boolean) {
+    if (!isKey(key) || !isDay(day)) throw new Error('USAGE_EVENT_INVALID');
+    return this.lock(async()=>{
+      const ledger=await this.read();
+      const old=ledger.states[key];
+      if(!eligible || !old || day<old.consent.day) return false;
+      const next=pruneUsage(old,day);
+      next.conversionDays=[...new Set([...(next.conversionDays??[]),day])].sort((a,b)=>a-b);
+      ledger.states[key]=next;
       await this.write(ledger);
       return true;
     });

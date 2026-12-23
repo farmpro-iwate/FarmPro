@@ -72,3 +72,27 @@ test('invalid period and duplicate roster cannot delete existing consent',()=>fi
   await assert.rejects(s.summary([a,a],100,7));
   assert.equal((await s.status(key)).enabled,true);
 }));
+
+test('server-only conversion requires consent, deduplicates users and is removed on revoke/expiry',()=>fixture(async(s,dir)=>{
+  const paid={key,plan:'standard' as const,active:true,excluded:false};
+  assert.equal(await s.recordConversion(key,100,true),false);
+  await s.consent(key,true,100,true);
+  assert.equal(await s.recordConversion(key,99,true),false);
+  assert.equal(await s.recordConversion(key,100,false),false);
+  assert.equal(await s.recordConversion(key,101,true),true);
+  await s.recordConversion(key,101,true);
+  await s.recordConversion(key,103,true);
+  const summary=await s.summary([paid],103,7);
+  assert.deepEqual(summary.metrics.standardConversions,{status:'measured',value:1});
+  const raw=JSON.parse(await fs.readFile(path.join(dir,'usage-v1.json'),'utf8'));
+  assert.deepEqual(raw.states[key].conversionDays,[101,103]);
+  assert.deepEqual((await s.summary([paid],111,7)).metrics.standardConversions,{status:'unmeasured',value:null});
+  await s.consent(key,false,111,false);
+  assert.deepEqual((await s.summary([paid],111,90)).metrics.standardConversions,{status:'unmeasured',value:null});
+}));
+test('excluded or withdrawn account cannot contribute to conversions',()=>fixture(async(s)=>{
+  await s.consent(key,true,100,true);
+  await s.recordConversion(key,100,true);
+  assert.deepEqual((await s.summary([{key,plan:'standard',active:true,excluded:true}],100,7)).metrics.standardConversions,{status:'unmeasured',value:null});
+  assert.equal((await s.status(key)).enabled,false);
+}));

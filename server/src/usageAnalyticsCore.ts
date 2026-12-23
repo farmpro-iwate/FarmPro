@@ -10,6 +10,7 @@ export type UsageState = {
   consent: { version: number; generation: string; day: number };
   snapshot?: Snapshot;
   recordDay?: number;
+  conversionDays?: number[];
   views: View[];
 };
 type UsageEvent =
@@ -52,6 +53,7 @@ export function pruneUsage(state: UsageState, day: number): UsageState {
   const next: UsageState = {consent: {...state.consent}, views: state.views.filter(v => recent(v.day))};
   if (state.snapshot && recent(state.snapshot.day)) next.snapshot = {...state.snapshot};
   if (state.recordDay !== undefined && recent(state.recordDay)) next.recordDay = state.recordDay;
+  if (state.conversionDays) next.conversionDays = state.conversionDays.filter(recent);
   return next;
 }
 export function applyUsageEvent(state: UsageState | null, input: unknown, context: {
@@ -96,7 +98,7 @@ export function aggregateUsage(accounts: readonly EligibleAccount[] | null,
     freeRegistered: free ? measured(free.length) : unmeasured(),
     cattleRegistered: unmeasured(), recordedLast7Days: unmeasured(), atLimit: unmeasured(),
     standardViews: unmeasured(), standardViewers: unmeasured(),
-    // Never infer historical transitions from a current plan or a payment count.
+    // Independent post-commit observations are a lower bound, never a complete history.
     standardConversions: unmeasured(),
     consentingFree: unmeasured(), snapshotCoverage: unmeasured(),
     recordCohort: unmeasured(), viewCohort: unmeasured(),
@@ -106,6 +108,13 @@ export function aggregateUsage(accounts: readonly EligibleAccount[] | null,
     const state = states.get(a.key) ?? null;
     return current(state, day) ? [pruneUsage(state, day)] : [];
   });
+  // Include eligible converted accounts even though they are no longer Free.
+  // No verified completeness guarantee: an empty set remains unmeasured.
+  const converted = accounts!.filter(a => a.active && !a.excluded).filter(a => {
+    const state = states.get(a.key) ?? null;
+    return current(state,day) && state.conversionDays?.some(d=>d<=day && d>day-periodDays);
+  }).length;
+  if (converted > 0) result.standardConversions = measured(converted);
   result.consentingFree = measured(consenting.length);
   const snapshots = consenting.flatMap(s => s.snapshot && s.snapshot.day > day - 7 ? [s.snapshot] : []);
   result.snapshotCoverage = measured(snapshots.length);
