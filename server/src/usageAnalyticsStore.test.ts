@@ -1,0 +1,74 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {UsageAnalyticsStore,usageKey,jstDay} from './usageAnalyticsStore';
+const secret = 'fixture-secret-not-for-production-123456';
+const key = usageKey(secret,'fixture-account');
+const id = '22222222-2222-4222-8222-222222222222';
+async function fixture(fn: (s: UsageAnalyticsStore, directory: string)=>Promise<void>) {
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'analytics-'));
+  try {
+    const dir=path.join(await fs.realpath(root),'usage-analytics');
+    await fn(new UsageAnalyticsStore(dir),dir);
+  } finally {await fs.rm(root,{recursive:true,force:true});}
+}
+test('JST day boundary',()=>{
+  assert.equal(jstDay(Date.parse('2026-12-22T15:00:00Z')),jstDay(Date.parse('2026-12-23T14:59:59Z')));
+  assert.notEqual(jstDay(Date.parse('2026-12-22T14:59:59Z')),jstDay(Date.parse('2026-12-22T15:00:00Z')));
+});
+test('default OFF creates no file, rejected grant and event create no file',()=>fixture(async(s,dir)=>{
+  assert.deepEqual(await s.status(key),{enabled:false,version:1,generation:null});
+  await assert.rejects(s.consent(key,true,100,false));
+  assert.equal(await s.record(key,{kind:'record'},100,id,true),false);
+  await assert.rejects(fs.stat(dir),{code:'ENOENT'});
+}));
+test('consent persists, parallel views deduplicate, revoke physically removes observations',()=>fixture(async(s,dir)=>{
+  const grant=await s.consent(key,true,100,true);
+  assert.ok(grant.generation);
+  const restored=new UsageAnalyticsStore(dir);
+  assert.equal((await restored.status(key)).generation,grant.generation);
+  await Promise.all(Array.from({length:12},()=>restored.record(key,{kind:'standard-view',id},100,grant.generation!,true)));
+  const raw=await fs.readFile(path.join(dir,'usage-v1.json'),'utf8');
+  assert.equal(JSON.parse(raw).states[key].views.length,1);
+  assert.ok(!raw.includes('fixture-account'));
+  await restored.consent(key,false,100,false);
+  assert.equal(await restored.record(key,{kind:'record'},100,grant.generation!,true),false);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir,'usage-v1.json'),'utf8')).states,{});
+  const again=await restored.consent(key,true,101,true);
+  assert.notEqual(again.generation,grant.generation);
+  assert.equal(await restored.record(key,{kind:'record'},101,grant.generation!,true),false);
+}));
+test('prohibited payload and corrupt store fail closed rather than report zero',()=>fixture(async(s,dir)=>{
+  const grant=await s.consent(key,true,100,true);
+  await assert.rejects(s.record(key,{kind:'record',detail:'fixture'},100,grant.generation!,true));
+  const file=path.join(dir,'usage-v1.json');
+  await fs.writeFile(file,'{bad');
+  await assert.rejects(s.status(key));
+  await assert.rejects(s.summary([],100,7));
+  assert.equal(await fs.readFile(file,'utf8'),'{bad');
+}));
+test('roster cleanup and retention delete stored observations',()=>fixture(async(s,dir)=>{
+  const grant=await s.consent(key,true,100,true);
+  await s.record(key,{kind:'record'},100,grant.generation!,true);
+  await s.summary([{key,plan:'free',active:true,excluded:false}],190,7);
+  const file=path.join(dir,'usage-v1.json');
+  assert.equal(JSON.parse(await fs.readFile(file,'utf8')).states[key].recordDay,undefined);
+  await s.summary([],190,7);
+  assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')).states,{});
+}));
+test('symlink directory rejected without writing into target',()=>fixture(async(s,dir)=>{
+  const target=path.join(path.dirname(dir),'unrelated');
+  await fs.mkdir(target,{mode:0o700});
+  await fs.symlink(target,dir);
+  await assert.rejects(s.consent(key,true,100,true));
+  assert.deepEqual(await fs.readdir(target),[]);
+}));
+test('invalid period and duplicate roster cannot delete existing consent',()=>fixture(async(s)=>{
+  await s.consent(key,true,100,true);
+  const a={key,plan:'free' as const,active:true,excluded:false};
+  await assert.rejects(s.summary([],100,0));
+  await assert.rejects(s.summary([a,a],100,7));
+  assert.equal((await s.status(key)).enabled,true);
+}));
