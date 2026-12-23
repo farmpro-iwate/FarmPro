@@ -34,11 +34,11 @@ function scanForward(line: ArrayLike<number>): Set<string> {
     else runs.push({ dark, width: 1 });
   }
   for (let start = 1; start < runs.length; start++) {
-    if (!runs[start].dark || runs[start - 1].dark) continue;
+    if (!runs[start].dark || runs[start - 1].dark || runs[start - 1].width < 7.5) continue;
     for (const digitsPerSide of [4, 6]) {
       const count = 11 + 8 * digitsPerSide;
       const end = start + count;
-      if (end >= runs.length || runs[end].dark) continue;
+      if (end >= runs.length || runs[end].dark || runs[end].width < 7.5) continue;
       const parts = runs.slice(start, end).map(run => run.width);
       const module = parts.reduce((a, b) => a + b, 0) / (11 + 14 * digitsPerSide);
       if (module < 1.5 || runs[start - 1].width < 5 * module || runs[end].width < 5 * module) continue;
@@ -67,25 +67,83 @@ export function decodeFeedBarcodeLine(line: ArrayLike<number>): string[] {
   return [...new Set([...scanForward(line), ...scanForward(reverse), ...decodeFeedCode39Forward(line), ...decodeFeedCode39Forward(reverse)])];
 }
 
-/** Require independent scanlines to agree. Never choose one of multiple products. */
+
+/** Local contrast corrects shadows on wrinkled bags without amplifying flat noise. */
+function normalizeLighting(line: number[]): number[] {
+  const radius = 24;
+  const lo: number[] = [], hi: number[] = [], lineNormalized: number[] = [];
+  // A sliding monotonic queue keeps processing linear in the scanline length.
+  let a = 0, b = 0;
+  for (let i = -radius; i < line.length; i++) {
+    const end = i + radius;
+    if (end < line.length) {
+      while (lo.length > a && line[lo[lo.length - 1]] >= line[end]) lo.pop();
+      while (hi.length > b && line[hi[hi.length - 1]] <= line[end]) hi.pop();
+      lo.push(end); hi.push(end);
+    }
+    if (i < 0) continue;
+    while (lo[a] < i - radius) a++;
+    while (hi[b] < i - radius) b++;
+    const low = line[lo[a]], high = line[hi[b]];
+    lineNormalized.push(high - low >= 45 ? 20 + 215 * (line[i] - low) / (high - low) : line[i]);
+  }
+  return lineNormalized;
+}
+
+/** Require distinct scan positions to agree. Never choose one of multiple products. */
 export function decodeFeedBarcodeFrame(image: Pick<ImageData, 'data' | 'width' | 'height'>): string | null {
   const { data, width, height } = image;
   if (!width || !height || data.length !== width * height * 4) return null;
-  const found = new Map<string, number>();
+  const found = new Map<string, Set<string>>();
   const luminance = (x: number, y: number) => {
     const i = (y * width + x) * 4;
     return (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) / 256;
   };
-  for (const vertical of [false, true]) {
+  function scan(vertical: boolean, slope: number, ratios: number[], enhanced: boolean) {
     const cross = vertical ? width : height;
     const length = vertical ? height : width;
-    const positions = new Set([0.2, 0.3, 0.4, 0.45, 0.5, 0.55, 0.6, 0.7, 0.8].map(ratio => Math.floor(cross * ratio)));
+    const positions = new Set(ratios.map(ratio => Math.floor(cross * ratio)));
     for (const position of positions) {
-      const line = Array.from({ length }, (_, i) => vertical ? luminance(position, i) : luminance(i, position));
-      for (const code of decodeFeedBarcodeLine(line)) found.set(code, (found.get(code) ?? 0) + 1);
+      const line: number[] = [];
+      function sample(long: number, short: number) {
+        const low = Math.floor(short), fraction = short - low;
+        const v = (offset: number) => vertical ? luminance(offset, long) : luminance(long, offset);
+        return v(low) * (1 - fraction) + v(Math.min(cross - 1, low + 1)) * fraction;
+      }
+      for (let i = 0; i < length; i++) {
+        const offset = position + (i - (length - 1) / 2) * slope;
+        if (offset < (enhanced ? 1 : 0) || offset > cross - (enhanced ? 2 : 1)) continue;
+        line.push(enhanced ? (sample(i, offset - 1) + 2 * sample(i, offset) + sample(i, offset + 1)) / 4 : sample(i, offset));
+      }
+      if (line.length < 45) continue;
+      const key = `${vertical}:${slope}:${position}`;
+      const codes = decodeFeedBarcodeLine(line);
+      if (enhanced) codes.push(...decodeFeedBarcodeLine(normalizeLighting(line)));
+      for (const code of codes) {
+        if (!found.has(code)) found.set(code, new Set());
+        found.get(code)!.add(key);
+      }
+      if (found.size > 1) return;
+    }
+  }
+  const straight = Array.from({ length: 15 }, (_, i) => 0.08 + i * 0.06);
+  const angled = straight;
+  for (const vertical of [false, true]) {
+    scan(vertical, 0, straight, false);
+    if (found.size > 1) return null;
+  }
+  if (found.size > 1) return null;
+  // Retry harder only when the unmodified horizontal/vertical scanlines disagree or fail.
+  if (found.size === 0 || [...found.values()][0].size < 2) {
+    for (const vertical of [false, true]) {
+      scan(vertical, 0, straight, true);
+      for (const slope of [-0.28, -0.14, 0.14, 0.28]) {
+        scan(vertical, slope, angled, true);
+        if (found.size > 1) return null;
+      }
     }
   }
   if (found.size !== 1) return null;
-  const [code, count] = [...found][0];
-  return count >= 2 ? code : null;
+  const [code, positions] = [...found][0];
+  return positions.size >= 2 ? code : null;
 }
