@@ -1,3 +1,4 @@
+import { UsageConsentCard } from '../components/UsageConsentCard';
 import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Card, CardContent, Checkbox, FormControlLabel, Grid, MenuItem, Stack, Table, TableBody, TableCell, TableRow, TextField, Typography } from '@mui/material';
@@ -285,6 +286,8 @@ export function SettingsPage() {
                 </Stack>
               </CardContent>
             </Card>
+
+            {accountUser && <UsageConsentCard key={accountUser.id} accountId={accountUser.id} />}
 
             {accountUser && (
               <Card variant="outlined"><CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}><Stack spacing={1.25}><Typography variant="h6" fontWeight={800}>アカウント情報</Typography><Table size="small"><TableBody><TableRow><TableCell sx={{ fontWeight: 700, width: { sm: 150 } }}>メールアドレス</TableCell><TableCell sx={{ overflowWrap: 'anywhere' }}>{accountUser.email}</TableCell></TableRow><TableRow><TableCell sx={{ fontWeight: 700 }}>現在のプラン</TableCell><TableCell>{planLabel(accountUser.plan)}</TableCell></TableRow><TableRow><TableCell sx={{ fontWeight: 700 }}>農場名</TableCell><TableCell>{accountUser.farmName || '-'}</TableCell></TableRow><TableRow><TableCell sx={{ fontWeight: 700 }}>代表者名</TableCell><TableCell>{accountUser.name || '-'}</TableCell></TableRow></TableBody></Table><AccountExitGuide /></Stack></CardContent></Card>
