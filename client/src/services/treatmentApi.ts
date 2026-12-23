@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import { bindNewTreatmentAnimal, retainTreatmentAnimalLink, hasTreatmentAnimalLink } from './treatmentAnimalLink';
 import {
   getAllRecords,
@@ -649,7 +650,7 @@ async function finishLinkedTreatmentSave(saved: Treatment, context: TreatmentSyn
 export async function createTreatment(
   input: TreatmentInput, options?: { onLocalSaved?: (id: number) => void },
 ): Promise<Treatment> {
-  return withTreatmentSync(async context => {
+  return observeUsageSave(() => withTreatmentSync(async context => {
     const normalizedInput = await normalizeTreatmentInput(input);
     assertTreatmentSyncContext(context);
     if (normalizedInput.medicineSource === 'farm_stock') {
@@ -663,24 +664,24 @@ export async function createTreatment(
     }
     const [saved] = await createLocalTreatments([normalizedInput], context, ids => options?.onLocalSaved?.(ids[0]));
     return syncTreatmentAfterLocalSave(saved, context);
-  });
+  }));
 }
 
 export async function createManyTreatments(
   inputs: TreatmentInput[], options?: { onLocalSaved?: (ids: number[]) => void },
 ): Promise<Treatment[]> {
-  return withTreatmentSync(async context => {
+  return observeUsageSave(() => withTreatmentSync(async context => {
     const normalizedInputs = await Promise.all(inputs.map(input=>normalizeTreatmentInput(input)));
     assertTreatmentSyncContext(context);
     const saved = await createLocalTreatments(normalizedInputs, context, options?.onLocalSaved);
     const acknowledged: SyncedTreatment[] = [];
     for (const record of saved) acknowledged.push(await syncTreatmentAfterLocalSave(record, context));
     return acknowledged;
-  });
+  }), result=>result.length>0);
 }
 
 export async function updateTreatment(id: string | number, input: TreatmentInput): Promise<Treatment> {
-  return withTreatmentSync(async context => {
+  return observeUsageSave(() => withTreatmentSync(async context => {
     const current = await getRecordById<SyncedTreatment>(STORE_NAME, Number(id));
     assertTreatmentSyncContext(context);
     if (!current) throw new TreatmentSyncConflictError('指定された治療記録が見つかりません。削除後の記録は再作成していません。');
@@ -710,7 +711,7 @@ export async function updateTreatment(id: string | number, input: TreatmentInput
     }
     if (!await changeMatchingTreatment(context, current.id, current, saved)) throw new TreatmentSyncConflictError();
     return syncTreatmentAfterLocalSave(saved, context);
-  });
+  }));
 }
 
 /**
