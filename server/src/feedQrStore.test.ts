@@ -117,3 +117,47 @@ test('secret rotation preserves existing label and allows a new reprint',async()
     } finally {process.env.FARMPRO_AUTH_SECRET=originalSecret;}
   });
 });
+
+test('snapshot recovery cutoff rejects restored revoked labels without changing stock or old cattle QR',async()=>{
+  const key='FARMPRO_FEED_QR_RECOVERY_CUTOFF';
+  const old=process.env[key];
+  delete process.env[key];
+  try {
+    await runWithFarm('feed-qr-restore',async()=>{
+      await writeJson('master-record-sync.json',[master()]);
+      await writeJson('feed-inventory-sync.json',[{id:'stock-sentinel',quantity:8}]);
+      await writeJson('qr-tokens.json',[{id:'cattle-sentinel'}]);
+      const candidate=(await listFeedQrLabels())[0];
+      const first=await printFeedQrLabel(candidate,false,candidate.version);
+      const snapshot=await readJson<{issuedAt:string}>('feed-qr-labels.json');
+      const issued=(await listFeedQrLabels())[0];
+      await revokeFeedQrLabel(issued,issued.version);
+      assert.equal(await resolveFeedQrLabel(first.token),null);
+      // Simulate file snapshot rollback, including loss of the revoke tombstone.
+      await writeJson('feed-qr-labels.json',snapshot);
+      assert.ok(await resolveFeedQrLabel(first.token));
+      process.env[key]=snapshot[0].issuedAt; // stored outside restored disk; equal boundary denied
+      while(Date.now()<=Date.parse(process.env[key]!)) await new Promise(r=>setTimeout(r,2));
+      assert.equal(await resolveFeedQrLabel(first.token),null);
+      const recovered=(await listFeedQrLabels())[0];
+      assert.equal(recovered.issued,false);
+      assert.notEqual(recovered.version,candidate.version);
+      await assert.rejects(printFeedQrLabel(issued,true,issued.version),/FEED_QR_STALE/);
+      await assert.rejects(printFeedQrLabel(candidate,false,candidate.version),/FEED_QR_STALE/);
+      const next=await printFeedQrLabel(recovered,false,recovered.version);
+      assert.notEqual(next.token,first.token);
+      assert.ok(await resolveFeedQrLabel(next.token));
+      assert.equal(await resolveFeedQrLabel(first.token),null);
+      assert.deepEqual(await readJson('feed-inventory-sync.json'),[{id:'stock-sentinel',quantity:8}]);
+      assert.deepEqual(await readJson('qr-tokens.json'),[{id:'cattle-sentinel'}]);
+      // Invalid operator configuration blocks all label operations, even new issuance.
+      for(const value of ['', 'invalid', new Date(Date.now()+86400000).toISOString()]){
+        process.env[key]=value;
+        await assert.rejects(listFeedQrLabels(),/FEED_QR_RECOVERY_CUTOFF_INVALID/);
+        await assert.rejects(resolveFeedQrLabel(next.token),/FEED_QR_RECOVERY_CUTOFF_INVALID/);
+        await assert.rejects(printFeedQrLabel(recovered,false,recovered.version),/FEED_QR_RECOVERY_CUTOFF_INVALID/);
+        await assert.rejects(revokeFeedQrLabel(recovered,recovered.version),/FEED_QR_RECOVERY_CUTOFF_INVALID/);
+      }
+    });
+  } finally {if(old===undefined) delete process.env[key]; else process.env[key]=old;}
+});
