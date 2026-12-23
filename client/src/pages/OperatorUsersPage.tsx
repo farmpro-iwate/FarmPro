@@ -1,3 +1,4 @@
+import { OperatorUsageSummaryCard } from '../components/OperatorUsageSummaryCard';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -250,6 +251,7 @@ export function OperatorUsersPage() {
 
       {!loading && !error && (
         <>
+          {currentUserId && <OperatorUsageSummaryCard key={currentUserId} accountId={currentUserId} />}
           <Card>
             <CardContent>
               <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>
