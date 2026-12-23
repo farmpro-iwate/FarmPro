@@ -132,6 +132,36 @@ async function runScenario({ origin, sandbox, account, playwrightModule }, scena
     assert.equal(rows(sandbox,masterFile).filter(r=>!r.deletedAt&&r.barcode===code).length,1);
     assert.equal(rows(sandbox,inventoryFile).length,0,'repeated read must not change stock');
     console.log('BARCODE_BROWSER '+format+': independent iPhone-size WebKit receives real cloud barcode, invalid input rejected, repeated read no duplicate PASS');
+    // A captured still image reaches the real client decoder in mobile WebKit.
+    // Use only a synthetic local PNG, not device/user photographs.
+    const photoDialog=await openBarcode(phone,origin);
+    const png=await phone.evaluate(({bits,format})=>{
+      const canvas=document.createElement('canvas'), size=5;
+      canvas.width=bits.length*size+160;canvas.height=360;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#eee';ctx.fillRect(0,0,canvas.width,canvas.height);
+      const slope=format==='Code39'?0.14:0;
+      ctx.save();ctx.transform(1,slope,0,1,80,180-slope*(bits.length*size/2)-48);
+      ctx.fillStyle='#eee';ctx.fillRect(0,0,bits.length*size,96);
+      ctx.fillStyle='#111';[...bits].forEach((bit,i)=>{if(bit==='1')ctx.fillRect(i*size,0,size,96);});
+      ctx.restore();
+      if(format==='Code39'){
+        const shade=ctx.createLinearGradient(0,0,canvas.width,0);
+        shade.addColorStop(0,'rgba(0,0,0,0)');shade.addColorStop(0.5,'rgba(0,0,0,0.55)');shade.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle=shade;ctx.fillRect(0,0,canvas.width,canvas.height);
+      }
+      return canvas.toDataURL('image/png').split(',')[1];
+    },{bits,format});
+    await photoDialog.locator('input[type=file][aria-label="バーコード写真"]').setInputFiles({
+      name:'synthetic-feed-label.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')
+    });
+    await photoDialog.getByText('登録済み：'+name+'。商品を確認して選択してください。',{exact:true}).waitFor({state:'visible',timeout:30000});
+    assert.equal(await photoDialog.getByLabel(field,{exact:true}).inputValue(),display);
+    await photoDialog.getByRole('button',{name:'この飼料を選択',exact:true}).click();
+    await phone.getByText('✓ '+name,{exact:true}).waitFor({state:'visible'});
+    assert.equal(rows(sandbox,masterFile).filter(r=>!r.deletedAt&&r.barcode===code).length,1);
+    assert.equal(rows(sandbox,inventoryFile).length,0);
+    console.log('BARCODE_BROWSER '+format+': mobile WebKit captured photo selection and actual decoder PASS');
     await pc.getByRole('button',{name:'バーコード読み取り',exact:true}).click();
     const repeated=pc.getByRole('dialog',{name:'飼料バーコード読み取り'});
     await repeated.getByRole('button',{name:'カメラでバーコードを読む',exact:true}).click();
@@ -144,3 +174,4 @@ async function runScenario({ origin, sandbox, account, playwrightModule }, scena
     console.log('BARCODE_BROWSER '+format+': repeated camera lookup, cancel, camera stopped, no duplicate master/stock PASS');
   } finally { await Promise.allSettled([desktop?.close(),mobile?.close()].filter(Boolean)); }
 }
+
