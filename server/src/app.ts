@@ -1,3 +1,4 @@
+import { feedQrRouter } from './routes/feedQr';
 import { qrPenRouter } from './routes/qrPen';
 import { runQrLegacyPromotionRepair } from './qrLegacyPromotionRepair';
 import { stripePortalRouter } from './routes/stripePortal';
@@ -180,6 +181,7 @@ app.use('/api/account-withdrawals', accountWithdrawalsRouter);
 app.use('/api/animal-uid-migration', animalUidMigrationRouter);
 app.use('/api', requireAuth);
 app.use('/api/qr-management', qrPenRouter);
+app.use('/api/feed-qr', feedQrRouter);
 app.use('/api/sale-statement-document-ai', saleStatementDocumentAiRouter);
 app.use('/api/feed-document-ai', feedDocumentAiRouter);
 app.use('/api/billing', stripePortalRouter);

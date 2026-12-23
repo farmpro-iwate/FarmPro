@@ -41,5 +41,9 @@ if (users === undefined) {
     await syncMasterRecord('fixture-feed-assigned',{id:'fixture-feed-assigned',category:'feed',name:'試験飼料（JAN登録済み）',barcode:'00000017',active:true});
   });
 }
+// Enable QR parsing/label issuance only for this already verified synthetic farm.
+process.env.FARMPRO_QR_PILOT_FARM_ID = fixture.farmId;
+process.env.FARMPRO_QR_PILOT_UNTIL = new Date(Date.now() + 30*24*60*60*1000).toISOString();
+console.log('FEED_QR_DEVICE_FIXTURE_READY: isolated pilot for synthetic farm only');
 console.log('BARCODE_DEVICE_SANDBOX_READY: one synthetic Standard farm; no live credentials or external integrations');
 await import('./app');
