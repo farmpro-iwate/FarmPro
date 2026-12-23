@@ -51,7 +51,7 @@ export function classifyUsageAccounts(raw: unknown, config: UsageConfig,
     const a = row as AccountRow;
     const plan = a.plan ?? 'free';
     const knownExcluded = config.excluded.has(a.id) || a.farmId === 'farm-demo' ||
-      isOperator(typeof a.email === 'string' ? a.email : '');
+      (typeof a.email === 'string' && a.email.trim().length > 0 && isOperator(a.email));
     const unknown = !knownExcluded && !config.reviewed.has(a.id);
     if (unknown && a.active && plan === 'free') result.unknownFree++;
     const key = usageKey(config.secret,a.id);
