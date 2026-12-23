@@ -37,6 +37,9 @@ test('test, operator, and unreviewed accounts never eligible; unknown free is ex
   assert.equal(c.unknownFree,1);
   assert.equal(c.accounts.filter(a=>a.excluded).length,3);
   assert.throws(()=>classifyUsageAccounts([...rows,rows[0]],readUsageConfig(env)!,operator));
+  // A LINE-only account has no email. Empty operator configuration must not
+  // turn it into an operator or exclude it if otherwise reviewed.
+  assert.deepEqual([...classifyUsageAccounts([rows[0]],readUsageConfig(env)!,e=>e==='').eligible],['real']);
 });
 test('unauthenticated and unauthorized calls rejected and no file created',()=>fixture(readUsageConfig(env),async(a,dir)=>{
   await assert.rejects(a.status(null),error(401));
