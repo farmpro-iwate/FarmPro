@@ -98,13 +98,16 @@ if (isProduction) {
 const acceptanceOrigin = 'https://farmpro-feed-barcode-test-20261222.onrender.com';
 const acceptanceRoot = '/tmp/farmpro-feed-barcode-20261222';
 function assertBarcodeDeviceIsolation() {
+  const pilotUntil = Date.parse(process.env.FARMPRO_QR_PILOT_UNTIL || '');
+  const isolatedQrPilot = process.env.FARMPRO_QR_PILOT_FARM_ID === 'farm-barcode-device-test' &&
+    Number.isFinite(pilotUntil) && pilotUntil > Date.now() && pilotUntil <= Date.now() + 31 * 86400000;
   if (process.env.FARMPRO_BARCODE_DEVICE_ACCEPTANCE !== 'true' ||
       process.env.RENDER_EXTERNAL_URL !== acceptanceOrigin ||
       process.env.FARMPRO_ALLOWED_ORIGIN !== acceptanceOrigin ||
       process.env.FARMPRO_DATA_DIR !== acceptanceRoot ||
       process.env.RENDER_GIT_BRANCH !== 'agent/feed-barcode-device-isolated-20261222' ||
       process.env.NODE_ENV !== 'production' ||
-      Object.keys(process.env).some(k => /^(STRIPE_|FARMPRO_STRIPE_|FARMPRO_QR_|FARMPRO_BANK_|FARMPRO_OPERATOR_|RESEND_|OPENAI_|LINE_LOGIN_|FARMPRO_LINE_|DATABASE_URL$|VAPID_|FARMPRO_PUSH_|SMTP_|SENDGRID_|MAILGUN_)/.test(k) && !!process.env[k])) {
+      Object.keys(process.env).some(k => !(isolatedQrPilot && ['FARMPRO_QR_PILOT_FARM_ID','FARMPRO_QR_PILOT_UNTIL'].includes(k)) && /^(STRIPE_|FARMPRO_STRIPE_|FARMPRO_QR_|FARMPRO_BANK_|FARMPRO_OPERATOR_|RESEND_|OPENAI_|LINE_LOGIN_|FARMPRO_LINE_|DATABASE_URL$|VAPID_|FARMPRO_PUSH_|SMTP_|SENDGRID_|MAILGUN_)/.test(k) && !!process.env[k])) {
     throw new Error('BARCODE_DEVICE_ISOLATION_REQUIRED');
   }
 }
@@ -118,7 +121,7 @@ app.use((req,res,next) => {
         (req.method === 'GET' && ['/api/auth/me','/api/auth/subscription'].includes(p)))) {
     res.status(403).json({ error: 'ACCEPTANCE_AUTH_WRITE_DISABLED' }); return;
   }
-  if (/^\/api\/(?:stripe|billing|bank-transfer-applications|operator|account-withdrawals|withdrawal-requests|qr-management|push-notifications|cattle-document-ai|sale-statement-document-ai|feed-document-ai|farm-ai|field-record-ai)(?:\/|$)/.test(p)) {
+  if (!(req.method === 'GET' && p === '/api/qr-management/access') && /^\/api\/(?:stripe|billing|bank-transfer-applications|operator|account-withdrawals|withdrawal-requests|qr-management|push-notifications|cattle-document-ai|sale-statement-document-ai|feed-document-ai|farm-ai|field-record-ai)(?:\/|$)/.test(p)) {
     res.status(403).json({ error: 'ACCEPTANCE_INTEGRATION_DISABLED' }); return;
   }
   next();
