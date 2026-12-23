@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -39,7 +39,7 @@ it.each([undefined,'line-fixture@example.invalid'])('LINE account (%s) cannot pr
   await confirm();
   const bank = screen.getByRole('button',{name:'銀行振込で申し込む'});
   expect(bank).toBeDisabled();
-  await user.click(bank);
+  fireEvent.click(bank);
   expect(requests.mock.calls.every(([url]) => url === '/api/auth/subscription')).toBe(true);
 });
 
