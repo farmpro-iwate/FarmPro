@@ -55,7 +55,7 @@ mastersRouter.put('/record-sync/:id', async (req, res) => {
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
     if (code === 'DUPLICATED_FEED_BARCODE') {
-      res.status(409).json({ message: '同じJANコードの飼料がすでに登録されています' });
+      res.status(409).json({ message: '同じバーコードの飼料がすでに登録されています' });
       return;
     }
     if (code === 'DUPLICATED_MASTER') {

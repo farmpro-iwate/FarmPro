@@ -17,6 +17,7 @@ import AddIcon from '@mui/icons-material/Add';
 import { createMaster, getMasterList } from '../services/masterApi';
 import { getStoredAuthUser, getAuthToken } from '../services/authClient';
 import { FeedBarcodeDialog } from './FeedBarcodeDialog';
+import { displayFeedBarcode, isFeedCode39 } from '../utils/feedBarcode';
 import { isUnregisteredMasterName } from './masterInputUtils';
 
 type Props = {
@@ -152,7 +153,7 @@ export function FeedSearchField({ value, onChange, required = false, enableBarco
             filterOptions={(options, state) => {
               const query = state.inputValue.trim().toLowerCase();
               if (!query) return options;
-              return options.filter((option) => option.name.toLowerCase().includes(query) || Boolean(option.code?.toLowerCase().includes(query)) || Boolean(option.note?.toLowerCase().includes(query)) || Boolean(option.barcode?.includes(query)));
+              return options.filter((option) => option.name.toLowerCase().includes(query) || Boolean(option.code?.toLowerCase().includes(query)) || Boolean(option.note?.toLowerCase().includes(query)) || Boolean(option.barcode?.toLowerCase().includes(query)));
             }}
             freeSolo
             renderInput={(params) => <TextField {...params} label="飼料名" placeholder="飼料名またはコードで検索..." required={required} fullWidth />}
@@ -190,7 +191,7 @@ export function FeedSearchField({ value, onChange, required = false, enableBarco
         <Box sx={{ p: 1.5, bgcolor: '#f5f5f5', border: '2px solid #4caf50', borderRadius: 1, minWidth: 0, wordBreak: 'break-word' }}>
           <Typography fontWeight={800} sx={{ fontSize: '1.1rem', color: '#1976d2' }}>✓ {selectedFeed.name}</Typography>
           {selectedFeed.code && <Typography sx={{ mt: 0.5 }}>コード：{selectedFeed.code}</Typography>}
-          {selectedFeed.barcode && enableBarcode && <Typography sx={{ mt: 0.5 }}>JANコード：{selectedFeed.barcode}</Typography>}
+          {selectedFeed.barcode && enableBarcode && <Typography sx={{ mt: 0.5 }}>{isFeedCode39(selectedFeed.barcode) ? 'メーカー商品コード' : 'JANコード'}：{displayFeedBarcode(selectedFeed.barcode)}</Typography>}
           {selectedFeed.note && <Typography color="text.secondary" sx={{ mt: 0.5 }}>{selectedFeed.note}</Typography>}
         </Box>
       )}
@@ -201,7 +202,7 @@ export function FeedSearchField({ value, onChange, required = false, enableBarco
           <Stack spacing={2}>
             <Alert severity="info">入力中の飼料給与内容は保持されます。</Alert>
             <TextField label="飼料名 *" value={newFeedName} onChange={(event) => setNewFeedName(event.target.value)} placeholder="例：配合飼料、乾草、稲わら" autoFocus fullWidth disabled={creating} />
-            {newFeedBarcode && <TextField label="JANコード" value={newFeedBarcode} disabled fullWidth />}
+            {newFeedBarcode && <TextField label={isFeedCode39(newFeedBarcode) ? 'メーカー商品コード（Code 39）' : 'JANコード'} value={displayFeedBarcode(newFeedBarcode)} disabled fullWidth />}
             <TextField label="コード（任意）" value={newFeedCode} onChange={(event) => setNewFeedCode(event.target.value)} placeholder="例：HAIGO-01" fullWidth disabled={creating} />
             <TextField label="備考（任意）" value={newFeedNote} onChange={(event) => setNewFeedNote(event.target.value)} placeholder="例：育成用、購入先など" multiline minRows={2} fullWidth disabled={creating} />
             {error && <Alert severity="error">{error}</Alert>}

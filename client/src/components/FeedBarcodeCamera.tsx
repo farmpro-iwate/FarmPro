@@ -38,7 +38,7 @@ export function FeedBarcodeCamera({ disabled, onScan }: { disabled: boolean; onS
     setError(''); setRunning(true);
     try {
       const media = await navigator.mediaDevices.getUserMedia({
-        audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       });
       if (ticket !== generation.current || document.visibilityState !== 'visible') {
         media.getTracks().forEach(track => track.stop()); return;
@@ -58,7 +58,7 @@ export function FeedBarcodeCamera({ disabled, onScan }: { disabled: boolean; onS
         if (now - last >= 200 && element.readyState >= 2 && element.videoWidth && element.videoHeight) {
           last = now;
           try {
-            const scale = Math.min(1, 960 / Math.max(element.videoWidth, element.videoHeight));
+            const scale = Math.min(1, 1600 / Math.max(element.videoWidth, element.videoHeight));
             const width = Math.round(element.videoWidth * scale), height = Math.round(element.videoHeight * scale);
             if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
             ctx.drawImage(element, 0, 0, width, height);
@@ -85,7 +85,7 @@ export function FeedBarcodeCamera({ disabled, onScan }: { disabled: boolean; onS
       <video ref={video} playsInline muted autoPlay aria-label="飼料バーコード読み取りカメラ"
         style={{ width: '100%', maxHeight: 300, objectFit: 'contain' }} />
     </Box>
-    {running && <Alert severity="info">バーコードを1つだけ、明るい場所で横向きまたは縦向きに映してください。</Alert>}
+    {running && <Alert severity="info">バーコードを1つだけ、枠全体と両端の余白が見えるよう近づけてください。明るい場所で、ピントが合うまで静止してください。</Alert>}
     {error && <Alert severity="warning">{error}</Alert>}
     <Button type="button" variant="outlined" disabled={!supported || disabled} onClick={() => running ? stop() : void start()}>
       {running ? 'カメラを停止' : 'カメラでバーコードを読む'}

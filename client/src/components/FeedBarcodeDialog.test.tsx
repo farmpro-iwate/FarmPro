@@ -79,6 +79,22 @@ describe('feed inventory barcode workflow', () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(createMaster).not.toHaveBeenCalled();
   });
+  it('accepts a manufacturer Code 39 manually and retains the type in the new feed', async () => {
+    const { user, onChange } = await open([]);
+    await user.click(screen.getByRole('combobox', { name: 'コード形式（手入力）' }));
+    await user.click(screen.getByRole('option', { name: 'メーカー独自コード（Code 39）' }));
+    await user.type(screen.getByLabelText('メーカー商品コード（Code 39）'), '322248');
+    await user.click(screen.getByRole('button', { name: '照合する' }));
+    await screen.findByText(/未登録のメーカー商品コード/);
+    expect(createMaster).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '飼料を新規登録' }));
+    expect(await screen.findByLabelText('メーカー商品コード（Code 39）')).toHaveValue('*322248*');
+    vi.mocked(createMaster).mockResolvedValue({...feed, barcode:'CODE39:322248'});
+    await user.type(screen.getByLabelText(/飼料名 \*/), '配合飼料A');
+    await user.click(screen.getByRole('button', { name: '登録' }));
+    expect(createMaster).toHaveBeenCalledWith(expect.objectContaining({name:'配合飼料A',barcode:'CODE39:322248'}));
+    expect(onChange).toHaveBeenCalledWith('配合飼料A');
+  });
   it('does not add a barcode button to feeding forms that have not opted in', async () => {
     render(<FeedSearchField value="" onChange={vi.fn()} />);
     await waitFor(() => expect(getMasterList).toHaveBeenCalled());

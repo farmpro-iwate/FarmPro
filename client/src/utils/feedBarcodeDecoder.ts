@@ -1,4 +1,5 @@
 import { parseFeedBarcode } from './feedBarcode';
+import { decodeFeedCode39Forward } from './feedBarcodeCode39';
 
 // EAN digit patterns expressed as four alternating bar/space run widths.
 const L = ['3211','2221','2122','1411','1132','1231','1114','1312','1213','3112'];
@@ -62,7 +63,8 @@ function scanForward(line: ArrayLike<number>): Set<string> {
 }
 
 export function decodeFeedBarcodeLine(line: ArrayLike<number>): string[] {
-  return [...new Set([...scanForward(line), ...scanForward(Array.from(line).reverse())])];
+  const reverse = Array.from(line).reverse();
+  return [...new Set([...scanForward(line), ...scanForward(reverse), ...decodeFeedCode39Forward(line), ...decodeFeedCode39Forward(reverse)])];
 }
 
 /** Require independent scanlines to agree. Never choose one of multiple products. */
@@ -77,7 +79,7 @@ export function decodeFeedBarcodeFrame(image: Pick<ImageData, 'data' | 'width' |
   for (const vertical of [false, true]) {
     const cross = vertical ? width : height;
     const length = vertical ? height : width;
-    const positions = new Set([0.25, 0.35, 0.45, 0.5, 0.55, 0.65, 0.75].map(ratio => Math.floor(cross * ratio)));
+    const positions = new Set([0.2, 0.3, 0.4, 0.45, 0.5, 0.55, 0.6, 0.7, 0.8].map(ratio => Math.floor(cross * ratio)));
     for (const position of positions) {
       const line = Array.from({ length }, (_, i) => vertical ? luminance(position, i) : luminance(i, position));
       for (const code of decodeFeedBarcodeLine(line)) found.set(code, (found.get(code) ?? 0) + 1);
