@@ -1,3 +1,7 @@
+import { parseFarmProQrScan } from '../utils/qrScanPayload';
+import { isFeedQrToken } from '../utils/feedQrPayload';
+import { resolveFeedQr, type FeedQrSelection } from '../services/feedQrApi';
+import { FeedQrLookup } from '../components/FeedQrLookup';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, CircularProgress, Stack, TextField, Typography } from '@mui/material';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
@@ -22,6 +26,7 @@ export function QrScanPage() {
   const [raw, setRaw] = useState(initial.current);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [feed, setFeed] = useState<FeedQrSelection | null>(null);
   const activeController = useRef<AbortController | null>(null);
 
   useEffect(() => () => { activeController.current?.abort(); }, []);
@@ -34,8 +39,14 @@ export function QrScanPage() {
     const actor = getStoredAuthUser();
     const token = getAuthToken();
     setBusy(true);
-    setError('');
+    setError(''); setFeed(null);
     try {
+      const parsed = parseFarmProQrScan(value, window.location.origin);
+      if (isFeedQrToken(parsed)) {
+        const result = await resolveFeedQr(parsed, controller.signal);
+        if (!controller.signal.aborted) {setFeed(result);setRaw('');}
+        return;
+      }
       const result = await resolveQrScan(value, controller.signal);
       if (controller.signal.aborted) return;
       const afterResolve = getStoredAuthUser();
@@ -89,9 +100,10 @@ export function QrScanPage() {
     <Stack spacing={2} sx={{ width: '100%', maxWidth: 700, mx: 'auto' }}>
       <Typography variant="h5" fontWeight={900}>QR管理・読み取り</Typography>
       <Typography>スマートフォンのカメラでFarm ProのQRコードを開くか、QRの内容を貼り付けて確認できます。</Typography>
-      <Alert severity="info">QR管理試用版の対象農場でのログインが必要です。読み取りだけでは牛の記録を変更しません。</Alert>
-      <QrCameraCapture disabled={busy} onScan={value => { setRaw(value); void openScan(value); }} />
-      <TextField
+      <Alert severity="info">対象農場のQR管理オプションとログインが必要です。読み取りだけでは牛や飼料の記録を変更しません。</Alert>
+      {feed && <FeedQrLookup selection={feed}/>}
+      {!feed && <QrCameraCapture disabled={busy} onScan={value => { setRaw(value); void openScan(value); }} />}
+      {!feed && <><TextField
         label="QRコードの内容"
         value={raw}
         onChange={event => setRaw(event.target.value)}
@@ -104,8 +116,11 @@ export function QrScanPage() {
       <Button variant="contained" size="large" disabled={busy || !raw.trim()} onClick={() => void openScan(raw)}>
         {busy ? '確認中...' : 'QRコードを確認'}
       </Button>
+      </>}
+      {feed && <Button onClick={()=>{setFeed(null);setRaw('');setError('');}}>別のQRを読み取る</Button>}
       {busy && <Stack direction="row" spacing={1} alignItems="center"><CircularProgress size={20} /><Typography>安全性を確認しています</Typography></Stack>}
       {error && <Alert severity="warning">{error}</Alert>}
+      <Button component={RouterLink} to="/feed-inventory" variant="outlined">飼料在庫へ戻る</Button>
       <Button component={RouterLink} to="/qr-management" variant="outlined">牛房管理へ戻る</Button>
       <Button component={RouterLink} to="/" variant="outlined">ホームへ戻る</Button>
     </Stack>
@@ -113,3 +128,4 @@ export function QrScanPage() {
 }
 
 export default QrScanPage;
+

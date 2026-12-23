@@ -1,3 +1,4 @@
+import { parseFeedBarcode } from './feedBarcode';
 import { readJson, writeJson } from './jsonStore';
 import { currentFarmId } from './farmContext';
 import { withFarmRequest } from './farmRequestGate';
@@ -19,6 +20,7 @@ export type SyncedMasterRecord = {
   category: MasterCategory;
   name: string;
   code?: string;
+  barcode?: string;
   earTag?: string;
   note?: string;
   meatWithdrawalDays?: number;
@@ -52,6 +54,7 @@ function normalizeRecord(
     category: input.category ?? existing?.category ?? 'partner',
     name: String(input.name ?? existing?.name ?? '').trim(),
     code: input.code ?? existing?.code,
+    ...(input.barcode !== undefined || existing?.barcode !== undefined ? { barcode: input.barcode ?? existing?.barcode } : {}),
     earTag: input.earTag ?? existing?.earTag,
     note: input.note ?? existing?.note,
     meatWithdrawalDays: input.meatWithdrawalDays ?? existing?.meatWithdrawalDays,
@@ -104,6 +107,19 @@ export async function syncMasterRecord(
       if (!String(input.name ?? '').trim()) throw new Error('INVALID_MASTER_NAME');
       if (records.some(record => !record.deletedAt && String(record.id) !== id &&
           nameKey(record) === nameKey(input))) throw new Error('DUPLICATED_MASTER');
+    }
+    // Validate the newly assigned code inside the same farm write gate.
+    // Omission by an older client preserves the existing assignment.
+    if (!input.deletedAt && input.barcode !== undefined && input.barcode !== existing?.barcode) {
+      if (input.category !== 'feed') throw new Error('INVALID_FEED_BARCODE');
+      if (input.barcode !== '') {
+        const barcode = parseFeedBarcode(input.barcode);
+        if (!barcode || barcode !== input.barcode) throw new Error('INVALID_FEED_BARCODE');
+        if (records.some(record => !record.deletedAt && record.category === 'feed' &&
+            String(record.id) !== id && parseFeedBarcode(record.barcode) === barcode)) {
+          throw new Error('DUPLICATED_FEED_BARCODE');
+        }
+      }
     }
     const now = nextRevision(existing);
     const synced = normalizeRecord({ ...input, id,

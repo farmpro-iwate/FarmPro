@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isolatedEnvironment } from './run-tests.mjs';
 import { seedBrowserFixture, runBrowserSyncSmoke } from './browser-sync-smoke.mjs';
+import { seedFeedQrDeniedFixture, runFeedQrBrowserSmoke } from './feed-qr-browser-smoke.mjs';
+import { runFeedBarcodeBrowserSmoke } from './feed-barcode-browser-smoke.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const sandbox = mkdtempSync(join(tmpdir(), 'farmpro-release-smoke-'));
@@ -25,10 +27,12 @@ try {
   const env = { ...isolatedEnvironment(process.env, sandbox),
     NODE_ENV: 'production', PORT: String(port), FARMPRO_ALLOWED_ORIGIN: origin,
     FARMPRO_AUTH_SECRET: randomBytes(32).toString('hex'),
+    FARMPRO_QR_PILOT_FARM_ID: 'browser-sync-fixture', FARMPRO_QR_PILOT_UNTIL: new Date(Date.now()+3600_000).toISOString(),
     FARMPRO_QR_ADDON_ACCESS_ENABLED: 'true', FARMPRO_QR_BANK_APPLICATION_ENABLED: 'true',
     FARMPRO_QR_STRIPE_LIVE_ENABLED: 'false', FARMPRO_QR_STRIPE_LIVE_CHECKOUT_ENABLED: 'false',
   };
   const account = seedBrowserFixture(sandbox);
+  const deniedAccount = seedFeedQrDeniedFixture(sandbox);
   child = spawn(process.execPath, ['--import', 'tsx', 'src/app.ts'], { cwd: root, env, stdio: 'inherit' });
   let childError;
   child.once('error', error => { childError = error; });
@@ -56,7 +60,7 @@ try {
   assert.equal(js.status, 200);
   assert.match(js.headers.get('content-type') ?? '', /javascript/);
   for (const path of ['/api/cattle', '/api/calves', '/api/billing/qr-contract',
-    '/api/qr-management/access', '/api/billing/qr-bank/operator/availability', '/api/operator/access']) {
+    '/api/feed-qr/labels', '/api/qr-management/access', '/api/billing/qr-bank/operator/availability', '/api/operator/access']) {
     assert.equal((await request(path)).status, 401, path + ' must require authentication');
   }
   const webhook = await request('/api/stripe/qr-live-webhook', {
@@ -66,6 +70,8 @@ try {
   assert.equal((await request('/api/health')).status, 200);
   console.log('FarmPro isolated production startup, assets, auth and payment-off smoke checks passed');
   await runBrowserSyncSmoke({ origin, sandbox, account, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
+  await runFeedBarcodeBrowserSmoke({ origin, sandbox, account, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
+  await runFeedQrBrowserSmoke({ origin, sandbox, account, deniedAccount, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
     const closed = new Promise(resolve => child.once('close', resolve));
@@ -78,3 +84,4 @@ try {
   }
   rmSync(sandbox, { recursive: true, force: true });
 }
+

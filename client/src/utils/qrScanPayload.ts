@@ -2,7 +2,7 @@
  * Validate an untrusted scan before it is sent to the authenticated QR resolver.
  * A QR code is a locator, never permission to view or edit an animal.
  */
-const QR_TOKEN = /^fpqr1_[A-Za-z0-9_-]{43}$/;
+const QR_TOKEN = /^(?:fpqr1_|fpfeed1_)[A-Za-z0-9_-]{43}$/;
 const QR_SCAN_PATH = '/qr-management/scan';
 
 export function parseFarmProQrScan(payload: string, expectedOrigin: string): string | null {
@@ -26,3 +26,4 @@ export function parseFarmProQrScan(payload: string, expectedOrigin: string): str
   const token = url.searchParams.get('token');
   return token && QR_TOKEN.test(token) ? token : null;
 }
+

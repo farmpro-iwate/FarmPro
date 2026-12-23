@@ -1,3 +1,4 @@
+import { FeedQrLabelsPage } from './pages/FeedQrLabelsPage';
 import { QrContractPage } from './pages/QrContractPage';
 import { rememberQrContractReturn, qrCheckoutReturnPath } from './utils/qrContractReturn';
 import { QrPenPage } from './pages/QrPenPage';
@@ -246,6 +247,7 @@ export default function App() {
       <Route path="/feedings/new" element={<RequireRegistration><AppLayout><FeedingForm /></AppLayout></RequireRegistration>} />
       <Route path="/feedings/:id/edit" element={<RequireRegistration><AppLayout><FeedingEditForm /></AppLayout></RequireRegistration>} />
       <Route path="/feed-inventory" element={<RequireRegistration><AppLayout><FeedInventoryList /></AppLayout></RequireRegistration>} />
+      <Route path="/feed-inventory/qr-labels" element={<RequireRegistration><AppLayout><FeedQrLabelsPage /></AppLayout></RequireRegistration>} />
       <Route path="/feed-inventory/new" element={<RequireRegistration><AppLayout><FeedInventoryForm /></AppLayout></RequireRegistration>} />
       <Route path="/feed-inventory/stocktake" element={<RequireRegistration><AppLayout><FeedInventoryStocktakePage /></AppLayout></RequireRegistration>} />
       <Route path="/feed-inventory/:id/edit" element={<RequireRegistration><AppLayout><FeedInventoryEditForm /></AppLayout></RequireRegistration>} />
@@ -264,5 +266,6 @@ export default function App() {
     </Routes>
   );
 }
+
 
 

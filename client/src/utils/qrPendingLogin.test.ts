@@ -49,3 +49,11 @@ describe('QR resume after authentication', () => {
     expect(consumePendingQrLogin(store, start)).toBeNull();
   });
 });
+
+
+it('resumes a feed QR once after authentication without storing feed identity',()=>{
+  const store=memoryStorage(), feed='fpfeed1_'+'B'.repeat(43);
+  expect(rememberPendingQrLogin('?token='+feed,store,start)).toBe(true);
+  expect(consumePendingQrLogin(store,start+1000)).toBe('/qr-management/scan?token='+feed);
+  expect(consumePendingQrLogin(store,start+2000)).toBeNull();
+});
