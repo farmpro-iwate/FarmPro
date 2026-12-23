@@ -379,3 +379,15 @@ it('attaches JAN without losing existing content and never replaces an assigned 
   await expect(attachFeedBarcode(original.id, original.name, '00000017')).rejects.toThrow(/状態が変わりました/);
   expect((await getRecordById<Stored>('masters', original.id))?.barcode).toBe('4901234567894');
 });
+
+it('preserves manufacturer code through cloud receipt and prevents duplicate on device', async () => {
+  const created = await createMaster({...input,code:'INTERNAL',barcode:'*322248*'});
+  expect(created.barcode).toBe('CODE39:322248');
+  expect(cloud?.barcode).toBe('CODE39:322248');
+  await clearStore('masters');
+  const received = await getMasterListForPageOpen('feed');
+  expect(received[0]).toMatchObject({barcode:'CODE39:322248',code:'INTERNAL'});
+  environment.plan = 'free';
+  await expect(createMaster({...input,name:'different name',barcode:'CODE39:322248'})).rejects.toThrow(/バーコード/);
+  expect(await getAllRecords('masters')).toHaveLength(1);
+});

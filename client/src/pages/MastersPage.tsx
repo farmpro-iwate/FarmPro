@@ -1,3 +1,4 @@
+import { displayFeedBarcode, isFeedCode39 } from '../utils/feedBarcode';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
@@ -133,7 +134,7 @@ export function MastersPage() {
       (m) =>
         m.name.toLowerCase().includes(lowerKeyword) ||
         (m.code && m.code.toLowerCase().includes(lowerKeyword)) ||
-        (m.barcode && m.barcode.includes(lowerKeyword)) ||
+        (m.barcode && m.barcode.toLowerCase().includes(lowerKeyword)) ||
         (m.earTag && m.earTag.toLowerCase().includes(lowerKeyword)) ||
         (m.note && m.note.toLowerCase().includes(lowerKeyword))
     );
@@ -152,7 +153,7 @@ export function MastersPage() {
   const handleOpenForm = (master?: Master) => {
     setBarcodeEdited(false);
     if (master) {
-      setFormData({ name: master.name, code: master.code || '', barcode: master.barcode || '', earTag: master.earTag || '', note: master.note || '' });
+      setFormData({ name: master.name, code: master.code || '', barcode: master.barcode ? displayFeedBarcode(master.barcode) : '', earTag: master.earTag || '', note: master.note || '' });
       setEditingId(master.id);
     } else {
       resetForm();
@@ -245,7 +246,7 @@ export function MastersPage() {
   const renderMasterRow = (master: Master) => (
     <TableRow key={master.id}>
       <TableCell>{master.name}</TableCell>
-      <TableCell>{master.code || '-'}{master.category === 'feed' && master.barcode && <Typography variant="caption" display="block">JAN：{master.barcode}</Typography>}</TableCell>
+      <TableCell>{master.code || '-'}{master.category === 'feed' && master.barcode && <Typography variant="caption" display="block">{isFeedCode39(master.barcode) ? 'メーカーコード' : 'JAN'}：{displayFeedBarcode(master.barcode)}</Typography>}</TableCell>
       {isSireCategory && <TableCell>{master.earTag || '-'}</TableCell>}
       <TableCell>{master.note || '-'}</TableCell>
       <TableCell>
@@ -285,7 +286,7 @@ export function MastersPage() {
                 <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-word' }}>
                   コード: {master.code || '-'}
                 </Typography>
-                {master.category === 'feed' && master.barcode && <Typography variant="body2" color="text.secondary">JAN：{master.barcode}</Typography>}
+                {master.category === 'feed' && master.barcode && <Typography variant="body2" color="text.secondary">{isFeedCode39(master.barcode) ? 'メーカーコード' : 'JAN'}：{displayFeedBarcode(master.barcode)}</Typography>}
                 {isSireCategory && (
                   <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-word' }}>
                     耳標番号: {master.earTag || '-'}
@@ -467,7 +468,7 @@ export function MastersPage() {
             {error && <Alert severity="error">{error}</Alert>}
             <TextField label="名称 *" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} fullWidth autoFocus />
             <TextField label="コード" value={formData.code} onChange={(e) => setFormData({ ...formData, code: e.target.value })} fullWidth />
-            {tab === 'feed' && <TextField label="JANコード（任意）" value={formData.barcode} onChange={e => { setBarcodeEdited(true); setFormData({ ...formData, barcode: e.target.value }); }} inputProps={{ inputMode: 'numeric', maxLength: 13 }} helperText="商品に印刷された8桁または13桁の番号" fullWidth />}
+            {tab === 'feed' && <TextField label="バーコード（任意）" value={formData.barcode} onChange={e => { setBarcodeEdited(true); setFormData({ ...formData, barcode: e.target.value }); }} inputProps={{ inputMode: 'text', maxLength: 55 }} helperText="JANの8桁・13桁、または *322248* のようなメーカーCode 39" fullWidth />}
             {isSireCategory && <TextField label="耳標番号" value={formData.earTag} onChange={(e) => setFormData({ ...formData, earTag: e.target.value })} fullWidth />}
             <TextField label="備考" value={formData.note} onChange={(e) => setFormData({ ...formData, note: e.target.value })} fullWidth multiline minRows={2} />
           </Stack>

@@ -125,3 +125,21 @@ test('concurrent JAN registration with different names has exactly one cloud win
     assert.equal((await listSyncedMasterRecords()).length, 1);
   });
 });
+
+test('manufacturer Code 39 is stored separately from JAN and duplicate registration fails closed', async () => {
+  await runWithFarm('master-code39-fixture', async () => {
+    const barcode='CODE39:322248';
+    await syncMasterRecord('p1', master('p1','maker feed',{barcode,code:'INTERNAL'}));
+    const edited=await syncMasterRecord('p1',master('p1','maker feed',{code:'CHANGED'}));
+    assert.equal(edited.barcode,barcode);
+    assert.equal(edited.code,'CHANGED');
+    await assert.rejects(syncMasterRecord('p2',master('p2','another maker',{barcode})),/DUPLICATED_FEED_BARCODE/);
+    await assert.rejects(syncMasterRecord('p3',master('p3','raw',{barcode:'322248'})),/INVALID_FEED_BARCODE/);
+    await syncMasterRecord('p4',master('p4','JAN',{barcode:'00000017'}));
+    await syncMasterRecord('p5',master('p5','manufacturer number',{barcode:'CODE39:00000017'}));
+    assert.equal((await listSyncedMasterRecords()).length,3);
+  });
+  await runWithFarm('master-code39-other', async () => {
+    assert.equal((await syncMasterRecord('other',master('other','other',{barcode:'CODE39:322248'}))).barcode,'CODE39:322248');
+  });
+});

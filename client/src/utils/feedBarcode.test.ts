@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFeedBarcode, resolveFeedBarcode } from './feedBarcode';
+import { displayFeedBarcode, parseFeedBarcode, parseManualFeedBarcode, resolveFeedBarcode } from './feedBarcode';
 import { decodeFeedBarcodeFrame, decodeFeedBarcodeLine } from './feedBarcodeDecoder';
 
 // Standard black/white EAN modules. Independent from the decoder's run tables.
@@ -58,5 +58,49 @@ describe('feed JAN', () => {
     const other = pixels('4006381333931');
     expect(decodeFeedBarcodeFrame(frame([...line, ...other]))).toBeNull();
     expect(decodeFeedBarcodeFrame(frame(Array(400).fill(230)))).toBeNull();
+  });
+});
+
+ // Independent Code 39 symbol widths used by commercial label printers.
+function code39Pixels(text: string, narrow=3, wide=7, bordered=false) {
+  const patterns: Record<string,string> = {
+    '*':'nwnnwnwnn','3':'wnwwnnnnn','2':'nnwwnnnnw','4':'nnnwwnnnw',
+    '8':'wnnwnnwnn','0':'nnnwwnwnn','1':'wnnwnnnnw','A':'wnnnnwnnw',
+    'B':'nnwnnwnnw','C':'wnwnnwnnn','9':'nnwwnnwnn'
+  };
+  const quiet=Array(narrow*10).fill(240);
+  const body=[...text].flatMap((char,i)=>[
+    ...[...patterns[char]].flatMap((size,j)=>Array(size==='w'?wide:narrow).fill(j%2===0?20:240)),
+    ...(i<text.length-1?Array(narrow).fill(240):[])]);
+  return bordered ? [...Array(narrow*3).fill(20),...quiet,...body,...quiet,...Array(narrow*3).fill(20)] : [...quiet,...body,...quiet];
+}
+describe('manufacturer Code 39 on feed bags', () => {
+  it('separates explicitly marked manufacturer codes from JAN; manual bare code requires explicit format', () => {
+    expect(parseFeedBarcode('*322248*')).toBe('CODE39:322248');
+    expect(parseFeedBarcode('＊３２２２４８＊')).toBe('CODE39:322248');
+    expect(parseFeedBarcode('322248')).toBeNull();
+    expect(parseManualFeedBarcode('322248','code39')).toBe('CODE39:322248');
+    expect(displayFeedBarcode('CODE39:322248')).toBe('*322248*');
+    expect(parseFeedBarcode('CODE39:00000017')).not.toBe(parseFeedBarcode('00000017'));
+    expect(parseFeedBarcode('*A*B*')).toBeNull();
+    expect(parseFeedBarcode('CODE39:ABC ')).toBeNull();
+    expect(parseFeedBarcode('https://example.com')).toBeNull();
+    expect(parseFeedBarcode('4901234567890')).toBeNull();
+    expect(resolveFeedBarcode('CODE39:00000017',[{id:1,name:'JAN',active:true,barcode:'00000017'}])).toEqual({status:'missing'});
+  });
+  it.each([2,3,4,6])('decodes the photographed code and box border at %spx narrow modules', narrow => {
+    const row=code39Pixels('*322248*',narrow,Math.round(narrow*2.5),true);
+    expect(decodeFeedBarcodeLine(row)).toEqual(['CODE39:322248']);
+    expect(decodeFeedBarcodeLine(row.slice().reverse())).toEqual(['CODE39:322248']);
+    expect(decodeFeedBarcodeFrame(frame(row))).toBe('CODE39:322248');
+    expect(decodeFeedBarcodeFrame(frame(row,true))).toBe('CODE39:322248');
+  });
+  it('keeps leading zeros and letters, rejects missing start/stop, low contrast and competing barcode', () => {
+    const row=code39Pixels('*00ABC123*');
+    expect(decodeFeedBarcodeLine(row)).toEqual(['CODE39:00ABC123']);
+    expect(decodeFeedBarcodeLine(code39Pixels('322248*'))).toEqual([]);
+    expect(decodeFeedBarcodeLine(code39Pixels('*322248'))).toEqual([]);
+    expect(decodeFeedBarcodeFrame(frame(row.map(v=>v<100?100:130)))).toBeNull();
+    expect(decodeFeedBarcodeFrame(frame([...row,...pixels('4901234567894')]))).toBeNull();
   });
 });
