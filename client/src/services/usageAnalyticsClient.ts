@@ -45,3 +45,7 @@ export async function getUsageSummary(accountId:string,periodDays:number,signal?
   if(![7,30,90].includes(periodDays)) throw new Error('集計期間を確認してください');
   return parseSummary(await request(accountId,'/summary?periodDays='+periodDays,undefined,signal),periodDays);
 }
+
+export async function sendUsageEvent(accountId:string,generation:string,event:import('./usageAnalyticsTrackingCore').UsageEvent):Promise<void> {
+  await request(accountId,'/event',{generation,event});
+}
