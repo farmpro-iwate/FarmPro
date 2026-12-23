@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import { bindNewBreedingAnimal,retainBreedingAnimalLink,hasBreedingAnimalLink,sameBreedingAnimalLink } from './breedingAnimalLink';
 import { sameAnimalUid } from './animalUidIdentity';
 import {
@@ -789,7 +790,7 @@ async function promoteHeiferAfterConfirmedPregnancy(record: Breeding): Promise<v
 }
 
 export async function createBreeding(input: BreedingInput, selectedCattleId?: string): Promise<Breeding> {
-  return saveBreedingThenPromote(() => withBreedingSync(async context => {
+  return observeUsageSave(() => saveBreedingThenPromote(() => withBreedingSync(async context => {
     ensureEtExpenseBreakdownIsSafe(input);
     const cattle = await getAllRecords('cattle');
     assertBreedingSyncContext(context);
@@ -822,11 +823,11 @@ export async function createBreeding(input: BreedingInput, selectedCattleId?: st
     const synced = await pushSavedBreedingRecord(record, context);
     await syncBreedingExpenses(synced, context);
     return synced;
-  }), promoteHeiferAfterConfirmedPregnancy);
+  }), promoteHeiferAfterConfirmedPregnancy));
 }
 
 export async function updateBreeding(id: string | number, input: BreedingInput): Promise<Breeding> {
-  return saveBreedingThenPromote(() => withBreedingSync(async context => {
+  return observeUsageSave(() => saveBreedingThenPromote(() => withBreedingSync(async context => {
     const existing = await getRecordById<StoredRecord>('breedings', id);
     assertBreedingSyncContext(context);
     if (!existing || !isStandardBreeding(existing)) throw new Error('更新する繁殖記録が見つかりません。');
@@ -870,7 +871,7 @@ export async function updateBreeding(id: string | number, input: BreedingInput):
     const synced = await pushSavedBreedingRecord(saved, context);
     await syncBreedingExpenses(synced, context, false, !existing.pregnancyCheckDate && !!synced.pregnancyCheckDate);
     return synced;
-  }), promoteHeiferAfterConfirmedPregnancy);
+  }), promoteHeiferAfterConfirmedPregnancy));
 }
 
 async function sendBreedingRecordToCloud(
