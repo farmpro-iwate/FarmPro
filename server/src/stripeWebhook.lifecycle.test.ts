@@ -97,6 +97,10 @@ test('signed QR events never enter legacy base-plan amount or lifecycle processi
 
 test('LINE checkout cannot change either account, even with a signed event or an email match', async () => {
   const lineId = '22222222-2222-4222-8222-222222222222';
+  // The legacy event reader initializes absent files; preserve an existing ledger verbatim.
+  const eventPath = path.join(root,'stripeWebhookEvents.json');
+  const originalEvents = JSON.stringify([{ id:'evt_existing_fixture', type:'invoice.paid', processedAt:new Date().toISOString() }]);
+  await fs.writeFile(eventPath,originalEvents);
   const existing = await read('users.json');
   const line = {
     id: lineId, farmId: 'farm-line-fixture', farmName: 'LINE fixture', name: 'LINE owner',
@@ -120,6 +124,6 @@ test('LINE checkout cannot change either account, even with a signed event or an
     }
     assert.equal(await fs.readFile(path.join(root,'users.json'),'utf8'),before);
     await assert.rejects(fs.stat(path.join(root,'stripeSubscriptions.json')),{code:'ENOENT'});
-    await assert.rejects(fs.stat(path.join(root,'stripeWebhookEvents.json')),{code:'ENOENT'});
+    assert.equal(await fs.readFile(eventPath,'utf8'),originalEvents);
   }
 });
