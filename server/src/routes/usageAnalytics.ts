@@ -71,7 +71,7 @@ function handler(action:(api:Api, actor:Actor, req:Request)=>Promise<unknown>) {
       // Retain the farm lease if an HTTP connection closes during this action.
       // No contract, farm data, or sync writes are performed.
       const value=await withFarmRequest(user.farmId,()=>action(service(),{
-        id:user.id,operator:operatorEmail(typeof user.email==='string'?user.email:'')
+        id:user.id,operator:typeof user.email==='string' && user.email.trim().length>0 && operatorEmail(user.email)
       },req));
       if (!res.headersSent && !res.destroyed) res.json(value);
     } catch(e) {failure(res,e);}
