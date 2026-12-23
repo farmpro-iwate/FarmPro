@@ -17,7 +17,7 @@ let savedSecret: string | undefined;
 async function read(name: string) {
   return JSON.parse(await fs.readFile(path.join(root, name), 'utf8'));
 }
-async function sendEvent(type: string, object: Record<string, unknown>, eventId: string) {
+async function sendEvent(type: string, object: Record<string, unknown>, eventId: string, expectedStatus = 200) {
   const body = Buffer.from(JSON.stringify({ id: eventId, type, data: { object } }));
   const timestamp = Math.floor(Date.now() / 1000);
   const signature = crypto.createHmac('sha256', SECRET).update(`${timestamp}.${body.toString('utf8')}`).digest('hex');
@@ -32,7 +32,7 @@ async function sendEvent(type: string, object: Record<string, unknown>, eventId:
     json: (value: unknown) => { payload = value; return res; },
   } as unknown as Response;
   await stripeWebhookHandler(req, res);
-  assert.equal(status, 200, JSON.stringify(payload));
+  assert.equal(status, expectedStatus, JSON.stringify(payload));
 }
 
 beforeEach(async () => {
@@ -93,4 +93,37 @@ test('signed QR events never enter legacy base-plan amount or lifecycle processi
  assert.equal(await fs.readFile(path.join(root,'users.json'),'utf8'),users);
  await assert.rejects(fs.stat(path.join(root,'stripeSubscriptions.json')),{code:'ENOENT'});
  await assert.rejects(fs.stat(path.join(root,'stripeWebhookEvents.json')),{code:'ENOENT'});
+});
+
+test('LINE checkout cannot change either account, even with a signed event or an email match', async () => {
+  const lineId = '22222222-2222-4222-8222-222222222222';
+  // The legacy event reader initializes absent files; preserve an existing ledger verbatim.
+  const eventPath = path.join(root,'stripeWebhookEvents.json');
+  const originalEvents = JSON.stringify([{ id:'evt_existing_fixture', type:'invoice.paid', processedAt:new Date().toISOString() }]);
+  await fs.writeFile(eventPath,originalEvents);
+  const existing = await read('users.json');
+  const line = {
+    id: lineId, farmId: 'farm-line-fixture', farmName: 'LINE fixture', name: 'LINE owner',
+    loginMethod: 'line', role: 'owner', active: true, plan: 'free', lineSubject: 'UlineBillingFixture',
+  };
+  for (const withEmail of [false, true]) {
+    // A malformed/stale email field must not bypass the LINE-specific gate.
+    await fs.writeFile(path.join(root,'users.json'), JSON.stringify([...existing, {
+      ...line, ...(withEmail ? { email: 'line-fixture@example.invalid' } : {}),
+    }]));
+    const before = await fs.readFile(path.join(root,'users.json'),'utf8');
+    await sendEvent('checkout.session.completed', {
+      client_reference_id: lineId, currency: 'jpy', amount_total: 2750,
+      subscription: 'sub_line_fixture', customer_email: 'paid-fixture@example.invalid',
+    }, 'evt_line_ref_'+withEmail, 500);
+    if (withEmail) {
+      await sendEvent('checkout.session.completed', {
+        currency: 'jpy', amount_total: 5500, subscription: 'sub_line_email_fixture',
+        customer_email: 'line-fixture@example.invalid',
+      }, 'evt_line_email_fallback', 500);
+    }
+    assert.equal(await fs.readFile(path.join(root,'users.json'),'utf8'),before);
+    await assert.rejects(fs.stat(path.join(root,'stripeSubscriptions.json')),{code:'ENOENT'});
+    assert.equal(await fs.readFile(eventPath,'utf8'),originalEvents);
+  }
 });

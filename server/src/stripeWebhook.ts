@@ -209,9 +209,12 @@ async function handleCheckoutCompleted(object: Record<string, unknown>) {
   if (!subscriptionId) throw new Error('SUBSCRIPTION_ID_REQUIRED');
 
   const userId = parseUserId(object.client_reference_id);
+  // A signed Stripe event proves Stripe sent the event, not that a LINE-only
+  // account has a verified billing address. Reject before changing entitlements.
+  // Do not mark a rejected event processed; it requires operator review.
   const updatedUser = userId
-    ? await updateUserPlanById(userId, offer.plan)
-    : await updateUserPlan(checkoutEmail(object) || '', offer.plan);
+    ? await updateUserPlanById(userId, offer.plan, { requireLegacyBillingEmail: true })
+    : await updateUserPlan(checkoutEmail(object) || '', offer.plan, { requireLegacyBillingEmail: true });
 
   await saveSubscription({
     subscriptionId,
