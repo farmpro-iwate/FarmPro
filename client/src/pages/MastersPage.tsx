@@ -1,3 +1,4 @@
+import { useFeedQrAccess } from '../services/useFeedQrAccess';
 import { displayFeedBarcode, isFeedCode39 } from '../utils/feedBarcode';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -43,6 +44,7 @@ import {
 type TabValue = MasterCategory;
 
 export function MastersPage() {
+  const feedQr = useFeedQrAccess();
   const [tab, setTab] = useState<TabValue>('sire');
   const [masters, setMasters] = useState<Master[]>([]);
   const [loading, setLoading] = useState(true);
@@ -383,6 +385,7 @@ export function MastersPage() {
               <Button variant="outlined" onClick={() => setSearchOpen((value) => !value)}>
                 {searchOpen ? '検索を閉じる' : keyword ? '検索・絞り込み中' : '検索・絞り込み'}
               </Button>
+              {tab === 'feed' && feedQr.available && feedQr.owner && <Button component={RouterLink} to="/feed-inventory/qr-labels" variant="outlined">飼料QR発行・印刷</Button>}
               <Button variant="contained" startIcon={<AddIcon />} onClick={() => handleOpenForm()} sx={{ width: { xs: '100%', sm: 'auto' }, whiteSpace: 'nowrap', minHeight: 40 }}>
                 新規登録
               </Button>
@@ -481,3 +484,4 @@ export function MastersPage() {
     </Stack>
   );
 }
+
