@@ -1,3 +1,4 @@
+import { usageAnalyticsRouter } from './routes/usageAnalytics';
 import { feedQrRouter } from './routes/feedQr';
 import { qrPenRouter } from './routes/qrPen';
 import { runQrLegacyPromotionRepair } from './qrLegacyPromotionRepair';
@@ -100,6 +101,8 @@ app.use(cors({ origin: allowedOrigin }));
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), stripeWebhookHandler);
 app.post('/api/stripe/qr-test-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardTestWebhook);
 app.post('/api/stripe/qr-live-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardLiveWebhook);
+// Independent opt-in analytics endpoints; default disabled, not part of farm/sync writes.
+app.use('/api/usage-analytics', usageAnalyticsRouter);
 app.use(express.json({ limit: '20mb' }));
 
 app.get('/api/health', (_req, res) => {
