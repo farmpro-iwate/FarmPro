@@ -22,6 +22,7 @@ import { HomeAnnouncement } from '../components/HomeAnnouncement';
 import { FarmStoryDisplaySettings } from '../components/FarmStoryDisplaySettings';
 import { medicationFarmStoryDetail, resolveTreatmentAnimal, treatmentHistoryEditPath } from '../components/TreatmentHistory';
 import { getCattleList, pullNewerCattleRecordsFromCloud } from '../services/api';
+import {captureUsageSession,observeUsageSnapshot} from '../services/usageAnalyticsTracking';
 import { getCalfList, getCalfListForHomeSummary } from '../services/calfApi';
 import { displayedCalfStatus } from '../services/calfPromotionView';
 import { getBreedingList, getBreedingListForHomeSummary } from '../services/breedingApi';
@@ -345,6 +346,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
     let active = true;
     async function load() {
       setLoading(true);
+      const usageSession=captureUsageSession();
       const calvingDataPromise = loadCalvingsForHome();
       const cattlePlanDataPromise = calvingDataPromise.then(() => getCattlePlanSnapshot());
       const [
@@ -379,6 +381,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
         onContextChanged();
         return;
       }
+      observeUsageSnapshot(usageSession,cattleData,calfData);
       setCattle(Array.isArray(cattleData) ? cattleData as AnyRow[] : []);
       setCalves(Array.isArray(calfData) ? calfData as AnyRow[] : []);
       const cycleDays = settingsData?.estrousCycleDays || 21;
