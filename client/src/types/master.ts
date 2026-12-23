@@ -5,6 +5,7 @@ export type Master = {
   category: MasterCategory;
   name: string;
   code?: string;
+  barcode?: string;
   earTag?: string;
   note?: string;
   meatWithdrawalDays?: number;
@@ -20,6 +21,7 @@ export type MasterInput = {
   category: MasterCategory;
   name: string;
   code?: string;
+  barcode?: string;
   earTag?: string;
   note?: string;
   meatWithdrawalDays?: number;

@@ -1,3 +1,5 @@
+import { weightInventoryByFeed, rollInventoryByFeed, countInventoryByFeed } from '../utils/feedInventorySummary';
+import { useFeedQrAccess } from '../services/useFeedQrAccess';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import {
@@ -101,98 +103,6 @@ function inventoryValueLabel(amount: number) {
   return `${Math.round(amount).toLocaleString('ja-JP')}円`;
 }
 
-type WeightInventoryStatus = {
-  key: string;
-  feedName: string;
-  quantityKg: number;
-  bagWeightKg: string;
-  supplier: string;
-};
-
-type RollInventoryStatus = {
-  key: string;
-  feedName: string;
-  quantity: number;
-  supplier: string;
-};
-
-type CountInventoryStatus = {
-  key: string;
-  feedName: string;
-  unit: '束' | '個';
-  quantity: number;
-  supplier: string;
-};
-
-function weightInventoryByFeed(rows: FeedInventoryRecord[]): WeightInventoryStatus[] {
-  const groups = new Map<string, WeightInventoryStatus>();
-
-  for (const row of rows) {
-    if (row.unit !== 'kg' && row.unit !== '袋') continue;
-
-    const feedName = row.feedName || '名称未登録';
-    const key = `weight\u0000${feedName}`;
-    const current = groups.get(key) || {
-      key,
-      feedName,
-      quantityKg: 0,
-      bagWeightKg: '',
-      supplier: row.supplier || '',
-    };
-
-    const direction = row.transactionType === '入庫'
-      ? 1
-      : row.transactionType === '出庫'
-        ? -1
-        : row.transactionType === '調整'
-          ? 1
-          : 0;
-
-    const quantityKg = row.unit === '袋'
-      ? (numberValue(row.totalWeightKg) > 0
-        ? numberValue(row.totalWeightKg)
-        : numberValue(row.quantity) * numberValue(row.bagWeightKg))
-      : numberValue(row.quantity);
-
-    current.quantityKg += direction * quantityKg;
-    if (row.unit === '袋' && numberValue(row.bagWeightKg) > 0) {
-      current.bagWeightKg = row.bagWeightKg;
-    }
-    if (!current.supplier && row.supplier) current.supplier = row.supplier;
-    groups.set(key, current);
-  }
-
-  return Array.from(groups.values()).sort((a, b) => a.feedName.localeCompare(b.feedName, 'ja'));
-}
-
-function rollInventoryByFeed(rows: FeedInventoryRecord[]): RollInventoryStatus[] {
-  const groups = new Map<string, RollInventoryStatus>();
-  for (const row of rows) {
-    if (row.unit !== 'ロール') continue;
-    const key = `ロール\u0000${row.feedName}`;
-    const current = groups.get(key) || { key, feedName: row.feedName || '名称未登録', quantity: 0, supplier: row.supplier || '' };
-    const direction = row.transactionType === '入庫' ? 1 : row.transactionType === '出庫' ? -1 : row.transactionType === '調整' ? 1 : 0;
-    current.quantity += direction * numberValue(row.quantity);
-    if (!current.supplier && row.supplier) current.supplier = row.supplier;
-    groups.set(key, current);
-  }
-  return Array.from(groups.values()).sort((a, b) => a.feedName.localeCompare(b.feedName, 'ja'));
-}
-
-function countInventoryByFeed(rows: FeedInventoryRecord[]): CountInventoryStatus[] {
-  const groups = new Map<string, CountInventoryStatus>();
-  for (const row of rows) {
-    if (row.unit !== '束' && row.unit !== '個') continue;
-    const key = `${row.unit}\u0000${row.feedName}`;
-    const current = groups.get(key) || { key, feedName: row.feedName || '名称未登録', unit: row.unit, quantity: 0, supplier: row.supplier || '' };
-    const direction = row.transactionType === '入庫' ? 1 : row.transactionType === '出庫' ? -1 : row.transactionType === '調整' ? 1 : 0;
-    current.quantity += direction * numberValue(row.quantity);
-    if (!current.supplier && row.supplier) current.supplier = row.supplier;
-    groups.set(key, current);
-  }
-  return Array.from(groups.values()).sort((a, b) => a.feedName.localeCompare(b.feedName, 'ja'));
-}
-
 function yen(valueText: string) {
   const n = Number(valueText);
   if (Number.isNaN(n) || valueText === '') return '-';
@@ -264,6 +174,7 @@ function inferredAgeDays(item: FeedCostAllocationItem) {
 }
 
 export function FeedInventoryList() {
+  const feedQr = useFeedQrAccess();
   const { hash } = useLocation();
   const purchaseHistoryRef = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<FeedInventoryRecord[]>([]);
@@ -516,6 +427,8 @@ export function FeedInventoryList() {
           <Button component="a" href="#purchase-history" variant="outlined">購入履歴・経費確認</Button>
           <Button component={RouterLink} to="/feed-inventory/stocktake" variant="outlined">月末棚卸</Button>
           <Button component={RouterLink} to="/feed-inventory/new?source=feed-document" variant="outlined" sx={{ minHeight: 44 }}>納品書・請求書から入力</Button>
+          {feedQr.available && <Button component={RouterLink} to="/qr-management/scan" variant="outlined">飼料QRを読み取る</Button>}
+          {feedQr.available && feedQr.owner && <Button component={RouterLink} to="/feed-inventory/qr-labels" variant="outlined">飼料QR発行・印刷</Button>}
           <Button component={RouterLink} to="/feed-inventory/new" variant="contained">新規登録</Button>
         </Stack>
       </Stack>
@@ -715,3 +628,4 @@ export function FeedInventoryList() {
     </Stack>
   );
 }
+

@@ -18,6 +18,7 @@ import {
   type SyncedMasterRecord,
 } from './masterRecordSyncApi';
 
+import { parseFeedBarcode } from '../utils/feedBarcode';
 import { createMasterReceiveIdAllocator } from './masterReceiveIdAllocator';
 
 const STORE_NAME = 'masters' as const;
@@ -110,6 +111,20 @@ async function changeMatchingMaster(context: string, id: number, original: Store
         if (next) store.put(next); else store.delete(id);
         applied = true;
       };
+      // An explicit JAN assignment is checked atomically against the farm's current
+      // local rows. Existing legacy records and unrelated edits are not rewritten.
+      if (allowProtectedEdit && next?.category === 'feed' && next.barcode &&
+          next.barcode !== original?.barcode) {
+        const all = store.getAll();
+        all.onsuccess = () => {
+          const barcode = parseFeedBarcode(next.barcode);
+          if (!barcode || (all.result as StoredMaster[]).some(row => row.id !== id &&
+              row.category === 'feed' && (parseFeedBarcode(row.barcode) === barcode ||
+                masterKey(row) === masterKey(next)))) return;
+          apply();
+        };
+        return;
+      }
       const target = next ?? original;
       if (!allowProtectedEdit && target) {
         // Check other rows in the same write transaction, not just the pull snapshot.
@@ -215,6 +230,7 @@ async function pullMasterRecordsFromCloud() {
         category: cloud.category,
         name: cloud.name,
         code: cloud.code,
+        ...(cloud.barcode !== undefined ? { barcode: cloud.barcode } : {}),
         earTag: cloud.earTag,
         note: cloud.note,
         meatWithdrawalDays: cloud.meatWithdrawalDays,
@@ -488,7 +504,17 @@ export async function checkMasterDuplicate(
   );
 }
 
+function normalizeMasterBarcode(input: MasterInput): MasterInput {
+  if (input.barcode === undefined) return input;
+  if (input.category !== 'feed') throw new Error('バーコードは飼料マスターのみ登録できます。');
+  if (input.barcode === '') return input;
+  const barcode = parseFeedBarcode(input.barcode);
+  if (!barcode) throw new Error('正しいJANコード（8桁・13桁）またはメーカー商品コード（Code 39）を入力してください。');
+  return { ...input, barcode };
+}
+
 export async function createMaster(input: MasterInput): Promise<Master> {
+  input = normalizeMasterBarcode(input);
   const context = masterSyncContext();
   const cloudEnabled = shouldUseCloudSync();
   const now = new Date().toISOString();
@@ -504,7 +530,7 @@ export async function createMaster(input: MasterInput): Promise<Master> {
   };
 
   if (!await changeMatchingMaster(context, master.id, undefined, master, true)) {
-    throw new Error('端末またはログインの情報が変わったため、マスターの保存を中止しました。');
+    throw new Error(master.barcode ? '同じバーコード（JAN・Code 39）・名称が登録済み、または端末の状態が変わりました。飼料マスターを確認してください。' : '端末またはログインの情報が変わったため、マスターの保存を中止しました。');
   }
   await syncSavedMaster(master, context, cloudEnabled);
   return master;
@@ -514,6 +540,7 @@ export async function updateMaster(
   id: number,
   input: MasterInput,
 ): Promise<Master> {
+  input = normalizeMasterBarcode(input);
   const context = masterSyncContext();
   const cloudEnabled = shouldUseCloudSync();
   const current = await getMaster(id);
@@ -528,9 +555,31 @@ export async function updateMaster(
   };
 
   if (!await changeMatchingMaster(context, id, current, updated, true)) {
-    throw new Error('端末またはログインの情報が変わったため、マスターの更新を中止しました。');
+    throw new Error(updated.barcode ? '同じバーコード（JAN・Code 39）・名称が登録済み、または端末の状態が変わりました。飼料マスターを確認してください。' : '端末またはログインの情報が変わったため、マスターの更新を中止しました。');
   }
   await syncSavedMaster(updated, context, cloudEnabled);
+  return updated;
+}
+
+/** Attach a scanned JAN to an existing active feed without rewriting its other fields. */
+export async function attachFeedBarcode(id: number, expectedName: string, value: string): Promise<Master> {
+  const barcode = parseFeedBarcode(value);
+  if (!barcode) throw new Error('正しいJANコードまたはメーカー商品コード（Code 39）を入力してください。');
+  const context = masterSyncContext();
+  const cloudEnabled = shouldUseCloudSync();
+  const current = await getMaster(id) as StoredMaster;
+  if (current.category !== 'feed' || !current.active || current.name !== expectedName || current.barcode) {
+    throw new Error('飼料マスターの状態が変わりました。再度照合してください。');
+  }
+  const updated: StoredMaster = {
+    ...current, barcode, updatedAt: new Date().toISOString(),
+    ...(cloudEnabled ? { masterSyncPending: true as const } : { masterSyncFreeEditPending: true as const }),
+  };
+  if (!await changeMatchingMaster(context, id, current, updated, true)) {
+    throw new Error('同じバーコード（JAN・Code 39）・名称が登録済み、または飼料マスターの状態が変わりました。再度照合してください。');
+  }
+  await syncSavedMaster(updated, context, cloudEnabled);
+  if (context !== masterSyncContext()) throw new Error('ログインまたは農場が変わりました。画面を開き直してください。');
   return updated;
 }
 

@@ -1,3 +1,5 @@
+import { useFeedQrAccess } from '../services/useFeedQrAccess';
+import { displayFeedBarcode, isFeedCode39 } from '../utils/feedBarcode';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
@@ -42,6 +44,7 @@ import {
 type TabValue = MasterCategory;
 
 export function MastersPage() {
+  const feedQr = useFeedQrAccess();
   const [tab, setTab] = useState<TabValue>('sire');
   const [masters, setMasters] = useState<Master[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,9 +61,11 @@ export function MastersPage() {
   const loadingRequest = useRef(false);
   const loadVersion = useRef(0);
 
+  const [barcodeEdited, setBarcodeEdited] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
     code: '',
+    barcode: '',
     earTag: '',
     note: ''
   });
@@ -131,6 +136,7 @@ export function MastersPage() {
       (m) =>
         m.name.toLowerCase().includes(lowerKeyword) ||
         (m.code && m.code.toLowerCase().includes(lowerKeyword)) ||
+        (m.barcode && m.barcode.toLowerCase().includes(lowerKeyword)) ||
         (m.earTag && m.earTag.toLowerCase().includes(lowerKeyword)) ||
         (m.note && m.note.toLowerCase().includes(lowerKeyword))
     );
@@ -140,14 +146,16 @@ export function MastersPage() {
   const inactiveMasters = filteredMasters.filter((m) => !m.active);
 
   const resetForm = () => {
-    setFormData({ name: '', code: '', earTag: '', note: '' });
+    setBarcodeEdited(false);
+    setFormData({ name: '', code: '', barcode: '', earTag: '', note: '' });
     setEditingId(null);
     setError('');
   };
 
   const handleOpenForm = (master?: Master) => {
+    setBarcodeEdited(false);
     if (master) {
-      setFormData({ name: master.name, code: master.code || '', earTag: master.earTag || '', note: master.note || '' });
+      setFormData({ name: master.name, code: master.code || '', barcode: master.barcode ? displayFeedBarcode(master.barcode) : '', earTag: master.earTag || '', note: master.note || '' });
       setEditingId(master.id);
     } else {
       resetForm();
@@ -174,6 +182,7 @@ export function MastersPage() {
           category: tab,
           name: formData.name,
           code: formData.code || undefined,
+          ...(tab === 'feed' && barcodeEdited ? { barcode: formData.barcode.trim() } : {}),
           earTag: formData.earTag || undefined,
           note: formData.note || undefined
         });
@@ -189,6 +198,7 @@ export function MastersPage() {
           category: tab,
           name: formData.name,
           code: formData.code || undefined,
+          ...(tab === 'feed' && formData.barcode.trim() ? { barcode: formData.barcode.trim() } : {}),
           earTag: formData.earTag || undefined,
           note: formData.note || undefined
         });
@@ -238,7 +248,7 @@ export function MastersPage() {
   const renderMasterRow = (master: Master) => (
     <TableRow key={master.id}>
       <TableCell>{master.name}</TableCell>
-      <TableCell>{master.code || '-'}</TableCell>
+      <TableCell>{master.code || '-'}{master.category === 'feed' && master.barcode && <Typography variant="caption" display="block">{isFeedCode39(master.barcode) ? 'メーカーコード' : 'JAN'}：{displayFeedBarcode(master.barcode)}</Typography>}</TableCell>
       {isSireCategory && <TableCell>{master.earTag || '-'}</TableCell>}
       <TableCell>{master.note || '-'}</TableCell>
       <TableCell>
@@ -278,6 +288,7 @@ export function MastersPage() {
                 <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-word' }}>
                   コード: {master.code || '-'}
                 </Typography>
+                {master.category === 'feed' && master.barcode && <Typography variant="body2" color="text.secondary">{isFeedCode39(master.barcode) ? 'メーカーコード' : 'JAN'}：{displayFeedBarcode(master.barcode)}</Typography>}
                 {isSireCategory && (
                   <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-word' }}>
                     耳標番号: {master.earTag || '-'}
@@ -374,6 +385,7 @@ export function MastersPage() {
               <Button variant="outlined" onClick={() => setSearchOpen((value) => !value)}>
                 {searchOpen ? '検索を閉じる' : keyword ? '検索・絞り込み中' : '検索・絞り込み'}
               </Button>
+              {tab === 'feed' && feedQr.available && feedQr.owner && <Button component={RouterLink} to="/feed-inventory/qr-labels" variant="outlined">飼料QR発行・印刷</Button>}
               <Button variant="contained" startIcon={<AddIcon />} onClick={() => handleOpenForm()} sx={{ width: { xs: '100%', sm: 'auto' }, whiteSpace: 'nowrap', minHeight: 40 }}>
                 新規登録
               </Button>
@@ -459,6 +471,7 @@ export function MastersPage() {
             {error && <Alert severity="error">{error}</Alert>}
             <TextField label="名称 *" value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} fullWidth autoFocus />
             <TextField label="コード" value={formData.code} onChange={(e) => setFormData({ ...formData, code: e.target.value })} fullWidth />
+            {tab === 'feed' && <TextField label="バーコード（任意）" value={formData.barcode} onChange={e => { setBarcodeEdited(true); setFormData({ ...formData, barcode: e.target.value }); }} inputProps={{ inputMode: 'text', maxLength: 55 }} helperText="JANの8桁・13桁、または *322248* のようなメーカーCode 39" fullWidth />}
             {isSireCategory && <TextField label="耳標番号" value={formData.earTag} onChange={(e) => setFormData({ ...formData, earTag: e.target.value })} fullWidth />}
             <TextField label="備考" value={formData.note} onChange={(e) => setFormData({ ...formData, note: e.target.value })} fullWidth multiline minRows={2} />
           </Stack>
@@ -471,3 +484,4 @@ export function MastersPage() {
     </Stack>
   );
 }
+

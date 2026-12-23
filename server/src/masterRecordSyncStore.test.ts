@@ -87,3 +87,59 @@ test('two simultaneous create-only attempts cannot overwrite the first arrival',
     assert.deepEqual(await listSyncedMasterRecords(),[]);
   });
 });
+
+
+test('JAN remains separate from existing code, survives old-client omissions, and is farm isolated', async () => {
+  const barcode = '4901234567894';
+  await runWithFarm('master-jan-fixture', async () => {
+    const first = await syncMasterRecord('first', master('first', '配合飼料', { barcode, code: 'FEED-1' }));
+    assert.equal(first.barcode, barcode);
+    const edited = await syncMasterRecord('first', master('first', '配合飼料', { code: 'FEED-2' }));
+    assert.equal(edited.barcode, barcode);
+    assert.equal(edited.code, 'FEED-2');
+    const before = await listSyncedMasterRecords();
+    await assert.rejects(syncMasterRecord('bad', master('bad', 'invalid', { barcode: '4901234567890' })), /INVALID_FEED_BARCODE/);
+    await assert.rejects(syncMasterRecord('medicine', master('medicine', '薬', { barcode, category: 'medicine' })), /INVALID_FEED_BARCODE/);
+    await assert.rejects(syncMasterRecord('other', master('other', '別飼料', { barcode })), /DUPLICATED_FEED_BARCODE/);
+    assert.deepEqual(await listSyncedMasterRecords(), before);
+  });
+  await runWithFarm('master-jan-other-farm', async () => {
+    const second = await syncMasterRecord('other', master('other', '別農場', { barcode }));
+    assert.equal(second.barcode, barcode);
+  });
+  await runWithFarm('master-jan-fixture', async () => {
+    await syncMasterRecord('first', master('first', '配合飼料', { barcode: '' }));
+    assert.equal((await listSyncedMasterRecords())[0].barcode, '');
+    await syncMasterRecord('other', master('other', '別飼料', { barcode }));
+    assert.equal((await listSyncedMasterRecords()).length, 2);
+  });
+});
+test('concurrent JAN registration with different names has exactly one cloud winner', async () => {
+  await runWithFarm('master-jan-race-fixture', async () => {
+    const barcode = '00000017';
+    const results = await Promise.allSettled([
+      syncMasterRecord('a', master('a', 'A', { barcode })),
+      syncMasterRecord('b', master('b', 'B', { barcode })),
+    ]);
+    assert.equal(results.filter(row => row.status === 'fulfilled').length, 1);
+    assert.equal((await listSyncedMasterRecords()).length, 1);
+  });
+});
+
+test('manufacturer Code 39 is stored separately from JAN and duplicate registration fails closed', async () => {
+  await runWithFarm('master-code39-fixture', async () => {
+    const barcode='CODE39:322248';
+    await syncMasterRecord('p1', master('p1','maker feed',{barcode,code:'INTERNAL'}));
+    const edited=await syncMasterRecord('p1',master('p1','maker feed',{code:'CHANGED'}));
+    assert.equal(edited.barcode,barcode);
+    assert.equal(edited.code,'CHANGED');
+    await assert.rejects(syncMasterRecord('p2',master('p2','another maker',{barcode})),/DUPLICATED_FEED_BARCODE/);
+    await assert.rejects(syncMasterRecord('p3',master('p3','raw',{barcode:'322248'})),/INVALID_FEED_BARCODE/);
+    await syncMasterRecord('p4',master('p4','JAN',{barcode:'00000017'}));
+    await syncMasterRecord('p5',master('p5','manufacturer number',{barcode:'CODE39:00000017'}));
+    assert.equal((await listSyncedMasterRecords()).length,3);
+  });
+  await runWithFarm('master-code39-other', async () => {
+    assert.equal((await syncMasterRecord('other',master('other','other',{barcode:'CODE39:322248'}))).barcode,'CODE39:322248');
+  });
+});

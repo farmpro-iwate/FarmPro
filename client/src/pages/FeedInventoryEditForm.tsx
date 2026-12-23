@@ -272,6 +272,7 @@ export function FeedInventoryEditForm() {
                   <FeedSearchField
                     value={form.feedName}
                     onChange={(name) => updateField('feedName', name)}
+                    enableBarcode
                     required
                   />
                 </Grid>
