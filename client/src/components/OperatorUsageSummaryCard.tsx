@@ -55,9 +55,10 @@ export function OperatorUsageSummaryCard({accountId}:{accountId:string}){
     </Grid>
     {summary&&<Stack spacing={0.5}>
       <Typography variant="body2">計測開始：{formatJstDay(summary.startDay)}（日本時間）</Typography>
+      <Typography variant="body2">連続観測期間の起点：{formatJstDay(summary.coverageStartDay??null)}（停止・再起動等でリセット）</Typography>
       <Typography variant="body2">同意済みFree：{formatMetric(summary.metrics.consentingFree)} 人／牛の登録状態の観測対象：{formatMetric(summary.metrics.snapshotCoverage)} 人</Typography>
       <Typography variant="body2">記録の集計対象：{formatMetric(summary.metrics.recordCohort)} 人／案内閲覧の集計対象：{formatMetric(summary.metrics.viewCohort)} 人</Typography>
     </Stack>}
-    <Typography variant="caption" color="text.secondary">テスト・運営者・区分未確認アカウントを除外します。②〜⑤は現在Freeの同意済み利用者から観測できた情報であり、全登録者の実数ではありません。通信できない端末や未同期端末の情報は反映されない場合があります。⑥は同意済み利用者の確認できた移行者数（下限）です。契約更新・直接契約は含めず、欠測の可能性があるため0人とは判定しません。</Typography>
+    <Typography variant="caption" color="text.secondary">テスト・運営者・区分未確認アカウントを除外します。②〜⑤は現在Freeの同意済み利用者から観測できた情報であり、全登録者の実数ではありません。通信できない端末や未同期端末の情報は反映されない場合があります。停止や再起動後は期間が満了するまで③・⑤を未計測とします。⑥は同意済み利用者の確認できた移行者数（下限）です。契約更新・直接契約は含めず、欠測の可能性があるため0人とは判定しません。</Typography>
   </Stack></CardContent></Card>;
 }

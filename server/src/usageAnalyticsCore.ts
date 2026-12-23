@@ -88,8 +88,10 @@ export type EligibleAccount = { key: string; active: boolean; plan: 'free' | 'st
 export function aggregateUsage(accounts: readonly EligibleAccount[] | null,
   states: ReadonlyMap<string, UsageState>, options: {
     enabled: boolean; day: number; startDay: number | null; periodDays: number;
+    coverageStartDay?: number | null;
   }) {
   const {enabled,day,startDay,periodDays} = options;
+  const coverageStartDay=options.coverageStartDay===undefined?startDay:options.coverageStartDay;
   if (!validDay(day) || !Number.isInteger(periodDays) || periodDays < 1 || periodDays > RETENTION_DAYS)
     throw new Error('INVALID_PERIOD');
   if (accounts && new Set(accounts.map(a => a.key)).size !== accounts.length) throw new Error('DUPLICATE_ACCOUNT');
@@ -125,12 +127,12 @@ export function aggregateUsage(accounts: readonly EligibleAccount[] | null,
   // Use only cohorts with consent covering the whole window. Until then,
   // mark it unmeasured rather than reporting misleading initial zeros.
   const cohort = (days: number) => consenting.filter(s => s.consent.day <= day - days + 1);
-  if (startDay <= day - 6) result.recordCohort = measured(cohort(7).length);
-  if (startDay <= day - 6 && cohort(7).length) {
+  if (coverageStartDay !== null && coverageStartDay <= day - 6) result.recordCohort = measured(cohort(7).length);
+  if (coverageStartDay !== null && coverageStartDay <= day - 6 && cohort(7).length) {
     result.recordedLast7Days = measured(cohort(7).filter(s => s.recordDay !== undefined && s.recordDay > day - 7).length);
   }
-  if (startDay <= day - periodDays + 1) result.viewCohort = measured(cohort(periodDays).length);
-  if (startDay <= day - periodDays + 1 && cohort(periodDays).length) {
+  if (coverageStartDay !== null && coverageStartDay <= day - periodDays + 1) result.viewCohort = measured(cohort(periodDays).length);
+  if (coverageStartDay !== null && coverageStartDay <= day - periodDays + 1 && cohort(periodDays).length) {
     const counts = cohort(periodDays).map(s => s.views.filter(v => v.day > day - periodDays).length);
     result.standardViews = measured(counts.reduce((a,b) => a+b,0));
     result.standardViewers = measured(counts.filter(n => n > 0).length);

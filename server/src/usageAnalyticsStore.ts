@@ -41,12 +41,20 @@ function validState(v: unknown): v is UsageState {
   }
   return true;
 }
-type Ledger = { version: 1; startDay: number | null; states: Record<string, UsageState> };
+type Ledger = { version: 1; startDay: number | null; states: Record<string, UsageState>;
+  coverageStartDay?:number|null; lastActiveDay?:number };
 function validLedger(v: unknown): v is Ledger {
-  return exact(v,['version','startDay','states']) && v.version === 1 &&
+  return exact(v,['version','startDay','states'],['coverageStartDay','lastActiveDay']) && v.version === 1 &&
+    (v.coverageStartDay===undefined || v.coverageStartDay===null || isDay(v.coverageStartDay)) &&
+    (v.lastActiveDay===undefined || isDay(v.lastActiveDay)) &&
     (v.startDay === null || isDay(v.startDay)) && !!v.states && typeof v.states === 'object' &&
     !Array.isArray(v.states) && (v.startDay !== null || Object.keys(v.states).length === 0) &&
     Object.entries(v.states).every(([k,s]) => isKey(k) && validState(s));
+}
+function validAccounts(accounts:readonly EligibleAccount[]) {
+  return Array.isArray(accounts) &&
+    accounts.every(a=>a && isKey(a.key) && typeof a.active==='boolean' && typeof a.excluded==='boolean' && ['free','standard','pro'].includes(a.plan)) &&
+    new Set(accounts.map(a=>a.key)).size===accounts.length;
 }
 /** No user ID is persisted. Dedicated secret must not be shared with auth or billing. */
 export function usageKey(secret: string, userId: string) {
@@ -125,7 +133,7 @@ export class UsageAnalyticsStore {
         if (!eligible) throw new Error('USAGE_NOT_ELIGIBLE');
         if (!old) {
           ledger.states[key] = grantUsageConsent(day,crypto.randomUUID());
-          ledger.startDay = ledger.startDay ?? day;
+          if(ledger.startDay===null){ledger.startDay=day;ledger.coverageStartDay=day;ledger.lastActiveDay=day;}
           await this.write(ledger);
         }
       } else if (old) {
@@ -167,13 +175,44 @@ export class UsageAnalyticsStore {
       return true;
     });
   }
+  /** Independent retention/coverage maintenance; no creation before consent.
+   * A restart, pause or missing calendar day breaks the observation window.
+   * A failed roster read leaves membership untouched but expires observations.
+   */
+  async maintain(day:number,enabled:boolean,restarted:boolean,
+    readAccounts?:()=>Promise<readonly EligibleAccount[]>):Promise<void>{
+    if(!isDay(day)) throw new Error('USAGE_PERIOD_INVALID');
+    await this.lock(async()=>{
+      const ledger=await this.read();
+      if(ledger.startDay===null) return;
+      const before=JSON.stringify(ledger);
+      if(!enabled){ledger.coverageStartDay=null;delete ledger.lastActiveDay;}
+      else{
+        if(restarted || ledger.coverageStartDay==null || ledger.lastActiveDay===undefined ||
+           ledger.lastActiveDay<day-1 || ledger.lastActiveDay>day) ledger.coverageStartDay=day+1;
+        ledger.lastActiveDay=day;
+      }
+      let keep:Set<string>|undefined;
+      if(readAccounts){
+        try{
+          const accounts=await readAccounts();
+          if(!validAccounts(accounts)) throw new Error('USAGE_ROSTER_INVALID');
+          keep=new Set(accounts.filter(a=>a.active&&!a.excluded).map(a=>a.key));
+        }catch{/* only expiry is safe with unavailable roster */}
+      }
+      for(const key of Object.keys(ledger.states)){
+        if(keep && !keep.has(key)) delete ledger.states[key];
+        else ledger.states[key]=pruneUsage(ledger.states[key],day);
+      }
+      if(before!==JSON.stringify(ledger)) await this.write(ledger);
+    });
+  }
   /** Caller must provide a complete, validated account roster including inactive
    * and paid accounts. Missing roster means fail closed, never delete from partial data.
    */
   async summary(accounts: readonly EligibleAccount[], day: number, periodDays: number) {
     if (!isDay(day) || !Number.isInteger(periodDays) || periodDays < 1 || periodDays > RETENTION_DAYS ||
-        accounts.some(a=>!isKey(a.key) || typeof a.active !== 'boolean' || typeof a.excluded !== 'boolean' || !['free','standard','pro'].includes(a.plan)) ||
-        new Set(accounts.map(a=>a.key)).size !== accounts.length) throw new Error('USAGE_ROSTER_INVALID');
+        !validAccounts(accounts)) throw new Error('USAGE_ROSTER_INVALID');
     return this.lock(async()=>{
       const ledger = await this.read();
       const keep = new Set(accounts.filter(a=>!a.excluded && a.active).map(a=>a.key));
@@ -183,9 +222,11 @@ export class UsageAnalyticsStore {
       }
       // No file creation on a mere read before the first grant.
       if (ledger.startDay !== null) await this.write(ledger);
-      return {startDay:ledger.startDay,day,periodDays,
+      const coverageStartDay=ledger.lastActiveDay!==undefined && ledger.lastActiveDay>=day-1 &&
+        ledger.lastActiveDay<=day?ledger.coverageStartDay??null:null;
+      return {startDay:ledger.startDay,coverageStartDay,day,periodDays,
         metrics:aggregateUsage(accounts,new Map(Object.entries(ledger.states)),
-          {enabled:true,day,startDay:ledger.startDay,periodDays})};
+          {enabled:true,day,startDay:ledger.startDay,coverageStartDay,periodDays})};
     });
   }
 }

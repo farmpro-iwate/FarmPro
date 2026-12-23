@@ -1,4 +1,5 @@
 import { usageAnalyticsRouter } from './routes/usageAnalytics';
+import {startUsageAnalyticsMaintenance} from './usageAnalyticsMaintenance';
 import { feedQrRouter } from './routes/feedQr';
 import { qrPenRouter } from './routes/qrPen';
 import { runQrLegacyPromotionRepair } from './qrLegacyPromotionRepair';
@@ -243,6 +244,7 @@ app.listen(port, () => {
   if (process.env.FARMPRO_QR_LEGACY_PROMOTION_REPAIR) {
     void runQrLegacyPromotionRepair().then(result => console.log('FarmPro QR legacy promotion repair:', JSON.stringify(result)));
   }
+  startUsageAnalyticsMaintenance();
   void resumeAccountWithdrawals();
   void runBankTransferExpiryCheck();
   void runAutomaticPushCheckSafely();

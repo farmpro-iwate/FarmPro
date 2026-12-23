@@ -7,7 +7,7 @@ export const metricKeys = [
 export type MetricKey = typeof metricKeys[number];
 export type Metric = {status:'unmeasured';value:null}|{status:'measured';value:number};
 export type UsageSummary = {
-  available:boolean; startDay:number|null; day:number; periodDays:number; unknownFree:number;
+  available:boolean; startDay:number|null; coverageStartDay?:number|null; day:number; periodDays:number; unknownFree:number;
   metrics:Record<MetricKey,Metric>;
 };
 const object = (v:unknown):v is Record<string,unknown> => !!v && typeof v==='object' && !Array.isArray(v);
@@ -30,12 +30,13 @@ function metric(v:unknown):Metric {
 export function parseSummary(v:unknown,periodDays:number):UsageSummary {
   if (!object(v) || typeof v.available!=='boolean' || !count(v.day) || v.day>100000000 || v.periodDays!==periodDays ||
       !count(v.unknownFree) || !(v.startDay===null || (count(v.startDay) && v.startDay<=v.day)) ||
+      !(v.coverageStartDay===undefined || v.coverageStartDay===null || (count(v.coverageStartDay) && v.coverageStartDay<=v.day+1)) ||
       !object(v.metrics)) return invalid();
   const raw=v.metrics;
   const metrics=Object.fromEntries(metricKeys.map(k=>[k,metric(raw[k])])) as Record<MetricKey,Metric>;
   if (!v.available && metricKeys.some(k=>metrics[k].status==='measured')) return invalid();
   if (v.unknownFree>0 && metrics.freeRegistered.status==='measured') return invalid();
-  return {available:v.available,startDay:v.startDay,day:v.day,periodDays,unknownFree:v.unknownFree,metrics};
+  return {available:v.available,startDay:v.startDay,coverageStartDay:v.coverageStartDay??null,day:v.day,periodDays,unknownFree:v.unknownFree,metrics};
 }
 export function formatMetric(value:Metric|undefined):string {
   return value?.status==='measured'?value.value.toLocaleString('ja-JP'):'―';

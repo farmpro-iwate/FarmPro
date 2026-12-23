@@ -96,3 +96,46 @@ test('excluded or withdrawn account cannot contribute to conversions',()=>fixtur
   assert.deepEqual((await s.summary([{key,plan:'standard',active:true,excluded:true}],100,7)).metrics.standardConversions,{status:'unmeasured',value:null});
   assert.equal((await s.status(key)).enabled,false);
 }));
+
+test('scheduled expiry works while disabled without operator or an account roster',()=>fixture(async(s,dir)=>{
+  await s.maintain(100,false,true);
+  await assert.rejects(fs.stat(dir),{code:'ENOENT'});
+  const grant=await s.consent(key,true,100,true);
+  await s.record(key,{kind:'record'},100,grant.generation!,true);
+  await s.record(key,{kind:'standard-view',id},100,grant.generation!,true);
+  await s.recordConversion(key,100,true);
+  await s.maintain(190,false,true,async()=>{throw Error('unavailable roster');});
+  const raw=JSON.parse(await fs.readFile(path.join(dir,'usage-v1.json'),'utf8'));
+  assert.equal(raw.states[key].recordDay,undefined);
+  assert.deepEqual(raw.states[key].views,[]);
+  assert.deepEqual(raw.states[key].conversionDays,[]);
+  assert.equal(raw.coverageStartDay,null);
+  assert.equal((await s.status(key)).enabled,true);
+}));
+test('complete validated roster cleanup removes withdrawn/excluded accounts; invalid roster cannot delete',()=>fixture(async(s)=>{
+  await s.consent(key,true,100,true);
+  const a={key,plan:'free' as const,active:true,excluded:false};
+  await s.maintain(101,true,false,async()=>[a,a]);
+  assert.equal((await s.status(key)).enabled,true);
+  await s.maintain(101,true,false,async()=>[]);
+  assert.equal((await s.status(key)).enabled,false);
+}));
+test('restart and pause break coverage; gap never appears as zero until a new complete period',()=>fixture(async(s)=>{
+  await s.consent(key,true,100,true);
+  const a={key,plan:'free' as const,active:true,excluded:false};
+  for(let day=101;day<=106;day++) await s.maintain(day,true,false);
+  assert.equal((await s.summary([a],106,7)).metrics.recordedLast7Days.value,0);
+  await s.maintain(106,true,true);
+  const restart=await s.summary([a],106,7);
+  assert.equal(restart.coverageStartDay,107);
+  assert.equal(restart.metrics.recordedLast7Days.value,null);
+  assert.equal(restart.metrics.standardViews.value,null);
+  await s.maintain(107,false,false);
+  await s.maintain(108,true,false);
+  assert.equal((await s.summary([a],108,7)).coverageStartDay,109);
+  for(let day=109;day<=115;day++)await s.maintain(day,true,false);
+  assert.equal((await s.summary([a],115,7)).metrics.recordedLast7Days.value,0);
+  assert.equal((await s.summary([a],118,7)).metrics.recordedLast7Days.value,null);
+  await s.maintain(118,true,false);
+  assert.equal((await s.summary([a],118,7)).coverageStartDay,119);
+}));

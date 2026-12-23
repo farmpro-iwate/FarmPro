@@ -2,9 +2,10 @@ import {Router, json, type Request, type Response, type ErrorRequestHandler} fro
 import path from 'node:path';
 import {requireReadOnlyAuth} from '../authMiddleware';
 import {requireOperator} from '../operatorAccess';
-import {runtimeRoot, strictRead, withdrawalCompletions, operatorEmail} from '../accountLifecycle';
+import {runtimeRoot, operatorEmail} from '../accountLifecycle';
+import {readUsageRoster} from '../usageAnalyticsMaintenance';
 import {withFarmRequest} from '../farmRequestGate';
-import {classifyUsageAccounts, createUsageApi, readUsageConfig, UsageApiError} from '../usageAnalyticsApi';
+import {createUsageApi, readUsageConfig, UsageApiError} from '../usageAnalyticsApi';
 import {UsageAnalyticsStore} from '../usageAnalyticsStore';
 
 export const usageAnalyticsRouter = Router();
@@ -25,15 +26,7 @@ function service() {
     config,store,now:Date.now,
     roster:async()=>{
       if (!config) throw new UsageApiError(503,'USAGE_CONFIGURATION_UNAVAILABLE');
-      // Strict read only. Never call a helper that initializes/migrates data
-      // or consult any farm records or billing/Stripe APIs.
-      const rows: unknown = await strictRead(root,'users.json');
-      if (!Array.isArray(rows)) throw new Error('USAGE_ROSTER_INVALID');
-      const closed = await withdrawalCompletions(root);
-      // Validate every source row, including withdrawn rows, before filtering.
-      classifyUsageAccounts(rows,config,operatorEmail);
-      const activeRows = rows.filter(row=>!closed.some(c=>c.userId===row.id || c.farmId===row.farmId));
-      return classifyUsageAccounts(activeRows,config,operatorEmail);
+      return readUsageRoster(root,config);
     }
   });
 }
