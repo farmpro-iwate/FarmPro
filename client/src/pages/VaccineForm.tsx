@@ -56,6 +56,7 @@ export function VaccineForm({ mode }: Props) {
     targetName: initialTargetName,
     vaccineName: mode === 'create' ? searchParams.get('vaccineName') || '' : '',
     ...(aiDraft.draft ? aiInitialValues : {}),
+    ...(aiInitialValues.status === '接種済み' ? { procedureOutcome: '未確認' } : {}),
   }));
   const [loading, setLoading] = useState(mode === 'edit');
   const [saving, setSaving] = useState(false);
@@ -75,6 +76,7 @@ export function VaccineForm({ mode }: Props) {
         targetName: initialTargetName,
     vaccineName: mode === 'create' ? searchParams.get('vaccineName') || '' : '',
         ...(aiDraft.draft ? aiInitialValues : {}),
+    ...(aiInitialValues.status === '接種済み' ? { procedureOutcome: '未確認' } : {}),
       });
       return;
     }
@@ -414,7 +416,7 @@ export function VaccineForm({ mode }: Props) {
 
             {form.status === '接種済み' && <>
               <TextField label="接種後の状態" select value={form.procedureOutcome || ''} onChange={e => setValue('procedureOutcome', e.target.value)} fullWidth>
-                <MenuItem value="">従来記録・未分類</MenuItem>
+                {mode === 'edit' && !form.procedureOutcome && <MenuItem value="">従来記録・未分類</MenuItem>}
                 {procedureOutcomes.map(outcome => <MenuItem key={outcome} value={outcome}>{outcome}</MenuItem>)}
               </TextField>
               {form.procedureOutcome && <TextField label="治療経過（必要な場合）" select value={form.progress || ''} onChange={e => setForm(prev => ({...prev,progress:e.target.value,...(e.target.value === '回復' ? {nextScheduledDate:''} : {})}))} fullWidth>

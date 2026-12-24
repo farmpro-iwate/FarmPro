@@ -177,7 +177,7 @@ describe('AI candidates in animal forms', () => {
     expect(screen.getByLabelText('接種日')).toHaveValue('2026-11-03');
     expectNoSave();
     await user.click(screen.getByRole('button', { name: '保存' }));
-    expect(vaccineApi.createVaccine).toHaveBeenCalledWith(expect.objectContaining({ targetType: '子牛', targetNumber: '1001', vaccineCost: '1500', paymentMethod: '' }));
+    expect(vaccineApi.createVaccine).toHaveBeenCalledWith(expect.objectContaining({ targetType: '子牛', targetNumber: '1001', vaccineCost: '1500', paymentMethod: '', procedureOutcome: '未確認' }));
     expect(expenseApi.upsertExpenseBySource).toHaveBeenCalledWith(expect.objectContaining({ animalType: 'calf', animalId: '42', animalName: '確認子牛' }));
   });
 
