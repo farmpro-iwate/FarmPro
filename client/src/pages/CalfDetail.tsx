@@ -451,8 +451,8 @@ export function CalfDetail() {
     });
     treatments.forEach(item => {
       if (!date(item.treatmentDate)) return;
-      items.push({ id: `treatment-${item.id}`, date: date(item.treatmentDate), category: '治療・投薬',
-        title: item.symptom || item.diagnosis || '治療・投薬', detail: [item.medicine, item.note].filter(Boolean).join(' / '),
+      items.push({ id: `treatment-${item.id}`, date: date(item.treatmentDate), category: item.recordType === '削蹄' ? '削蹄' : '治療・投薬',
+        title: item.recordType === '削蹄' ? item.procedurePurpose || '削蹄' : item.symptom || item.diagnosis || '治療・投薬', detail: [item.procedureOutcome && `実施後：${item.procedureOutcome}`, item.medicine, item.note].filter(Boolean).join(' / '),
         to: !isSold ? `/treatments/${item.id}/edit` : undefined, listPath: !isSold ? `/treatments?recordId=${encodeURIComponent(String(item.id))}` : undefined });
     });
     calfActions.forEach(item => {
@@ -518,6 +518,7 @@ export function CalfDetail() {
         {calf && <Card><CardContent>
           <TreatmentHistoryPanel rows={treatments} returnTo={`/calves/${calfId}`}
             createPath={canRegisterActivity ? `/treatments/new?${treatmentQuery}` : undefined}
+            hoofCreatePath={canRegisterActivity ? `/hoof-care/new?${treatmentQuery}` : undefined}
             loadError={treatmentError} canEdit={!isSold} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} />
         </CardContent></Card>}
         <Card><CardContent><Stack spacing={1.25}>
