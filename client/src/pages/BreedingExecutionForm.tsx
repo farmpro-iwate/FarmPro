@@ -17,6 +17,7 @@ import { SireSearchField } from '../components/SireSearchField';
 import { getBreeding, updateBreeding } from '../services/breedingApi';
 import { getSupplyBatches, getSupplyMovements, type SupplyBatch } from '../services/supplyInventoryApi';
 import { getFarmSettings } from '../services/settingsApi';
+import { plannedExecutionReturnTo } from '../services/plannedCattleExecution';
 import { completeSchedules } from '../services/scheduleApi';
 import type { BreedingInput } from '../types/breeding';
 import {
@@ -34,7 +35,7 @@ export function BreedingExecutionForm({ kind }: Props) {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const requestedReturnTo = searchParams.get('returnTo') || '';
-  const returnTo = requestedReturnTo.startsWith('/cattle/') ? requestedReturnTo : '/breedings';
+  const returnTo = plannedExecutionReturnTo(requestedReturnTo, '/breedings');
 
   const [form, setForm] = useState<BreedingInput | null>(null);
   const [cycleDays, setCycleDays] = useState(21);

@@ -4,6 +4,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HeatRegistrationForm } from './HeatRegistrationForm';
 import * as breedingApi from '../services/breedingApi';
+import * as scheduleApi from '../services/scheduleApi';
+import * as cattleApi from '../services/api';
+import * as calfApi from '../services/calfApi';
 
 vi.mock('../components/CattlePicker', () => ({
   CattlePicker: ({ onSelect }: any) => (
@@ -124,4 +127,25 @@ describe('HeatRegistrationForm', () => {
     expect(screen.queryByRole('button', { name: '種付を登録' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '受精卵移植を登録' })).not.toBeInTheDocument();
   });
+});
+it('links a verified scheduled heat on a different date, and refuses a changed target', async () => {
+  const create = vi.spyOn(breedingApi, 'createBreeding').mockResolvedValue({id:'heat-1'} as any);
+  const getSchedule = vi.spyOn(scheduleApi, 'getSchedule').mockResolvedValue({
+    id: 9, title:'発情確認', dueDate:'2026-09-28', status:'未完了', targetNumber:'9999',
+  } as any);
+  vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([{id:123,earTag:'9130',name:'はな'}] as any);
+  vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([]);
+  const alertSpy = vi.spyOn(window,'alert').mockImplementation(() => {});
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/breedings/new?targetNumber=9130&targetName=はな&cattleId=123&plannedScheduleId=9&heatDate=2026-09-29&returnTo=/']}><HeatRegistrationForm/></MemoryRouter>);
+  await user.click(screen.getByRole('combobox', {name:/発情区分/}));
+  await user.click(screen.getByRole('option', {name:'自然発情'}));
+  await user.click(screen.getByRole('button',{name:'発情を保存'}));
+  expect(alertSpy).toHaveBeenCalledWith('予定と実施対象が一致しません。予定を開き直してください。');
+  expect(create).not.toHaveBeenCalled();
+  getSchedule.mockResolvedValue({id:9,title:'発情確認',status:'未完了',targetNumber:'9130',dueDate:'2026-09-28'} as any);
+  await user.click(screen.getByRole('button',{name:'発情を保存'}));
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({heatScheduleId:'schedule:9',heatDate:'2026-09-29'}),'123');
+  cleanup();
+  vi.restoreAllMocks();
 });

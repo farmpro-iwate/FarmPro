@@ -1,4 +1,5 @@
 import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
+import { verifyPlannedCattleExecution, plannedExecutionReturnTo } from '../services/plannedCattleExecution';
 import { getCattleList } from '../services/api';
 import type { Cattle } from '../types/cattle';
 ﻿import { useEffect, useMemo, useState } from 'react';
@@ -86,10 +87,11 @@ export function CalvingForm() {
   const linkedBreedingId = query.get('breedingId') || '';
   const linkedEarTag = query.get('targetNumber') || '';
   const linkedCowName = query.get('targetName') || '';
-  const returnTo = query.get('returnTo') || '';
+  const plannedScheduleId = query.get('plannedScheduleId') || '';
+  const returnTo = plannedScheduleId ? plannedExecutionReturnTo(query.get('returnTo') || '', '/calvings') : query.get('returnTo') || '';
   const returnToCattleMatch = returnTo.match(/^\/cattle\/([^/]+)$/);
   const linkedCattleId = query.get('cattleId') || (returnToCattleMatch ? decodeURIComponent(returnToCattleMatch[1]) : '');
-  const openedFromCattle = Boolean(returnToCattleMatch && linkedEarTag && linkedCowName);
+  const openedFromCattle = Boolean((returnToCattleMatch || plannedScheduleId) && linkedEarTag && linkedCowName);
   const openedFromBreeding = Boolean(linkedEarTag && linkedCowName);
 
   const [form, setForm] = useState<CalvingFormRecord>(() => ({
@@ -157,7 +159,7 @@ export function CalvingForm() {
   );
 
   const currentCowExpectedRecord = useMemo(() => {
-    if (!openedFromCattle) return undefined;
+    if (!openedFromCattle || (plannedScheduleId && availableBreedingRecords.length > 1)) return undefined;
     return [...breedingRecords]
       .filter((record) =>
         matchesLinkedCow(record) &&
@@ -165,7 +167,7 @@ export function CalvingForm() {
         Boolean(record.expectedCalvingDate),
       )
       .sort((a, b) => breedingActionDate(b).localeCompare(breedingActionDate(a)))[0];
-  }, [breedingRecords, cattleLedger, linkedCattleId, linkedCowName, linkedEarTag, openedFromCattle]);
+  }, [breedingRecords, cattleLedger, linkedCattleId, linkedCowName, linkedEarTag, openedFromCattle, plannedScheduleId, availableBreedingRecords.length]);
 
   const daysText = useMemo(
     () => calculateDaysFromExpected(form.actualCalvingDate, form.expectedCalvingDate),
@@ -259,6 +261,7 @@ export function CalvingForm() {
   }, [currentCowExpectedRecord, form.expectedCalvingDate, linkedCattleId, loadingBreedings, openedFromCattle]);
 
   function validate() {
+    if (plannedScheduleId && availableBreedingRecords.length > 1 && !form.breedingId) return '対象牛の繁殖記録が複数あります。分娩に対応する記録を選択してください。';
     if (!form.cowName?.trim()) return '母牛名を入力してください。';
     if (!form.actualCalvingDate) return '実分娩日を入力してください。';
     const current = new Date();
@@ -292,8 +295,13 @@ export function CalvingForm() {
 
     setSaving(true);
     try {
+      const sourceScheduleId = plannedScheduleId
+        ? await verifyPlannedCattleExecution(plannedScheduleId, 'calving', linkedCattleId, String(form.cowId || ''), String(form.cowName || ''))
+        : '';
+      if (sourceScheduleId && String(form.cattleId || '') !== linkedCattleId) throw new Error('分娩対象が予定と一致しません。');
       const payload: CalvingFormRecord = {
         ...form,
+        ...(sourceScheduleId ? { sourceScheduleId } : {}),
         birthWeightKg:
           form.birthWeightKg === '' || form.birthWeightKg === undefined || form.birthWeightKg === null
             ? ''
@@ -362,7 +370,8 @@ export function CalvingForm() {
     }
   }
 
-  const sectionOffset = openedFromCattle ? 0 : 1;
+  const chooseBreeding = !openedFromCattle || Boolean(plannedScheduleId && availableBreedingRecords.length > 1);
+  const sectionOffset = chooseBreeding ? 1 : 0;
   const motherSection = 1 + sectionOffset;
   const calfSection = 2 + sectionOffset;
   const resultSection = 3 + sectionOffset;
@@ -375,12 +384,12 @@ export function CalvingForm() {
           対象牛：{linkedCowName}（耳標 {linkedEarTag}）を設定しました。
         </Alert>
       )}
-      {!openedFromCattle && (
+      {chooseBreeding && (
         <Alert severity="info">
-          受胎済みの繁殖記録を選ぶと、母牛耳標番号・母牛名・分娩予定日を自動入力します。該当記録がない場合は、従来どおり手入力できます。
+          {plannedScheduleId ? '対象牛の繁殖記録が複数あります。分娩に対応する記録を選択してください。' : '受胎済みの繁殖記録を選ぶと、母牛耳標番号・母牛名・分娩予定日を自動入力します。該当記録がない場合は、従来どおり手入力できます。'}
         </Alert>
       )}
-      {openedFromCattle && selectedEtBreeding && (
+      {!chooseBreeding && openedFromCattle && selectedEtBreeding && (
         <Alert severity="info">
           <Stack spacing={0.5}>
             <Typography fontWeight={800}>受精卵移植（ET）の分娩です</Typography>
@@ -398,7 +407,7 @@ export function CalvingForm() {
         <CardContent>
           <Box component="form" onSubmit={handleSubmit}>
             <Stack spacing={3}>
-              {!openedFromCattle && (
+              {chooseBreeding && (
                 <>
                   <Typography variant="h6" fontWeight={800}>1. 繁殖記録との連携</Typography>
                   <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -412,6 +421,7 @@ export function CalvingForm() {
                     <Button
                       variant={manualEntry ? 'contained' : 'outlined'}
                       onClick={startManualEntry}
+                      disabled={Boolean(plannedScheduleId)}
                       fullWidth
                     >
                       手入力する
@@ -472,10 +482,10 @@ export function CalvingForm() {
               <Typography variant="h6" fontWeight={800}>{motherSection}. 母牛と分娩日</Typography>
               <Grid container spacing={2}>
                 <Grid item xs={12} md={4}>
-                  <TextField label="母牛耳標番号" fullWidth value={form.cowId || ''} onChange={(e) => updateMotherField('cowId', e.target.value)} placeholder="例：1234" />
+                  <TextField label="母牛耳標番号" disabled={Boolean(plannedScheduleId)} fullWidth value={form.cowId || ''} onChange={(e) => updateMotherField('cowId', e.target.value)} placeholder="例：1234" />
                 </Grid>
                 <Grid item xs={12} md={8}>
-                  <TextField label="母牛名" fullWidth required value={form.cowName || ''} onChange={(e) => updateMotherField('cowName', e.target.value)} placeholder="例：はなこ" />
+                  <TextField label="母牛名" disabled={Boolean(plannedScheduleId)} fullWidth required value={form.cowName || ''} onChange={(e) => updateMotherField('cowName', e.target.value)} placeholder="例：はなこ" />
                 </Grid>
                 <Grid item xs={12} md={6}>
                   <TextField label="分娩予定日" type="date" fullWidth InputLabelProps={{ shrink: true }} value={form.expectedCalvingDate || ''} onChange={(e) => update('expectedCalvingDate', e.target.value)} />
@@ -534,10 +544,11 @@ export function CalvingForm() {
           </Alert>
         </DialogContent>
         <DialogActions>
+          {plannedScheduleId && resultDialog.success && resultDialog.calfCreated && <Button onClick={() => navigate('/calves')}>子牛台帳を見る</Button>}
           <Button
             variant="contained"
             onClick={() => {
-              if (resultDialog.success && resultDialog.calfCreated) {
+              if (!plannedScheduleId && resultDialog.success && resultDialog.calfCreated) {
                 navigate('/calves');
                 return;
               }
@@ -548,7 +559,7 @@ export function CalvingForm() {
               setResultDialog((prev) => ({ ...prev, open: false }));
             }}
           >
-            {resultDialog.success && resultDialog.calfCreated ? '子牛台帳を見る' : resultDialog.success ? '完了' : '入力画面へ戻る'}
+            {!plannedScheduleId && resultDialog.success && resultDialog.calfCreated ? '子牛台帳を見る' : resultDialog.success ? (plannedScheduleId ? '元の画面へ戻る' : '完了') : '入力画面へ戻る'}
           </Button>
         </DialogActions>
       </Dialog>

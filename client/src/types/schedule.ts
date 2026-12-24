@@ -6,6 +6,10 @@ export type Schedule = {
   title: string;
   targetNumber: string;
   targetName: string;
+  targetAnimalKind?: 'cattle' | 'calf';
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetBirthday?: string;
   dueDate: string;
   status: string;
   note: string;
@@ -23,6 +27,10 @@ export type ScheduleInput = {
   title: string;
   targetNumber: string;
   targetName: string;
+  targetAnimalKind?: 'cattle' | 'calf';
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetBirthday?: string;
   dueDate: string;
   status: string;
   note: string;

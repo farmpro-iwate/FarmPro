@@ -5,6 +5,7 @@ import { ScheduleInput } from '../types/schedule';
 import { createSchedule, deleteSchedule, getSchedule, updateSchedule } from '../services/scheduleApi';
 import { daysUntil, judgeSchedule } from '../utils/schedule';
 import { CattlePicker } from '../components/CattlePicker';
+import { getCattleList } from '../services/api';
 import { CalfPicker } from '../components/CalfPicker';
 
 type Props = { mode: 'create' | 'edit' };
@@ -71,6 +72,10 @@ export function ScheduleForm({ mode }: Props) {
           title: data.title,
           targetNumber: data.targetNumber,
           targetName: data.targetName,
+          targetAnimalKind: data.targetAnimalKind,
+          targetAnimalUid: data.targetAnimalUid,
+          targetAnimalSyncId: data.targetAnimalSyncId,
+          targetBirthday: data.targetBirthday,
           dueDate: data.dueDate,
           status: data.status,
           note: data.note
@@ -90,7 +95,21 @@ export function ScheduleForm({ mode }: Props) {
       return;
     }
 
-    const payload = mode === 'create' ? { ...form, status: '未完了' } : form;
+    let payload = mode === 'create' ? { ...form, status: '未完了' } : form;
+    // A card provides its local ID only as a selection hint, never as a
+    // portable identity. Verify against the ledger before persisting.
+    const cattleId = openedFromAnimal ? searchParams.get('cattleId') : '';
+    if (cattleId) {
+      try {
+        const cows = await getCattleList();
+        const matches = cows.filter(cow => String(cow.id) === cattleId && cow.earTag === form.targetNumber && cow.name === form.targetName);
+        if (matches.length !== 1) throw new Error('対象を確認できません。個体カルテから予定を開き直してください。');
+        payload = { ...payload, targetAnimalKind: 'cattle', targetAnimalUid: matches[0].animalUid || '', targetBirthday: matches[0].birthday || '' };
+      } catch (error) {
+        alert(error instanceof Error ? error.message : '対象牛を確認できませんでした。');
+        return;
+      }
+    }
 
     if (mode === 'create') await createSchedule(payload);
     else if (id) await updateSchedule(id, payload);
@@ -133,7 +152,11 @@ export function ScheduleForm({ mode }: Props) {
                     setForm((prev) => ({
                       ...prev,
                       targetNumber: cattle.earTag,
-                      targetName: cattle.name
+                      targetName: cattle.name,
+                      targetAnimalKind: 'cattle',
+                      targetAnimalUid: cattle.animalUid || '',
+                      targetAnimalSyncId: '',
+                      targetBirthday: cattle.birthday || ''
                     }));
                   }}
                 />
@@ -144,7 +167,11 @@ export function ScheduleForm({ mode }: Props) {
                     setForm((prev) => ({
                       ...prev,
                       targetNumber: calf.calfNumber,
-                      targetName: calf.name
+                      targetName: calf.name,
+                      targetAnimalKind: 'calf',
+                      targetAnimalUid: calf.animalUid || '',
+                      targetAnimalSyncId: '',
+                      targetBirthday: calf.birthday || ''
                     }));
                   }}
                 />

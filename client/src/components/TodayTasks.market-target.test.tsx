@@ -10,6 +10,8 @@ import * as treatmentApi from '../services/treatmentApi';
 import * as salesApi from '../services/salesApi';
 import * as calfApi from '../services/calfApi';
 import * as cattleApi from '../services/api';
+import * as breedingApi from '../services/breedingApi';
+import * as calvingEvidence from '../services/scheduleCalvingEvidence';
 
 function makeSale(id: string, number: string, birthday: string): salesApi.SaleRecord {
   return {
@@ -38,6 +40,8 @@ describe('home market cards use current calf ledger identity', () => {
     vi.spyOn(salesApi, 'getSalesList').mockResolvedValue([] as any);
     vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([] as any);
     vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([] as any);
+    vi.spyOn(breedingApi, 'getBreedingList').mockResolvedValue([]);
+    vi.spyOn(calvingEvidence, 'getScheduleCalvingEvidence').mockResolvedValue([]);
   });
 
   afterEach(() => {

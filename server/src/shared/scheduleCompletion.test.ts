@@ -80,3 +80,27 @@ test('terminal and deleted schedules are never pending', () => {
   assert.equal(isPendingSchedule({ status: '未完了' }),true);
   assert.equal(isPendingSchedule({ status: '未完了', deletedAt: today }),false);
 });
+
+test('action-specific breeding references complete only the intended plan and preserve other operations', () => {
+  const plans = [plan('発情確認', 1, '1234'), plan('発情確認', 2, '1234'), plan('人工授精', 3, '1234')];
+  const row = { cowEarTag: '1234', heatDate: today, heatScheduleId: 'schedule:1',
+    inseminationDate: '2026-12-22', sourceScheduleId: 'synchronization-step' };
+  assert.deepEqual([...completedScheduleIds(plans, ledger, { breedings: [row] }, today)], ['1', '3']);
+  assert.deepEqual([...completedScheduleIds(plans, ledger, { breedings: [{ ...row, heatDate: '' }] }, today)], ['3']);
+});
+
+test('confirmed shipment is complete before settlement; cancellation and future shipment do not complete', () => {
+  for (const status of ['出荷済み','販売済み','出荷予定','取消']) {
+    const sales = [{targetNumber:'8765',status,shippingDate:'2026-12-22'}];
+    assert.equal(completedScheduleIds([plan('出荷')], ledger, { sales }, today).size,
+      ['出荷済み','販売済み'].includes(status) ? 1 : 0);
+  }
+});
+
+test('linked calving on another day uses explicitly verified cowId, not arbitrary legacy cowId', () => {
+  const plans = [plan('分娩予定', 1, '1234'), plan('分娩予定', 2, '1234')];
+  const record = {cowId:'1234',cowName:'母牛',actualCalvingDate:today,sourceScheduleId:'schedule:1'};
+  assert.deepEqual([...completedScheduleIds(plans,ledger,{calvings:[record]},today)],['1']);
+  assert.equal(completedScheduleIds(plans,ledger,{calvings:[{...record,cowId:'9999'}]},today).size,0);
+  assert.equal(completedScheduleIds(plans,ledger,{calvings:[{...record,sourceScheduleId:''}]},today).size,0);
+});

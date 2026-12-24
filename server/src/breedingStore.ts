@@ -54,6 +54,7 @@ export type Breeding = {
   synchronizationProgramId?: string;
   synchronizationProgramName?: string;
   sourceScheduleId?: string;
+  heatScheduleId?: string;
   note: string;
   createdAt: string;
   updatedAt: string;
@@ -137,6 +138,7 @@ function normalize(input: Partial<BreedingInput>): BreedingInput {
     synchronizationProgramId: input.synchronizationProgramId,
     synchronizationProgramName: input.synchronizationProgramName,
     sourceScheduleId: input.sourceScheduleId,
+    heatScheduleId: input.heatScheduleId,
     note: input.note ?? '',
   };
 }

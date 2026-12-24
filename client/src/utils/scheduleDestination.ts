@@ -24,6 +24,11 @@ export function scheduleDestination(row: Row, ledger: ScheduleLedger, returnTo: 
     if (number) return `/vaccines/new?${new URLSearchParams({ targetType: target.kind === 'calf' ? '子牛' : '成牛',
       plannedScheduleId: String(row.id), targetNumber: number, targetName: String(target.animal.name || ''), returnTo })}`;
   }
+  if (target.kind === 'cattle' && target.animal.earTag && target.animal.name && (action === 'heat' || action === 'calving')) {
+    const path = action === 'heat' ? '/breedings/new' : '/calvings/new';
+    return path + '?' + new URLSearchParams({ cattleId: String(target.animal.id), plannedScheduleId: String(row.id),
+      targetNumber: String(target.animal.earTag), targetName: String(target.animal.name), returnTo });
+  }
   if (action === 'weaning' && target.kind === 'calf') return `/calf-feeding-weaning/${id}/edit`;
   // Use the normal verified individual-card workflow, not a guessed
   // treatment form with a pre-filled stale number or completion flag.

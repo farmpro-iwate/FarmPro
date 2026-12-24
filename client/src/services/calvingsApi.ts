@@ -28,6 +28,7 @@ import type { StoredRecord } from '../storage/types';
 export type CalvingRecord = {
   id?: string;
   cowId?: string;
+  sourceScheduleId?: string;
   cattleId?: string;
   targetAnimalUid?:string;
   targetAnimalSyncId?:string;

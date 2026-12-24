@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScheduleForm } from './ScheduleForm';
 import * as scheduleApi from '../services/scheduleApi';
+import * as cattleApi from '../services/api';
 
 vi.mock('../components/CattlePicker', () => ({
   CattlePicker: ({ onSelect }: any) => (
@@ -155,4 +156,18 @@ describe('ScheduleForm', () => {
 
     expect(deleteSchedule).toHaveBeenCalledWith(10);
   });
+});
+
+it('binds identity when creating a schedule from the verified cattle card', async () => {
+  const create=vi.spyOn(scheduleApi,'createSchedule').mockResolvedValue({id:1} as any);
+  vi.spyOn(cattleApi,'getCattleList').mockResolvedValue([{id:123,earTag:'9130',name:'はな',animalUid:'12345678-1234-4123-8123-123456789abc',birthday:'2020-01-01'}] as any);
+  const user=userEvent.setup();
+  render(<MemoryRouter initialEntries={['/schedules/new?targetNumber=9130&targetName=はな&cattleId=123&returnTo=/cattle/123']}><ScheduleForm mode="create"/></MemoryRouter>);
+  await user.click(screen.getByRole('combobox',{name:/予定内容/}));
+  await user.click(screen.getByRole('option',{name:'去勢'}));
+  await user.type(screen.getByLabelText(/予定日/),'2026-12-22');
+  await user.click(screen.getByRole('button',{name:'予定を保存'}));
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({targetAnimalKind:'cattle',targetAnimalUid:'12345678-1234-4123-8123-123456789abc',targetBirthday:'2020-01-01'}));
+  cleanup();
+  vi.restoreAllMocks();
 });

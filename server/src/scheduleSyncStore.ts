@@ -6,6 +6,10 @@ export type SyncedScheduleRecord = {
   title?: string;
   targetNumber?: string;
   targetName?: string;
+  targetAnimalKind?: 'cattle' | 'calf';
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetBirthday?: string;
   dueDate?: string;
   status?: string;
   note?: string;

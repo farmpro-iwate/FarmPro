@@ -22,3 +22,12 @@ describe('schedule destination', () => {
     expect(scheduleDestination({ id: 2, targetNumber: '1234', title: '妊娠鑑定' }, { ...ledger, cattle: [{ id: 55, earTag: '1234' }] }, '/')).toBe('/cattle/55');
   });
 });
+
+it('opens heat and calving registration with the verified target and source plan', () => {
+  const ledger = { calves: [], cattle: [{id:55,earTag:'1234',name:'母牛'}] };
+  for (const [title, path] of [['発情確認','/breedings/new'], ['分娩予定','/calvings/new']]) {
+    const url = new URL(scheduleDestination({id: 12,title,targetNumber:'1234'}, ledger, '/alerts'), 'http://localhost');
+    expect(url.pathname).toBe(path);
+    expect(Object.fromEntries(url.searchParams)).toEqual({cattleId:'55',plannedScheduleId:'12',targetNumber:'1234',targetName:'母牛',returnTo:'/alerts'});
+  }
+});

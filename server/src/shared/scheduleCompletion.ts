@@ -87,6 +87,13 @@ export function scheduleAction(row: Row): Action | undefined {
   return Object.prototype.hasOwnProperty.call(labels, title) ? labels[title] : !title && Object.prototype.hasOwnProperty.call(labels, text(row.scheduleType)) ? labels[text(row.scheduleType)] : undefined;
 }
 type Evidence = { row: Row; date: string };
+// A breeding row contains multiple independent operations. The legacy
+// sourceScheduleId identifies a synchronization step, not each operation.
+function executionReference(action: Action, row: Row): string {
+  if (action === 'heat') return text(row.heatScheduleId);
+  if (action === 'ai' || action === 'et' || action === 'pregnancy') return '';
+  return text(row.sourceScheduleId);
+}
 export function treatmentScheduleAction(recordType: unknown): Action | undefined {
   const actions: Record<string, Action> = { 去勢: 'castration', 削蹄: 'hoof', 治療: 'treatment', 投薬: 'medication' };
   return Object.prototype.hasOwnProperty.call(actions, text(recordType)) ? actions[text(recordType)] : undefined;
@@ -103,7 +110,7 @@ function evidenceFor(action: Action, e: ScheduleEvidence, animal: Row): Evidence
     case 'et': return dated(e.breedings, 'transferDate', r => r.breedingStatus !== '中止' && !r.transferCancelReason);
     case 'pregnancy': return dated(e.breedings, 'pregnancyCheckDate', r => !!text(r.pregnancyResult) && !['未鑑定','中止','未実施','未確認'].includes(text(r.pregnancyResult)));
     case 'calving': return dated(e.calvings, 'actualCalvingDate');
-    case 'shipping': return dated(e.sales, 'shippingDate', r => r.status === '販売済み');
+    case 'shipping': return dated(e.sales, 'shippingDate', r => ['出荷済み', '販売済み'].includes(r.status));
     case 'weaning': return animal.weaningStatus === '離乳済み' ? [{ row: animal, date: day(animal.weaningDate) }] : [];
   }
 }
@@ -129,14 +136,18 @@ export function completedScheduleIds(schedules: readonly Row[], ledger: Schedule
     if (birth && due < birth) continue;
     const matches = evidenceFor(action, evidence, target.animal).filter(({ row, date }) => {
       if (!date || date > today || (birth && date < birth)) return false;
-      const link = text(row.sourceScheduleId);
+      const link = executionReference(action, row);
       if (link && scheduleReference({ id: link }) !== scheduleReference(schedule)) return false;
       if (!once && !link && (date !== due || text(schedule.note))) return false;
       if (row === target.animal) return true;
-      const actual = resolveScheduleAnimal(row, ledger);
+      // A newly linked calving used the verified ear tag in cowId at entry.
+      // Do not interpret unlinked legacy cowId values as ear tags.
+      const actualRow = action === 'calving' && link && !row.targetAnimalUid
+        ? { ...row, targetNumber: row.cowId, targetAnimalKind: 'cattle' } : row;
+      const actual = resolveScheduleAnimal(actualRow, ledger);
       return actual?.kind === target.kind && actual.animal === target.animal;
     });
-    const linked = matches.filter(({ row }) => text(row.sourceScheduleId) && scheduleReference({ id: row.sourceScheduleId }) === scheduleReference(schedule));
+    const linked = matches.filter(({ row }) => executionReference(action, row) && scheduleReference({ id: executionReference(action, row) }) === scheduleReference(schedule));
     if (linked.length === 1) { result.add(String(schedule.id)); continue; }
     if (matches.length !== 1) continue;
     // No one record may silently complete multiple competing repeating plans,
