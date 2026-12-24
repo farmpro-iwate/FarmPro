@@ -89,6 +89,7 @@ export function PaidPlanApplicationPage() {
   const [bankSubmitting, setBankSubmitting] = useState(false);
   const [bankMessage, setBankMessage] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
   const authUser = getStoredAuthUser();
+  const canUseLegacyBilling = Boolean(authUser && authUser.loginMethod !== 'line' && typeof authUser.email === 'string' && authUser.email.trim());
 
   useEffect(() => {
     const token = getAuthToken();
@@ -118,15 +119,13 @@ export function PaidPlanApplicationPage() {
   }), [isCard, offer]);
 
   const cardPaymentUrl = useMemo(() => {
-    if (!authUser) return '';
+    if (!authUser || !canUseLegacyBilling) return '';
     const url = new URL(stripePaymentLinks[planId]);
     url.searchParams.set('client_reference_id', authUser.id);
-    // LINE-only users do not have a verified billing email yet.
-    // Never prefill Stripe with an invented or unverified address.
     if (authUser.email) url.searchParams.set('locked_prefilled_email', authUser.email);
     return url.toString();
-  }, [authUser, planId]);
-  const canProceed = agreedTerms && confirmedPrice && Boolean(authUser) && (!isCard || Boolean(cardPaymentUrl));
+  }, [authUser, planId, canUseLegacyBilling]);
+  const canProceed = agreedTerms && confirmedPrice && canUseLegacyBilling && (!isCard || Boolean(cardPaymentUrl));
 
   const activeSubscription = currentSubscription?.subscription;
   const currentPlan = currentSubscription?.plan ?? authUser?.plan ?? 'free';
@@ -286,6 +285,9 @@ export function PaidPlanApplicationPage() {
                     </Button>
                   </>
                 )}
+                {authUser && !canUseLegacyBilling && (
+                  <Alert severity="info">LINE登録の有料プラン申込みは準備中です。現在はFreeをご利用ください。</Alert>
+                )}
                 {isCard ? (
                   <Button component="a" href={canProceed ? cardPaymentUrl : undefined} target={canProceed ? '_blank' : undefined} rel={canProceed ? 'noopener noreferrer' : undefined} variant="contained" size="large" disabled={!canProceed} fullWidth>Stripeでカード払いへ進む</Button>
                 ) : (
@@ -294,7 +296,7 @@ export function PaidPlanApplicationPage() {
                   </Button>
                 )}
                 {bankMessage && <Alert severity={bankMessage.severity}>{bankMessage.text}</Alert>}
-                {!canProceed && authUser && <Typography color="text.secondary">上の2つの確認にチェックすると進めます。</Typography>}
+                {!canProceed && authUser && canUseLegacyBilling && <Typography color="text.secondary">上の2つの確認にチェックすると進めます。</Typography>}
               </Stack>
             </CardContent>
           </Card>

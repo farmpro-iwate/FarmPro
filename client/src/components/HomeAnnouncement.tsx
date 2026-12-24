@@ -13,8 +13,15 @@ export function HomeAnnouncement() {
           <Box aria-hidden="true" sx={{ display: 'grid', placeItems: 'center', flexShrink: 0, width: 28, height: 28, color: '#1565c0' }}>
             <QrCode2Rounded sx={{ fontSize: 26 }} />
           </Box>
-          <Typography component="h3" variant="subtitle1" fontWeight={700} sx={{ color: '#1565c0', lineHeight: 1.45 }}>QR管理を開始しました</Typography>
+          <Typography component="h3" variant="subtitle1" fontWeight={700} sx={{ color: '#1565c0', lineHeight: 1.45 }}>飼料QR管理を追加しました</Typography>
         </Stack>
+        <Typography sx={{ color: '#20334b', lineHeight: 1.6 }}>
+          飼料ごとのQRを発行・印刷し、保管場所に掲示。スマホで読み取ると在庫確認・入庫・出庫の登録ができます。
+        </Typography>
+        <Typography variant="body2" fontWeight={700} sx={{ color: '#34485f' }}>
+          既存のQR管理オプションに追加料金なしで含まれます。
+        </Typography>
+        <Typography component="h3" variant="subtitle1" fontWeight={700} sx={{ color: '#1565c0', lineHeight: 1.45, pt: 1 }}>QR管理を開始しました</Typography>
         <Typography sx={{ color: '#20334b', lineHeight: 1.6 }}>
           牛房のQRをスマホで読み取ると、牛房の一覧から牛を選んでカルテを開けます。
         </Typography>

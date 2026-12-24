@@ -192,3 +192,14 @@ describe('FeedInventoryForm', () => {
     expect(createFeedInventory).not.toHaveBeenCalled();
   });
 });
+
+
+it('rejects direct QR inventory navigation without a verified in-memory draft',()=>{
+  const create=vi.spyOn(inventoryApi,'createFeedInventory');
+  render(<MemoryRouter initialEntries={['/feed-inventory/new?source=feed-qr&feedName=別飼料']}><FeedInventoryForm/></MemoryRouter>);
+  expect(screen.getByText(/有効な飼料QRの照合結果がありません/)).toBeInTheDocument();
+  expect(screen.queryByRole('button',{name:'入庫と経費を登録'})).not.toBeInTheDocument();
+  expect(create).not.toHaveBeenCalled();
+  cleanup();
+  create.mockRestore();
+});

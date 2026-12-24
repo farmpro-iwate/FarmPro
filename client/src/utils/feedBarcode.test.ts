@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFeedBarcode, resolveFeedBarcode } from './feedBarcode';
+import { displayFeedBarcode, parseFeedBarcode, parseManualFeedBarcode, resolveFeedBarcode } from './feedBarcode';
 import { decodeFeedBarcodeFrame, decodeFeedBarcodeLine } from './feedBarcodeDecoder';
 
 // Standard black/white EAN modules. Independent from the decoder's run tables.
@@ -58,5 +58,86 @@ describe('feed JAN', () => {
     const other = pixels('4006381333931');
     expect(decodeFeedBarcodeFrame(frame([...line, ...other]))).toBeNull();
     expect(decodeFeedBarcodeFrame(frame(Array(400).fill(230)))).toBeNull();
+  });
+});
+
+ // Independent Code 39 symbol widths used by commercial label printers.
+function code39Pixels(text: string, narrow=3, wide=7, bordered=false) {
+  const patterns: Record<string,string> = {
+    '*':'nwnnwnwnn','3':'wnwwnnnnn','2':'nnwwnnnnw','4':'nnnwwnnnw',
+    '8':'wnnwnnwnn','0':'nnnwwnwnn','1':'wnnwnnnnw','A':'wnnnnwnnw',
+    'B':'nnwnnwnnw','C':'wnwnnwnnn','9':'nnwwnnwnn'
+  };
+  const quiet=Array(narrow*10).fill(240);
+  const body=[...text].flatMap((char,i)=>[
+    ...[...patterns[char]].flatMap((size,j)=>Array(size==='w'?wide:narrow).fill(j%2===0?20:240)),
+    ...(i<text.length-1?Array(narrow).fill(240):[])]);
+  return bordered ? [...Array(narrow*3).fill(20),...quiet,...body,...quiet,...Array(narrow*3).fill(20)] : [...quiet,...body,...quiet];
+}
+describe('manufacturer Code 39 on feed bags', () => {
+  it('separates explicitly marked manufacturer codes from JAN; manual bare code requires explicit format', () => {
+    expect(parseFeedBarcode('*322248*')).toBe('CODE39:322248');
+    expect(parseFeedBarcode('＊３２２２４８＊')).toBe('CODE39:322248');
+    expect(parseFeedBarcode('322248')).toBeNull();
+    expect(parseManualFeedBarcode('322248','code39')).toBe('CODE39:322248');
+    expect(displayFeedBarcode('CODE39:322248')).toBe('*322248*');
+    expect(parseFeedBarcode('CODE39:00000017')).not.toBe(parseFeedBarcode('00000017'));
+    expect(parseFeedBarcode('*A*B*')).toBeNull();
+    expect(parseFeedBarcode('CODE39:ABC ')).toBeNull();
+    expect(parseFeedBarcode('https://example.com')).toBeNull();
+    expect(parseFeedBarcode('4901234567890')).toBeNull();
+    expect(resolveFeedBarcode('CODE39:00000017',[{id:1,name:'JAN',active:true,barcode:'00000017'}])).toEqual({status:'missing'});
+  });
+  it.each([2,3,4,6])('decodes the photographed code and box border at %spx narrow modules', narrow => {
+    const row=code39Pixels('*322248*',narrow,Math.round(narrow*2.5),true);
+    expect(decodeFeedBarcodeLine(row)).toEqual(['CODE39:322248']);
+    expect(decodeFeedBarcodeLine(row.slice().reverse())).toEqual(['CODE39:322248']);
+    expect(decodeFeedBarcodeFrame(frame(row))).toBe('CODE39:322248');
+    expect(decodeFeedBarcodeFrame(frame(row,true))).toBe('CODE39:322248');
+  });
+  it('keeps leading zeros and letters, rejects missing start/stop, low contrast and competing barcode', () => {
+    const row=code39Pixels('*00ABC123*');
+    expect(decodeFeedBarcodeLine(row)).toEqual(['CODE39:00ABC123']);
+    expect(decodeFeedBarcodeLine(code39Pixels('322248*'))).toEqual([]);
+    expect(decodeFeedBarcodeLine(code39Pixels('*322248'))).toEqual([]);
+    expect(decodeFeedBarcodeFrame(frame(row.map(v=>v<100?100:130)))).toBeNull();
+    expect(decodeFeedBarcodeFrame(frame([...row,...pixels('4901234567894')]))).toBeNull();
+  });
+});
+
+
+// Exercise the print conditions that occur naturally on feed sacks: off-centre
+// short labels, diagonal perspective, local shadows, blur and pixel-level noise.
+function imperfectCode39Frame(slope: number, shadow: number, blur: number, shift: number, text='*322248*') {
+  const line=code39Pixels(text,3,8);
+  const width=line.length+160,height=260,data=new Uint8ClampedArray(width*height*4);
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++){
+    const sx=x-80, sy=y-height/2-slope*(x-width/2)-shift;
+    const get=(q:number)=>Math.abs(sy)<=24?(line[q]??240):240;
+    const v=(get(sx)*(1-blur)+blur*(get(sx-1)+get(sx+1))/2)*
+      (1-shadow*(0.5+0.5*Math.cos(x/width*Math.PI*2)))+((x*71+y*137)%17)-8;
+    const i=(y*width+x)*4;
+    data[i]=data[i+1]=data[i+2]=v;data[i+3]=255;
+  }
+  return {width,height,data};
+}
+describe('feed sack camera precision', () => {
+  it('recovers Code 39 in 90 slanted, shadowed, blurred and off-centre conditions', () => {
+    for (const slope of [0,0.14,-0.14,0.28,-0.28])
+      for (const shadow of [0,0.55,0.7])
+        for (const blur of [0,0.35])
+          for (const shift of [-40,0,40])
+            expect(decodeFeedBarcodeFrame(imperfectCode39Frame(slope,shadow,blur,shift)),
+              `slope=${slope}, shadow=${shadow}, blur=${blur}, shift=${shift}`).toBe('CODE39:322248');
+  }, 20000);
+  it('does not guess a distorted partial label or a random texture', () => {
+    expect(decodeFeedBarcodeFrame(imperfectCode39Frame(0.28,0.7,0.35,0,'*322248'))).toBeNull();
+    const width=420,height=240,data=new Uint8ClampedArray(width*height*4);
+    let state=523;
+    for(let i=0;i<data.length;i+=4) {
+      state=(Math.imul(state,1664525)+1013904223)>>>0;
+      data[i]=data[i+1]=data[i+2]=state>>>24;data[i+3]=255;
+    }
+    expect(decodeFeedBarcodeFrame({width,height,data})).toBeNull();
   });
 });

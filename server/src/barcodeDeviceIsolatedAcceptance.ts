@@ -23,7 +23,7 @@ if (!password || password.length < 20) throw new Error('BARCODE_DEVICE_FIXTURE_P
 process.env.FARMPRO_AUTH_SECRET = crypto.randomBytes(48).toString('hex');
 
 const {createUser, authenticate} = await import('./authStore');
-const {syncMasterRecord} = await import('./masterRecordSyncStore');
+const {syncMasterRecord, listSyncedMasterRecords} = await import('./masterRecordSyncStore');
 const {runWithFarm} = await import('./farmContext');
 const fixture = {farmId:'farm-barcode-device-test',farmName:'バーコード試験農場（架空）',name:'バーコード試験',email:'barcode-test@example.invalid',role:'owner' as const,plan:'standard' as const};
 let users: unknown;
@@ -41,6 +41,24 @@ if (users === undefined) {
     await syncMasterRecord('fixture-feed-assigned',{id:'fixture-feed-assigned',category:'feed',name:'試験飼料（JAN登録済み）',barcode:'00000017',active:true});
   });
 }
+// Seven dedicated synthetic masters permit a physical 6+1 print check.
+await runWithFarm(fixture.farmId, async () => {
+  const existing = await listSyncedMasterRecords();
+  for (let i = 1; i <= 7; i++) {
+    const suffix = String(i).padStart(2, '0');
+    const id = 'fixture-feed-batch-print-' + suffix;
+    const name = '一覧印刷試験飼料 ' + suffix;
+    const rows = existing.filter(row => row.id === id);
+    if (rows.length) {
+      if (rows.length !== 1 || rows[0].category !== 'feed' || rows[0].name !== name ||
+          rows[0].active !== true || rows[0].deletedAt) throw new Error('BATCH_PRINT_FIXTURE_MISMATCH');
+      continue;
+    }
+    const now = new Date().toISOString();
+    await syncMasterRecord(id, { id, category: 'feed', name, active: true, createdAt: now, updatedAt: now, cloudUpdatedAt: now }, { createOnly: true });
+  }
+});
+console.log('FEED_QR_BATCH_FIXTURE_READY: seven synthetic print masters');
 // Enable QR parsing/label issuance only for this already verified synthetic farm.
 process.env.FARMPRO_QR_PILOT_FARM_ID = fixture.farmId;
 process.env.FARMPRO_QR_PILOT_UNTIL = new Date(Date.now() + 30*24*60*60*1000).toISOString();

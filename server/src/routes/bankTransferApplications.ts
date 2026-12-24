@@ -5,7 +5,7 @@ import {
   listBankTransferApplications,
   type BankTransferPlanId,
 } from '../bankTransferApplicationStore';
-import { updateUserPlanById } from '../authStore';
+import { canStartLegacyPaidPlan, updateUserPlanById } from '../authStore';
 import { sendBankTransferApplicationEmails } from '../emailSender';
 import { requireOperator } from '../operatorAccess';
 
@@ -60,11 +60,15 @@ bankTransferApplicationsRouter.post('/:id/activate', requireOperator, async (req
       return;
     }
 
-    await updateUserPlanById(application.userId, application.plan);
+    await updateUserPlanById(application.userId, application.plan, { requireLegacyBillingEmail: true });
     const result = await activateBankTransferApplication(application.id, operator.email);
     res.json(result);
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
+    if (code === 'BILLING_EMAIL_REQUIRED') {
+      res.status(409).json({ code, message: '請求先メール未確認のLINE申込は有効化できません。個別確認が必要です。' });
+      return;
+    }
     if (code === 'USER_NOT_FOUND') {
       res.status(404).json({ message: '対象の利用者が見つかりません' });
       return;
@@ -90,6 +94,11 @@ bankTransferApplicationsRouter.post('/', async (req, res) => {
   const user = res.locals.authUser;
   if (!user) {
     res.status(401).json({ message: 'ログインが必要です' });
+    return;
+  }
+
+  if (!canStartLegacyPaidPlan(user)) {
+    res.status(409).json({ code: 'BILLING_EMAIL_REQUIRED', message: 'LINE登録の有料プラン申込みは準備中です。現在はFreeをご利用ください。' });
     return;
   }
 

@@ -207,13 +207,22 @@ export async function updateUserPasswordById(userIdInput: string, password: stri
   return safeUser(updatedUser);
 }
 
-export async function updateUserPlan(emailInput: string, planInput: string) {
+// LINE accounts require a separate, verified billing identity. Until that flow
+// is implemented, they must not enter the legacy email-based payment path.
+export function canStartLegacyPaidPlan(user: { email?: unknown; loginMethod?: unknown }): boolean {
+  return user.loginMethod !== 'line' && typeof user.email === 'string' && user.email.trim().length > 0;
+}
+
+type PlanUpdateOptions = { requireLegacyBillingEmail?: boolean };
+
+export async function updateUserPlan(emailInput: string, planInput: string, options: PlanUpdateOptions = {}) {
   const users = await ensureDefaultUser();
   const email = normalizeEmail(emailInput);
   const plan = assertPlan(planInput.trim().toLowerCase());
   const index = users.findIndex((item) => (typeof item.email === 'string' ? item.email.toLowerCase() : '') === email);
   if (index < 0) throw new Error('USER_NOT_FOUND');
 
+  if (options.requireLegacyBillingEmail && !canStartLegacyPaidPlan(users[index])) throw new Error('BILLING_EMAIL_REQUIRED');
   const updatedUser: FarmProUser = { ...users[index], plan };
   const updatedUsers = [...users];
   updatedUsers[index] = updatedUser;
@@ -227,12 +236,13 @@ export async function updateUserPlan(emailInput: string, planInput: string) {
   return safeUser(updatedUser);
 }
 
-export async function updateUserPlanById(userIdInput: string, planInput: string) {
+export async function updateUserPlanById(userIdInput: string, planInput: string, options: PlanUpdateOptions = {}) {
   const users = await ensureDefaultUser();
   const userId = userIdInput.trim();
   const plan = assertPlan(planInput.trim().toLowerCase());
   const index = users.findIndex((item) => item.id === userId);
   if (index < 0) throw new Error('USER_NOT_FOUND');
+  if (options.requireLegacyBillingEmail && !canStartLegacyPaidPlan(users[index])) throw new Error('BILLING_EMAIL_REQUIRED');
 
   const updatedUser: FarmProUser = { ...users[index], plan };
   const updatedUsers = [...users];
