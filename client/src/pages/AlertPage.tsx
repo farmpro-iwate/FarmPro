@@ -19,6 +19,7 @@ import {
 } from '@mui/material';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
+import { marketPreparationDestination } from '../utils/marketPreparationDestination';
 import { scheduleDestination } from '../utils/scheduleDestination';
 import { getScheduleCalvingEvidence } from '../services/scheduleCalvingEvidence';
 import { getScheduleList } from '../services/scheduleApi';
@@ -36,7 +37,7 @@ import { getCattleList } from '../services/api';
 import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { cattlePlanDestination, localCattlePlanToday } from '../utils/cattleBreedingPlans';
 import { breedingPlanDaysUntil, breedingPlanDate } from '../utils/breedingPlans';
-import { datedAlertDays, isDatedAlertVisible, marketPreparation, projectDatedBreedingAlerts } from '../../../server/src/shared/alertRules';
+import { datedAlertDays, isDatedAlertVisible, projectMarketPreparation, projectDatedBreedingAlerts } from '../../../server/src/shared/alertRules';
 export { isDatedAlertVisible } from '../../../server/src/shared/alertRules';
 import { getFarmSettingsForPageOpen } from '../services/settingsApi';
 import { homeCattleBreedingPlans, homeBreedingAttentionCount } from '../utils/homeBreedingAttention';
@@ -267,10 +268,9 @@ export function AlertPage() {
         if (completedPlanIds.has(String(row.id))) continue;
         if (row.status !== '出荷予定' || !isDate(row.shippingPlanDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
-        const days = datedAlertDays(row.shippingPlanDate, asOf);
-        if (days === null) continue;
-        const preparation = marketPreparation(days);
+        const preparation = projectMarketPreparation(row, ledger, { treatments: treatmentData }, asOf);
         if (!preparation) continue;
+        const { days } = preparation;
 
         const targetNumber = String(row.targetNumber || '').trim();
         const targetName = String(row.targetName || '').trim();
@@ -285,7 +285,7 @@ export function AlertPage() {
           title: preparation.title,
           target,
           note: market,
-          link: '/market-shipping-plan',
+          link: marketPreparationDestination(preparation),
           days
         });
       }

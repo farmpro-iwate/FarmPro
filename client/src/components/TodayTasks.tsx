@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Stack } from '@mui/material';
 import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
+import { projectMarketPreparation } from '../../../server/src/shared/alertRules';
+import { marketPreparationDestination } from '../utils/marketPreparationDestination';
 import { scheduleDestination } from '../utils/scheduleDestination';
 import { getScheduleCalvingEvidence } from '../services/scheduleCalvingEvidence';
 import { getBreedingList } from '../services/breedingApi';
@@ -43,26 +45,6 @@ function localDateText(now = new Date()) {
 
 function dateStatus(value?: string, title = '') {
   return value ? homeTaskStatus(String(value).slice(0, 10), localDateText(), title) || '' : '';
-}
-
-function daysUntil(value?: string) {
-  if (!value) return null;
-  const today = new Date(`${localDateText()}T00:00:00`);
-  const target = new Date(`${String(value).slice(0, 10)}T00:00:00`);
-  if (Number.isNaN(target.getTime())) return null;
-  return Math.ceil((target.getTime() - today.getTime()) / 86400000);
-}
-
-function marketPreparation(days: number) {
-  if (days > 30 || days < -7) return null;
-  if (days >= 29) return { label: '出荷候補確認', status: `市場まで${days}日` };
-  if (days >= 22) return { label: '削蹄確認', status: `市場まで${days}日` };
-  if (days >= 15) return { label: 'ワクチン・治療歴確認', status: `市場まで${days}日` };
-  if (days >= 8) return { label: '体重確認', status: `市場まで${days}日` };
-  if (days >= 4) return { label: '耳標・個体識別番号確認', status: `市場まで${days}日` };
-  if (days >= 1) return { label: '搬出準備', status: `市場まで${days}日` };
-  if (days === 0) return { label: '市場出荷', status: '今日' };
-  return { label: '市場出荷状況を確認', status: '要対応' };
 }
 
 function taskColor(status: string) {
@@ -224,9 +206,7 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, bre
         if (completedPlanIds.has(String(row.id))) return;
         if (row.status !== '出荷予定') return;
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) return;
-        const remainingDays = daysUntil(row.shippingPlanDate);
-        if (remainingDays === null) return;
-        const preparation = marketPreparation(remainingDays);
+        const preparation = projectMarketPreparation(row, ledger, { treatments: treatmentRows }, asOf);
         if (!preparation) return;
         const { targetNumber, targetName } = resolveMarketTaskTarget(row, calves);
         const numberAndName = [targetNumber, targetName].filter(Boolean).join(' ');
@@ -234,10 +214,10 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, bre
         const date = String(row.shippingPlanDate || '').slice(0, 10);
         result.push({
           id: `market-${row.id}`,
-          label: preparation.label,
+          label: preparation.title,
           target: `${numberAndName || '対象未登録'}　${market}`,
-          status: preparation.status,
-          link: '/market-shipping-plan',
+          status: preparation.days > 0 ? `市場まで${preparation.days}日` : preparation.days === 0 ? '今日' : '要対応',
+          link: marketPreparationDestination(preparation),
           targetNumber,
           targetName,
           plannedDate: date,

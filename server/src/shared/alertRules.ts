@@ -1,3 +1,4 @@
+import { animalExecutionEvidence, resolveScheduleAnimal, type ScheduleLedger, type ScheduleEvidence } from './scheduleCompletion';
 import { breedingPlanDate, breedingPlanDaysUntil, projectBreedingPlans, type BreedingPlanRecord, type BreedingPlanKind } from './breedingPlans';
 
 export type DatedAlertSettings = {
@@ -17,7 +18,7 @@ export function isDatedAlertVisible(days: number | null, leadDays: number): bool
   return days !== null && days >= -7 && days <= leadDays;
 }
 
-export function marketPreparation(days: number) {
+function marketPreparation(days: number) {
   if (!isDatedAlertVisible(days, 30)) return null;
   if (days >= 29) return { title: '出荷候補確認', level: 'info' as const };
   if (days >= 22) return { title: '削蹄確認', level: 'info' as const };
@@ -29,6 +30,37 @@ export function marketPreparation(days: number) {
   return { title: '市場出荷状況を確認', level: 'danger' as const };
 }
 
+
+/** Market checkpoints share one projection across home, alerts and push.
+ * A completed operation can satisfy its checkpoint only in this market's
+ * existing 30-day preparation window. No stored plan/record is changed.
+ * Other review checkpoints need their own explicit confirmation evidence. */
+export function projectMarketPreparation(row: Readonly<Record<string, any>>, ledger: ScheduleLedger, evidence: ScheduleEvidence, today: string) {
+  if (row.deletedAt || row.status !== '出荷予定') return null;
+  const marketDate = breedingPlanDate(row.shippingPlanDate);
+  const days = datedAlertDays(marketDate, today);
+  if (!marketDate || days === null) return null;
+  const stage = marketPreparation(days);
+  if (!stage) return null;
+  const target = resolveScheduleAnimal(row, ledger);
+  if (stage.title === '削蹄確認' && target) {
+    const valid = animalExecutionEvidence(row, 'hoof', ledger, evidence, today)
+      .filter(entry => {
+        const date = breedingPlanDate(entry.row.treatmentDate);
+        const distance = date ? breedingPlanDaysUntil(marketDate, date) : null;
+        return distance !== null && distance >= 0 && distance <= 30;
+      });
+    const latest = valid.reduce((date, entry) => entry.date > date ? entry.date : date, '');
+    const last = valid.filter(entry => entry.date === latest);
+    // Do not hide a checkpoint when evidence is incomplete or when the
+    // latest hoof record contains an open issue (including same-day conflict).
+    if (last.length && last.every(({ row: actual }) =>
+      actual.hoofAbnormality !== '異常あり' &&
+      (actual.progress === '回復' || (!actual.progress && actual.hoofAbnormality === '異常なし')) &&
+      !actual.nextScheduledDate)) return null;
+  }
+  return { ...stage, days, target };
+}
 
 /** One identified cycle; no record writes, no inference from a name. The
  * general alert list and the daily worker use exactly the same dated items.

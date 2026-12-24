@@ -157,6 +157,13 @@ function validExecution(action: Action, entry: Evidence, target: {kind: Kind; an
   const actual = resolveScheduleAnimal(actualRow,ledger);
   return actual?.kind === target.kind && actual.animal === target.animal;
 }
+/** Actual execution evidence for a specific animal and action, independent of
+ * whether the operation originated from a manually registered schedule. */
+export function animalExecutionEvidence(plan: Row, action: Action, ledger: ScheduleLedger, evidence: ScheduleEvidence, asOf: string) {
+  const target = resolveScheduleAnimal(plan, ledger), today = day(asOf);
+  if (!target || !today) return [];
+  return evidenceFor(action, evidence, target.animal).filter(entry => validExecution(action, entry, target, ledger, today));
+}
 export function historicalScheduleCandidates(plan: Row, schedules: readonly Row[], ledger: ScheduleLedger, evidence: ScheduleEvidence, asOf: string) {
   const action = scheduleAction(plan), target = resolveScheduleAnimal(plan,ledger), today = day(asOf);
   if (!action || action === 'weaning' || !target || !today || !isPendingSchedule(plan) ||

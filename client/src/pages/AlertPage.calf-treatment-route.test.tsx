@@ -32,7 +32,29 @@ describe('calf treatment alert route', () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('shares market hoof completion and exact calf navigation with home', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 24, 12));
+    const birthday = '2026-04-23';
+    vi.mocked(salesApi.getSalesList).mockResolvedValue(['8765','9999'].map((number, i) => ({
+      id: String(i), status: '出荷予定', targetType: '子牛', targetNumber: number, targetName: `架空牛${i}`,
+      birthday, shippingPlanDate: '2027-01-20',
+    })) as any);
+    vi.spyOn(calfApi, 'getCalfList').mockResolvedValue(['8765','9999'].map((number, i) => ({
+      id: 90 + i, calfNumber: number, name: `架空牛${i}`, birthday,
+    })) as any);
+    vi.spyOn(treatmentApi, 'getTreatmentList').mockResolvedValue([{
+      id: 'hoof-actual', targetNumber: '8765', recordType: '削蹄', treatmentDate: '2026-12-23', progress: '回復',
+    }] as any);
+    render(<MemoryRouter><AlertPage /></MemoryRouter>);
+    const link = await screen.findByRole('link', { name: '開く' });
+    expect(link).toHaveAttribute('href', '/calves/91');
+    expect(screen.queryByText(/8765/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/9999/).length).toBeGreaterThan(0);
   });
 
   it('opens the calf chart instead of the treatment history for an active calf treatment', async () => {
