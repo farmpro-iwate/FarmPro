@@ -2,7 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Stack } from '@mui/material';
 import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
-import { projectMarketPreparation } from '../../../server/src/shared/alertRules';
+import { hasProcedureOutcome } from '../../../server/src/shared/procedureCare';
+import { procedureCareDestination } from '../utils/procedureCareDestination';
+import { projectMarketPreparation, projectProcedureCare } from '../../../server/src/shared/alertRules';
 import { marketPreparationDestination } from '../utils/marketPreparationDestination';
 import { scheduleDestination } from '../utils/scheduleDestination';
 import { getScheduleCalvingEvidence } from '../services/scheduleCalvingEvidence';
@@ -136,6 +138,11 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, bre
       });
       (vaccines as Row[]).forEach((row) => {
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) return;
+        for (const alert of projectProcedureCare(row, ledger, {treatments, vaccines}, asOf, true)) {
+          const status = alert.kind === 'health' ? (alert.days !== null ? dateStatus(alert.date) || '注意' : '注意') : dateStatus(alert.date);
+          if (status) result.push({id:'v-care-'+row.id+'-'+alert.kind,label:alert.title,target:row.targetName || row.targetNumber || '-',status,
+            link:procedureCareDestination(row,ledger,alert.kind,true,'/'),targetNumber:row.targetNumber,targetName:row.targetName,plannedDate:alert.kind === 'next' || alert.days !== null && dateStatus(alert.date) ? alert.date : ''});
+        }
         const status = row.status === '接種済み' ? '' : dateStatus(row.nextDueDate);
         const targetNumber = String(row.targetNumber || '').trim();
         const targetName = String(row.targetName || '').trim();
@@ -188,7 +195,12 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, bre
         const followUpCompleted = followUpAlreadyCompleted(row, treatmentRows);
         const treatmentStatus = dateStatus(row.nextScheduledDate || row.treatmentDate);
 
-        if ((row.progress === '治療中' || row.progress === '要再診') && !followUpCompleted && !isTreatmentRecovered(row, treatmentRows) && treatmentStatus) result.push({
+        for (const alert of projectProcedureCare(row, ledger, {treatments, vaccines}, asOf)) {
+          const status = alert.kind === 'health' ? (alert.days !== null ? dateStatus(alert.date) || '注意' : '注意') : dateStatus(alert.date);
+          if (status) result.push({id:'t-care-'+row.id+'-'+alert.kind,label:alert.title,target:targetName || targetNumber || '-',status,
+            link:procedureCareDestination(row,ledger,alert.kind,false,'/'),targetNumber,targetName,plannedDate:alert.kind === 'next' || alert.days !== null && dateStatus(alert.date) ? alert.date : ''});
+        }
+        if (!hasProcedureOutcome(row) && (row.progress === '治療中' || row.progress === '要再診') && !followUpCompleted && !isTreatmentRecovered(row, treatmentRows) && treatmentStatus) result.push({
           id: `t-${row.id}`,
           label: row.progress,
           target: targetName || targetNumber || '-',

@@ -9,6 +9,8 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { Schedule } from '../types/schedule';
 import { deleteSchedule, getScheduleList } from '../services/scheduleApi';
 import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
+import { projectProcedureCare } from '../../../server/src/shared/alertRules';
+import { procedureCareDestination } from '../utils/procedureCareDestination';
 import { scheduleDestination } from '../utils/scheduleDestination';
 import { getTreatmentList } from '../services/treatmentApi';
 import { getVaccineList } from '../services/vaccineApi';
@@ -64,6 +66,7 @@ function buildExecuteUrl(item: Schedule): string {
 export function ScheduleList() {
   const [completionIds, setCompletionIds] = useState<Set<string>>(new Set());
   const [ledger, setLedger] = useState<Parameters<typeof scheduleDestination>[1]>({ cattle: [], calves: [] });
+  const [procedurePlans,setProcedurePlans] = useState<{id:string;title:string;target:string;date:string;link:string}[]>([]);
   const [items, setItems] = useState<Schedule[]>([]);
   const [stoppedScheduleIds, setStoppedScheduleIds] = useState<Set<number>>(new Set());
   const [includeStopped, setIncludeStopped] = useState(false);
@@ -93,6 +96,12 @@ export function ScheduleList() {
     setLedger(ledger);
     const completed = completedScheduleIds(scheduleItems, ledger, { treatments, vaccines, ...snapshot }, today);
     setCompletionIds(completed);
+    const carePlans = [ ...treatments.map(row => ({row,vaccine:false})), ...vaccines.map(row => ({row,vaccine:true})) ].flatMap(({row,vaccine}) => {
+      if (isLifecycleAlertSuppressed(row,ledger,{asOf:today})) return [];
+      return projectProcedureCare(row,ledger,{treatments,vaccines},today,vaccine).filter(plan => plan.kind === 'health' || plan.days !== null && plan.days >= -7)
+        .map(plan => ({id:(vaccine?'v-':'t-')+row.id+'-'+plan.kind,title:plan.title,target:[row.targetNumber,row.targetName].filter(Boolean).join(' '),date:plan.days===null?'':plan.date,link:procedureCareDestination(row,ledger,plan.kind,vaccine,'/schedules')}));
+    });
+    setProcedurePlans(carePlans);
     setItems(scheduleItems.map(item => completed.has(String(item.id)) ? { ...item, status: '完了' } : item));
     setStoppedScheduleIds(new Set(scheduleItems.filter(item => isPendingSchedule(item) && !completed.has(String(item.id)) &&
       isLifecycleAlertSuppressed(item, ledger, { breeding: isBreedingLifecycleSchedule(item), asOf: today }),
@@ -226,6 +235,13 @@ export function ScheduleList() {
         </CardContent>
       </Card>
 
+      {procedurePlans.length > 0 && <Card variant="outlined"><CardContent><Stack spacing={1}>
+        <Typography variant="h6" fontWeight={800}>処置・接種記録から自動表示される予定</Typography>
+        {procedurePlans.map(plan => <Stack key={plan.id} direction={{xs:'column',sm:'row'}} alignItems={{sm:'center'}} spacing={1}>
+          <Box sx={{flexGrow:1}}><Typography fontWeight={700}>{plan.title}</Typography><Typography color="text.secondary">{plan.target}{plan.date ? '　'+plan.date : '　継続中'}</Typography></Box>
+          <Button component={RouterLink} to={plan.link} variant="outlined">開く</Button>
+        </Stack>)}
+      </Stack></CardContent></Card>}
       {searchOpen && (
         <Card>
           <CardContent sx={{ py: 1.5 }}>

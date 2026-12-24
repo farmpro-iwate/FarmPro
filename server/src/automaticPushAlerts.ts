@@ -3,7 +3,8 @@ import { atomicWrite, lifecycleLock, runtimeRoot, strictRead } from './accountLi
 import { runWithFarm } from './farmContext';
 import { completedScheduleIds, isPendingSchedule } from './shared/scheduleCompletion';
 import { readFarmAlertInputs } from './alertInputs';
-import { datedAlertDays, isDatedAlertVisible, projectMarketPreparation, projectDatedBreedingAlerts } from './shared/alertRules';
+import { datedAlertDays, isDatedAlertVisible, projectMarketPreparation, projectDatedBreedingAlerts, projectProcedureCare } from './shared/alertRules';
+import { hasProcedureOutcome } from './shared/procedureCare';
 import { isTreatmentRecovered } from './shared/treatmentRecovery';
 import { findSupersededShippingPlans } from './shared/saleAlertIdentity';
 import { getSubscribedFarmIds, sendPushToFarm } from './routes/pushNotifications';
@@ -83,6 +84,9 @@ export async function collectFarmAlerts(asOf = jstPushDate().date): Promise<Aler
   }
 
   for (const row of vaccines) {
+    if (!isLifecycleAlertSuppressed(row,ledger,{asOf})) for (const alert of projectProcedureCare(row,ledger,{treatments,vaccines},asOf,true)) {
+      if (alert.kind === 'health' || isDatedAlertVisible(alert.days,settings.vaccineDays)) result.push({...alert,id:'v-care-'+row.id+'-'+alert.kind,target:row.targetName || row.targetNumber || ''});
+    }
     if (row.status === '接種済み') continue;
     if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
     const days = datedAlertDays(row.nextDueDate, asOf);
@@ -94,7 +98,10 @@ export async function collectFarmAlerts(asOf = jstPushDate().date): Promise<Aler
 
   for (const row of treatments) {
     if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
-    if ((row.progress === '治療中' || row.progress === '要再診') && !isTreatmentRecovered(row, treatments)) {
+    for (const alert of projectProcedureCare(row,ledger,{treatments,vaccines},asOf)) {
+      if (alert.kind === 'health' || isDatedAlertVisible(alert.days,settings.scheduleDays)) result.push({...alert,id:'t-care-'+row.id+'-'+alert.kind,target:row.targetName || row.targetNumber || ''});
+    }
+    if (!hasProcedureOutcome(row) && (row.progress === '治療中' || row.progress === '要再診') && !isTreatmentRecovered(row, treatments)) {
       result.push({ id: `treatment-${row.id}`, title: row.progress || '治療中',
         target: row.targetName || row.targetNumber || '', days: datedAlertDays(row.treatmentDate, asOf),
         level: row.progress === '要再診' ? 'danger' : 'warning' });

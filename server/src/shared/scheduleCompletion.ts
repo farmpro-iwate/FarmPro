@@ -68,9 +68,9 @@ export function resolveScheduleAnimal(row: Row, ledger: ScheduleLedger): { kind:
   return matches[0];
 }
 
-export type Action = 'castration' | 'hoof' | 'treatment' | 'medication' | 'vaccine' | 'heat' | 'ai' | 'et' | 'pregnancy' | 'calving' | 'weaning' | 'shipping';
+export type Action = 'castration' | 'hoof' | 'dehorn' | 'treatment' | 'medication' | 'vaccine' | 'heat' | 'ai' | 'et' | 'pregnancy' | 'calving' | 'weaning' | 'shipping';
 const labels: Record<string, Action> = {
-  去勢: 'castration', 去勢予定: 'castration', 削蹄: 'hoof', 削蹄予定: 'hoof',
+  去勢: 'castration', 去勢予定: 'castration', 除角: 'dehorn', 除角予定: 'dehorn', 削蹄: 'hoof', 削蹄予定: 'hoof',
   治療: 'treatment', 一般治療: 'treatment', 投薬: 'medication',
   ワクチン: 'vaccine', ワクチン接種: 'vaccine',
   発情確認: 'heat', 次回発情確認: 'heat', 発情予定日: 'heat', 人工授精: 'ai', 種付: 'ai',
@@ -98,15 +98,15 @@ function executionReference(action: Action, row: Row): string {
   return text(row.sourceScheduleId);
 }
 export function treatmentScheduleAction(recordType: unknown): Action | undefined {
-  const actions: Record<string, Action> = { 去勢: 'castration', 削蹄: 'hoof', 治療: 'treatment', 投薬: 'medication' };
+  const actions: Record<string, Action> = { 去勢: 'castration', 除角: 'dehorn', 削蹄: 'hoof', 治療: 'treatment', 投薬: 'medication' };
   return Object.prototype.hasOwnProperty.call(actions, text(recordType)) ? actions[text(recordType)] : undefined;
 }
 function evidenceFor(action: Action, e: ScheduleEvidence, animal: Row): Evidence[] {
   const dated = (rows: readonly Row[] | undefined, key: string, valid: (r: Row) => boolean = () => true) =>
     (rows || []).filter(r => !r.deletedAt && valid(r)).map(row => ({ row, date: day(row[key]) }));
   switch (action) {
-    case 'castration': case 'hoof': case 'treatment': case 'medication':
-      return dated(e.treatments, 'treatmentDate', r => text(r.recordType || '治療') === ({ castration: '去勢', hoof: '削蹄', treatment: '治療', medication: '投薬' }[action]));
+    case 'castration': case 'hoof': case 'dehorn': case 'treatment': case 'medication':
+      return dated(e.treatments, 'treatmentDate', r => text(r.recordType || '治療') === ({ castration: '去勢', hoof: '削蹄', dehorn: '除角', treatment: '治療', medication: '投薬' }[action]));
     case 'vaccine': return dated(e.vaccines, 'vaccinationDate', r => r.status === '接種済み' && !!text(r.vaccineName));
     case 'heat': return dated(e.breedings, 'heatDate');
     case 'ai': return dated(e.breedings, 'inseminationDate', r => r.breedingStatus !== '中止');
@@ -130,7 +130,7 @@ export type HistoricalScheduleEvidence = {
   action: Action; recordKey: string; date: string; dueDate: string; note: string;
 };
 function evidenceKey(action: Action, row: Row): string {
-  const prefix = ['castration','hoof','treatment','medication'].includes(action) ? 'treatment' :
+  const prefix = ['castration','hoof','dehorn','treatment','medication'].includes(action) ? 'treatment' :
     action === 'vaccine' ? 'vaccine' : action === 'shipping' ? 'sale' : '';
   const id = text(row.syncRecordId || row.cloudRecordId || row.id);
   if(action==='pregnancy' && id) return id+'#pregnancy:'+(text(row.pregnancyCheckId)||'initial');
@@ -198,7 +198,7 @@ export function completedScheduleIds(schedules: readonly Row[], ledger: Schedule
       return action && target ? [{ schedule, action, target }] : [];
     });
   for (const { schedule, action, target } of candidates) {
-    const once = action === 'castration' || action === 'weaning';
+    const once = action === 'castration' || action === 'dehorn' || action === 'weaning';
     if (target.kind !== 'calf' && action === 'weaning') continue;
     const birth = day(target.animal.birthday);
     const due = day(schedule.dueDate);

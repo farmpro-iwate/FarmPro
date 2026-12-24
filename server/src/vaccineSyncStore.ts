@@ -11,6 +11,8 @@ export type SyncedVaccineRecord = {
   vaccineCost?: string;
   vaccinationDate?: string;
   nextDueDate?: string;
+  procedureOutcome?: string; priorProcedureReference?: string; nextScheduledDate?: string;
+  progress?: string;
   status?: string;
   note?: string;
   createdAt?: string;

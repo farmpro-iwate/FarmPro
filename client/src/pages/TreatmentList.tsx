@@ -401,6 +401,7 @@ export function TreatmentList() {
             <MenuItem value="予防">予防</MenuItem>
             <MenuItem value="去勢">去勢</MenuItem>
             <MenuItem value="削蹄">削蹄</MenuItem>
+            <MenuItem value="除角">除角</MenuItem>
             <MenuItem value="その他の処置">その他の処置</MenuItem>
           </TextField>
           <TextField label="経過" select value={progress} onChange={(e) => setProgress(e.target.value)} size="small" sx={{ minWidth: 140 }}><MenuItem value="すべて">すべて</MenuItem><MenuItem value="治療中">治療中</MenuItem><MenuItem value="経過観察">経過観察</MenuItem><MenuItem value="様子見">様子見</MenuItem><MenuItem value="回復">回復</MenuItem><MenuItem value="要再診">要再診</MenuItem></TextField>
@@ -436,6 +437,7 @@ export function TreatmentList() {
                 <TableCell><Typography>{item.diagnosis || '-'}</Typography>{item.treatmentProcedure && <Typography variant="caption" color="text.secondary">処置：{item.treatmentProcedure}</Typography>}</TableCell>
                 <TableCell>{item.medicine || '-'}{type === '投薬' && item.dosage && <Typography variant="body2">投薬量：{item.dosage}</Typography>}</TableCell>
                 <TableCell><Stack spacing={0.5} alignItems="flex-start">
+                  {item.procedureOutcome && <Chip size="small" label={`実施後：${item.procedureOutcome}`} />}
                   {item.progress && <Chip size="small" label={item.progress} color={progressColor(item.progress) as any} />}
                   {(syncState.pending || syncState.warning) && <Chip size="small" variant="outlined" color="warning" label={syncState.warning ? '同期の確認が必要' : '未送信'} />}
                 </Stack></TableCell>
@@ -470,7 +472,8 @@ export function TreatmentList() {
             const syncState = getTreatmentSyncStatus(item);
             return <Card key={item.id}><CardContent><Stack spacing={1}>
               <Stack direction="row" justifyContent="space-between" alignItems="flex-start"><Box><Typography fontWeight={800}>{item.targetName}</Typography><Typography variant="body2" color="text.secondary">{formatTemporaryCalfNumber(item.targetNumber)}</Typography></Box><Stack spacing={0.5} alignItems="flex-end">
-                {item.progress && <Chip size="small" label={item.progress} color={progressColor(item.progress) as any} />}
+                {item.procedureOutcome && <Chip size="small" label={`実施後：${item.procedureOutcome}`} />}
+                  {item.progress && <Chip size="small" label={item.progress} color={progressColor(item.progress) as any} />}
                 {(syncState.pending || syncState.warning) && <Chip size="small" variant="outlined" color="warning" label={syncState.warning ? '同期の確認が必要' : '未送信'} />}
               </Stack></Stack>
               <Stack direction="row" spacing={1} alignItems="center"><Typography><b>区分：</b></Typography><Chip size="small" label={item.recordType || '治療'} color={recordTypeColor(item.recordType || '治療') as any} /></Stack>

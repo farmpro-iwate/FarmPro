@@ -11,8 +11,8 @@ export function scheduleDestination(row: Row, ledger: ScheduleLedger, returnTo: 
   const id = encodeURIComponent(String(target.animal.id));
   const card = target.kind === 'calf' ? `/calves/${id}` : `/cattle/${id}`;
   const action = scheduleAction(row);
-  if (action && ['castration', 'hoof', 'treatment', 'medication'].includes(action)) {
-    const recordType = { castration: '去勢', hoof: '削蹄', treatment: '治療', medication: '投薬' }[action as 'castration' | 'hoof' | 'treatment' | 'medication'];
+  if (action && ['castration', 'hoof', 'dehorn', 'treatment', 'medication'].includes(action)) {
+    const recordType = { castration: '去勢', hoof: '削蹄', dehorn: '除角', treatment: '治療', medication: '投薬' }[action as 'castration' | 'hoof' | 'dehorn' | 'treatment' | 'medication'];
     const number = String(target.kind === 'calf' ? target.animal.calfNumber || '' : target.animal.earTag || '');
     if (number) return `/treatments/new?${new URLSearchParams({
       [target.kind === 'calf' ? 'calfId' : 'cattleId']: String(target.animal.id),

@@ -31,13 +31,15 @@ import { findSupersededShippingPlans } from '../utils/saleSupersededPlans';
 import { getCalfList } from '../services/calfApi';
 import { getAlertSettings } from '../services/alertSettings';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
+import { hasProcedureOutcome } from '../../../server/src/shared/procedureCare';
+import { procedureCareDestination } from '../utils/procedureCareDestination';
 import { isTreatmentRecovered } from '../utils/treatmentRecovery';
 
 import { getCattleList } from '../services/api';
 import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { cattlePlanDestination, localCattlePlanToday } from '../utils/cattleBreedingPlans';
 import { breedingPlanDaysUntil, breedingPlanDate } from '../utils/breedingPlans';
-import { datedAlertDays, isDatedAlertVisible, projectMarketPreparation, projectDatedBreedingAlerts } from '../../../server/src/shared/alertRules';
+import { datedAlertDays, isDatedAlertVisible, projectMarketPreparation, projectDatedBreedingAlerts, projectProcedureCare } from '../../../server/src/shared/alertRules';
 export { isDatedAlertVisible } from '../../../server/src/shared/alertRules';
 import { getFarmSettingsForPageOpen } from '../services/settingsApi';
 import { homeCattleBreedingPlans, homeBreedingAttentionCount } from '../utils/homeBreedingAttention';
@@ -190,6 +192,9 @@ export function AlertPage() {
       }
 
       for (const row of vaccineData as AnyRow[]) {
+        if (!isLifecycleAlertSuppressed(row, ledger, {asOf})) for (const alert of projectProcedureCare(row,ledger,{treatments:treatmentData,vaccines:vaccineData},asOf,true)) {
+          if (alert.kind === 'health' || isDatedAlertVisible(alert.days,alertSettings.vaccineDays)) result.push({ ...alert,id:'v-care-'+row.id+'-'+alert.kind,category:'ワクチン',target:row.targetName || row.targetNumber || '',note:'',link:procedureCareDestination(row,ledger,alert.kind,true,'/alerts')});
+        }
         if (row.status === '接種済み' || !isDate(row.nextDueDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
         const days = datedAlertDays(row.nextDueDate, asOf);
@@ -230,7 +235,10 @@ export function AlertPage() {
         const calfMatch = calfByNumber || (sameNameCalves.length === 1 ? sameNameCalves[0] : undefined);
         const treatmentLink = calfMatch?.id ? `/calves/${calfMatch.id}` : '/treatments';
 
-        if ((row.progress === '治療中' || row.progress === '要再診') && !isTreatmentRecovered(row, treatmentData)) {
+        for (const alert of projectProcedureCare(row,ledger,{treatments:treatmentData,vaccines:vaccineData},asOf)) {
+          if (alert.kind === 'health' || isDatedAlertVisible(alert.days,alertSettings.scheduleDays)) result.push({ ...alert,id:'t-care-'+row.id+'-'+alert.kind,category:'治療',target:row.targetName || row.targetNumber || '',note:'',link:procedureCareDestination(row,ledger,alert.kind,false,'/alerts')});
+        }
+        if (!hasProcedureOutcome(row) && (row.progress === '治療中' || row.progress === '要再診') && !isTreatmentRecovered(row, treatmentData)) {
           result.push({
             id: `treatment-${row.id}`,
             category: '治療',
