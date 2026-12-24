@@ -3,7 +3,7 @@ import { atomicWrite, lifecycleLock, runtimeRoot, strictRead } from './accountLi
 import { runWithFarm } from './farmContext';
 import { completedScheduleIds, isPendingSchedule } from './shared/scheduleCompletion';
 import { readFarmAlertInputs } from './alertInputs';
-import { datedAlertDays, isDatedAlertVisible, marketPreparation, projectDatedBreedingAlerts } from './shared/alertRules';
+import { datedAlertDays, isDatedAlertVisible, projectMarketPreparation, projectDatedBreedingAlerts } from './shared/alertRules';
 import { isTreatmentRecovered } from './shared/treatmentRecovery';
 import { findSupersededShippingPlans } from './shared/saleAlertIdentity';
 import { getSubscribedFarmIds, sendPushToFarm } from './routes/pushNotifications';
@@ -109,10 +109,9 @@ export async function collectFarmAlerts(asOf = jstPushDate().date): Promise<Aler
   const completedPlanIds = new Set(findSupersededShippingPlans(sales).map(row => row.id));
   for (const row of sales) {
     if (row.status !== '出荷予定' || completedPlanIds.has(row.id) || isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
-    const days = datedAlertDays(row.shippingPlanDate, asOf);
-    const preparation = days === null ? null : marketPreparation(days);
+    const preparation = projectMarketPreparation(row, ledger, { treatments }, asOf);
     if (preparation) result.push({ id: `market-${row.id}`, title: preparation.title,
-      target: [row.targetNumber, row.targetName].filter(Boolean).join(' '), days, level: preparation.level });
+      target: [row.targetNumber, row.targetName].filter(Boolean).join(' '), days: preparation.days, level: preparation.level });
   }
 
   const order = { danger: 0, warning: 1, info: 2 };

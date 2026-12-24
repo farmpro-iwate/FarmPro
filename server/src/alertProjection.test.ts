@@ -129,3 +129,22 @@ test('Push excludes completed castration while preserving a different animal, an
   await save(farmId,'treatments-sync.json',[{ ...actual, deletedAt: today }]);
   assert.deepEqual((await collect(farmId)).map(row => row.id), ['schedule-schedule:1','schedule-schedule:2']);
 });
+
+test('market push skips recovered hoof checkpoint, retains different animal, restores after deletion', async () => {
+  const farmId = 'market-hoof-push';
+  const plan = { targetType: '子牛', status: '出荷予定', shippingPlanDate: '2027-01-20', birthday: '2026-04-23' };
+  await save(farmId, 'calves-sync.json', [
+    { id: 'manual-calf:1', calfNumber: '8765', name: '架空牛', birthday: plan.birthday },
+    { id: 'manual-calf:2', calfNumber: '9999', name: '別の牛', birthday: plan.birthday },
+  ]);
+  await save(farmId, 'sales-sync.json', [
+    { ...plan, id: 'hoof-done', targetNumber: '8765' },
+    { ...plan, id: 'hoof-pending', targetNumber: '9999' },
+  ]);
+  const actual = { id: 'hoof-actual', targetNumber: '8765', recordType: '削蹄', progress: '回復', treatmentDate: '2026-12-23' };
+  const read = () => runWithFarm(farmId, () => collectFarmAlerts('2026-12-24'));
+  await save(farmId, 'treatments-sync.json', [actual]);
+  assert.deepEqual((await read()).map(row => row.id), ['market-hoof-pending']);
+  await save(farmId, 'treatments-sync.json', [{ ...actual, deletedAt: '2026-12-24' }]);
+  assert.deepEqual((await read()).map(row => row.id).sort(), ['market-hoof-done','market-hoof-pending']);
+});
