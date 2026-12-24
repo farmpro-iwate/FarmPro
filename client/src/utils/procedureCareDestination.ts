@@ -7,5 +7,5 @@ export function procedureCareDestination(row: Record<string, any>, ledger: Sched
   const number = String(target.kind === 'calf' ? target.animal.calfNumber || '' : target.animal.earTag || '');
   const query = new URLSearchParams({targetNumber:number, targetName:String(target.animal.name || ''),returnTo, priorProcedureId:String(row.id),
     ...(vaccine ? {targetType: target.kind === 'calf' ? '子牛' : '成牛', vaccineName: String(row.vaccineName || '')} : {recordType:'削蹄', [target.kind === 'calf' ? 'calfId' : 'cattleId']:String(target.animal.id)})});
-  return base + '/new?' + query;
+  return (vaccine ? base : '/hoof-care') + '/new?' + query;
 }
