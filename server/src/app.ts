@@ -106,7 +106,7 @@ if (process.env.FARMPRO_USAGE_DEVICE_FIXTURE === 'true') {
     if (req.path.toLowerCase().startsWith('/api/')) {
       const key = req.path.toLowerCase().replace(/\/+$/, '');
       const permittedWrite = req.method === 'POST' &&
-        ['/api/auth/login','/api/usage-analytics/consent','/api/usage-analytics/event'].includes(key);
+        ['/api/auth/login','/api/usage-analytics/consent','/api/usage-analytics/event','/api/usage-analytics/roster'].includes(key);
       const blockedRead = /^\/api\/(?:stripe|billing|bank-transfer-applications|qr-management|withdrawal-requests|account-withdrawals|farm-ai|field-record-ai|cattle-document-ai|sale-statement-document-ai|feed-document-ai)(?:\/|$)/.test(key);
       if (!permittedWrite && (!['GET','HEAD','OPTIONS'].includes(req.method) || blockedRead)) {
         res.status(403).json({message:'架空の実機試験環境では利用できません。'});

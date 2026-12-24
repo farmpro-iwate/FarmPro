@@ -21,7 +21,8 @@ const make=(id,email,role)=>{
 };
 const users=[make('device-fixture-free','usage-free@example.invalid','owner'),
   make('device-fixture-excluded','usage-excluded@example.invalid','owner'),
-  make('device-fixture-operator','usage-operator@example.invalid','owner')];
+  make('device-fixture-operator','usage-operator@example.invalid','owner'),
+  make('device-fixture-managed','usage-managed@example.invalid','owner')];
 writeFileSync(join(data,'users.json'),JSON.stringify(users),{flag:'wx',mode:0o600});
 const env={...isolatedEnvironment(process.env,data),NODE_ENV:'production',PORT:process.env.PORT||'10000',
   FARMPRO_USAGE_DEVICE_FIXTURE:'true',FARMPRO_ALLOWED_ORIGIN:origin,

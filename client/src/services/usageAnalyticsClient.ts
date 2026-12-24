@@ -49,3 +49,28 @@ export async function getUsageSummary(accountId:string,periodDays:number,signal?
 export async function sendUsageEvent(accountId:string,generation:string,event:import('./usageAnalyticsTrackingCore').UsageEvent):Promise<void> {
   await request(accountId,'/event',{generation,event});
 }
+
+export type UsageClassification='general'|'test'|'unreviewed';
+export type UsageRosterEntry={accountId:string;kind:UsageClassification;locked:boolean};
+const classification=(v:unknown):v is UsageClassification=>v==='general'||v==='test'||v==='unreviewed';
+export function parseUsageRoster(value:unknown):UsageRosterEntry[]{
+  const entries=(value as {entries?:unknown}|null)?.entries;
+  if(!Array.isArray(entries))throw Error('集計区分を取得できません');
+  const ids=new Set<string>();
+  return entries.map(value=>{
+    if(!value||typeof value!=='object'||Object.keys(value).length!==3||
+      typeof value.accountId!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(value.accountId)||
+      !classification(value.kind)||typeof value.locked!=='boolean'||ids.has(value.accountId))
+      throw Error('集計区分を取得できません');
+    ids.add(value.accountId);
+    return {accountId:value.accountId,kind:value.kind,locked:value.locked};
+  });
+}
+export async function getUsageRoster(accountId:string,signal?:AbortSignal){
+  return parseUsageRoster(await request(accountId,'/roster',undefined,signal));
+}
+export async function setUsageClassification(accountId:string,targetId:string,kind:UsageClassification,
+  expected:UsageClassification,signal?:AbortSignal){
+  await request(accountId,'/roster',{accountId:targetId,kind,expected},signal);
+  return getUsageRoster(accountId,signal);
+}

@@ -7,6 +7,7 @@ import {readUsageRoster} from '../usageAnalyticsMaintenance';
 import {withFarmRequest} from '../farmRequestGate';
 import {createUsageApi, readUsageConfig, UsageApiError} from '../usageAnalyticsApi';
 import {UsageAnalyticsStore} from '../usageAnalyticsStore';
+import {UsageRosterStore,withUsageOperation} from '../usageAnalyticsRosterStore';
 
 export const usageAnalyticsRouter = Router();
 usageAnalyticsRouter.use((_req,res,next)=>{
@@ -18,12 +19,11 @@ usageAnalyticsRouter.use((_req,res,next)=>{
 usageAnalyticsRouter.use(json({limit:'2kb'}));
 usageAnalyticsRouter.use(requireReadOnlyAuth);
 
-function service() {
-  const root = runtimeRoot();
+function service(root:string) {
   const config = readUsageConfig(process.env);
   const store = new UsageAnalyticsStore(path.join(root,'usage-analytics'));
   return createUsageApi({
-    config,store,now:Date.now,
+    config,store,now:Date.now,rosterStore:new UsageRosterStore(root),
     roster:async()=>{
       if (!config) throw new UsageApiError(503,'USAGE_CONFIGURATION_UNAVAILABLE');
       return readUsageRoster(root,config);
@@ -39,6 +39,9 @@ const messages: Record<string,string> = {
   USAGE_CONSENT_INVALID:'同意内容を確認してください',
   USAGE_EVENT_INVALID:'計測項目を確認してください',
   USAGE_PERIOD_INVALID:'集計期間を確認してください',
+  USAGE_CLASSIFICATION_INVALID:'集計区分を確認してください',
+  USAGE_CLASSIFICATION_LOCKED:'このアカウントの集計区分は変更できません',
+  USAGE_CLASSIFICATION_CONFLICT:'集計区分が更新されています。現在の状態を確認してください',
   USAGE_OPERATOR_REQUIRED:'このページを利用する権限がありません',
 };
 function failure(res:Response,error:unknown) {
@@ -63,9 +66,10 @@ function handler(action:(api:Api, actor:Actor, req:Request)=>Promise<unknown>) {
     try {
       // Retain the farm lease if an HTTP connection closes during this action.
       // No contract, farm data, or sync writes are performed.
-      const value=await withFarmRequest(user.farmId,()=>action(service(),{
+      const root=runtimeRoot();
+      const value=await withFarmRequest(user.farmId,()=>withUsageOperation(root,()=>action(service(root),{
         id:user.id,operator:typeof user.email==='string' && user.email.trim().length>0 && operatorEmail(user.email)
-      },req));
+      },req)));
       if (!res.headersSent && !res.destroyed) res.json(value);
     } catch(e) {failure(res,e);}
   };
@@ -73,6 +77,8 @@ function handler(action:(api:Api, actor:Actor, req:Request)=>Promise<unknown>) {
 usageAnalyticsRouter.get('/consent',handler((api,actor)=>api.status(actor)));
 usageAnalyticsRouter.post('/consent',handler((api,actor,req)=>api.consent(actor,req.body)));
 usageAnalyticsRouter.post('/event',handler((api,actor,req)=>api.event(actor,req.body)));
+usageAnalyticsRouter.get('/roster',requireOperator,handler((api,actor)=>api.classifications(actor)));
+usageAnalyticsRouter.post('/roster',requireOperator,handler((api,actor,req)=>api.classify(actor,req.body)));
 usageAnalyticsRouter.get('/summary',requireOperator,handler((api,actor,req)=>{
   const v=req.query.periodDays;
   const days=v===undefined?30:typeof v==='string' && /^\d{1,2}$/.test(v)?Number(v):NaN;

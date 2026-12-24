@@ -26,6 +26,8 @@ export async function runUsageAnalyticsBrowserSmoke({playwrightModule}){
   const dist=join(sandbox,'client-dist');
   const userId='usage-browser-fixture';
   const email='usage-browser@example.invalid';
+  const operatorEmail='usage-browser-operator@example.invalid';
+  const managedId='usage-browser-managed';
   const password=randomBytes(24).toString('hex'),salt=randomBytes(16).toString('hex');
   const user={id:userId,farmId:'farm-usage-browser-fixture',farmName:'架空試験農場',name:'架空試験',
     email,plan:'free',role:'owner',active:true,passwordSalt:salt,passwordHash:scryptSync(password,salt,64).toString('hex')};
@@ -34,12 +36,14 @@ export async function runUsageAnalyticsBrowserSmoke({playwrightModule}){
   const previous=process.env.VITE_FARMPRO_USAGE_ANALYTICS_ENABLED;
   let backend,preview,pcBrowser,phoneBrowser;
   try{
-    writeFileSync(join(sandbox,'users.json'),JSON.stringify([user]),{flag:'wx',mode:0o600});
+    const operator={...user,id:'usage-browser-operator',farmId:'farm-usage-browser-operator',email:operatorEmail};
+    const managed={...user,id:managedId,farmId:'farm-usage-browser-managed',email:'usage-browser-managed@example.invalid'};
+    writeFileSync(join(sandbox,'users.json'),JSON.stringify([user,operator,managed]),{flag:'wx',mode:0o600});
     const backendPort=await freePort(),backendOrigin='http://127.0.0.1:'+backendPort;
     const env={...isolatedEnvironment(process.env,sandbox),NODE_ENV:'production',PORT:String(backendPort),
       FARMPRO_ALLOWED_ORIGIN:backendOrigin,FARMPRO_AUTH_SECRET:randomBytes(32).toString('hex'),
       FARMPRO_USAGE_ANALYTICS_SECRET:randomBytes(32).toString('hex'),FARMPRO_USAGE_ANALYTICS_ENABLED:'true',
-      FARMPRO_USAGE_NOTICE_VERSION:'1',FARMPRO_USAGE_REVIEWED_IDS:userId,FARMPRO_USAGE_EXCLUDED_IDS:''};
+      FARMPRO_USAGE_NOTICE_VERSION:'1',FARMPRO_USAGE_REVIEWED_IDS:userId,FARMPRO_USAGE_EXCLUDED_IDS:'',FARMPRO_OPERATOR_EMAILS:operatorEmail};
     backend=spawn(process.execPath,['--import','tsx','src/app.ts'],{cwd:serverRoot,env,stdio:'inherit'});
     let backendError;backend.once('error',e=>{backendError=e;});
     let ready=false;
@@ -72,10 +76,10 @@ export async function runUsageAnalyticsBrowserSmoke({playwrightModule}){
     };
     await wire(pcContext);await wire(phoneContext);
     const pc=await pcContext.newPage(),phone=await phoneContext.newPage();
-    const signIn=async page=>{
+    const signIn=async (page,loginEmail=email)=>{
       page.setDefaultTimeout(30000);
       await page.goto(origin+'/login');
-      await page.getByLabel('メールアドレス',{exact:false}).fill(email);
+      await page.getByLabel('メールアドレス',{exact:false}).fill(loginEmail);
       await page.getByLabel('パスワード',{exact:false}).fill(password);
       await page.getByRole('button',{name:'ログイン',exact:true}).click();
       await page.waitForURL(origin+'/');
@@ -122,6 +126,29 @@ export async function runUsageAnalyticsBrowserSmoke({playwrightModule}){
     await delay(1000);
     assert.equal(payloads.length,count,'other device must respect revocation');
     assert.equal(state(),undefined);
+    const beforeRoster=JSON.parse(readFileSync(ledger,'utf8'));
+    const opContext=await pcBrowser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
+    await wire(opContext);
+    const op=await opContext.newPage();
+    await signIn(op,operatorEmail);
+    await op.goto(origin+'/operator/users');
+    await op.getByRole('button',{name:'集計区分を確認'}).click();
+    await op.getByLabel('区分を変更する利用者').selectOption(managedId);
+    await op.getByLabel('変更後の集計区分').selectOption('general');
+    await op.getByRole('button',{name:'集計区分を保存'}).click();
+    await op.getByText('集計区分を変更しました。集計を更新してください。',{exact:true}).waitFor();
+    const rosterFile=join(sandbox,'usage-analytics','roster-v1.json');
+    assert.deepEqual(Object.values(JSON.parse(readFileSync(rosterFile,'utf8')).entries),['general']);
+    assert.ok(!readFileSync(rosterFile,'utf8').includes(managedId));
+    await op.getByLabel('区分を変更する利用者').selectOption(managedId);
+    await op.getByLabel('変更後の集計区分').selectOption('test');
+    await op.getByRole('button',{name:'集計区分を保存'}).click();
+    await op.getByText('集計区分を変更しました。集計を更新してください。',{exact:true}).waitFor();
+    assert.deepEqual(Object.values(JSON.parse(readFileSync(rosterFile,'utf8')).entries),['test']);
+    assert.deepEqual(JSON.parse(readFileSync(ledger,'utf8')),beforeRoster,'classification must not reset measured window or silently grant consent');
+    assert.ok(backend.exitCode===null);
+    await opContext.close();
+    console.log('USAGE_ROSTER_BROWSER: managed general/excluded classification, no restart, no new consent PASS');
     console.log('USAGE_ANALYTICS_BROWSER: PC and iPhone-size WebKit opt-in, home/save/view, allowed fields, revocation and default OFF pre-consent PASS');
   }finally{
     if(previous===undefined)delete process.env.VITE_FARMPRO_USAGE_ANALYTICS_ENABLED;else process.env.VITE_FARMPRO_USAGE_ANALYTICS_ENABLED=previous;

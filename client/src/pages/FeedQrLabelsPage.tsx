@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { assertFeedQrSession, captureFeedQrSession, getFeedQrLabels, printFeedQr, revokeFeedQr,
   type FeedQrLabel, type FeedQrSession } from '../services/feedQrApi';
 import { buildFeedQrLabelUrl } from '../utils/feedQrPayload';
 import { createFarmProQrMatrix, qrMatrixToSvgPath } from '../utils/qrCodeMatrix';
+import { FeedQrBatchLabelsPage } from './FeedQrBatchLabelsPage';
 
 export function FeedQrLabelsPage() {
+  const location = useLocation();
+  if (new URLSearchParams(location.search).get('batch') === '1') return <FeedQrBatchLabelsPage key={location.key}/>;
+  return <FeedQrLabelScreen key={location.key}/>;
+}
+
+function FeedQrLabelScreen() {
   const [session, setSession] = useState<FeedQrSession | null>(null);
   const [labels, setLabels] = useState<FeedQrLabel[]>([]);
   const [selectedId, setSelectedId] = useState('');
@@ -70,6 +77,7 @@ export function FeedQrLabelsPage() {
     <Stack spacing={2} className="qr-controls">
       <Typography variant="h5" fontWeight={900}>飼料QR発行・印刷</Typography>
       <Alert severity="info">飼料マスターごとにQRを発行します。保管場所に掲示し、スマホ標準カメラで読み取れます。既存のQR管理オプションに含まれます。</Alert>
+      <Button component={RouterLink} to="/feed-inventory/qr-labels?batch=1" variant="contained" size="large" disabled={busy}>一覧でまとめて印刷</Button>
       {busy && <CircularProgress size={24}/>}
       {error && <Alert severity="error">{error}</Alert>}
       {!busy && session && !labels.length && <Alert severity="warning">照合できる有効な飼料マスターがありません。マスター登録と同期状態を確認してください。</Alert>}
