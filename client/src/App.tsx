@@ -196,6 +196,7 @@ export default function App() {
       <Route path="/schedules/:id/edit" element={<RequireRegistration><AppLayout><ScheduleForm mode="edit" /></AppLayout></RequireRegistration>} />
 
       <Route path="/treatments" element={<RequireRegistration><AppLayout><TreatmentList /></AppLayout></RequireRegistration>} />
+      <Route path="/hoof-care/new" element={<RequireRegistration><AppLayout><TreatmentForm mode="create" hoofEntry /></AppLayout></RequireRegistration>} />
       <Route path="/treatments/new" element={<RequireRegistration><AppLayout><TreatmentForm mode="create" /></AppLayout></RequireRegistration>} />
       <Route path="/treatments/:id/edit" element={<RequireRegistration><AppLayout><TreatmentForm mode="edit" /></AppLayout></RequireRegistration>} />
 
