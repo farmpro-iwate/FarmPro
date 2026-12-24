@@ -172,6 +172,8 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true,
               {!medication && text(row.symptom || row.diagnosis) && <Typography variant="body2">{text(row.symptom || row.diagnosis)}</Typography>}
               {text(row.medicine) && <Typography variant="body2">薬品：{text(row.medicine)}</Typography>}
               {text(row.dosage) && <Typography variant="body2">投薬量：{text(row.dosage)}</Typography>}
+              {text(row.procedurePurpose) && <Typography variant="body2">{text(row.procedurePurpose)}</Typography>}
+              {text(row.procedureOutcome) && <Typography variant="body2">実施後：{text(row.procedureOutcome)}</Typography>}
               {!medication && text(row.progress) && <Typography variant="body2" color="text.secondary">{text(row.progress)}</Typography>}
               {treatmentCourseDisplay(row, records) && <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(row, records)}</Typography>}
             </TableCell>

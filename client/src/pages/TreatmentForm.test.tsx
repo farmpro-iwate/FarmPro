@@ -86,6 +86,7 @@ describe('TreatmentForm', () => {
   it.each([
     ['去勢', '去勢を記録'],
     ['削蹄', '削蹄を記録'],
+    ['除角', '除角を記録'],
   ] as const)('記録メニューの%sは専用タイトルを表示し同期化導線を出さない', (recordType, title) => {
     render(<MemoryRouter initialEntries={[`/treatments/new?recordType=${encodeURIComponent(recordType)}`]}>
       <TreatmentForm mode="create" />
@@ -107,10 +108,10 @@ describe('TreatmentForm', () => {
     render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}><Routes>
       <Route path="/treatments/new" element={<TreatmentForm mode="create" />} /><Route path="/" element={<div>ホームに戻る</div>} />
     </Routes></MemoryRouter>);
-    await user.type(screen.getByLabelText(/治療日/), '2026-12-23');
+    await user.type(screen.getByLabelText(/実施日/), '2026-12-23');
     await user.click(screen.getByRole('button', { name: '保存' }));
     expect(await screen.findByText('ホームに戻る')).toBeInTheDocument();
-    expect(save).toHaveBeenCalledWith(expect.objectContaining({ sourceScheduleId: 'schedule:5', recordType: '去勢', targetCalfId: '89' }), expect.anything());
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ sourceScheduleId: 'schedule:5', recordType: '去勢', targetCalfId: '89', procedureOutcome: '未確認', progress: '' }), expect.anything());
     expect(scheduleApi.updateSchedule).not.toHaveBeenCalled();
   });
 

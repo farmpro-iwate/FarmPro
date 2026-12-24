@@ -10,6 +10,11 @@ export type Treatment = {
   diseaseMasterId?: number;
   treatmentProcedure: string;
   treatmentProcedureMasterId?: number;
+  procedurePerformer?: string;
+  procedurePurpose?: string;
+  procedureOutcome?: string;
+  priorProcedureReference?: string;
+  nextProcedureDate?: string;
   hoofAbnormality: string;
   nextScheduledDate: string;
   treatmentDate: string;
@@ -32,6 +37,11 @@ export type TreatmentInput = {
   diseaseMasterId?: number;
   treatmentProcedure?: string;
   treatmentProcedureMasterId?: number;
+  procedurePerformer?: string;
+  procedurePurpose?: string;
+  procedureOutcome?: string;
+  priorProcedureReference?: string;
+  nextProcedureDate?: string;
   hoofAbnormality?: string;
   nextScheduledDate?: string;
   treatmentDate: string;
@@ -79,6 +89,11 @@ export async function createTreatment(input: TreatmentInput) {
     diseaseMasterId: normalizeMasterId(input.diseaseMasterId),
     treatmentProcedure: input.treatmentProcedure ?? '',
     treatmentProcedureMasterId: normalizeMasterId(input.treatmentProcedureMasterId),
+    procedurePerformer: input.procedurePerformer,
+    procedurePurpose: input.procedurePurpose,
+    procedureOutcome: input.procedureOutcome,
+    priorProcedureReference: input.priorProcedureReference,
+    nextProcedureDate: input.nextProcedureDate,
     hoofAbnormality: input.hoofAbnormality ?? '',
     nextScheduledDate: input.nextScheduledDate ?? '',
     treatmentDate: input.treatmentDate,
@@ -112,6 +127,11 @@ export async function updateTreatment(id: number, input: TreatmentInput) {
     diseaseMasterId: normalizeMasterId(input.diseaseMasterId),
     treatmentProcedure: input.treatmentProcedure ?? '',
     treatmentProcedureMasterId: normalizeMasterId(input.treatmentProcedureMasterId),
+    procedurePerformer: input.procedurePerformer,
+    procedurePurpose: input.procedurePurpose,
+    procedureOutcome: input.procedureOutcome,
+    priorProcedureReference: input.priorProcedureReference,
+    nextProcedureDate: input.nextProcedureDate,
     hoofAbnormality: input.hoofAbnormality ?? '',
     nextScheduledDate: input.nextScheduledDate ?? '',
     treatmentDate: input.treatmentDate,

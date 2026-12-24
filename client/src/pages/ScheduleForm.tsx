@@ -22,6 +22,7 @@ const scheduleContentOptions = [
   '治療',
   '去勢',
   '削蹄',
+  '除角',
   '離乳',
   '出荷'
 ];
@@ -35,6 +36,7 @@ const scheduleTypeByContent: Record<string, string> = {
   'ワクチン接種': 'ワクチン',
   '治療': '治療',
   '削蹄': 'その他',
+  '除角': 'その他',
   '去勢': 'その他',
   '離乳': 'その他',
   '出荷': 'その他',

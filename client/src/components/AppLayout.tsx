@@ -365,6 +365,7 @@ export function AppLayout({ children }: Props) {
     { label: '投薬', path: '/treatments/new?recordType=投薬' },
     { label: '去勢', path: '/treatments/new?recordType=去勢' },
     { label: '削蹄', path: '/treatments/new?recordType=削蹄' },
+    { label: '除角', path: '/treatments/new?recordType=除角' },
     { label: 'ワクチン', path: '/vaccines/new' },
     { label: '農場作業', path: '/activities/new?type=farm' },
     { label: '個体の記録', path: '/activities/new?type=animal' },

@@ -16,6 +16,11 @@ export type SyncedTreatmentRecord = {
   diseaseMasterId?: number | null;
   treatmentProcedure?: string;
   treatmentProcedureMasterId?: number | null;
+  procedurePerformer?: string;
+  procedurePurpose?: string;
+  procedureOutcome?: string;
+  priorProcedureReference?: string;
+  nextProcedureDate?: string;
   hoofAbnormality?: string;
   nextScheduledDate?: string;
   treatmentCourseId?: string | null;
