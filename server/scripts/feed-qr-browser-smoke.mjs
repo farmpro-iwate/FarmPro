@@ -35,6 +35,118 @@ async function waitStock(sandbox,count) {
   throw Error('QR feed stock did not synchronize');
 }
 
+// release-smoke supplies a fresh temporary farm. Preserve the two masters
+// created by the JAN/Code39 tests and add only synthetic print-layout fixtures.
+function seedBatchPrintMasters(sandbox) {
+  const file=join(sandbox,'farms','browser-sync-fixture','master-record-sync.json');
+  const records=JSON.parse(readFileSync(file,'utf8'));
+  const active=records.filter(r=>r.category==='feed'&&r.active&&!r.deletedAt);
+  assert.equal(active.length,2,'batch fixture starts after both barcode scenarios');
+  assert.ok(active.some(r=>r.name===feedName));
+  const now=new Date().toISOString();
+  const extra=Array.from({length:5},(_,i)=>({
+    id:'feed-qr-batch-fixture-'+i,category:'feed',active:true,
+    name:i===4?'一覧印刷試験用の長い飼料名'.repeat(4):'一覧印刷試験用の飼料 '+(i+1),
+    createdAt:now,updatedAt:now,cloudUpdatedAt:now,
+  }));
+  writeFileSync(file,JSON.stringify([...records,...extra]));
+  return [...active,...extra].map(r=>r.name);
+}
+
+async function verifyBatchPreview(page,names) {
+  await page.getByRole('heading',{name:'飼料QR 一覧印刷',exact:true}).waitFor({state:'visible'});
+  const all=page.getByRole('checkbox',{name:'すべて選ぶ',exact:true});
+  await all.waitFor({state:'visible'});
+  assert.ok(await page.getByRole('button',{name:'選択した0件のQRを表示する',exact:true}).isDisabled());
+  await all.check();
+  for(const name of names) assert.ok(await page.getByRole('checkbox',{name,exact:true}).isChecked());
+  await page.getByRole('button',{name:'選択した7件のQRを表示する',exact:true}).click();
+  await page.getByRole('button',{name:'まとめて印刷する',exact:true}).waitFor({state:'visible'});
+  const sheets=page.getByTestId('feed-qr-batch-sheet');
+  assert.equal(await sheets.count(),2,'seven labels need two sheets');
+  assert.equal(await sheets.nth(0).getByRole('img').count(),6);
+  assert.equal(await sheets.nth(1).getByRole('img').count(),1);
+  for(const name of names) assert.equal(await sheets.getByText(name,{exact:true}).count(),1);
+}
+
+async function verifyBatchPrint({pc,phone,android,account,origin,sandbox,token}) {
+  const names=seedBatchPrintMasters(sandbox);
+  const before=stocks(sandbox);
+  await pc.getByRole('link',{name:'一覧でまとめて印刷',exact:true}).click();
+  const reprint=pc.waitForResponse(r=>r.url().endsWith('/api/feed-qr/labels/print')&&
+    r.status()===200&&r.request().postDataJSON()?.feed?.name===feedName);
+  await verifyBatchPreview(pc,names);
+  assert.equal((await (await reprint).json()).token,token,'batch keeps the existing printed QR valid');
+
+  // Exercise the guarded print button without opening a system print dialog.
+  await pc.evaluate(()=>{window.feedQrPrintCalls=0;window.print=()=>{window.feedQrPrintCalls++;};});
+  await pc.getByRole('button',{name:'まとめて印刷する',exact:true}).click();
+  await pc.waitForFunction(()=>window.feedQrPrintCalls===1);
+  await pc.emulateMedia({media:'print'});
+  assert.equal(await pc.getByRole('button',{name:'まとめて印刷する',exact:true}).isVisible(),false);
+  const layout=await pc.locator('.qr-batch-sheet').evaluateAll(sheets=>sheets.map(sheet=>({
+    columns:getComputedStyle(sheet).gridTemplateColumns.split(' ').length,
+    labels:[...sheet.querySelectorAll('.qr-batch-label')].map(label=>{
+      const box=label.getBoundingClientRect();
+      const svg=label.querySelector('.qr-batch-svg').getBoundingClientRect();
+      const name=label.querySelector('.qr-batch-name');
+      const text=name.getBoundingClientRect();
+      return {fits:svg.left>=box.left&&svg.right<=box.right&&svg.top>=box.top&&svg.bottom<=box.bottom&&
+        text.left>=box.left&&text.right<=box.right&&text.top>=box.top&&text.bottom<=box.bottom,
+        fullName:name.scrollHeight<=name.clientHeight+1};
+    }),
+  })));
+  assert.ok(layout.every(sheet=>sheet.columns===2),'two print columns on every sheet');
+  assert.ok(layout.every(sheet=>sheet.labels.every(label=>label.fits&&label.fullName)),
+    'complete feed names and QR images stay within each printed card');
+  const pdf=(await pc.pdf({preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false})).toString('latin1');
+  assert.equal([...pdf.matchAll(/\/Type\s*\/Page\b/g)].length,2,'no extra blank or overflow PDF pages');
+  const pageSizes=[...pdf.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)];
+  assert.ok(pageSizes.length>0);
+  assert.ok(pageSizes.every(([,w,h])=>Math.abs(Number(w)-595.28)<2&&Math.abs(Number(h)-841.89)<2),
+    'PDF pages are A4 portrait');
+  await pc.emulateMedia({media:'screen'});
+
+  // Independent iPhone-size WebKit receives the same masters and reuses labels.
+  await phone.goto(origin+'/feed-inventory/qr-labels?batch=1');
+  await verifyBatchPreview(phone,names);
+  assert.ok(await phone.locator('.qr-batch-print').evaluate(element=>{
+    const box=element.getBoundingClientRect();
+    return element.scrollWidth<=element.clientWidth+1&&box.left>=-1&&box.right<=innerWidth+1;
+  }),'batch preview fits the mobile viewport');
+  const paths=await pc.locator('.qr-batch-svg path').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('d')));
+  const printMobile=async (page,nativePdf) => {
+    assert.deepEqual(await page.locator('.qr-batch-svg path').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('d'))),paths,
+      'mobile reprints identical QR paths');
+    assert.ok(await page.locator('.qr-batch-print').evaluate(element=>element.scrollWidth<=element.clientWidth+1),'no mobile overflow');
+    await page.evaluate(()=>{window.feedQrPrintCalls=0;window.print=()=>{window.feedQrPrintCalls++;};});
+    await page.getByRole('button',{name:'まとめて印刷する',exact:true}).click();
+    await page.waitForFunction(()=>window.feedQrPrintCalls===1);
+    await page.emulateMedia({media:'print'});
+    assert.equal(await page.getByRole('button',{name:'まとめて印刷する',exact:true}).isVisible(),false);
+    assert.ok(await page.locator('.qr-batch-sheet').evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).gridTemplateColumns.split(' ').length===2)));
+    if(nativePdf) {
+      const printed=(await page.pdf({preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false})).toString('latin1');
+      assert.equal([...printed.matchAll(/\/Type\s*\/Page\b/g)].length,2);
+      const sizes=[...printed.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g)];
+      assert.ok(sizes.length>0&&sizes.every(([,w,h])=>Math.abs(Number(w)-595.28)<2&&Math.abs(Number(h)-841.89)<2));
+    }
+    await page.emulateMedia({media:'screen'});
+  };
+  await printMobile(phone,false);
+  await android.goto(origin+'/login'); await signIn(android,account); await android.waitForURL(origin+'/');
+  await android.goto(origin+'/feed-inventory/qr-labels?batch=1');
+  await verifyBatchPreview(android,names);
+  await printMobile(android,true);
+  assert.deepEqual(stocks(sandbox),before,'batch issuing, preview and printing do not write inventory');
+  console.log('FEED_QR_BATCH_BROWSER: selected 7 labels, stable QR, A4 portrait 6+1 PDF, long names, guarded print, iPhone WebKit print media and Android Chromium PDF PASS');
+
+  // Restore the existing single-label screen for the revocation scenario below.
+  await pc.goto(origin+'/feed-inventory/qr-labels');
+  await pc.getByRole('combobox',{name:'発行対象の飼料'}).click();
+  await pc.getByRole('option',{name:feedName,exact:true}).click();
+}
+
 export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccount,playwrightModule}) {
   assert.equal(new URL(origin).hostname,'127.0.0.1');
   assert.ok(isAbsolute(playwrightModule));
@@ -45,12 +157,13 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     mobile=await webkit.launch({headless:true});
     const pcContext=await desktop.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
     const phoneContext=await mobile.newContext({...devices['iPhone 13'],serviceWorkers:'block'});
+    const androidContext=await desktop.newContext({...devices['Pixel 7'],serviceWorkers:'block'});
     const deniedContext=await desktop.newContext({serviceWorkers:'block'});
-    for(const ctx of [pcContext,phoneContext,deniedContext])
+    for(const ctx of [pcContext,phoneContext,androidContext,deniedContext])
       await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
-    const pc=await pcContext.newPage(), phone=await phoneContext.newPage(), denied=await deniedContext.newPage();
-    for(const page of [pc,phone,denied])page.setDefaultTimeout(30000);
-    const errors=[];pc.on('pageerror',e=>errors.push(e.message));phone.on('pageerror',e=>errors.push(e.message));
+    const pc=await pcContext.newPage(), phone=await phoneContext.newPage(), android=await androidContext.newPage(), denied=await deniedContext.newPage();
+    for(const page of [pc,phone,android,denied])page.setDefaultTimeout(30000);
+    const errors=[];pc.on('pageerror',e=>errors.push(e.message));phone.on('pageerror',e=>errors.push(e.message));android.on('pageerror',e=>errors.push(e.message));
     await pc.goto(origin+'/login');await signIn(pc,account);await pc.waitForURL(origin+'/');
     await pc.goto(origin+'/feed-inventory/qr-labels');
     await pc.getByRole('combobox',{name:'発行対象の飼料'}).click();
@@ -105,6 +218,8 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     assert.equal(stocks(sandbox).length,2,'cancel does not write inventory');
     console.log('FEED_QR_BROWSER: stable issuance, signed-out mobile link, scoped master, stock 10→8kg, real inbound/outbound sync and cancel PASS');
 
+    await verifyBatchPrint({pc,phone,android,account,origin,sandbox,token});
+
     // A Standard owner without the QR add-on cannot resolve or issue.
     await denied.goto(origin+'/login');await signIn(denied,deniedAccount);await denied.waitForURL(origin+'/');
     await denied.goto(url);
@@ -113,6 +228,9 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     await denied.goto(origin+'/feed-inventory/qr-labels');
     await denied.getByText('QR管理オプションの利用対象外です。',{exact:true}).waitFor({state:'visible'});
     assert.equal(await denied.getByRole('button',{name:'QRを発行する',exact:true}).count(),0);
+    await denied.goto(origin+'/feed-inventory/qr-labels?batch=1');
+    await denied.getByText('QR管理オプションの利用対象外です。',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await denied.getByRole('button',{name:'まとめて印刷する',exact:true}).count(),0);
 
     // Revoke while the phone already has the selected QR draft. Save must fail.
     await phone.goto(url);await phone.getByRole('button',{name:'入庫する',exact:true}).click();
