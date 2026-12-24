@@ -9,6 +9,10 @@ describe('HomeAnnouncement', () => {
     expect(notices).toHaveLength(1);
     const announcement = within(notices[0]);
     expect(announcement.getByRole('heading', { name: 'お知らせ' })).toBeVisible();
+    expect(announcement.getByRole('heading', { name: '任意の利用状況集計について' })).toBeVisible();
+    expect(announcement.getByText('Free版の使いやすさやStandard版の案内を改善するため、利用状況を集計します。Free登録数は既存アカウント情報から集計し、その他の計測は初期状態OFFで、本人の同意がある場合だけ行います。')).toBeVisible();
+    expect(announcement.getByText('牛の登録有無・繁殖雌牛10頭上限の到達有無・記録保存日・Standard案内の閲覧・確認できた移行日を計測します。牛の個体情報、農場の経営情報、記録内容は収集しません。')).toBeVisible();
+    expect(announcement.getByText('設定画面の「利用状況の集計」で詳細を確認でき、同意・取消は任意です。同意しなくても機能・料金・利用条件は変わりません。')).toBeVisible();
     expect(announcement.getByRole('heading', { name: '飼料QR管理を追加しました' })).toBeVisible();
     expect(announcement.getByText('飼料ごとのQRを発行・印刷し、保管場所に掲示。スマホで読み取ると在庫確認・入庫・出庫の登録ができます。')).toBeVisible();
     expect(announcement.getByText('既存のQR管理オプションに追加料金なしで含まれます。')).toBeVisible();
