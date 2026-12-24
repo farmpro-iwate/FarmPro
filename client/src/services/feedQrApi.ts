@@ -66,10 +66,10 @@ export async function getFeedQrLabels(session: FeedQrSession, signal?: AbortSign
   assertFeedQrSession(session);
   return (rows as FeedQrLabel[]).filter(r => matchFeedQrMaster(r, local));
 }
-export async function printFeedQr(session: FeedQrSession, feed: FeedQrLabel) {
+export async function printFeedQr(session: FeedQrSession, feed: FeedQrLabel, signal?: AbortSignal) {
   const local = await getMasterList('feed');
   if (session.role !== 'owner' || !matchFeedQrMaster(feed, local)) throw new Error('飼料マスターの同期状態を確認してください。');
-  const result = await request(session, '/api/feed-qr/labels/print', { feed, issued: feed.issued, version: feed.version }) as FeedQrIdentity & {token?: string};
+  const result = await request(session, '/api/feed-qr/labels/print', { feed, issued: feed.issued, version: feed.version }, signal) as FeedQrIdentity & {token?: string};
   if (!isIdentity(result) || !sameFeedQrIdentity(result, feed) || !isFeedQrToken(result.token))
     throw new Error('発行結果を確認できません。一覧を確認し直してください。');
   return result.token;
@@ -91,9 +91,9 @@ export async function resolveFeedQr(qrToken: string, signal?: AbortSignal): Prom
     throw new Error('この端末の飼料マスターを照合できません。同期状態をご確認ください。');
   return { session, feed: response, qrToken };
 }
-export async function revalidateFeedQr(selection: FeedQrSelection) {
+export async function revalidateFeedQr(selection: FeedQrSelection, signal?: AbortSignal) {
   assertFeedQrSession(selection.session);
-  const result = await request(selection.session, '/api/feed-qr/resolve', { token: selection.qrToken });
+  const result = await request(selection.session, '/api/feed-qr/resolve', { token: selection.qrToken }, signal);
   const local = await getMasterList('feed');
   assertFeedQrSession(selection.session);
   if (!isIdentity(result) || !sameFeedQrIdentity(result, selection.feed) || !matchFeedQrMaster(result, local))
