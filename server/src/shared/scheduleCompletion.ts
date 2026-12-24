@@ -1,3 +1,4 @@
+import { pregnancyHistory } from './pregnancyCheckHistory';
 // Read-only schedule status shared by the browser and the server push worker.
 // No source record is deleted or rewritten. Removing/correcting evidence
 // automatically restores the pending schedule on the next projection.
@@ -67,7 +68,7 @@ export function resolveScheduleAnimal(row: Row, ledger: ScheduleLedger): { kind:
   return matches[0];
 }
 
-type Action = 'castration' | 'hoof' | 'treatment' | 'medication' | 'vaccine' | 'heat' | 'ai' | 'et' | 'pregnancy' | 'calving' | 'weaning' | 'shipping';
+export type Action = 'castration' | 'hoof' | 'treatment' | 'medication' | 'vaccine' | 'heat' | 'ai' | 'et' | 'pregnancy' | 'calving' | 'weaning' | 'shipping';
 const labels: Record<string, Action> = {
   去勢: 'castration', 去勢予定: 'castration', 削蹄: 'hoof', 削蹄予定: 'hoof',
   治療: 'treatment', 一般治療: 'treatment', 投薬: 'medication',
@@ -110,11 +111,70 @@ function evidenceFor(action: Action, e: ScheduleEvidence, animal: Row): Evidence
     case 'heat': return dated(e.breedings, 'heatDate');
     case 'ai': return dated(e.breedings, 'inseminationDate', r => r.breedingStatus !== '中止');
     case 'et': return dated(e.breedings, 'transferDate', r => r.breedingStatus !== '中止' && !r.transferCancelReason);
-    case 'pregnancy': return dated(e.breedings, 'pregnancyCheckDate', r => !!text(r.pregnancyResult) && !['未鑑定','中止','未実施','未確認'].includes(text(r.pregnancyResult)));
+    case 'pregnancy': {
+      const rows=(e.breedings||[]).flatMap(row=>row.deletedAt?[]:[
+        row,...pregnancyHistory(row).map(check=>({...row,pregnancyCheckDate:check.date,pregnancyResult:check.result,
+          pregnancyCheckId:check.id||'',pregnancyScheduleId:check.scheduleId||'',note:check.note||'',pregnancyCheckCost:check.cost||''})),
+      ]);
+      return dated(rows, 'pregnancyCheckDate', r => !!text(r.pregnancyResult) && !['未鑑定','中止','未実施','未確認'].includes(text(r.pregnancyResult)));
+    }
     case 'calving': return dated(e.calvings, 'actualCalvingDate');
     case 'shipping': return dated(e.sales, 'shippingDate', r => ['出荷済み', '販売済み'].includes(r.status));
     case 'weaning': return animal.weaningStatus === '離乳済み' ? [{ row: animal, date: day(animal.weaningDate) }] : [];
   }
+}
+
+// Explicit reconciliation references the original execution, never copies its
+// completion flag. The date and plan details are guards against later edits.
+export type HistoricalScheduleEvidence = {
+  action: Action; recordKey: string; date: string; dueDate: string; note: string;
+};
+function evidenceKey(action: Action, row: Row): string {
+  const prefix = ['castration','hoof','treatment','medication'].includes(action) ? 'treatment' :
+    action === 'vaccine' ? 'vaccine' : action === 'shipping' ? 'sale' : '';
+  const id = text(row.syncRecordId || row.cloudRecordId || row.id);
+  if(action==='pregnancy' && id) return id+'#pregnancy:'+(text(row.pregnancyCheckId)||'initial');
+  return id && prefix && /^\d+$/.test(id) ? prefix + ':' + id : id;
+}
+function historicalMatches(plan: Row, action: Action, entry: Evidence): boolean {
+  const ref = plan.historicalEvidence;
+  return !!ref && ref.action === action && ref.recordKey === evidenceKey(action,entry.row) &&
+    !!ref.recordKey && ref.date === entry.date && ref.dueDate === day(plan.dueDate) &&
+    ref.note === text(plan.note);
+}
+function historicalClaimedByOther(schedules: readonly Row[], plan: Row, action: Action, entry: Evidence): boolean {
+  return schedules.some(other => other !== plan && !other.deletedAt &&
+    !['中止','取消','取消済み','キャンセル','停止'].includes(text(other.status)) &&
+    historicalMatches(other, action, entry));
+}
+function validExecution(action: Action, entry: Evidence, target: {kind: Kind; animal: Row}, ledger: ScheduleLedger, today: string): boolean {
+  const {row,date} = entry;
+  const birth = day(target.animal.birthday);
+  if (!date || date > today || (birth && date < birth)) return false;
+  if (row === target.animal) return true;
+  const actualRow = action === 'calving' && executionReference(action,row) && !row.targetAnimalUid
+    ? { ...row, targetNumber: row.cowId, targetAnimalKind: 'cattle' } : row;
+  const actual = resolveScheduleAnimal(actualRow,ledger);
+  return actual?.kind === target.kind && actual.animal === target.animal;
+}
+export function historicalScheduleCandidates(plan: Row, schedules: readonly Row[], ledger: ScheduleLedger, evidence: ScheduleEvidence, asOf: string) {
+  const action = scheduleAction(plan), target = resolveScheduleAnimal(plan,ledger), today = day(asOf);
+  if (!action || action === 'weaning' || !target || !today || !isPendingSchedule(plan) ||
+      !day(plan.dueDate) || plan.synchronizationProgramId || (day(target.animal.birthday) && day(plan.dueDate) < day(target.animal.birthday))) return [];
+  const entries = evidenceFor(action,evidence,target.animal);
+  return entries.filter(entry => {
+    const ref = executionReference(action,entry.row);
+    const key = evidenceKey(action,entry.row);
+    if (!key || entries.filter(e=>evidenceKey(action,e.row)===key).length!==1 ||
+        !validExecution(action,entry,target,ledger,today) || ref ||
+        historicalClaimedByOther(schedules,plan,action,entry)) return false;
+    // Do not take a record which might belong to another same-day plan.
+    return !schedules.some(other=>scheduleReference(other)!==scheduleReference(plan) &&
+      !other.deletedAt && !['中止','取消','取消済み','キャンセル','停止'].includes(text(other.status)) &&
+      scheduleAction(other)===action && day(other.dueDate)===entry.date &&
+      resolveScheduleAnimal(other,ledger)?.animal===target.animal);
+  }).map(entry=>({ row:entry.row, reference:{action,recordKey:evidenceKey(action,entry.row),date:entry.date,
+    dueDate:day(plan.dueDate),note:text(plan.note)} as HistoricalScheduleEvidence }));
 }
 
 /** Only one-to-one, exact-action evidence can complete repeating work.
@@ -136,22 +196,20 @@ export function completedScheduleIds(schedules: readonly Row[], ledger: Schedule
     const birth = day(target.animal.birthday);
     const due = day(schedule.dueDate);
     if (birth && due < birth) continue;
-    const matches = evidenceFor(action, evidence, target.animal).filter(({ row, date }) => {
-      if (!date || date > today || (birth && date < birth)) return false;
-      const link = executionReference(action, row);
-      if (link && scheduleReference({ id: link }) !== scheduleReference(schedule)) return false;
-      if (!once && !link && (date !== due || text(schedule.note))) return false;
-      if (row === target.animal) return true;
-      // A newly linked calving used the verified ear tag in cowId at entry.
-      // Do not interpret unlinked legacy cowId values as ear tags.
-      const actualRow = action === 'calving' && link && !row.targetAnimalUid
-        ? { ...row, targetNumber: row.cowId, targetAnimalKind: 'cattle' } : row;
-      const actual = resolveScheduleAnimal(actualRow, ledger);
-      return actual?.kind === target.kind && actual.animal === target.animal;
+    const matches = evidenceFor(action, evidence, target.animal).filter(entry => {
+      const {row,date} = entry;
+      if (!validExecution(action,entry,target,ledger,today)) return false;
+      const link = executionReference(action,row);
+      if (link && scheduleReference({id:link}) !== scheduleReference(schedule)) return false;
+      if (link) return true;
+      if (historicalClaimedByOther(schedules,schedule,action,entry)) return false;
+      if (schedule.historicalEvidence) return historicalMatches(schedule,action,entry);
+      return once || (date === due && !text(schedule.note));
     });
     const linked = matches.filter(({ row }) => executionReference(action, row) && scheduleReference({ id: executionReference(action, row) }) === scheduleReference(schedule));
     if (linked.length === 1) { result.add(String(schedule.id)); continue; }
     if (matches.length !== 1) continue;
+    if (schedule.historicalEvidence) { result.add(String(schedule.id)); continue; }
     // No one record may silently complete multiple competing repeating plans,
     // even if earlier plans are explicitly marked complete.
     if (!once && schedules.some(other => other !== schedule && !other.deletedAt && !other.synchronizationProgramId &&

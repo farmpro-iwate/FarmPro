@@ -1,3 +1,4 @@
+import type { PregnancyCheckHistoryEntry } from './pregnancyCheckHistory';
 export type Breeding = {
   id: string | number;
   cowEarTag: string;
@@ -55,6 +56,8 @@ export type Breeding = {
   inseminationScheduleId?: string;
   transferScheduleId?: string;
   pregnancyScheduleId?: string;
+  pregnancyCheckId?: string;
+  pregnancyCheckHistory?: PregnancyCheckHistoryEntry[];
   note: string;
   createdAt?: string;
   updatedAt?: string;

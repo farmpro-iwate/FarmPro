@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { completedScheduleIds, isPendingSchedule, resolveScheduleAnimal } from './scheduleCompletion';
+import { completedScheduleIds, historicalScheduleCandidates, isPendingSchedule, resolveScheduleAnimal } from './scheduleCompletion';
 
 const today = '2026-12-24';
 const calf = { id: 89, calfNumber: '8765', name: '現在の名号', birthday: '2026-07-21',
@@ -114,4 +114,34 @@ test('insemination, ET, diagnosis and shipping link independently across differe
   const sales=[{targetNumber:'8765',shippingDate:today,status:'出荷済み',sourceScheduleId:'schedule:4'}];
   assert.deepEqual([...completedScheduleIds(plans,ledger,{breedings,sales},today)],['1','2','3','4']);
   assert.deepEqual([...completedScheduleIds(plans,ledger,{breedings:[{...breedings[0],pregnancyResult:'未鑑定'}, {...breedings[1],breedingStatus:'中止'}],sales:[{...sales[0],status:'取消'}]},today)],['1']);
+});
+
+test('explicit historical reconciliation is date- and record-specific and reopens on correction or deletion',()=>{
+  const p={...plan('削蹄'),note:'右後肢'};
+  const t={...treatment('削蹄','2026-12-20'),syncRecordId:'treatment:9'};
+  const e={treatments:[t]};
+  const candidate=historicalScheduleCandidates(p,[p],ledger,e,today);
+  assert.equal(candidate.length,1);
+  const attached={...p,historicalEvidence:candidate[0].reference};
+  assert.deepEqual([...completedScheduleIds([attached],ledger,e,today)],['1']);
+  // local numeric ID versus server portable sync id produce identical result
+  const cloud={...t,id:'treatment:9',syncRecordId:undefined};
+  assert.equal(completedScheduleIds([attached],ledger,{treatments:[cloud]},today).size,1);
+  for(const bad of [{...t,deletedAt:today},{...t,treatmentDate:today},{...t,recordType:'去勢'},{...t,targetNumber:'9999'},{...t,sourceScheduleId:'schedule:8'}]) {
+    assert.equal(completedScheduleIds([attached],ledger,{treatments:[bad]},today).size,0);
+  }
+  assert.equal(completedScheduleIds([attached],ledger,{treatments:[]},today).size,0);
+  assert.equal(completedScheduleIds([{...attached,note:'左後肢'}],ledger,e,today).size,0);
+  assert.equal(completedScheduleIds([{...attached,dueDate:'2026-12-23'}],ledger,e,today).size,0);
+  assert.equal(completedScheduleIds([{...attached,historicalEvidence:null}],ledger,e,today).size,0);
+});
+test('historical reconciliation rejects other plans, duplicate records, mismatched targets and future actuals',()=>{
+  const p=plan('削蹄'), t=treatment('削蹄','2026-12-20');
+  const reference=historicalScheduleCandidates(p,[p],ledger,{treatments:[t]},today)[0].reference;
+  const other={...p,id:2,historicalEvidence:reference};
+  assert.equal(historicalScheduleCandidates(p,[p,other],ledger,{treatments:[t]},today).length,0);
+  assert.equal(completedScheduleIds([{...p,historicalEvidence:reference},other],ledger,{treatments:[t]},today).size,0);
+  assert.equal(historicalScheduleCandidates(p,[p,{...p,id:3,dueDate:t.treatmentDate}],ledger,{treatments:[t]},today).length,0);
+  assert.equal(historicalScheduleCandidates(p,[p],ledger,{treatments:[t,t]},today).length,0);
+  assert.equal(historicalScheduleCandidates(p,[p],ledger,{treatments:[{...t,targetNumber:'9999'},{...t,id:8,treatmentDate:'2026-12-25'}]},today).length,0);
 });

@@ -1,3 +1,4 @@
+import type { HistoricalScheduleEvidence } from '../../../server/src/shared/scheduleCompletion';
 import {observeUsageSave} from './usageAnalyticsTracking';
 ﻿import {
   deleteRecord,
@@ -134,6 +135,7 @@ function normalizeCloudSchedule(
     targetAnimalUid: record.targetAnimalUid,
     targetAnimalSyncId: record.targetAnimalSyncId,
     targetBirthday: record.targetBirthday,
+    historicalEvidence: record.historicalEvidence,
     dueDate: String(record.dueDate || ''),
     status: String(record.status || '未完了'),
     note: String(record.note || ''),
@@ -233,10 +235,12 @@ function createSynchronizationProgramId(): string {
   return `sync-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export async function getScheduleList(): Promise<Schedule[]> {
+export async function getScheduleList(options: {requireCloudSync?: boolean} = {}): Promise<Schedule[]> {
   try {
+    if (options.requireCloudSync && shouldUseCloudSync() && !getAuthToken()) throw new Error('最新の予定を確認できません。再ログインしてください。');
     await pullScheduleChangesFromCloud();
   } catch (error) {
+    if (options.requireCloudSync) throw error;
     console.warn('予定記録のクラウド取り込みをスキップしました。', error);
   }
 
@@ -367,6 +371,7 @@ export async function createSynchronizationProgramSchedulesForCattle(
 export async function updateSchedule(
   id: string | number,
   input: ScheduleInput,
+  expectedUpdatedAt?: string,
 ): Promise<Schedule> {
   return observeUsageSave(async () => {
   const current = await getRecordById<SyncedSchedule>(STORE_NAME, Number(id));
@@ -375,9 +380,11 @@ export async function updateSchedule(
     throw new Error('指定された予定が見つかりません。');
   }
 
+  if (expectedUpdatedAt !== undefined && (current.updatedAt || '') !== expectedUpdatedAt) throw new Error('予定が変更されています。開き直してください。');
   const saved = await saveRecord<SyncedSchedule>(STORE_NAME, {
     ...current,
     ...input,
+    ...(['title','scheduleType','targetNumber','targetAnimalUid','targetAnimalSyncId','targetAnimalKind','targetBirthday','dueDate','note'].some(key => (input as Record<string,unknown>)[key] !== undefined && (input as Record<string,unknown>)[key] !== (current as Record<string,unknown>)[key]) ? {historicalEvidence:null} : {}),
     id: Number(id),
     syncRecordId: current.syncRecordId || `schedule:${Number(id)}`,
     // Keep Free edits protected from receive after returning to a paid plan.
@@ -442,4 +449,25 @@ export async function deleteSchedule(id: number): Promise<void> {
   } catch (error) {
     console.warn('予定記録は端末内から削除しましたが、クラウド削除同期に失敗しました。', error);
   }
+}
+
+
+export async function saveHistoricalScheduleEvidence(id: number, expected: string, reference: HistoricalScheduleEvidence | null): Promise<Schedule> {
+  const current = await getRecordById<SyncedSchedule>(STORE_NAME,id);
+  if (!current || (current.updatedAt||'')!==expected) throw new Error('予定が変更されています。開き直してください。');
+  if (!shouldUseCloudSync()) return updateSchedule(id,{...current,historicalEvidence:reference},expected);
+  const token = getAuthToken();
+  if (!token || !current.cloudUpdatedAt || current.cloudSyncPending) throw new Error('予定のクラウド同期を完了してから紐付けしてください。');
+  const syncId = current.syncRecordId || 'schedule:'+id;
+  const response = await fetch('/api/schedules/record-sync/'+encodeURIComponent(syncId)+'/evidence',{
+    method:'PATCH',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+    body:JSON.stringify({revision:current.cloudUpdatedAt,reference}),
+  });
+  if (!response.ok) throw new Error(await readSyncError(response));
+  const ack = await response.json() as CloudScheduleRecord;
+  if (token!==getAuthToken() || !shouldUseCloudSync() || ack.id!==syncId || !ack.cloudUpdatedAt ||
+      JSON.stringify(ack.historicalEvidence)!==JSON.stringify(reference)) throw new Error('保存結果を確認できません。予定を読み直してください。');
+  const latest = await getRecordById<SyncedSchedule>(STORE_NAME,id);
+  if (!latest || latest.updatedAt!==current.updatedAt || latest.cloudUpdatedAt!==current.cloudUpdatedAt) throw new Error('端末側の予定が変更されました。同期して確認してください。');
+  return saveRecordPreservingTimestamps<SyncedSchedule>(STORE_NAME,normalizeCloudSchedule(ack,id));
 }

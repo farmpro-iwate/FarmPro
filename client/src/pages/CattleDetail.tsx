@@ -1,3 +1,4 @@
+import { pregnancyHistory } from '../../../server/src/shared/pregnancyCheckHistory';
 import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
 import { resolveHistoryCalvingCow, resolveHistorySaleCow } from '../services/legacyHistoryAnimal';
 import { Fragment, useEffect, useMemo, useState } from 'react';
@@ -347,6 +348,8 @@ export function CattleDetail() {
       if (inseminationDate) items.push({ id: `insemination-${row.id}`, date: inseminationDate, category: '種付', title: '人工授精・種付', detail: common, to });
       const transferDate = dateOnly(row.transferDate || row.actualTransferDate);
       if (transferDate) items.push({ id: `transfer-${row.id}`, date: transferDate, category: '移植', title: '受精卵移植', detail: common, to });
+      for(const check of pregnancyHistory(row)) items.push({id:`pregnancy-${row.id}-${check.id||'initial'}`,date:check.date,category:'妊娠鑑定',
+        title:`結果：${check.result}（過去の鑑定）`, detail:value(check.note),to:`/pregnancy-checks/${row.id}/edit?returnTo=${encodeURIComponent(`/cattle/${id}`)}`});
       const pregnancyDate = dateOnly(row.pregnancyCheckDate || row.pregnancyDiagnosisDate);
       if (pregnancyDate) items.push({ id: `pregnancy-${row.id}`, date: pregnancyDate, category: '妊娠鑑定', title: `結果：${value(row.pregnancyResult)}`, detail: value(row.pregnancyMemo || row.note), to: `/pregnancy-checks/${row.id}/edit?returnTo=${encodeURIComponent(`/cattle/${id}`)}` });
     });

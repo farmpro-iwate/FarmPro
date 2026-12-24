@@ -175,7 +175,7 @@ export function AlertPage() {
           const link = alert.kind === 'transfer'
             ? `/breedings/${row.id}/transfer?returnTo=/breedings`
             : alert.kind === 'pregnancy-check' || alert.kind === 'recheck'
-              ? `/pregnancy-checks/${row.id}/edit` : `/breedings/${row.id}/edit`;
+              ? `/pregnancy-checks/${row.id}/edit?returnTo=/alerts${alert.kind==='recheck'?'&recheck=1':''}` : `/breedings/${row.id}/edit`;
           result.push({
             id: alert.id, title: alert.title, date: alert.date, days: alert.days, level: alert.level,
             target: row.cowName || row.cowEarTag || '',

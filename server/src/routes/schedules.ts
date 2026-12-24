@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { createSchedule, deleteSchedule, findSchedule, listSchedules, updateSchedule } from '../scheduleStore';
-import { listSyncedSchedules, syncSchedule } from '../scheduleSyncStore';
+import { listSyncedSchedules, syncSchedule, syncHistoricalEvidence } from '../scheduleSyncStore';
 
 export const schedulesRouter = Router();
 
@@ -20,6 +20,17 @@ schedulesRouter.put('/record-sync/:id', async (req, res) => {
   } catch {
     res.status(400).json({ message: '予定記録の同期に失敗しました' });
   }
+});
+
+schedulesRouter.patch('/record-sync/:id/evidence', async (req, res) => {
+  const { revision, reference } = req.body || {};
+  if (typeof revision !== 'string' || (reference !== null && (!reference || typeof reference !== 'object' ||
+    !['action','recordKey','date','dueDate','note'].every(key=>typeof reference[key]==='string')))) {
+    res.status(400).json({message:'実施記録の紐付け情報が不正です。'});
+    return;
+  }
+  try { res.json(await syncHistoricalEvidence(req.params.id,revision,reference)); }
+  catch { res.status(409).json({message:'予定が変更されたか、他の予定で実施記録が使われています。開き直してください。'}); }
 });
 
 schedulesRouter.delete('/record-sync/:id', async (req, res) => {

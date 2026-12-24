@@ -1,3 +1,4 @@
+import { canRegisterPregnancyRecheck } from '../../../server/src/shared/pregnancyCheckHistory';
 import { useEffect, useState } from 'react';
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Stack, Typography } from '@mui/material';
@@ -61,8 +62,9 @@ export function PlannedExecutionPage() {
           const date=row.transferDate||row.inseminationDate||row.transferPlannedDate||row.heatDate;
           const path=action==='pregnancy'?`/pregnancy-checks/${encodeURIComponent(row.id)}/edit`:
             `/breedings/${encodeURIComponent(row.id)}/${action==='ai'?'insemination':'transfer'}`;
-          choices.push({label:action==='pregnancy'?'妊娠鑑定を登録':action==='ai'?'種付を実施':'受精卵移植を実施',
-            detail:`${row.breedingMethod||'発情確認'}・${date||'日付未設定'}（発情日：${row.heatDate||'未設定'}）`,url:`${path}?${query}`});
+          const recheck=action==='pregnancy' && canRegisterPregnancyRecheck(row);
+          choices.push({label:action==='pregnancy'?(recheck?'再鑑定を登録':'妊娠鑑定を登録'):action==='ai'?'種付を実施':'受精卵移植を実施',
+            detail:`${row.breedingMethod||'発情確認'}・${date||'日付未設定'}（発情日：${row.heatDate||'未設定'}）`,url:`${path}?${query}${recheck?'&recheck=1':''}`});
         }
         if (!rows.length) {
           if(action==='ai') choices.push({label:'発情記録を経由せず種付を登録',url:`/breedings/ai/new?${query}`});
@@ -85,6 +87,7 @@ export function PlannedExecutionPage() {
         <Typography>予定日：{view.context.schedule.dueDate}</Typography>
         <Typography>対象：{view.context.target.animal.name}（{view.context.target.animal.earTag||view.context.target.animal.calfNumber}）</Typography>
       </Stack></CardContent></Card>
+      <Button component={RouterLink} to={`/schedules/${id}/evidence?returnTo=${encodeURIComponent(returnTo)}`} variant="outlined">既存の実施記録を紐付け</Button>
       {view.message&&<Alert severity="warning">{view.message}</Alert>}
       {view.choices.length>1&&<Typography color="text.secondary">実施する記録を選択してください。</Typography>}
       {view.choices.map(choice=><Card key={choice.url} variant="outlined"><CardContent><Stack spacing={1}>

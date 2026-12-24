@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Button, Card, CardContent, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { scheduleAction } from '../../../server/src/shared/scheduleCompletion';
 import { ScheduleInput } from '../types/schedule';
 import { createSchedule, deleteSchedule, getSchedule, updateSchedule } from '../services/scheduleApi';
 import { daysUntil, judgeSchedule } from '../utils/schedule';
@@ -15,6 +16,7 @@ const scheduleContentOptions = [
   '人工授精',
   '受精卵移植',
   '妊娠鑑定',
+  '再鑑定',
   '分娩予定',
   'ワクチン接種',
   '治療',
@@ -28,6 +30,7 @@ const scheduleTypeByContent: Record<string, string> = {
   '人工授精': 'その他',
   '受精卵移植': 'その他',
   '妊娠鑑定': '妊娠鑑定',
+  '再鑑定': '妊娠鑑定',
   '分娩予定': '分娩',
   'ワクチン接種': 'ワクチン',
   '治療': '治療',
@@ -62,11 +65,13 @@ export function ScheduleForm({ mode }: Props) {
   }));
   const [loading, setLoading] = useState(mode === 'edit');
   const [contentOption, setContentOption] = useState('');
+  const [savedPlanCanLink,setSavedPlanCanLink] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(mode === 'edit');
 
   useEffect(() => {
     if (mode === 'edit' && id) {
       getSchedule(id).then((data) => {
+        setSavedPlanCanLink(Boolean(!data.synchronizationProgramId && data.status !== '完了' && scheduleAction(data) && scheduleAction(data)!=='weaning'));
         setForm({
           scheduleType: data.scheduleType,
           title: data.title,
@@ -244,6 +249,7 @@ export function ScheduleForm({ mode }: Props) {
               </>
             )}
 
+            {mode==='edit' && savedPlanCanLink && <Button component={RouterLink} to={`/schedules/${id}/evidence?returnTo=${encodeURIComponent(returnTo)}`} variant="outlined" fullWidth>既存の実施記録を紐付け</Button>}
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <Button variant="contained" size="large" onClick={handleSubmit} fullWidth>{mode === 'create' ? '予定を保存' : '保存'}</Button>
               <Button component={RouterLink} to={returnTo} variant="outlined" size="large" fullWidth>戻る</Button>

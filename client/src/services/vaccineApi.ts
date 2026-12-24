@@ -495,11 +495,13 @@ async function pullVaccineChangesFromCloud(context: VaccineSyncContext) {
   return applied;
 }
 
-export async function getVaccineList(): Promise<Vaccine[]> {
+export async function getVaccineList(options: {requireCloudSync?: boolean} = {}): Promise<Vaccine[]> {
   return withVaccineSync(async (context) => {
     try {
+      if (options.requireCloudSync && context.cloudEnabled && !context.token) throw new Error('ログインが必要です。');
       await pullVaccineChangesFromCloud(context);
     } catch (error) {
+      if (options.requireCloudSync) throw error;
       console.warn('ワクチン記録のクラウド取り込みをスキップしました。', error);
     }
 

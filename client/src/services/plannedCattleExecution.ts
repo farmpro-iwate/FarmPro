@@ -1,10 +1,11 @@
+import { canRegisterPregnancyRecheck, pregnancyHistory } from '../../../server/src/shared/pregnancyCheckHistory';
 import { getSchedule } from './scheduleApi';
 import { getCattleList } from './api';
 import { getCalfList } from './calfApi';
 import { completedScheduleIds, isPendingSchedule, resolveScheduleAnimal, scheduleAction, scheduleReference } from '../../../server/src/shared/scheduleCompletion';
 
 export function plannedExecutionReturnTo(requested: string, fallback: string): string {
-  return ['/', '/alerts', '/calendar', '/schedules'].includes(requested) || /^\/(?:cattle|calves)\/[^/]+$/.test(requested)
+  return ['/', '/alerts', '/calendar', '/schedules','/breedings','/pregnancy-checks'].includes(requested) || /^\/(?:cattle|calves)\/[^/]+$/.test(requested)
     ? requested : fallback;
 }
 
@@ -42,6 +43,12 @@ export function matchesPlannedRecord(context: PlannedContext, row: Row): boolean
 export function breedingExecutionCandidate(context: PlannedContext, action: BreedingAction, row: Row): boolean {
   if (context.target.kind !== 'cattle' || !matchesPlannedRecord(context,row) || row.deletedAt ||
       ['中止','分娩済み'].includes(row.breedingStatus) || row.synchronizationProgramId) return false;
+  if(action==='pregnancy' && canRegisterPregnancyRecheck(row)) {
+    // A recheck is a new examination, not an edit of the previous result.
+    return context.schedule.dueDate>row.pregnancyCheckDate &&
+      (!row.pregnancyScheduleId || scheduleReference({id:row.pregnancyScheduleId})!==context.reference) &&
+      !pregnancyHistory(row).some(e=>e.scheduleId && scheduleReference({id:e.scheduleId})===context.reference);
+  }
   const ref = action === 'ai' ? row.inseminationScheduleId : action === 'et' ? row.transferScheduleId : row.pregnancyScheduleId;
   if (ref && scheduleReference({id:ref}) !== context.reference) return false;
   if (action === 'ai') return Boolean(row.heatDate && !row.inseminationDate && !row.transferDate &&
@@ -50,7 +57,7 @@ export function breedingExecutionCandidate(context: PlannedContext, action: Bree
       !row.transferCancelReason && (row.breedingMethod !== '種付') &&
       (row.breedingMethod === '受精卵移植' || !row.transferPlannedDate));
   return Boolean((row.inseminationDate || row.transferDate) &&
-    (!row.pregnancyResult || ['未鑑定','再鑑定予定'].includes(row.pregnancyResult)));
+    (!row.pregnancyResult || row.pregnancyResult==='未鑑定') && !row.pregnancyCheckDate);
 }
 
 export async function verifyPlannedBreedingRecord(id: string, action: BreedingAction, row: Row, originalUpdatedAt?: string) {

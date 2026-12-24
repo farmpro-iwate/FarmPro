@@ -79,7 +79,7 @@ describe('BreedingList pregnancy check actions', () => {
     expect(await screen.findByRole('link', { name: '妊娠鑑定' }))
       .toHaveAttribute('href', '/pregnancy-checks/wait/edit?returnTo=%2Fbreedings');
     expect(await screen.findByRole('link', { name: '再鑑定' }))
-      .toHaveAttribute('href', '/pregnancy-checks/recheck/edit?returnTo=%2Fbreedings');
+      .toHaveAttribute('href', '/pregnancy-checks/recheck/edit?returnTo=%2Fbreedings&recheck=1');
   });
 
 
