@@ -170,4 +170,20 @@ describe('個体カルテの統一入口', () => {
     expect(screen.queryByText('この個体の治療・投薬記録はまだありません。')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '治療・投薬を記録' })).not.toBeInTheDocument();
   });
+
+  it('shows legacy and modern hoof records once in their own history without rewriting them', () => {
+    const rows = [
+      {id:'old-hoof',recordType:'削蹄',treatmentDate:'2026-10-01',progress:'回復',treatmentProcedure:'過去削蹄'},
+      {id:'new-hoof',recordType:'削蹄',treatmentDate:'2026-12-24',procedurePurpose:'定期削蹄',procedureOutcome:'異常なし',nextProcedureDate:'2027-03-01'},
+      {id:'treatment-1',recordType:'治療',treatmentDate:'2026-12-20',symptom:'発熱'},
+    ];
+    const original = JSON.stringify(rows);
+    render(<MemoryRouter><TreatmentHistoryPanel rows={rows} returnTo="/calves/21" createPath="/treatments/new" hoofCreatePath="/hoof-care/new?calfId=21" /></MemoryRouter>);
+    expect(screen.getByRole('link',{name:'削蹄を記録'})).toHaveAttribute('href','/hoof-care/new?calfId=21');
+    expect(screen.getByRole('table',{name:'削蹄の履歴'})).toHaveTextContent('過去削蹄');
+    expect(screen.getByRole('table',{name:'削蹄の履歴'})).toHaveTextContent('次回削蹄日：2027-03-01');
+    expect(screen.getByRole('table',{name:'治療・投薬の履歴'})).not.toHaveTextContent('削蹄');
+    expect(screen.getByRole('table',{name:'治療・投薬の履歴'})).toHaveTextContent('発熱');
+    expect(JSON.stringify(rows)).toBe(original);
+  });
 });

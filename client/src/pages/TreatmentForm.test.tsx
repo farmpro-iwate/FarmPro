@@ -92,9 +92,26 @@ describe('TreatmentForm', () => {
       <TreatmentForm mode="create" />
     </MemoryRouter>);
     expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: '治療区分' })).toHaveTextContent(recordType);
+    if (recordType === '削蹄') {
+      expect(screen.queryByRole('combobox', { name: '治療区分' })).not.toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: /削蹄の目的/ })).toBeInTheDocument();
+      expect(screen.queryByLabelText('薬剤')).not.toBeInTheDocument();
+    } else expect(screen.getByRole('combobox', { name: '治療区分' })).toHaveTextContent(recordType);
     expect(screen.queryByRole('link', { name: '同期化を開始' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '同期化進捗' })).not.toBeInTheDocument();
+  });
+
+  it('dedicated hoof entry ignores incompatible URL recordType, expands clinical details only when needed', async () => {
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/hoof-care/new?recordType=去勢']}><TreatmentForm mode="create" hoofEntry /></MemoryRouter>);
+    expect(screen.getByRole('heading', { name:'削蹄を記録' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('薬剤')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('次回削蹄日（任意）')).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox',{name:/削蹄の目的/}));
+    await user.click(screen.getByRole('option',{name:'治療的削蹄'}));
+    expect(screen.getByLabelText('薬剤')).toBeInTheDocument();
+    expect(screen.getByLabelText('次回経過確認日（任意）')).toBeInTheDocument();
+    expect(screen.getByLabelText('次回削蹄日（任意）')).toBeInTheDocument();
   });
 
   it('links a verified castration plan to the saved execution without rewriting the plan', async () => {

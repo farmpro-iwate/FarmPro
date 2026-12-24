@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { procedureCareDestination } from './procedureCareDestination';
 import { scheduleDestination } from './scheduleDestination';
 const calf = { id: 89, calfNumber: '8765', name: '現在の名号' };
 const ledger = { cattle: [], calves: [calf] };
@@ -36,4 +37,16 @@ it('routes the remaining manual plans to verified record selection',()=>{
  const ledger={calves:[calf],cattle:[{id:55,earTag:'1234',name:'母牛'}]};
  for(const title of ['種付','受精卵移植','妊娠鑑定']) expect(scheduleDestination({id:2,title,targetNumber:'1234'},ledger,'/alerts')).toBe('/schedules/2/execute?returnTo=%2Falerts');
  expect(scheduleDestination({id:3,title:'出荷',targetNumber:'8765'},ledger,'/')).toBe('/schedules/3/execute?returnTo=%2F');
+});
+
+it('opens independent hoof entry from a manual plan and a repeat procedure with original reference', () => {
+  const plan = new URL(scheduleDestination({id:12,title:'削蹄',targetNumber:'8765'},ledger,'/alerts'),'http://localhost');
+  expect(plan.pathname).toBe('/hoof-care/new');
+  expect(plan.searchParams.get('calfId')).toBe('89');
+  expect(plan.searchParams.get('plannedScheduleId')).toBe('12');
+  const repeat = new URL(procedureCareDestination({id:'old-hoof',targetNumber:'8765',recordType:'削蹄'},ledger,'next',false,'/schedules'),'http://localhost');
+  expect(repeat.pathname).toBe('/hoof-care/new');
+  expect(repeat.searchParams.get('priorProcedureId')).toBe('old-hoof');
+  expect(repeat.searchParams.get('returnTo')).toBe('/schedules');
+  expect(procedureCareDestination({id:'old-hoof',targetNumber:'8765',recordType:'削蹄'},ledger,'health',false,'/alerts')).toBe('/treatments/old-hoof/edit?returnTo=%2Falerts');
 });
