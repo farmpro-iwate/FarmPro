@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 ﻿import {
   getAllRecords,
   getRecordById,
@@ -532,6 +533,7 @@ export async function getFeeding(id: string): Promise<FeedingRecord> {
 export async function createFeeding(
   input: FeedingInput,
 ): Promise<FeedingRecord> {
+  return observeUsageSave(async () => {
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
 
@@ -546,12 +548,14 @@ export async function createFeeding(
 
   await syncFeedingAfterLocalSave(saved);
   return saved;
+  });
 }
 
 export async function updateFeeding(
   id: string,
   input: FeedingInput,
 ): Promise<FeedingRecord> {
+  return observeUsageSave(async () => {
   const existing = await getRecordById<SyncedFeedingRecord>('feedings', id);
 
   if (!existing) {
@@ -570,6 +574,7 @@ export async function updateFeeding(
 
   await syncFeedingAfterLocalSave(saved);
   return saved;
+  });
 }
 
 export async function deleteFeeding(id: string): Promise<void> {

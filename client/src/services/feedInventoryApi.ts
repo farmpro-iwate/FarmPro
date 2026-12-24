@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import { sumPortableFeedCosts, type FeedIdentityAnimal } from './feedAllocationIdentity';
 ﻿import {
   deleteRecord,
@@ -635,6 +636,7 @@ export async function createFeedInventory(
   input: FeedInventoryInput,
   expectedOwner?: { farmId: string; userId: string },
 ): Promise<FeedInventoryRecord> {
+  return observeUsageSave(async () => {
   let requireOwner: (() => void) | undefined;
   if (expectedOwner) {
     const { farmId, userId } = expectedOwner;
@@ -663,12 +665,14 @@ export async function createFeedInventory(
   // its original farm instead of sending or acknowledging it for another one.
   await syncFeedInventoryAfterLocalSave(saved, requireOwner);
   return saved;
+  });
 }
 
 export async function updateFeedInventory(
   id: string,
   input: FeedInventoryInput,
 ): Promise<FeedInventoryRecord> {
+  return observeUsageSave(async () => {
   const existing = await getRecordById<SyncedFeedInventoryRecord>(
     'feedInventory',
     id,
@@ -690,12 +694,14 @@ export async function updateFeedInventory(
 
   await syncFeedInventoryAfterLocalSave(saved);
   return saved;
+  });
 }
 
 export async function updateFeedInventoryCosting(
   id: string,
   costing: FeedCostingSnapshot,
 ): Promise<FeedInventoryRecord> {
+  return observeUsageSave(async () => {
   const existing = await getRecordById<SyncedFeedInventoryRecord>(
     'feedInventory',
     id,
@@ -716,6 +722,7 @@ export async function updateFeedInventoryCosting(
 
   await syncFeedInventoryAfterLocalSave(saved);
   return saved;
+  });
 }
 
 export async function deleteFeedInventory(

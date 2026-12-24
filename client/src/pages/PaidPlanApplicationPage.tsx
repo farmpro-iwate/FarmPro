@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {observeStandardView} from '../services/usageAnalyticsTracking';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Alert,
@@ -103,6 +104,19 @@ export function PaidPlanApplicationPage() {
       })
       .catch(() => undefined);
   }, []);
+
+  const seenStandard=useRef(false);
+  useEffect(()=>{
+    if(planId!=='standard') {seenStandard.current=false;return;}
+    const observe=()=>{
+      if(seenStandard.current || document.visibilityState!=='visible') return;
+      seenStandard.current=true;
+      observeStandardView();
+    };
+    observe();
+    document.addEventListener('visibilitychange',observe);
+    return ()=>document.removeEventListener('visibilitychange',observe);
+  },[planId]);
 
   const offer = offers[planId];
   const isCard = paymentMethod === 'card';

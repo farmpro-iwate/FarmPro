@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import {bindExpenseAnimal,retainExpenseAnimal,localizeExpenseAnimal,localizeReceivedExpenseAnimal,hasExpenseAnimalLink,sameExpenseAnimalLink,expenseAnimalMatchForLedger,expenseWire,expenseSourceKey} from './expenseAnimalLink';
 import {sameAnimalSyncRecord} from './animalRecordSyncSafety';
 import type { SaleRecord } from './salesApi';
@@ -798,7 +799,9 @@ export async function getExpense(id: string): Promise<ExpenseRecord> {
 export async function createExpense(
   input: ExpenseInput,
 ): Promise<ExpenseRecord> {
+  return observeUsageSave(async () => {
   return withExpenseSync(context=>createExpenseInternal(input,context));
+  });
 }
 async function createExpenseInternal(input:ExpenseInput,context:ExpenseSyncContext):Promise<ExpenseRecord>{
     const {expectedExpenseRevision:_rev,expectedExpenseUpdatedAt:_at,...fields}=input;
@@ -947,7 +950,9 @@ export async function updateExpense(
   id: string,
   input: ExpenseInput,
 ): Promise<ExpenseRecord> {
+  return observeUsageSave(async () => {
   return withExpenseSync(context=>updateExpenseInternal(id,input,context));
+  });
 }
 async function updateExpenseInternal(id:string,input:ExpenseInput,context:ExpenseSyncContext):Promise<ExpenseRecord>{
     const existing = await getRecordById<SyncedExpenseRecord>('expenses', id);

@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import { matchingPromotionSource, promotionSourceSyncId } from './animalPromotionIdentity';
 import { fetchSyncedCattleRecords } from './cattleRecordSyncApi';
 import { compatibleAnimalUid, sameAnimalUid, uniqueAnimalUid } from './animalUidIdentity';
@@ -1124,6 +1125,7 @@ export type CalfFeedingWeaningInput = Pick<CalfInput,
 >;
 
 export async function updateCalfFeedingWeaning(id: string, input: CalfFeedingWeaningInput) {
+  return observeUsageSave(async () => {
   if (input.weaningStatus === '離乳済み' && !input.weaningDate) {
     throw new Error('離乳済みにする場合は、実際の離乳日を入力してください。');
   }
@@ -1140,6 +1142,7 @@ export async function updateCalfFeedingWeaning(id: string, input: CalfFeedingWea
     milkEndDate: input.milkEndDate,
     motherSeparationDate: input.motherSeparationDate ?? '',
   }));
+  });
 }
 
 /** Lifecycle and the legacy calf status commit in the same source transaction. */

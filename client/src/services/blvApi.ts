@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import { getAllRecords, getRecordById } from '../storage/repository';
 import { openFarmProDatabase } from '../storage/db';
 import type { StoredRecord } from '../storage/types';
@@ -336,6 +337,7 @@ async function createLocalBlv(
 }
 
 export async function createBlvTest(input: BlvTestInput): Promise<BlvTest> {
+  return observeUsageSave(async () => {
   return withBlvSync(async context => {
     let committed: SyncedBlv | undefined;
     try {
@@ -346,9 +348,11 @@ export async function createBlvTest(input: BlvTestInput): Promise<BlvTest> {
       throw error;
     }
   });
+  });
 }
 
 export async function updateBlvTest(id: string | number, input: BlvTestInput): Promise<BlvTest> {
+  return observeUsageSave(async () => {
   return withBlvSync(async context => {
     const current = await getRecordById<SyncedBlv>(STORE_NAME, Number(id));
     assertBlvSyncContext(context);
@@ -366,6 +370,7 @@ export async function updateBlvTest(id: string | number, input: BlvTestInput): P
     }
     if (!await changeMatchingBlv(context, current.id, current, saved)) throw new BlvSyncConflictError();
     return syncSavedBlv(saved, context);
+  });
   });
 }
 
