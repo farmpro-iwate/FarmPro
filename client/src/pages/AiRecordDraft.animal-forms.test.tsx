@@ -149,7 +149,7 @@ describe('AI candidates in animal forms', () => {
     vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([{ id: 10, targetNumber: '1001', targetName: '確認子牛', recordType: '治療', symptom: '前回の病気', progress: '治療中' }] as any);
     const user = userEvent.setup();
     renderForm('/treatments/new', <TreatmentForm mode="create" />, 'treatment', { targetType: '子牛', targetNumber: '1001', targetName: '確認子牛', treatmentDate: '2026-11-03', recordType: '削蹄', treatmentProcedure: '定期削蹄', medicalFee: '1000' });
-    await waitFor(() => expect(screen.getByRole('combobox', { name: '治療区分' })).toHaveTextContent('削蹄'));
+    await waitFor(() => expect(screen.getByRole('heading', { name: '削蹄を記録' })).toBeInTheDocument());
     expect(screen.getByRole('combobox', { name: '対象区分' })).toHaveTextContent('子牛');
     expect(screen.getByLabelText('処置内容')).toHaveValue('定期削蹄');
     expectNoSave();
