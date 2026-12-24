@@ -38,3 +38,16 @@ describe('planned cattle execution', () => {
     expect(plannedExecutionReturnTo('https://external.invalid', '/breedings')).toBe('/breedings');
   });
 });
+
+it('does not overwrite executed or differently linked breeding operations',async()=>{
+  const {loadPlannedExecution,breedingExecutionCandidate}=await import('./plannedCattleExecution');
+  vi.mocked(getSchedule).mockResolvedValue({...schedule,title:'種付'} as any);
+  const ctx=await loadPlannedExecution('9','ai');
+  const heat={cowEarTag:'1234',heatDate:'2026-12-22',breedingMethod:'未選択'};
+  expect(breedingExecutionCandidate(ctx,'ai',heat)).toBe(true);
+  expect(breedingExecutionCandidate(ctx,'ai',{...heat,inseminationDate:'2026-12-23'})).toBe(false);
+  expect(breedingExecutionCandidate(ctx,'ai',{...heat,inseminationScheduleId:'schedule:99'})).toBe(false);
+  expect(breedingExecutionCandidate(ctx,'et',{...heat,breedingMethod:'種付'})).toBe(false);
+  expect(breedingExecutionCandidate(ctx,'pregnancy',{...heat,inseminationDate:'2026-12-01',pregnancyResult:'未鑑定'})).toBe(true);
+  expect(breedingExecutionCandidate(ctx,'pregnancy',{...heat,inseminationDate:'2026-12-01',pregnancyResult:'受胎'})).toBe(false);
+});

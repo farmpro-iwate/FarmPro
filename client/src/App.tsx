@@ -41,6 +41,7 @@ import { CalfFeedingWeaningEdit } from './pages/CalfFeedingWeaningEdit';
 import { BreedingList } from './pages/BreedingList';
 import { BreedingForm } from './pages/BreedingForm';
 import { HeatRegistrationForm } from './pages/HeatRegistrationForm';
+import { PlannedExecutionPage } from './pages/PlannedExecutionPage';
 import { BreedingExecutionForm } from './pages/BreedingExecutionForm';
 import { InseminationRegistrationForm } from './pages/InseminationRegistrationForm';
 import { BreedingMethodSelect } from './pages/BreedingMethodSelect';
@@ -189,6 +190,7 @@ export default function App() {
       <Route path="/schedules/synchronization/progress" element={<RequireRegistration><AppLayout><SynchronizationGroupProgressPage /></AppLayout></RequireRegistration>} />
       <Route path="/schedules/synchronization/today" element={<RequireRegistration><AppLayout><TodaySynchronizationTasksPage /></AppLayout></RequireRegistration>} />
       <Route path="/schedules/synchronization/bulk-treatment" element={<RequireRegistration><AppLayout><BulkSynchronizationTreatmentPage /></AppLayout></RequireRegistration>} />
+      <Route path="/schedules/:id/execute" element={<RequireRegistration><AppLayout><PlannedExecutionPage /></AppLayout></RequireRegistration>} />
       <Route path="/schedules/:id/edit" element={<RequireRegistration><AppLayout><ScheduleForm mode="edit" /></AppLayout></RequireRegistration>} />
 
       <Route path="/treatments" element={<RequireRegistration><AppLayout><TreatmentList /></AppLayout></RequireRegistration>} />

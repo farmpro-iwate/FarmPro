@@ -6,6 +6,7 @@ import path from 'node:path';
 import { runWithFarm } from './farmContext';
 import { syncSchedule, listSyncedSchedules } from './scheduleSyncStore';
 import { syncBreeding, listBreedings, type BreedingSyncInput } from './breedingStore';
+import { syncSale, listSyncedSales } from './salesSyncStore';
 import { completedScheduleIds } from './shared/scheduleCompletion';
 
 const previous = process.env.FARMPRO_DATA_DIR;
@@ -34,5 +35,26 @@ test('two-device schedule identity and scoped heat reference survive cloud norma
   await runWithFarm('other-fixture',async()=>{
     assert.equal((await listSyncedSchedules()).length,0);
     assert.equal((await listBreedings()).length,0);
+  });
+});
+
+
+test('scoped insemination, ET, diagnosis and shipment references survive sync without closing the stored plan', async()=>{
+  await runWithFarm('work-scope-fixture',async()=>{
+    for(const [id,title,targetNumber] of [['1','種付','1234'],['2','受精卵移植','1234'],['3','妊娠鑑定','1234'],['4','出荷','8765']]) {
+      await syncSchedule('schedule:'+id,{id:'schedule:'+id,title,targetNumber,dueDate:'2026-12-22',status:'未完了'});
+    }
+    await syncBreeding('ai-1',{cowEarTag:'1234',cowName:'fixture',inseminationDate:'2026-12-23',inseminationScheduleId:'schedule:1',
+      pregnancyCheckDate:'2026-12-23',pregnancyResult:'受胎',pregnancyScheduleId:'schedule:3'} as BreedingSyncInput);
+    await syncBreeding('et-1',{cowEarTag:'1234',cowName:'fixture',transferDate:'2026-12-23',transferScheduleId:'schedule:2'} as BreedingSyncInput);
+    const sale=await syncSale('sale:ship',{id:'sale:ship',targetType:'子牛',targetNumber:'8765',shippingDate:'2026-12-23',status:'出荷済み',sourceScheduleId:'schedule:4'});
+    const ledger={cattle:[{id:5,earTag:'1234',name:'fixture'}],calves:[{id:6,calfNumber:'8765'}]};
+    const schedules=await listSyncedSchedules();
+    const result=completedScheduleIds(schedules,ledger,{breedings:await listBreedings(),sales:await listSyncedSales()},'2026-12-24');
+    assert.deepEqual([...result].sort(),['schedule:1','schedule:2','schedule:3','schedule:4']);
+    assert.equal((await listSyncedSales())[0].sourceScheduleId,'schedule:4');
+    await syncSale('sale:ship',{...sale,status:'取消'});
+    assert.equal(completedScheduleIds(schedules,ledger,{breedings:await listBreedings(),sales:await listSyncedSales()},'2026-12-24').has('schedule:4'),false);
+    assert.ok((await listSyncedSchedules()).every(row=>row.status==='未完了'));
   });
 });

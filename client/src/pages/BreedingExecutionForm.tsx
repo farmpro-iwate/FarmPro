@@ -14,10 +14,10 @@ import {
 import { InseminatorSearchField } from '../components/InseminatorSearchField';
 import { PartnerSearchField } from '../components/PartnerSearchField';
 import { SireSearchField } from '../components/SireSearchField';
-import { getBreeding, updateBreeding } from '../services/breedingApi';
+import { getBreeding, getBreedingList, updateBreeding } from '../services/breedingApi';
 import { getSupplyBatches, getSupplyMovements, type SupplyBatch } from '../services/supplyInventoryApi';
 import { getFarmSettings } from '../services/settingsApi';
-import { plannedExecutionReturnTo } from '../services/plannedCattleExecution';
+import { plannedExecutionReturnTo, verifyPlannedBreedingRecord } from '../services/plannedCattleExecution';
 import { completeSchedules } from '../services/scheduleApi';
 import type { BreedingInput } from '../types/breeding';
 import {
@@ -34,9 +34,12 @@ export function BreedingExecutionForm({ kind }: Props) {
   const navigate = useNavigate();
   const { id } = useParams();
   const [searchParams] = useSearchParams();
+  const plannedScheduleId = searchParams.get('plannedScheduleId') || '';
   const requestedReturnTo = searchParams.get('returnTo') || '';
   const returnTo = plannedExecutionReturnTo(requestedReturnTo, '/breedings');
 
+  const [loadedId, setLoadedId] = useState('');
+  const [originalUpdatedAt, setOriginalUpdatedAt] = useState<string>();
   const [form, setForm] = useState<BreedingInput | null>(null);
   const [cycleDays, setCycleDays] = useState(21);
   const [saving, setSaving] = useState(false);
@@ -47,25 +50,27 @@ export function BreedingExecutionForm({ kind }: Props) {
     async function load() {
       if (!id) return;
       const [breeding, settings] = await Promise.all([getBreeding(id), getFarmSettings()]);
+      setLoadedId(String(id));
+      setOriginalUpdatedAt(breeding.updatedAt);
       setCycleDays(settings.estrousCycleDays || 21);
       setForm({
         ...breeding,
         breedingMethod: kind === 'insemination' ? '種付' : '受精卵移植',
         transferDate:
           kind === 'transfer'
-            ? breeding.transferDate || breeding.transferPlannedDate || ''
+            ? breeding.transferDate || (plannedScheduleId ? '' : breeding.transferPlannedDate) || ''
             : breeding.transferDate,
       });
     }
     load();
-  }, [id, kind]);
+  }, [id, kind, plannedScheduleId]);
 
   const setValue = (key: keyof BreedingInput, value: string) => {
     setForm((prev) => (prev ? { ...prev, [key]: value } : prev));
   };
 
   const handleSave = async () => {
-    if (!id || !form) return;
+    if (!id || !form || (plannedScheduleId && loadedId !== String(id))) return;
     const actionDate = kind === 'insemination' ? form.inseminationDate : form.transferDate;
     if (!actionDate) {
       alert(kind === 'insemination' ? '種付・授精日を入力してください' : '移植実施日を入力してください');
@@ -100,15 +105,20 @@ export function BreedingExecutionForm({ kind }: Props) {
       }
       if (kind === 'transfer' && !form.embryoSource) { alert('受精卵の使用元を選んでください'); return; }
       if (kind === 'transfer' && form.embryoSource === 'farm_stock' && !form.embryoInventoryBatchKey) { alert('使用する受精卵在庫を選んでください'); return; }
+      if (plannedScheduleId) await getBreedingList({requireCloudSync:true});
+      const linkedReference = plannedScheduleId ? await verifyPlannedBreedingRecord(plannedScheduleId,
+        kind === 'insemination' ? 'ai' : 'et', await getBreeding(id), originalUpdatedAt) : '';
+      // Keep the operation links independent of synchronization-program links.
       await updateBreeding(id, {
         ...form,
+        ...(linkedReference ? (kind === 'insemination' ? {inseminationScheduleId:linkedReference} : {transferScheduleId:linkedReference}) : {}),
         breedingMethod: kind === 'insemination' ? '種付' : '受精卵移植',
         breedingStatus: kind === 'insemination' ? '種付実施' : '移植実施',
         nextHeatExpectedDate,
         pregnancyCheckExpectedDate,
         expectedCalvingDate,
       });
-      if (kind === 'transfer' && form.sourceScheduleId) {
+      if (kind === 'transfer' && form.sourceScheduleId && (!plannedScheduleId || String(form.sourceScheduleId) !== plannedScheduleId)) {
         await completeSchedules([form.sourceScheduleId]);
       }
       navigate(returnTo);

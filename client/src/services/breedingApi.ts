@@ -661,13 +661,14 @@ async function readCloudBreedings(context: BreedingSyncContext): Promise<StoredB
   });
 }
 
-export async function getBreedingList(): Promise<Breeding[]> {
+export async function getBreedingList(options: {requireCloudSync?: boolean} = {}): Promise<Breeding[]> {
   return withBreedingSync(async context => {
     if (context.cloudEnabled) {
       try {
         await pullBreedingChanges(context);
       } catch (error) {
         assertBreedingSyncContext(context);
+        if (options.requireCloudSync) throw error;
         console.warn('繁殖記録のクラウド取り込みをスキップしました', error);
       }
     }

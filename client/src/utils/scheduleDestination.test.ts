@@ -19,7 +19,7 @@ describe('schedule destination', () => {
     const target = { id: 1, targetNumber: '8765' };
     expect(scheduleDestination({ ...target, title: 'ワクチン接種' }, ledger, '/alerts')).toContain('/vaccines/new?targetType=');
     expect(scheduleDestination({ ...target, title: '離乳' }, ledger, '/')).toBe('/calf-feeding-weaning/89/edit');
-    expect(scheduleDestination({ id: 2, targetNumber: '1234', title: '妊娠鑑定' }, { ...ledger, cattle: [{ id: 55, earTag: '1234' }] }, '/')).toBe('/cattle/55');
+    expect(scheduleDestination({ id: 2, targetNumber: '1234', title: '妊娠鑑定' }, { ...ledger, cattle: [{ id: 55, earTag: '1234' }] }, '/')).toBe('/schedules/2/execute?returnTo=%2F');
   });
 });
 
@@ -30,4 +30,10 @@ it('opens heat and calving registration with the verified target and source plan
     expect(url.pathname).toBe(path);
     expect(Object.fromEntries(url.searchParams)).toEqual({cattleId:'55',plannedScheduleId:'12',targetNumber:'1234',targetName:'母牛',returnTo:'/alerts'});
   }
+});
+
+it('routes the remaining manual plans to verified record selection',()=>{
+ const ledger={calves:[calf],cattle:[{id:55,earTag:'1234',name:'母牛'}]};
+ for(const title of ['種付','受精卵移植','妊娠鑑定']) expect(scheduleDestination({id:2,title,targetNumber:'1234'},ledger,'/alerts')).toBe('/schedules/2/execute?returnTo=%2Falerts');
+ expect(scheduleDestination({id:3,title:'出荷',targetNumber:'8765'},ledger,'/')).toBe('/schedules/3/execute?returnTo=%2F');
 });

@@ -104,3 +104,14 @@ test('linked calving on another day uses explicitly verified cowId, not arbitrar
   assert.equal(completedScheduleIds(plans,ledger,{calvings:[{...record,cowId:'9999'}]},today).size,0);
   assert.equal(completedScheduleIds(plans,ledger,{calvings:[{...record,sourceScheduleId:''}]},today).size,0);
 });
+
+test('insemination, ET, diagnosis and shipping link independently across different actual dates',()=>{
+  const plans=[plan('種付',1,'1234'),plan('受精卵移植',2,'1234'),plan('妊娠鑑定',3,'1234'),plan('出荷',4),plan('種付',5,'1234')];
+  const breedings=[
+    {cowEarTag:'1234',inseminationDate:today,inseminationScheduleId:'schedule:1',pregnancyCheckDate:today,pregnancyResult:'受胎',pregnancyScheduleId:'schedule:3'},
+    {cowEarTag:'1234',transferDate:today,transferScheduleId:'schedule:2'},
+  ];
+  const sales=[{targetNumber:'8765',shippingDate:today,status:'出荷済み',sourceScheduleId:'schedule:4'}];
+  assert.deepEqual([...completedScheduleIds(plans,ledger,{breedings,sales},today)],['1','2','3','4']);
+  assert.deepEqual([...completedScheduleIds(plans,ledger,{breedings:[{...breedings[0],pregnancyResult:'未鑑定'}, {...breedings[1],breedingStatus:'中止'}],sales:[{...sales[0],status:'取消'}]},today)],['1']);
+});

@@ -52,6 +52,9 @@ export type Breeding = {
   synchronizationProgramName?: string;
   sourceScheduleId?: string;
   heatScheduleId?: string;
+  inseminationScheduleId?: string;
+  transferScheduleId?: string;
+  pregnancyScheduleId?: string;
   note: string;
   createdAt?: string;
   updatedAt?: string;

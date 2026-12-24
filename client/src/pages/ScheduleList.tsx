@@ -264,7 +264,7 @@ export function ScheduleList() {
                 {filteredItems.map((item) => {
                   const stopped = stoppedScheduleIds.has(item.id);
                   const label = stopped ? '停止' : isPendingSchedule(item) ? judgeSchedule(item.status, item.dueDate) : item.status;
-                  const canExecute = !stopped && isPendingSchedule(item) && Boolean(item.synchronizationProgramId || !scheduleDestination(item, ledger, '/schedules').startsWith('/schedules/'));
+                  const canExecute = !stopped && isPendingSchedule(item) && Boolean(item.synchronizationProgramId || !scheduleDestination(item, ledger, '/schedules').includes('/edit?returnTo='));
                   return (
                     <Card key={item.id} variant="outlined">
                       <CardContent>
@@ -297,7 +297,7 @@ export function ScheduleList() {
                     {filteredItems.map((item) => {
                       const stopped = stoppedScheduleIds.has(item.id);
                       const label = stopped ? '停止' : isPendingSchedule(item) ? judgeSchedule(item.status, item.dueDate) : item.status;
-                      const canExecute = !stopped && isPendingSchedule(item) && Boolean(item.synchronizationProgramId || !scheduleDestination(item, ledger, '/schedules').startsWith('/schedules/'));
+                      const canExecute = !stopped && isPendingSchedule(item) && Boolean(item.synchronizationProgramId || !scheduleDestination(item, ledger, '/schedules').includes('/edit?returnTo='));
                       return (
                         <TableRow key={item.id}>
                           <TableCell>{item.scheduleType}</TableCell>

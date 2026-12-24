@@ -12,7 +12,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { getBreeding, updateBreeding } from '../services/breedingApi';
+import { plannedExecutionReturnTo, verifyPlannedBreedingRecord } from '../services/plannedCattleExecution';
+import { getBreeding, getBreedingList, updateBreeding } from '../services/breedingApi';
 import type { Breeding, BreedingInput } from '../types/breeding';
 import { getExpensesList, updateExpense, upsertExpenseBySource, type ExpenseRecord } from '../services/expensesApi';
 
@@ -64,11 +65,13 @@ export function PregnancyCheckEdit() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const plannedScheduleId = new URLSearchParams(location.search).get('plannedScheduleId') || '';
   const returnTo = useMemo(() => {
     const params = new URLSearchParams(location.search);
     const requested = params.get('returnTo') || '';
+    if (plannedScheduleId) return plannedExecutionReturnTo(requested, '/pregnancy-checks');
     return requested === '/calendar' || requested.startsWith('/cattle/') ? requested : '/pregnancy-checks';
-  }, [location.search]);
+  }, [location.search, plannedScheduleId]);
   const [record, setRecord] = useState<Breeding | null>(null);
   const [form, setForm] = useState<BreedingInput | null>(null);
   const [loading, setLoading] = useState(true);
@@ -207,7 +210,7 @@ export function PregnancyCheckEdit() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!form || !id) return;
+    if (!form || !id || (plannedScheduleId && String(record?.id) !== id)) return;
 
     if (form.pregnancyResult !== '未鑑定' && !form.pregnancyCheckDate) {
       setError('妊娠鑑定の実施日を入力してください。');
@@ -229,7 +232,13 @@ export function PregnancyCheckEdit() {
     setMessage('');
     setError('');
     try {
-      await updateBreeding(id, form);
+      if (plannedScheduleId) await getBreedingList({requireCloudSync:true});
+      const pregnancyScheduleId = plannedScheduleId
+        ? await verifyPlannedBreedingRecord(plannedScheduleId, 'pregnancy', await getBreeding(id), record?.updatedAt) : '';
+      if (pregnancyScheduleId && (form.pregnancyResult === '未鑑定' || !form.pregnancyCheckDate)) {
+        throw new Error('鑑定結果と実施日を入力してください。');
+      }
+      await updateBreeding(id, { ...form, ...(pregnancyScheduleId ? {pregnancyScheduleId} : {}) });
       setMessage('妊娠鑑定を更新しました。');
       setTimeout(() => navigate(returnTo), 700);
     } catch (err) {
@@ -411,9 +420,9 @@ export function PregnancyCheckEdit() {
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
                 <Button type="submit" variant="contained" disabled={saving}>{saving ? '更新中...' : '妊娠鑑定を保存'}</Button>
-                {hasPregnancyCheck && <Button type="button" color="error" variant="outlined" onClick={handleCancelPregnancyCheck} disabled={saving}>妊娠鑑定を取消</Button>}
+                {hasPregnancyCheck && !plannedScheduleId && <Button type="button" color="error" variant="outlined" onClick={handleCancelPregnancyCheck} disabled={saving}>妊娠鑑定を取消</Button>}
                 <Button component={RouterLink} to={returnTo} variant="outlined">
-                  {returnTo.startsWith('/cattle/') ? '個体カルテへ戻る' : '妊娠鑑定一覧へ戻る'}
+                  {plannedScheduleId ? '元の画面へ戻る' : returnTo.startsWith('/cattle/') ? '個体カルテへ戻る' : '妊娠鑑定一覧へ戻る'}
                 </Button>
                 <Button component={RouterLink} to="/breedings" variant="outlined">繁殖管理へ戻る</Button>
               </Stack>

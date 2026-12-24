@@ -91,7 +91,9 @@ type Evidence = { row: Row; date: string };
 // sourceScheduleId identifies a synchronization step, not each operation.
 function executionReference(action: Action, row: Row): string {
   if (action === 'heat') return text(row.heatScheduleId);
-  if (action === 'ai' || action === 'et' || action === 'pregnancy') return '';
+  if (action === 'ai') return text(row.inseminationScheduleId);
+  if (action === 'et') return text(row.transferScheduleId);
+  if (action === 'pregnancy') return text(row.pregnancyScheduleId);
   return text(row.sourceScheduleId);
 }
 export function treatmentScheduleAction(recordType: unknown): Action | undefined {

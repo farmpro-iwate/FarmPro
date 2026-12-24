@@ -29,6 +29,9 @@ export function scheduleDestination(row: Row, ledger: ScheduleLedger, returnTo: 
     return path + '?' + new URLSearchParams({ cattleId: String(target.animal.id), plannedScheduleId: String(row.id),
       targetNumber: String(target.animal.earTag), targetName: String(target.animal.name), returnTo });
   }
+  if (action === 'shipping' || (target.kind === 'cattle' && ['ai','et','pregnancy'].includes(action || ''))) {
+    return `/schedules/${encodeURIComponent(String(row.id))}/execute?returnTo=${encodeURIComponent(returnTo)}`;
+  }
   if (action === 'weaning' && target.kind === 'calf') return `/calf-feeding-weaning/${id}/edit`;
   // Use the normal verified individual-card workflow, not a guessed
   // treatment form with a pre-filled stale number or completion flag.

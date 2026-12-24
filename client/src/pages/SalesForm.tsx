@@ -1,3 +1,4 @@
+import { loadPlannedExecution, plannedExecutionReturnTo, possibleSaleConflict, matchesPlannedRecord, type PlannedContext } from '../services/plannedCattleExecution';
 import {bindNewSaleAnimal} from '../services/saleAnimalLink';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
@@ -69,10 +70,11 @@ export function SalesForm() {
   const linkedMotherCowId = searchParams.get('motherCowId') ?? '';
   const source = searchParams.get('source') ?? '';
   const openedForStatement = source === 'sale-statement';
-  const returnTo = searchParams.get('returnTo') ?? '';
+  const plannedScheduleId=searchParams.get('plannedScheduleId') || '';
+  const returnTo = plannedScheduleId ? plannedExecutionReturnTo(searchParams.get('returnTo') || '', '/sales') : searchParams.get('returnTo') ?? '';
   const openedFromCalf = !aiDraft.draft && source === 'calf';
   const openedFromAnimal = !aiDraft.draft && Boolean(linkedTargetNumber) && !openedFromCalf;
-  const [saleRoute, setSaleRoute] = useState<BreedingCowSaleRoute>('');
+  const [saleRoute, setSaleRoute] = useState<BreedingCowSaleRoute>(plannedScheduleId ? '即座に販売・出荷' : '');
   const [aiUnlistedCalfConfirmed, setAiUnlistedCalfConfirmed] = useState(false);
   const [form, setForm] = useState<SaleInput>(() => aiDraft.draft ? {
     ...emptySaleInput,
@@ -82,6 +84,7 @@ export function SalesForm() {
     calfId: '', cattleId: '', calvingId: '', motherCowId: '',
   } : ({
     ...emptySaleInput,
+    ...(plannedScheduleId ? {status:'出荷済み' as const} : {}),
     targetType: openedFromCalf ? '子牛' : openedFromAnimal ? '成牛' : linkedTargetType || emptySaleInput.targetType,
     targetNumber: linkedTargetNumber,
     targetName: linkedTargetName,
@@ -268,11 +271,22 @@ export function SalesForm() {
     let createdStatementSaleId = '';
     try {
       assertCurrentInput();
-      const existingSales = statementDraft || (form.targetType === '子牛' && form.status === '販売済み')
+      const existingSales = plannedScheduleId || statementDraft || (form.targetType === '子牛' && form.status === '販売済み')
         ? await getSalesList({ requireCloudSync: true }) : [];
       assertCurrentInput();
 
-      const confirmedInput={...form,...(form.targetType==='子牛'?bindNewSaleAnimal(form,calves,[]):{})};
+      let sourceScheduleId = '';
+      let plannedLedger: PlannedContext['ledger'] | undefined;
+      if (plannedScheduleId) {
+        const context=await loadPlannedExecution(plannedScheduleId,'shipping');
+        const targetId=context.target.kind==='calf'?form.calfId:form.cattleId;
+        if (String(context.target.animal.id)!==targetId || !matchesPlannedRecord(context,form)) throw new Error('予定と出荷対象が一致しません。予定を開き直してください。');
+        if (existingSales.some(row=>possibleSaleConflict(context,row))) throw new Error('関連する出荷・販売記録があります。予定から開き直してください。');
+        if (statementDraft || !['出荷済み','販売済み'].includes(form.status) || !form.shippingDate) throw new Error('出荷の実施日と状態を確認してください。');
+        sourceScheduleId=context.reference;
+        plannedLedger=context.ledger;
+      }
+      const confirmedInput={...form,...(sourceScheduleId ? {sourceScheduleId} : {}),...(form.targetType==='子牛'?bindNewSaleAnimal(form,plannedLedger?.calves || calves,plannedLedger?.cattle || []):{})};
       // A previously completed sale always takes priority over any still-active plan.
       if (statementDraft) {
         const soldMatches = existingSales.filter(row => {
@@ -349,7 +363,7 @@ export function SalesForm() {
           {openedForStatement ? '精算書から販売を登録' : '出荷・販売 新規登録'}
         </Typography>
         <Button component={RouterLink} to={returnTo || '/sales'} variant="outlined" sx={{ width: { xs: '100%', sm: 'auto' } }}>
-          {returnTo ? (openedFromCalf ? '子牛情報へ戻る' : '個体カルテへ戻る') : '一覧へ戻る'}
+          {plannedScheduleId ? '元の画面へ戻る' : returnTo ? (openedFromCalf ? '子牛情報へ戻る' : '個体カルテへ戻る') : '一覧へ戻る'}
         </Button>
       </Stack>
 
@@ -491,14 +505,14 @@ export function SalesForm() {
 
             <Typography variant="subtitle1" fontWeight={900}>出荷・販売情報</Typography>
 
-            <SaleStatementImport
+            {!plannedScheduleId && <SaleStatementImport
               target={statementTarget}
               disabled={saving || Boolean(savedStatementSaleId) || (!form.targetNumber.trim() && !form.targetName.trim())}
               initialCandidate={statementDraft?.candidate}
               autoOpen={openedForStatement && form.targetType === '子牛' && Boolean(selectedCalf)}
               applyLabel="販売情報に反映"
               onApply={applySaleStatement}
-            />
+            />}
             {!form.targetNumber.trim() && !form.targetName.trim() && <Typography variant="body2" color="text.secondary">
               対象の牛を選ぶと、精算書の写真・PDFから入力できます。
             </Typography>}
