@@ -324,6 +324,6 @@ export function cattlePlanDestination(item: BreedingPlan, animal: PlanAnimal, re
   if (item.kind === 'feed-review') return { to: `/cattle/${encodeURIComponent(text(animal.id))}`, label: '個体カルテを確認' };
   if (!id) return { to: '/breedings', label: '繁殖記録を確認' };
   if (item.kind === 'transfer') return { to: `/breedings/${id}/${item.date ? 'transfer' : 'edit'}${suffix}`, label: item.date ? '受精卵移植を実施' : 'ET予定を確認' };
-  if (item.kind === 'pregnancy-check' || item.kind === 'recheck') return { to: `/pregnancy-checks/${id}/edit${suffix}`, label: item.kind === 'recheck' ? '再鑑定を登録' : '妊娠鑑定を登録' };
+  if (item.kind === 'pregnancy-check' || item.kind === 'recheck') return { to: `/pregnancy-checks/${id}/edit${suffix}${item.kind==='recheck'?'&recheck=1':''}`, label: item.kind === 'recheck' ? '再鑑定を登録' : '妊娠鑑定を登録' };
   return { to: `/breedings/${id}/edit${suffix}`, label: '繁殖記録を確認' };
 }

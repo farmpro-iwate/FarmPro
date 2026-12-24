@@ -3,6 +3,7 @@ import { dataPath, readJson, writeJson } from './jsonStore';
 
 export type SyncedVaccineRecord = {
   id: string;
+  sourceScheduleId?: string;
   targetType?: string;
   targetNumber?: string;
   targetName?: string;

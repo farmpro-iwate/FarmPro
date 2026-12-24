@@ -1,3 +1,4 @@
+import { pregnancyHistory, type PregnancyCheckHistoryEntry } from './shared/pregnancyCheckHistory';
 import { validateTreatmentAnimalLink } from './treatmentAnimalLink';
 import { isDeepStrictEqual } from 'node:util';
 import { dataPath, readJson, writeJson } from './jsonStore';
@@ -54,6 +55,12 @@ export type Breeding = {
   synchronizationProgramId?: string;
   synchronizationProgramName?: string;
   sourceScheduleId?: string;
+  heatScheduleId?: string;
+  inseminationScheduleId?: string;
+  transferScheduleId?: string;
+  pregnancyScheduleId?: string;
+  pregnancyCheckId?: string;
+  pregnancyCheckHistory?: PregnancyCheckHistoryEntry[];
   note: string;
   createdAt: string;
   updatedAt: string;
@@ -137,6 +144,12 @@ function normalize(input: Partial<BreedingInput>): BreedingInput {
     synchronizationProgramId: input.synchronizationProgramId,
     synchronizationProgramName: input.synchronizationProgramName,
     sourceScheduleId: input.sourceScheduleId,
+    heatScheduleId: input.heatScheduleId,
+    inseminationScheduleId: input.inseminationScheduleId,
+    transferScheduleId: input.transferScheduleId,
+    pregnancyScheduleId: input.pregnancyScheduleId,
+    pregnancyCheckId: input.pregnancyCheckId,
+    pregnancyCheckHistory: input.pregnancyCheckHistory,
     note: input.note ?? '',
   };
 }
@@ -155,6 +168,11 @@ function assertMutationInput(input: unknown): asserts input is BreedingSyncInput
       (input as { deletedAt?: unknown }).deletedAt !== undefined) {
     throw new Error('INVALID_BREEDING_SYNC_INPUT');
   }
+  const row=input as BreedingSyncInput;
+  if(row.pregnancyCheckId!==undefined && row.pregnancyCheckId!=='' &&
+    (typeof row.pregnancyCheckId!=='string'||!/^recheck-[a-z0-9-]+$/i.test(row.pregnancyCheckId))) throw new Error('INVALID_BREEDING_SYNC_INPUT');
+  if(row.pregnancyCheckHistory!==undefined && (!Array.isArray(row.pregnancyCheckHistory) ||
+    pregnancyHistory(row).length!==row.pregnancyCheckHistory.length)) throw new Error('INVALID_BREEDING_SYNC_INPUT');
 }
 
 function expectedRevision(conditions: BreedingSyncConditions): string | undefined {

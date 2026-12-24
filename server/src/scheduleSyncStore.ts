@@ -1,3 +1,5 @@
+import { isPendingSchedule, scheduleAction, type HistoricalScheduleEvidence } from './shared/scheduleCompletion';
+import { currentFarmId } from './farmContext';
 import { readJson, writeJson } from './jsonStore';
 
 export type SyncedScheduleRecord = {
@@ -6,6 +8,11 @@ export type SyncedScheduleRecord = {
   title?: string;
   targetNumber?: string;
   targetName?: string;
+  targetAnimalKind?: 'cattle' | 'calf';
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetBirthday?: string;
+  historicalEvidence?: HistoricalScheduleEvidence | null;
   dueDate?: string;
   status?: string;
   note?: string;
@@ -26,7 +33,8 @@ function normalizeRecord(
   input: SyncedScheduleRecord,
   existing?: SyncedScheduleRecord,
 ): SyncedScheduleRecord {
-  const now = new Date().toISOString();
+  const previous = Date.parse(existing?.cloudUpdatedAt || '');
+  const now = new Date(Math.max(Date.now(), Number.isFinite(previous) ? previous+1 : 0)).toISOString();
 
   return {
     ...existing,
@@ -54,23 +62,59 @@ function normalizeRecord(
 export async function listSyncedSchedules() {
   const records = await readJson<SyncedScheduleRecord[]>(fileName, []);
   return records
-    .map((record) => normalizeRecord(record, record))
+    .map((record) => ({ ...normalizeRecord(record, record), cloudUpdatedAt: record.cloudUpdatedAt }))
     .sort((a, b) =>
       String(b.cloudUpdatedAt ?? '').localeCompare(String(a.cloudUpdatedAt ?? '')),
     );
 }
 
+const locks = new Map<string, Promise<unknown>>();
+async function withScheduleLock<T>(work: () => Promise<T>): Promise<T> {
+  const key = currentFarmId() || 'farm-demo';
+  const prior = locks.get(key) || Promise.resolve();
+  const next = prior.catch(()=>undefined).then(work);
+  locks.set(key,next);
+  try { return await next; } finally { if (locks.get(key)===next) locks.delete(key); }
+}
+
 export async function syncSchedule(id: string, input: SyncedScheduleRecord) {
   if (!id.trim()) throw new Error('INVALID_SCHEDULE_ID');
 
+  return withScheduleLock(async()=>{
   const records = await readJson<SyncedScheduleRecord[]>(fileName, []);
   const index = records.findIndex((record) => String(record.id) === id);
   const existing = index >= 0 ? records[index] : undefined;
   const synced = normalizeRecord({ ...input, id }, existing);
+  if (existing && ['title','scheduleType','targetNumber','targetAnimalUid','targetAnimalSyncId','targetAnimalKind','targetBirthday','dueDate','note'].some(k=>(synced as Record<string,unknown>)[k] !== (existing as Record<string,unknown>)[k])) synced.historicalEvidence=null;
 
   if (index >= 0) records[index] = synced;
   else records.push(synced);
 
   await writeJson(fileName, records);
   return synced;
+  });
+}
+
+
+/** A reconciliation changes only the plan's reference, with revision checking.
+ * Existing actual records and other plan fields are never replaced. */
+export async function syncHistoricalEvidence(id: string, revision: string, reference: HistoricalScheduleEvidence | null) {
+  return withScheduleLock(async()=>{
+    const records = await readJson<SyncedScheduleRecord[]>(fileName, []);
+    const index = records.findIndex(row=>row.id===id && !row.deletedAt);
+    const existing = records[index];
+    if (!existing || !revision || existing.cloudUpdatedAt!==revision) throw new Error('SCHEDULE_CONFLICT');
+    if (reference && (existing.synchronizationProgramId || !isPendingSchedule(existing) ||
+      scheduleAction(existing)!==reference.action || existing.dueDate!==reference.dueDate ||
+      String(existing.note||'').trim()!==reference.note || !reference.recordKey || !/^\d{4}-\d{2}-\d{2}$/.test(reference.date))) throw new Error('SCHEDULE_CONFLICT');
+    if (reference && records.some(row=>row.id!==id && !row.deletedAt &&
+      !['中止','取消','取消済み','キャンセル','停止'].includes(String(row.status)) &&
+      row.historicalEvidence?.action===reference.action && row.historicalEvidence.recordKey===reference.recordKey &&
+      row.historicalEvidence.date===reference.date)) throw new Error('SCHEDULE_CONFLICT');
+    const now = new Date(Math.max(Date.now(),Date.parse(revision)+1)).toISOString();
+    const synced = {...existing,historicalEvidence:reference,updatedAt:now,cloudUpdatedAt:now};
+    records[index]=synced;
+    await writeJson(fileName,records);
+    return synced;
+  });
 }

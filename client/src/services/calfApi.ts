@@ -940,11 +940,14 @@ async function withEffectiveCalfStatuses<T extends Calf>(rows: T[], context: Ani
   return rows.map(row => effectiveCalfStatus(row, sales));
 }
 
-export async function getCalfList() {
+export async function getCalfList(options: {requireCloudSync?: boolean} = {}) {
   return withAnimalSync('calves', async context => {
-    try { await pullCalfChangesFromCloud(context); }
+    try {
+      if (options.requireCloudSync && context.cloudEnabled && !context.token) throw new Error('ログインが必要です。');
+      await pullCalfChangesFromCloud(context); }
     catch (error) {
       assertAnimalSyncContext(context);
+      if (options.requireCloudSync) throw error;
       console.warn('子牛台帳のクラウド取り込みをスキップしました', error);
     }
     const records = await getAllRecords<StoredCalf>('calves');

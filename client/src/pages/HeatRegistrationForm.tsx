@@ -14,6 +14,7 @@ import {
   Typography,
 } from '@mui/material';
 import { CattlePicker } from '../components/CattlePicker';
+import { verifyPlannedCattleExecution, plannedExecutionReturnTo } from '../services/plannedCattleExecution';
 import { createBreeding } from '../services/breedingApi';
 import type { BreedingInput } from '../types/breeding';
 
@@ -63,7 +64,10 @@ export function HeatRegistrationForm() {
   const targetName = searchParams.get('targetName') || '';
   const heatDate = searchParams.get('heatDate') || '';
   const requestedReturnTo = searchParams.get('returnTo') || '';
-  const returnTo = requestedReturnTo.startsWith('/cattle/') ? requestedReturnTo : '/breedings';
+  const plannedScheduleId = searchParams.get('plannedScheduleId') || '';
+  const plannedCattleId = searchParams.get('cattleId') || '';
+  const returnTo = plannedScheduleId ? plannedExecutionReturnTo(requestedReturnTo, '/breedings') :
+    requestedReturnTo.startsWith('/cattle/') ? requestedReturnTo : '/breedings';
   const openedFromCattle = Boolean(targetNumber && targetName);
 
   const [form, setForm] = useState<BreedingInput>(() => ({
@@ -91,13 +95,17 @@ export function HeatRegistrationForm() {
 
     setSaving(true);
     try {
+      const heatScheduleId = plannedScheduleId
+        ? await verifyPlannedCattleExecution(plannedScheduleId, 'heat', plannedCattleId, cowEarTag, cowName)
+        : '';
       const created = await createBreeding({
         ...form,
         cowEarTag,
         cowName,
         breedingMethod: '未選択',
         breedingStatus: '発情確認',
-      },selectedCattleId || (openedFromCattle && cardCattleId ? decodeURIComponent(cardCattleId) : undefined));
+        ...(heatScheduleId ? { heatScheduleId } : {}),
+      },(plannedScheduleId ? plannedCattleId : selectedCattleId) || (openedFromCattle && cardCattleId ? decodeURIComponent(cardCattleId) : undefined));
       setSavedId(created.id);
     } catch (error) {
       alert(error instanceof Error ? error.message : '発情を保存できませんでした。');

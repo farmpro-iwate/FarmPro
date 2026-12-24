@@ -565,11 +565,13 @@ async function pullTreatmentChangesFromCloud(context: TreatmentSyncContext) {
   return applied;
 }
 
-export async function getTreatmentList(): Promise<Treatment[]> {
+export async function getTreatmentList(options: {requireCloudSync?: boolean} = {}): Promise<Treatment[]> {
   return withTreatmentSync(async (context) => {
     try {
+      if (options.requireCloudSync && context.cloudEnabled && !context.token) throw new Error('ログインが必要です。');
       await pullTreatmentChangesFromCloud(context);
     } catch (error) {
+      if (options.requireCloudSync) throw error;
       console.warn('治療・投薬記録のクラウド取り込みをスキップしました。', error);
     }
 

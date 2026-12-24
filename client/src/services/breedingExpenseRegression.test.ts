@@ -1,3 +1,4 @@
+import {appendPregnancyRecheck,restorePreviousPregnancyCheck} from '../../../server/src/shared/pregnancyCheckHistory';
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
@@ -231,4 +232,26 @@ describe('妊娠鑑定費を経費管理で後日確定する回帰テスト', (
     expect(fetch).not.toHaveBeenCalled();
   });
 
+});
+
+it('再鑑定を別費用として登録し、前回の確定金額と取消時の既存経費を保持する',async()=>{
+  const first=await createBreeding(input({pregnancyCheckDate:'2026-11-01',pregnancyResult:'再鑑定予定',recheckExpectedDate:'2026-11-15',pregnancyScheduleId:'schedule:1'}));
+  const original=(await expensesByDetail()).get('pregnancy-check')!;
+  await updateExpense(original.id,{...original,amount:'2800'});
+  const next={...first,pregnancyCheckDate:'2026-11-16',pregnancyResult:'空胎',recheckExpectedDate:''};
+  const saved=await updateBreeding(first.id,{...next,...appendPregnancyRecheck(first,next,'recheck-test','2026-12-24','schedule:2')},first.updatedAt);
+  let fees=await expensesByDetail();
+  expect(fees.get('pregnancy-check')).toMatchObject({id:original.id,amount:'2800',paymentDate:'2026-11-01'});
+  const second=fees.get('pregnancy-check:recheck-test')!;
+  expect(second).toMatchObject({amount:'',paymentDate:'2026-11-16',description:'再鑑定（診療費）'});
+  await updateExpense(second.id,{...second,amount:'0'});
+  await updateBreeding(saved.id,{...saved,note:'備考修正'});
+  fees=await expensesByDetail();
+  expect(fees.get('pregnancy-check:recheck-test')).toMatchObject({id:second.id,amount:'0'});
+  const restored=await updateBreeding(saved.id,{...saved,...restorePreviousPregnancyCheck(saved)});
+  expect(restored).toMatchObject({pregnancyCheckDate:'2026-11-01',pregnancyResult:'再鑑定予定',pregnancyScheduleId:'schedule:1'});
+  fees=await expensesByDetail();
+  expect(fees.get('pregnancy-check')).toMatchObject({id:original.id,amount:'2800'});
+  expect(fees.get('pregnancy-check:recheck-test')).toMatchObject({id:second.id,amount:'0'});
+  expect(fetch).not.toHaveBeenCalled();
 });

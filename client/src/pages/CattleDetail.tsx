@@ -1,3 +1,4 @@
+import { pregnancyHistory } from '../../../server/src/shared/pregnancyCheckHistory';
 import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
 import { resolveHistoryCalvingCow, resolveHistorySaleCow } from '../services/legacyHistoryAnimal';
 import { Fragment, useEffect, useMemo, useState } from 'react';
@@ -15,6 +16,7 @@ import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { CattleBreedingPlanItems } from '../components/CattleBreedingPlanItems';
 import { localCattlePlanToday, planAnimalMatch, resolveCattleBreedingPlans, type CattlePlanSnapshot } from '../utils/cattleBreedingPlans';
 import { getVaccineList } from '../services/vaccineApi';
+import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
 import { getScheduleList } from '../services/scheduleApi';
 import { getTreatmentList } from '../services/treatmentApi';
 import { isTreatmentRecovered } from '../utils/treatmentRecovery';
@@ -294,7 +296,8 @@ export function CattleDetail() {
       const cycleDays = snapshot.cycleDays || 21;
       setBreedings(breedingData.map((row) => withEtHeatBasedSchedule(row, cycleDays)).filter((row) => hasBreedingAnimalLink(row) ? String(resolveBoundBreedingCow(row,cattleLedger)?.id ?? '')===String(selected.id) : sameCow(row, selected)));
       setVaccines((vaccineData as AnyRow[]).filter((row) => sameCow(row, selected)));
-      setSchedules((scheduleData as AnyRow[]).filter((row) => sameCow(row, selected)));
+      const completed = completedScheduleIds(scheduleData, { cattle: cattleLedger, calves: calfData }, { treatments: treatmentData.rows, vaccines: vaccineData, ...snapshot }, localCattlePlanToday());
+      setSchedules((scheduleData as AnyRow[]).filter((row) => sameCow(row, selected)).map(row => completed.has(String(row.id)) ? { ...row, status: '完了' } : row));
       const treatmentLedger = {
         cattle: [selected, ...cattleLedger.filter(row => String(row.id) !== String(selected.id))], calves: calfData,
       };
@@ -345,6 +348,8 @@ export function CattleDetail() {
       if (inseminationDate) items.push({ id: `insemination-${row.id}`, date: inseminationDate, category: '種付', title: '人工授精・種付', detail: common, to });
       const transferDate = dateOnly(row.transferDate || row.actualTransferDate);
       if (transferDate) items.push({ id: `transfer-${row.id}`, date: transferDate, category: '移植', title: '受精卵移植', detail: common, to });
+      for(const check of pregnancyHistory(row)) items.push({id:`pregnancy-${row.id}-${check.id||'initial'}`,date:check.date,category:'妊娠鑑定',
+        title:`結果：${check.result}（過去の鑑定）`, detail:value(check.note),to:`/pregnancy-checks/${row.id}/edit?returnTo=${encodeURIComponent(`/cattle/${id}`)}`});
       const pregnancyDate = dateOnly(row.pregnancyCheckDate || row.pregnancyDiagnosisDate);
       if (pregnancyDate) items.push({ id: `pregnancy-${row.id}`, date: pregnancyDate, category: '妊娠鑑定', title: `結果：${value(row.pregnancyResult)}`, detail: value(row.pregnancyMemo || row.note), to: `/pregnancy-checks/${row.id}/edit?returnTo=${encodeURIComponent(`/cattle/${id}`)}` });
     });
@@ -665,7 +670,7 @@ export function CattleDetail() {
     sales.filter((row) => row.status === '出荷予定' && dateOnly(row.shippingPlanDate)).forEach((row) => actions.push({ id: `shipping-${row.id}`, title: '出荷予定', date: dateOnly(row.shippingPlanDate), note: row.marketName || row.buyer || row.reason || undefined }));
     schedules
       .filter(row => !isAnimalBreedingInactive(cattle) || !isBreedingLifecycleSchedule(row))
-      .filter((row) => row.status !== '完了' && dateOnly(row.dueDate))
+      .filter((row) => isPendingSchedule(row) && dateOnly(row.dueDate))
       .filter((row) => {
         const label = `${row.scheduleType || ''} ${row.title || ''}`;
         const dueDate = dateOnly(row.dueDate);

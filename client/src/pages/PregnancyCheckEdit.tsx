@@ -12,7 +12,9 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { getBreeding, updateBreeding } from '../services/breedingApi';
+import { appendPregnancyRecheck, canRegisterPregnancyRecheck, pregnancyExpenseDetail, pregnancyHistory, restorePreviousPregnancyCheck } from '../../../server/src/shared/pregnancyCheckHistory';
+import { plannedExecutionReturnTo, verifyPlannedBreedingRecord } from '../services/plannedCattleExecution';
+import { getBreeding, getBreedingList, updateBreeding } from '../services/breedingApi';
 import type { Breeding, BreedingInput } from '../types/breeding';
 import { getExpensesList, updateExpense, upsertExpenseBySource, type ExpenseRecord } from '../services/expensesApi';
 
@@ -64,11 +66,14 @@ export function PregnancyCheckEdit() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const recheckMode = new URLSearchParams(location.search).get('recheck') === '1';
+  const plannedScheduleId = new URLSearchParams(location.search).get('plannedScheduleId') || '';
   const returnTo = useMemo(() => {
     const params = new URLSearchParams(location.search);
     const requested = params.get('returnTo') || '';
-    return requested === '/calendar' || requested.startsWith('/cattle/') ? requested : '/pregnancy-checks';
-  }, [location.search]);
+    if (plannedScheduleId || recheckMode) return plannedExecutionReturnTo(requested, '/pregnancy-checks');
+    return plannedExecutionReturnTo(requested, '/pregnancy-checks');
+  }, [location.search, plannedScheduleId, recheckMode]);
   const [record, setRecord] = useState<Breeding | null>(null);
   const [form, setForm] = useState<BreedingInput | null>(null);
   const [loading, setLoading] = useState(true);
@@ -91,11 +96,13 @@ export function PregnancyCheckEdit() {
       }
 
       setLoading(true);
+      setRecord(null);setForm(null);
       setError('');
       try {
         const data = await getBreeding(id);
+        if(recheckMode && !canRegisterPregnancyRecheck(data)) throw new Error('再鑑定の対象記録を確認できません。繁殖記録を開き直してください。');
         setRecord(data);
-        setForm(toInput(data));
+        setForm(recheckMode?{...toInput(data),pregnancyCheckDate:'',pregnancyResult:'未鑑定',pregnancyCheckCost:'',recheckExpectedDate:''}:toInput(data));
       } catch (err) {
         setError(err instanceof Error ? err.message : '妊娠鑑定記録を取得できませんでした。');
       } finally {
@@ -104,12 +111,12 @@ export function PregnancyCheckEdit() {
     }
 
     load();
-  }, [id]);
+  }, [id,recheckMode]);
 
   // The expense ledger is authoritative: a breeding's legacy cost field must
   // not replace a later edit to the linked expense.
   useEffect(() => {
-    if (!record?.id) return;
+    if (!record?.id || recheckMode) { setExpenseLoading(false); return; }
     let active = true;
     setExpenseLoading(true);
     setExpenseError('');
@@ -119,7 +126,7 @@ export function PregnancyCheckEdit() {
       if (!active) return;
       const matching = rows.filter(row => row.sourceType === 'breeding' &&
         String(row.sourceId) === String(record.id) &&
-        row.category === '診療費' && row.sourceDetail === 'pregnancy-check');
+        row.category === '診療費' && row.sourceDetail === pregnancyExpenseDetail(record));
       setLinkedExpenses(matching);
       if (matching.length === 1) setExpenseAmount(matching[0].amount ?? '');
       if (matching.length > 1) setExpenseError('妊娠鑑定の経費が複数あります。重複防止のため、この画面では変更できません。経費管理で確認してください。');
@@ -127,10 +134,10 @@ export function PregnancyCheckEdit() {
       if (active) setExpenseError('経費を読み込めませんでした。金額を保存する前に経費管理を確認してください。');
     }).finally(() => { if (active) setExpenseLoading(false); });
     return () => { active = false; };
-  }, [record?.id]);
+  }, [record?.id,record?.pregnancyCheckId,recheckMode]);
 
   async function handleSaveExpense() {
-    if (!record?.id || !record.pregnancyCheckDate || expenseLoading || linkedExpenses.length > 1) return;
+    if (recheckMode || !record?.id || !record.pregnancyCheckDate || expenseLoading || linkedExpenses.length > 1) return;
     const amount = expenseAmount.trim();
     if (amount !== '' && (!/^\d+(?:\.\d+)?$/.test(amount) || !Number.isFinite(Number(amount)))) {
       setExpenseError('金額は0以上の数字で入力してください。未確定なら空欄のまま保存できます。');
@@ -144,7 +151,7 @@ export function PregnancyCheckEdit() {
       // duplicated. Existing financial data wins over legacy breeding fields.
       const current = (await getExpensesList()).filter(row =>
         row.sourceType === 'breeding' && String(row.sourceId) === String(record.id) &&
-        row.category === '診療費' && row.sourceDetail === 'pregnancy-check');
+        row.category === '診療費' && row.sourceDetail === pregnancyExpenseDetail(record));
       if (current.length > 1) throw new Error('同じ妊娠鑑定の経費が複数あります。経費管理で確認してください。');
       const updated = current.length === 1
         ? await updateExpense(current[0].id, {
@@ -162,11 +169,11 @@ export function PregnancyCheckEdit() {
           })
         : await upsertExpenseBySource({
             paymentDate: record.pregnancyCheckDate,
-            category: '診療費', description: '妊娠鑑定（診療費）', vendor: '',
+            category: '診療費', description: record.pregnancyCheckId?'再鑑定（診療費）':'妊娠鑑定（診療費）', vendor: '',
             amount, paymentMethod: '', target: [record.cowEarTag, record.cowName].filter(Boolean).join(' '),
             animalType: 'cattle', animalEarTag: record.cowEarTag,
             animalName: record.cowName, sourceType: 'breeding',
-            sourceId: String(record.id), sourceDetail: 'pregnancy-check',
+            sourceId: String(record.id), sourceDetail: pregnancyExpenseDetail(record),
             memo: '妊娠鑑定の編集画面から登録',
           });
       setLinkedExpenses([updated]);
@@ -207,7 +214,7 @@ export function PregnancyCheckEdit() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!form || !id) return;
+    if (!form || !id || (plannedScheduleId && String(record?.id) !== id)) return;
 
     if (form.pregnancyResult !== '未鑑定' && !form.pregnancyCheckDate) {
       setError('妊娠鑑定の実施日を入力してください。');
@@ -229,7 +236,24 @@ export function PregnancyCheckEdit() {
     setMessage('');
     setError('');
     try {
-      await updateBreeding(id, form);
+      if (plannedScheduleId || recheckMode) await getBreedingList({requireCloudSync:true});
+      const latest=plannedScheduleId||recheckMode?await getBreeding(id):record;
+      const pregnancyScheduleId = plannedScheduleId && latest
+        ? await verifyPlannedBreedingRecord(plannedScheduleId, 'pregnancy', latest, record?.updatedAt) : '';
+      if(plannedScheduleId && latest && canRegisterPregnancyRecheck(latest) && !recheckMode)
+        throw new Error('再鑑定は専用の登録画面から登録してください。');
+      if(recheckMode && (!latest || latest.updatedAt!==record?.updatedAt || !canRegisterPregnancyRecheck(latest)))
+        throw new Error('前回の鑑定が変更されています。開き直してください。');
+      if (pregnancyScheduleId && (form.pregnancyResult === '未鑑定' || !form.pregnancyCheckDate)) {
+        throw new Error('鑑定結果と実施日を入力してください。');
+      }
+      if(recheckMode && latest) {
+        const checkId='recheck-'+(typeof globalThis.crypto?.randomUUID==='function'?globalThis.crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
+        const patch=appendPregnancyRecheck(latest,form,checkId,todayText(),pregnancyScheduleId);
+        await updateBreeding(id,{...form,...patch},latest.updatedAt);
+      } else {
+        await updateBreeding(id, { ...form, ...(pregnancyScheduleId ? {pregnancyScheduleId} : {}) });
+      }
       setMessage('妊娠鑑定を更新しました。');
       setTimeout(() => navigate(returnTo), 700);
     } catch (err) {
@@ -240,25 +264,28 @@ export function PregnancyCheckEdit() {
   }
 
   async function handleCancelPregnancyCheck() {
-    if (!form || !id) return;
+    if (!form || !id || recheckMode) return;
     if (!window.confirm('この妊娠鑑定を取消しますか？\n種付・移植など元の繁殖記録は残ります。')) return;
 
-    const cancelled: BreedingInput = {
+    const previous=restorePreviousPregnancyCheck(record||{});
+    const cancelled: BreedingInput = previous ? {...form,...previous} : {
       ...form,
       pregnancyCheckExpectedDate: '',
       pregnancyCheckDate: '',
       pregnancyCheckCost: '',
       pregnancyResult: '未鑑定',
       recheckExpectedDate: '',
+      pregnancyScheduleId:'',
     };
 
     setSaving(true);
     setMessage('');
     setError('');
     try {
-      await updateBreeding(id, cancelled);
+      if(previous) await updateBreeding(id,cancelled,record?.updatedAt);
+      else await updateBreeding(id,cancelled);
       setForm(cancelled);
-      setMessage('妊娠鑑定を取消しました。種付・移植の記録は残っています。');
+      setMessage(previous?'今回の再鑑定を取消し、前回の鑑定を復元しました。経費は経費管理で確認してください。':'妊娠鑑定を取消しました。種付・移植の記録は残っています。');
       setTimeout(() => navigate(returnTo), 700);
     } catch (err) {
       setError(err instanceof Error ? err.message : '妊娠鑑定を取消できませんでした。');
@@ -289,7 +316,7 @@ export function PregnancyCheckEdit() {
 
   return (
     <Stack spacing={2}>
-      <Typography variant="h5" fontWeight={800}>妊娠鑑定を編集</Typography>
+      <Typography variant="h5" fontWeight={800}>{recheckMode?'再鑑定を登録':'妊娠鑑定を編集'}</Typography>
       <Alert severity="info">結果を選ぶと、妊娠鑑定実施日に今日の日付を自動入力します。必要なら日付を変更してから保存してください。</Alert>
 
       {message && <Alert severity="success">{message}</Alert>}
@@ -311,9 +338,15 @@ export function PregnancyCheckEdit() {
         </CardContent>
       </Card>
 
+      {(pregnancyHistory(record).length>0||recheckMode)&&<Card variant="outlined"><CardContent><Stack spacing={.75}>
+        <Typography fontWeight={800}>過去の妊娠鑑定</Typography>
+        {pregnancyHistory(record).map(check=><Typography key={check.id||'initial'}>{check.date}　{check.result}</Typography>)}
+        {recheckMode&&<Typography>{record.pregnancyCheckDate}　{record.pregnancyResult}（前回）</Typography>}
+      </Stack></CardContent></Card>}
+      {!recheckMode&&!plannedScheduleId&&canRegisterPregnancyRecheck(record)&&<Button component={RouterLink} to={`/pregnancy-checks/${id}/edit?recheck=1&returnTo=${encodeURIComponent(returnTo)}`} variant="contained">再鑑定を登録</Button>}
       <Card>
         <CardContent>
-          <Box component="form" onSubmit={handleSubmit}>
+          <Box component="form"  onSubmit={handleSubmit}>
             <Stack spacing={3}>
               <Typography variant="h6" fontWeight={800}>鑑定結果</Typography>
 
@@ -362,7 +395,7 @@ export function PregnancyCheckEdit() {
                     {pregnancyResults.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}
                   </TextField>
                 </Grid>
-                <Grid item xs={12} md={4}>
+                {!recheckMode&&<Grid item xs={12} md={4}>
                   <Stack spacing={1}>
                     <TextField
                       label="妊娠鑑定費（円）"
@@ -384,8 +417,9 @@ export function PregnancyCheckEdit() {
                     <Button component={RouterLink} to="/expenses" size="small" variant="text">経費管理を開く</Button>
                     <Typography variant="caption" color="text.secondary">金額は経費管理の記録だけを更新します。鑑定結果の保存とは別です。</Typography>
                   </Stack>
-                </Grid>
+                </Grid>}
               </Grid>
+              {recheckMode&&<Typography color="text.secondary">再鑑定の経費は前回と別の記録になります。鑑定結果の保存後、経費管理で金額を確認できます。</Typography>}
 
               {selectedResult === '再鑑定予定' && (
                 <TextField
@@ -410,10 +444,10 @@ export function PregnancyCheckEdit() {
               />
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                <Button type="submit" variant="contained" disabled={saving}>{saving ? '更新中...' : '妊娠鑑定を保存'}</Button>
-                {hasPregnancyCheck && <Button type="button" color="error" variant="outlined" onClick={handleCancelPregnancyCheck} disabled={saving}>妊娠鑑定を取消</Button>}
+                <Button type="submit" variant="contained" disabled={saving}>{saving ? '更新中...' : recheckMode?'再鑑定を保存':'妊娠鑑定を保存'}</Button>
+                {hasPregnancyCheck && !plannedScheduleId && !recheckMode && <Button type="button" color="error" variant="outlined" onClick={handleCancelPregnancyCheck} disabled={saving}>妊娠鑑定を取消</Button>}
                 <Button component={RouterLink} to={returnTo} variant="outlined">
-                  {returnTo.startsWith('/cattle/') ? '個体カルテへ戻る' : '妊娠鑑定一覧へ戻る'}
+                  {plannedScheduleId ? '元の画面へ戻る' : returnTo.startsWith('/cattle/') ? '個体カルテへ戻る' : '妊娠鑑定一覧へ戻る'}
                 </Button>
                 <Button component={RouterLink} to="/breedings" variant="outlined">繁殖管理へ戻る</Button>
               </Stack>

@@ -18,6 +18,9 @@ import {
   Typography
 } from '@mui/material';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
+import { scheduleDestination } from '../utils/scheduleDestination';
+import { getScheduleCalvingEvidence } from '../services/scheduleCalvingEvidence';
 import { getScheduleList } from '../services/scheduleApi';
 import { getBreedingList } from '../services/breedingApi';
 import { getVaccineList } from '../services/vaccineApi';
@@ -129,7 +132,7 @@ export function AlertPage() {
       }
 
       const unavailableAnimals: LifecycleAnimalKind[] = [];
-      const [scheduleData, breedingData, vaccineData, treatmentData, salesData, calfData, cattleData, alertSettings, farmSettings] = await Promise.all([
+      const [scheduleData, breedingData, vaccineData, treatmentData, salesData, calfData, cattleData, alertSettings, farmSettings, calvings] = await Promise.all([
         getScheduleList().catch(() => []),
         getBreedingList().catch(() => []),
         getVaccineList().catch(() => []),
@@ -139,14 +142,16 @@ export function AlertPage() {
         getCattleList().catch(() => { unavailableAnimals.push('cattle'); return []; }),
         getAlertSettings(),
         getFarmSettingsForPageOpen().catch(() => null),
+        getScheduleCalvingEvidence().catch(() => []),
       ]);
 
       const result: FarmAlert[] = [];
       const ledger = { cattle: cattleData, calves: calfData, unavailable: unavailableAnimals };
       const asOf = localCattlePlanToday();
 
+      const completed = completedScheduleIds(scheduleData, ledger, { treatments: treatmentData, vaccines: vaccineData, breedings: breedingData, sales: salesData, calvings }, asOf);
       for (const row of scheduleData as AnyRow[]) {
-        if (row.status === '完了' || !isDate(row.dueDate)) continue;
+        if (!isPendingSchedule(row) || completed.has(String(row.id)) || !isDate(row.dueDate)) continue;
         if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) continue;
         const days = datedAlertDays(row.dueDate, asOf);
         if (days !== null && isDatedAlertVisible(days, alertSettings.scheduleDays)) {
@@ -158,7 +163,7 @@ export function AlertPage() {
             title: row.title || row.scheduleType || '予定',
             target: row.targetName || row.targetNumber || '',
             note: row.scheduleType || '',
-            link: '/schedules',
+            link: scheduleDestination(row, ledger, '/alerts'),
             days
           });
         }
@@ -170,7 +175,7 @@ export function AlertPage() {
           const link = alert.kind === 'transfer'
             ? `/breedings/${row.id}/transfer?returnTo=/breedings`
             : alert.kind === 'pregnancy-check' || alert.kind === 'recheck'
-              ? `/pregnancy-checks/${row.id}/edit` : `/breedings/${row.id}/edit`;
+              ? `/pregnancy-checks/${row.id}/edit?returnTo=/alerts${alert.kind==='recheck'?'&recheck=1':''}` : `/breedings/${row.id}/edit`;
           result.push({
             id: alert.id, title: alert.title, date: alert.date, days: alert.days, level: alert.level,
             target: row.cowName || row.cowEarTag || '',

@@ -48,6 +48,7 @@ export type SaleRecord = SaleAnimalLink & {
   cowName?: string;
   shippingPlanDate: string;
   shippingDate: string;
+  sourceScheduleId?: string;
   saleDate: string;
   buyer: string;
   marketName: string;
@@ -251,6 +252,7 @@ function normalizeCloudSale(record: CloudSaleRecord, localId: string): SyncedSal
     motherCowId: String(record.motherCowId || ''),
     shippingPlanDate: String(record.shippingPlanDate || ''),
     shippingDate: String(record.shippingDate || ''),
+    ...(record.sourceScheduleId !== undefined ? { sourceScheduleId: String(record.sourceScheduleId) } : {}),
     saleDate: String(record.saleDate || ''),
     buyer: String(record.buyer || ''),
     marketName: String(record.marketName || ''),
@@ -372,6 +374,7 @@ export function recordToInput(record: SaleRecord): SaleInput {
     motherCowId: record.motherCowId || '',
     shippingPlanDate: record.shippingPlanDate || '',
     shippingDate: record.shippingDate || '',
+    ...(record.sourceScheduleId !== undefined ? { sourceScheduleId: record.sourceScheduleId } : {}),
     saleDate: record.saleDate || '',
     buyer: record.buyer || '',
     marketName: record.marketName || '',

@@ -11,7 +11,8 @@ import {
   Typography,
 } from '@mui/material';
 import { CattlePicker } from '../components/CattlePicker';
-import { createBreeding, updateBreeding } from '../services/breedingApi';
+import { verifyPlannedCattleExecution, plannedExecutionReturnTo, loadPlannedExecution, breedingExecutionCandidate, plannedBreedingAlreadyExecuted } from '../services/plannedCattleExecution';
+import { createBreeding, updateBreeding, getBreedingList } from '../services/breedingApi';
 import { createSchedule } from '../services/scheduleApi';
 import type { BreedingInput } from '../types/breeding';
 
@@ -68,7 +69,9 @@ export function EmbryoTransferPlanForm() {
   const [searchParams] = useSearchParams();
   const targetNumber = searchParams.get('targetNumber') || '';
   const targetName = searchParams.get('targetName') || '';
-  const returnTo = searchParams.get('returnTo') || '/breedings';
+  const plannedScheduleId=searchParams.get('plannedScheduleId') || '';
+  const cattleId=searchParams.get('cattleId') || '';
+  const returnTo = plannedScheduleId ? plannedExecutionReturnTo(searchParams.get('returnTo') || '', '/breedings') : searchParams.get('returnTo') || '/breedings';
   const openedFromAnimal = Boolean(targetNumber && targetName);
   const [form, setForm] = useState<BreedingInput>(() => ({
     ...initialForm,
@@ -92,11 +95,24 @@ export function EmbryoTransferPlanForm() {
 
     setSaving(true);
     try {
+      const transferScheduleId = plannedScheduleId
+        ? await verifyPlannedCattleExecution(plannedScheduleId,'et',cattleId,form.cowEarTag,form.cowName) : '';
+      if (plannedScheduleId) {
+        const context=await loadPlannedExecution(plannedScheduleId,'et');
+        const rows=await getBreedingList({requireCloudSync:true});
+        if (plannedBreedingAlreadyExecuted(context,rows)) throw new Error('この予定の実施記録があります。再登録せず予定を確認してください。');
+        if (rows.some(row=>breedingExecutionCandidate(context,'et',row))) throw new Error('既存の発情・移植予定があります。予定を開き直して選択してください。');
+      }
       const breeding = await createBreeding({
         ...form,
+        ...(transferScheduleId ? {transferScheduleId} : {}),
         breedingMethod: '受精卵移植',
         breedingStatus: '移植予定',
-      });
+      }, ...(plannedScheduleId ? [cattleId] as [string] : []));
+      if (plannedScheduleId) {
+        navigate(`/breedings/${encodeURIComponent(breeding.id)}/transfer?${new URLSearchParams({plannedScheduleId,returnTo})}`);
+        return;
+      }
 
       const schedule = await createSchedule({
         scheduleType: 'その他',
