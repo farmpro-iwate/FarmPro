@@ -14,7 +14,7 @@ export function scheduleDestination(row: Row, ledger: ScheduleLedger, returnTo: 
   if (action && ['castration', 'hoof', 'dehorn', 'treatment', 'medication'].includes(action)) {
     const recordType = { castration: '去勢', hoof: '削蹄', dehorn: '除角', treatment: '治療', medication: '投薬' }[action as 'castration' | 'hoof' | 'dehorn' | 'treatment' | 'medication'];
     const number = String(target.kind === 'calf' ? target.animal.calfNumber || '' : target.animal.earTag || '');
-    if (number) return `/treatments/new?${new URLSearchParams({
+    if (number) return `${action === 'hoof' ? '/hoof-care' : '/treatments'}/new?${new URLSearchParams({
       [target.kind === 'calf' ? 'calfId' : 'cattleId']: String(target.animal.id),
       plannedScheduleId: String(row.id), targetNumber: number, targetName: String(target.animal.name || ''), recordType, returnTo,
     })}`;
