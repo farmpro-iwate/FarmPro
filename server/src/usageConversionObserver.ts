@@ -1,6 +1,8 @@
 import path from 'node:path';
-import {runtimeRoot,strictRead,withdrawalCompletions,operatorEmail} from './accountLifecycle';
-import {readUsageConfig,classifyUsageAccounts} from './usageAnalyticsApi';
+import {runtimeRoot} from './accountLifecycle';
+import {readUsageConfig} from './usageAnalyticsApi';
+import {readUsageRoster} from './usageAnalyticsMaintenance';
+import {withUsageOperation} from './usageAnalyticsRosterStore';
 import {UsageAnalyticsStore,usageKey,jstDay} from './usageAnalyticsStore';
 
 type Transition = {accountId:string; before:unknown; after:unknown};
@@ -30,16 +32,13 @@ export const observeCommittedPlanTransition=createConversionObserver({
   observe:async(accountId,day)=>{
     const config=readUsageConfig(process.env);
     if (!config?.enabled || process.env.FARMPRO_USAGE_CONVERSION_OBSERVER_ENABLED!=='true') return;
-    if (!config.reviewed.has(accountId) || config.excluded.has(accountId)) return;
     const root=runtimeRoot();
-    const rows:unknown=await strictRead(root,'users.json');
-    const roster=classifyUsageAccounts(rows,config,operatorEmail);
-    const key=usageKey(config.secret,accountId);
-    const account=roster.accounts.find(a=>a.key===key);
-    if (!account?.active || account.excluded || account.plan!=='standard') return;
-    const closed=await withdrawalCompletions(root);
-    const source=(rows as {id:string;farmId:string}[]).find(row=>row.id===accountId);
-    if (!source || closed.some(c=>c.userId===accountId || c.farmId===source.farmId)) return;
-    await new UsageAnalyticsStore(path.join(root,'usage-analytics')).recordConversion(key,day,true);
+    await withUsageOperation(root,async()=>{
+      const roster=await readUsageRoster(root,config);
+      const key=usageKey(config.secret,accountId);
+      const account=roster.accounts.find(a=>a.key===key);
+      if (!account?.active || account.excluded || account.plan!=='standard') return;
+      await new UsageAnalyticsStore(path.join(root,'usage-analytics')).recordConversion(key,day,true);
+    });
   },
 });

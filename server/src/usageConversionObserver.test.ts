@@ -31,13 +31,15 @@ test('existing durable user write observes authoritative prior plan, not a renew
   const secret='fixture-usage-secret-for-test-only-12345';
   const env:Record<string,string>={FARMPRO_DATA_DIR:await fs.realpath(root),FARMPRO_USAGE_ANALYTICS_SECRET:secret,
     FARMPRO_USAGE_ANALYTICS_ENABLED:'true',FARMPRO_USAGE_NOTICE_VERSION:'1',FARMPRO_USAGE_CONVERSION_OBSERVER_ENABLED:'true',
-    FARMPRO_USAGE_REVIEWED_IDS:'free,paid,pro,direct',FARMPRO_USAGE_EXCLUDED_IDS:'excluded',FARMPRO_OPERATOR_EMAILS:''};
+    FARMPRO_USAGE_REVIEWED_IDS:'paid,pro,direct',FARMPRO_USAGE_EXCLUDED_IDS:'excluded',FARMPRO_OPERATOR_EMAILS:''};
   const original=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   Object.assign(process.env,env);
   try{
     const account=(id:string,plan:string)=>({id,farmId:'farm-'+id,active:true,plan});
     let users=[account('free','free'),account('paid','standard'),account('pro','pro'),account('excluded','free')];
     const store=new UsageAnalyticsStore(path.join(env.FARMPRO_DATA_DIR,'usage-analytics'));
+    const {UsageRosterStore}=await import('./usageAnalyticsRosterStore');
+    await new UsageRosterStore(env.FARMPRO_DATA_DIR).set(usageKey(secret,'free'),'general');
     const day=jstDay(Date.now());
     const roster=()=>users.map(a=>({key:usageKey(secret,a.id),active:a.active,plan:a.plan as 'free'|'standard'|'pro',excluded:a.id==='excluded'}));
     for(const id of ['free','paid','pro','direct','excluded']) await store.consent(usageKey(secret,id),true,day,true);

@@ -3,6 +3,7 @@ import {
   type EligibleAccount,
 } from './usageAnalyticsCore';
 import {jstDay, UsageAnalyticsStore, usageKey} from './usageAnalyticsStore';
+import {isUsageClassification,type UsageClassification,type UsageRosterEntry,type UsageRosterStore} from './usageAnalyticsRosterStore';
 
 const validId = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(v);
 const uuid = (v: unknown): v is string => typeof v === 'string' &&
@@ -33,16 +34,16 @@ export function readUsageConfig(env: Record<string,string|undefined>): UsageConf
     env.FARMPRO_USAGE_NOTICE_VERSION === String(CONSENT_VERSION), secret, reviewed, excluded};
 }
 type AccountRow = { id: string; farmId: string; active: boolean; plan?: 'free'|'standard'|'pro'; email?: string };
-type Classified = { accounts: EligibleAccount[]; unknownFree: number; eligible: Set<string> };
+type Classified = { accounts: EligibleAccount[]; unknownFree: number; eligible: Set<string>; classifications:UsageRosterEntry[] };
 /** Only trusted server-side account rows, never request data. The caller must
  * remove withdrawal-in-progress accounts before this projection. Do not persist
  * the source rows or return them to the analytics UI.
  */
 export function classifyUsageAccounts(raw: unknown, config: UsageConfig,
-  isOperator: (email: string)=>boolean): Classified {
+  isOperator: (email: string)=>boolean, managed:ReadonlyMap<string,UsageClassification>=new Map()): Classified {
   if (!Array.isArray(raw)) throw new Error('USAGE_ROSTER_INVALID');
   const seen = new Set<string>();
-  const result: Classified = {accounts:[],unknownFree:0,eligible:new Set()};
+  const result: Classified = {accounts:[],unknownFree:0,eligible:new Set(),classifications:[]};
   for (const row of raw) {
     if (!row || !validId(row.id) || !validId(row.farmId) || typeof row.active !== 'boolean' ||
         (row.plan !== undefined && !['free','standard','pro'].includes(row.plan)) ||
@@ -52,10 +53,17 @@ export function classifyUsageAccounts(raw: unknown, config: UsageConfig,
     const plan = a.plan ?? 'free';
     const knownExcluded = config.excluded.has(a.id) || a.farmId === 'farm-demo' ||
       (typeof a.email === 'string' && a.email.trim().length > 0 && isOperator(a.email));
-    const unknown = !knownExcluded && !config.reviewed.has(a.id);
-    if (unknown && a.active && plan === 'free') result.unknownFree++;
     const key = usageKey(config.secret,a.id);
-    const excluded = knownExcluded || unknown;
+    // Explicit environment classifications are immutable safety pins.
+    // Use an empty reviewed list for managed operation; missing managed state
+    // can then only fall back to unreviewed, never to general.
+    const pinnedGeneral=!knownExcluded && config.reviewed.has(a.id);
+    const kind:UsageClassification=knownExcluded?'test':pinnedGeneral?'general':managed.get(key)??'unreviewed';
+    if(!isUsageClassification(kind))throw Error('USAGE_ROSTER_INVALID');
+    const unknown=kind==='unreviewed';
+    if (unknown && a.active && plan === 'free') result.unknownFree++;
+    const excluded=kind!=='general';
+    result.classifications.push({accountId:a.id,kind,locked:knownExcluded||pinnedGeneral});
     result.accounts.push({key,active:a.active,plan,excluded});
     if (a.active && !excluded && plan === 'free') result.eligible.add(a.id);
   }
@@ -67,7 +75,7 @@ export class UsageApiError extends Error {
   constructor(status: number, code: string) { super(code); this.status=status; this.code=code; }
 }
 export type UsageActor = {id: string; operator: boolean};
-type Deps = {config: UsageConfig|null; store: UsageAnalyticsStore; roster: ()=>Promise<Classified>; now: ()=>number};
+type Deps = {config: UsageConfig|null; store: UsageAnalyticsStore; roster: ()=>Promise<Classified>; now: ()=>number; rosterStore?:UsageRosterStore};
 const fail = (status:number, code:string): never => {throw new UsageApiError(status,code);};
 export function createUsageApi(deps: Deps) {
   const config = deps.config;
@@ -80,7 +88,33 @@ export function createUsageApi(deps: Deps) {
   const requireEnabled = () => {
     if (!config?.enabled) return fail(503,'USAGE_COLLECTION_DISABLED');
   };
+  const requireRosterOperator=(actor:UsageActor|null)=>{
+    actorKey(actor);
+    if(!actor!.operator)return fail(403,'USAGE_OPERATOR_REQUIRED');
+    if(!deps.rosterStore)return fail(503,'USAGE_CONFIGURATION_UNAVAILABLE');
+    return deps.rosterStore;
+  };
   return {
+    async classifications(actor:UsageActor|null){
+      requireRosterOperator(actor);
+      return {entries:(await deps.roster()).classifications};
+    },
+    async classify(actor:UsageActor|null,body:unknown){
+      const store=requireRosterOperator(actor);
+      if(!exact(body,['accountId','kind','expected'])||!validId(body.accountId)||
+        !isUsageClassification(body.kind)||!isUsageClassification(body.expected))return fail(400,'USAGE_CLASSIFICATION_INVALID');
+      const entry=(await deps.roster()).classifications.find(e=>e.accountId===body.accountId);
+      if(!entry||entry.locked)return fail(403,'USAGE_CLASSIFICATION_LOCKED');
+      if(entry.kind!==body.expected)return fail(409,'USAGE_CLASSIFICATION_CONFLICT');
+      if(entry.kind===body.kind)return {entry};
+      const key=usageKey(config!.secret,entry.accountId);
+      // Under the shared operation gate, purge BEFORE changing eligibility.
+      // If persistence of the new classification fails, consent may be gone
+      // but no old observation or consent can be resurrected by this action.
+      await deps.store.consent(key,false,day(),false);
+      await store.set(key,body.kind);
+      return {entry:{...entry,kind:body.kind}};
+    },
     async status(actor: UsageActor|null) {
       const key = actorKey(actor);
       // OFF does not grant permission or create a file. Existing consent can
