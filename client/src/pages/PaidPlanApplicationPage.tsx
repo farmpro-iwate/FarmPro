@@ -90,7 +90,7 @@ export function PaidPlanApplicationPage() {
   const [bankSubmitting, setBankSubmitting] = useState(false);
   const [bankMessage, setBankMessage] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
   const authUser = getStoredAuthUser();
-  const canUseLegacyBilling = false && Boolean(authUser && authUser.loginMethod !== 'line' && typeof authUser.email === 'string' && authUser.email.trim());
+  const canUseLegacyBilling = Boolean(authUser && authUser.loginMethod !== 'line' && typeof authUser.email === 'string' && authUser.email.trim()) && false;
 
   useEffect(() => {
     const token = getAuthToken();
