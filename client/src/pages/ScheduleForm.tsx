@@ -17,7 +17,10 @@ const scheduleContentOptions = [
   '分娩予定',
   'ワクチン接種',
   '治療',
-  '削蹄'
+  '去勢',
+  '削蹄',
+  '離乳',
+  '出荷'
 ];
 const scheduleTypeByContent: Record<string, string> = {
   '発情確認': 'その他',
@@ -28,6 +31,9 @@ const scheduleTypeByContent: Record<string, string> = {
   'ワクチン接種': 'ワクチン',
   '治療': '治療',
   '削蹄': 'その他',
+  '去勢': 'その他',
+  '離乳': 'その他',
+  '出荷': 'その他',
   'その他': 'その他'
 };
 const initialForm: ScheduleInput = {

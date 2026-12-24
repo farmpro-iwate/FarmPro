@@ -951,6 +951,7 @@ function HomeContent({ preferenceScope, onContextChanged }: {
                 </Box>
                 <Divider />
                 <TodayTasks
+                  breedingEvidence={cattlePlanSnapshot}
                   suppressedScheduleKeys={suppressedTodayScheduleKeys}
                   renderItems={(items, taskLoading, taskIssues) => (
                     <HomeTaskSections

@@ -1,0 +1,24 @@
+import { describe, expect, it } from 'vitest';
+import { scheduleDestination } from './scheduleDestination';
+const calf = { id: 89, calfNumber: '8765', name: '現在の名号' };
+const ledger = { cattle: [], calves: [calf] };
+
+describe('schedule destination', () => {
+  it('opens the verified animal treatment form, not a generic list, and keeps the plan reference', () => {
+    const url = new URL(scheduleDestination({ id: 1, title: '去勢', targetNumber: '8765', targetName: '旧名号' }, ledger, '/'), 'http://localhost');
+    expect(url.pathname).toBe('/treatments/new');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ calfId: '89', plannedScheduleId: '1', targetNumber: '8765', targetName: '現在の名号', recordType: '去勢', returnTo: '/' });
+  });
+  it('never guesses by name, duplicate tag or unsupported category; opens the exact saved schedule', () => {
+    const plan = { id: 1, title: '去勢', targetName: '現在の名号' };
+    expect(scheduleDestination(plan, ledger, '/alerts')).toBe('/schedules/1/edit?returnTo=%2Falerts');
+    expect(scheduleDestination({ ...plan, targetNumber: '8765' }, { ...ledger, cattle: [{ id: 44, earTag: '8765' }] }, '/alerts')).toBe('/schedules/1/edit?returnTo=%2Falerts');
+    expect(scheduleDestination({ ...plan, targetNumber: '8765', title: '去勢後の経過確認' }, ledger, '/alerts')).toBe('/schedules/1/edit?returnTo=%2Falerts');
+  });
+  it('opens vaccine registration, weaning, and individual breeding history appropriately', () => {
+    const target = { id: 1, targetNumber: '8765' };
+    expect(scheduleDestination({ ...target, title: 'ワクチン接種' }, ledger, '/alerts')).toContain('/vaccines/new?targetType=');
+    expect(scheduleDestination({ ...target, title: '離乳' }, ledger, '/')).toBe('/calf-feeding-weaning/89/edit');
+    expect(scheduleDestination({ id: 2, targetNumber: '1234', title: '妊娠鑑定' }, { ...ledger, cattle: [{ id: 55, earTag: '1234' }] }, '/')).toBe('/cattle/55');
+  });
+});

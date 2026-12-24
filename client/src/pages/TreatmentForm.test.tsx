@@ -96,6 +96,24 @@ describe('TreatmentForm', () => {
     expect(screen.queryByRole('link', { name: '同期化進捗' })).not.toBeInTheDocument();
   });
 
+  it('links a verified castration plan to the saved execution without rewriting the plan', async () => {
+    const calf = { id: 89, calfNumber: '8765', name: '確認子牛', birthday: '2026-07-21' };
+    vi.spyOn(calfApi, 'getCalf').mockResolvedValue(calf as any);
+    vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([calf] as any);
+    vi.spyOn(scheduleApi, 'getSchedule').mockResolvedValue({ id: 5, status: '未完了', title: '去勢', targetNumber: '8765', dueDate: '2026-12-22' } as any);
+    const save = vi.spyOn(treatmentApi, 'createTreatment').mockResolvedValue({ id: 8 } as any);
+    const query = new URLSearchParams({ plannedScheduleId: '5', calfId: '89', targetNumber: '8765', targetName: calf.name, recordType: '去勢', returnTo: '/' });
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}><Routes>
+      <Route path="/treatments/new" element={<TreatmentForm mode="create" />} /><Route path="/" element={<div>ホームに戻る</div>} />
+    </Routes></MemoryRouter>);
+    await user.type(screen.getByLabelText(/治療日/), '2026-12-23');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('ホームに戻る')).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ sourceScheduleId: 'schedule:5', recordType: '去勢', targetCalfId: '89' }), expect.anything());
+    expect(scheduleApi.updateSchedule).not.toHaveBeenCalled();
+  });
+
   it('一般治療と経過・様子見では無関係な同期化導線を出さない', async () => {
     const user = userEvent.setup();
     render(<MemoryRouter initialEntries={['/treatments/new']}><TreatmentForm mode="create" /></MemoryRouter>);

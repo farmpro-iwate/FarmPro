@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { atomicWrite, lifecycleLock, runtimeRoot, strictRead } from './accountLifecycle';
 import { runWithFarm } from './farmContext';
+import { completedScheduleIds, isPendingSchedule } from './shared/scheduleCompletion';
 import { readFarmAlertInputs } from './alertInputs';
 import { datedAlertDays, isDatedAlertVisible, marketPreparation, projectDatedBreedingAlerts } from './shared/alertRules';
 import { isTreatmentRecovered } from './shared/treatmentRecovery';
@@ -59,11 +60,12 @@ async function markFarmChecked(farmId: string, date: string) {
  * records cannot be sent as automatic push notifications. */
 export async function collectFarmAlerts(asOf = jstPushDate().date): Promise<AlertItem[]> {
   const [inputs, ledger] = await Promise.all([readFarmAlertInputs(), readLifecycleAlertLedger()]);
-  const { schedules, breedings, vaccines, treatments, sales, settings, cycleDays } = inputs;
+  const { schedules, breedings, vaccines, treatments, sales, settings, cycleDays, calvings } = inputs;
   const result: AlertItem[] = [];
 
+  const completed = completedScheduleIds(schedules, ledger, { treatments, vaccines, breedings, calvings, sales }, asOf);
   for (const row of schedules) {
-    if (row.status === '完了') continue;
+    if (!isPendingSchedule(row) || completed.has(String(row.id))) continue;
     if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) continue;
     const days = datedAlertDays(row.dueDate, asOf);
     if (days !== null && isDatedAlertVisible(days, settings.scheduleDays)) {

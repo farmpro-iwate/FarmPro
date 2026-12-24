@@ -41,13 +41,13 @@ export async function readFarmAlertInputs() {
   const farm = currentFarmId();
   if (!safeId(farm)) throw new Error('ALERT_FARM_REQUIRED');
   if ((await withdrawalCompletions()).some(row => row.farmId === farm)) throw new Error('FARM_WITHDRAWN');
-  const [schedules, breedings, vaccines, treatments, sales, alertSettings, farmSettings] = await Promise.all([
+  const [schedules, breedings, vaccines, treatments, sales, alertSettings, farmSettings, calvings] = await Promise.all([
     liveSynced('schedules-sync.json', 'schedules.json'),
     liveSynced('breedings.json'),
     liveSynced('vaccines-sync.json', 'vaccines.json'),
     liveSynced('treatments-sync.json', 'treatments.json', true),
     liveSynced('sales-sync.json'),
-    readFarmFile('alert-settings.json'), readFarmFile('farm-settings.json'),
+    readFarmFile('alert-settings.json'), readFarmFile('farm-settings.json'), liveSynced('calvings.json'),
   ]);
   if ((alertSettings !== undefined && !object(alertSettings)) || (farmSettings !== undefined && !object(farmSettings))) {
     throw new Error('ALERT_SETTINGS_STORE_INVALID');
@@ -56,5 +56,5 @@ export async function readFarmAlertInputs() {
   const cycleDays = object(farmSettings) && farmSettings.estrousCycleDays !== undefined
     ? Number(farmSettings.estrousCycleDays) : 21;
   // Keep the same numeric-cycle validation as the shared projection.
-  return { schedules, breedings, vaccines, treatments, sales: sales.map((row): SaleRow => ({ ...row, id: String(row.id) })), settings, cycleDays };
+  return { schedules, breedings, vaccines, treatments, calvings, sales: sales.map((row): SaleRow => ({ ...row, id: String(row.id) })), settings, cycleDays };
 }

@@ -110,3 +110,22 @@ test('An empty or tombstone-only canonical store must not resurrect a legacy rem
   await save(id, 'schedules-sync.json', { malformed: true });
   await assert.rejects(collect(id), /ALERT_RECORD_STORE_INVALID/);
 });
+
+test('Push excludes completed castration while preserving a different animal, and restores after deletion', async () => {
+  const farmId = 'schedule-completion-push';
+  const plan = { status: '未完了', title: '去勢', dueDate: today };
+  await save(farmId,'schedules-sync.json', [
+    { ...plan, id: 'schedule:1', targetNumber: '8765' },
+    { ...plan, id: 'schedule:2', targetNumber: '9999' },
+    { ...plan, id: 'schedule:3', targetNumber: '9999', status: '中止' },
+  ]);
+  await save(farmId,'calves-sync.json', [
+    { id: 'manual-calf:89', calfNumber: '8765', name: '現在の名号', birthday: '2026-07-21' },
+    { id: 'manual-calf:90', calfNumber: '9999', name: '別の牛', birthday: '2026-07-21' },
+  ]);
+  const actual = { id: 'treatment:9', recordType: '去勢', targetNumber: '8765', treatmentDate: today, progress: '回復' };
+  await save(farmId,'treatments-sync.json',[actual]);
+  assert.deepEqual((await collect(farmId)).map(row => row.id), ['schedule-schedule:2']);
+  await save(farmId,'treatments-sync.json',[{ ...actual, deletedAt: today }]);
+  assert.deepEqual((await collect(farmId)).map(row => row.id), ['schedule-schedule:1','schedule-schedule:2']);
+});

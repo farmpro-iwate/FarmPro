@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { Vaccine, VaccineInput } from '../types/vaccine';
-import { createVaccine, deleteVaccine, getVaccine, updateVaccine, VaccineExpenseCleanupError } from '../services/vaccineApi';
+import { isPendingSchedule, resolveScheduleAnimal, scheduleAction, scheduleReference } from '../../../server/src/shared/scheduleCompletion';
+import { getSchedule } from '../services/scheduleApi';
+import { getVaccineSyncContext, assertVaccineSyncContext, createVaccine, deleteVaccine, getVaccine, updateVaccine, VaccineExpenseCleanupError } from '../services/vaccineApi';
 import { deleteExpenseBySource, upsertExpenseBySource } from '../services/expensesApi';
 import { getCattleList } from '../services/api';
 import { getCalfList } from '../services/calfApi';
@@ -36,6 +38,7 @@ export function VaccineForm({ mode }: Props) {
   const [searchParams] = useSearchParams();
   const initialTargetNumber = mode === 'create' ? searchParams.get('targetNumber') ?? '' : '';
   const initialTargetName = mode === 'create' ? searchParams.get('targetName') ?? '' : '';
+  const plannedScheduleId = mode === 'create' ? searchParams.get('plannedScheduleId') ?? '' : '';
   const requestedTargetType = mode === 'create' ? searchParams.get('targetType') ?? '' : '';
   const returnTo = searchParams.get('returnTo') || '/vaccines';
   const hasLinkedInput = Array.from(searchParams.keys()).some(key => key !== 'returnTo');
@@ -236,7 +239,21 @@ export function VaccineForm({ mode }: Props) {
       aiDraft.assertCurrent();
       // Retain legacy payment metadata in existing records, but never discard
       // entered amounts based on payment method. New records leave it unset.
-      const input = form;
+      let input = form;
+      if (plannedScheduleId) {
+        const context = getVaccineSyncContext();
+        const [schedule, cattle, calves] = await Promise.all([getSchedule(plannedScheduleId), getCattleList(), getCalfList()]);
+        aiDraft.assertCurrent();
+        assertVaccineSyncContext(context);
+        const ledger = { cattle, calves };
+        const target = resolveScheduleAnimal(schedule, ledger);
+        const actual = resolveScheduleAnimal(form, ledger);
+        if (!isPendingSchedule(schedule) || schedule.synchronizationProgramId || scheduleAction(schedule) !== 'vaccine' ||
+            !target || !actual || target.kind !== actual.kind || target.animal !== actual.animal) {
+          throw new Error('予定の対象または作業内容が変わりました。予定を開き直してください。');
+        }
+        input = { ...form, sourceScheduleId: scheduleReference(schedule) };
+      }
       const saved = mode === 'create'
         ? await createVaccine(input)
         : id

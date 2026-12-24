@@ -10,6 +10,7 @@ import { createTreatment, getTreatment, getTreatmentList, linkLegacyTreatmentToC
 import { deleteExpenseBySource, getExpensesList, upsertExpenseBySource } from '../services/expensesApi';
 import { getCattleList } from '../services/api';
 import { getCalf, getCalfList } from '../services/calfApi';
+import { isPendingSchedule, resolveScheduleAnimal, scheduleAction, scheduleReference, treatmentScheduleAction } from '../../../server/src/shared/scheduleCompletion';
 import { getSchedule, updateSchedule } from '../services/scheduleApi';
 import { daysUntil, judgeWithdrawal } from '../utils/treatment';
 import { isTreatmentRecovered, treatmentCourseKey } from '../utils/treatmentRecovery';
@@ -136,6 +137,7 @@ export function TreatmentForm({ mode }: Props) {
   const initialBreedingTreatmentType = mode === 'create' ? searchParams.get('breedingTreatmentType') ?? '' : '';
   const initialTreatmentDate = mode === 'create' ? searchParams.get('treatmentDate') ?? '' : '';
   const initialSymptom = mode === 'create' ? searchParams.get('symptom') ?? '' : '';
+  const plannedScheduleId = mode === 'create' ? searchParams.get('plannedScheduleId') ?? '' : '';
   const sourceScheduleId = mode === 'create' ? searchParams.get('sourceScheduleId') ?? '' : '';
   const sourceTreatmentId = mode === 'create' ? searchParams.get('sourceTreatmentId') ?? '' : '';
   const entry = mode === 'create' ? searchParams.get('entry') ?? '' : '';
@@ -261,7 +263,7 @@ export function TreatmentForm({ mode }: Props) {
       }).finally(() => setLoading(false));
     }
     return invalidateAttempt;
-  }, [mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId]);
+  }, [mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId, plannedScheduleId]);
 
   // Inspect the exact saved record against the same device ledger used by the
   // cattle story. This is diagnostic only: never mutate or infer an owner.
@@ -317,7 +319,7 @@ export function TreatmentForm({ mode }: Props) {
     };
     void load();
     return () => { active = false; };
-  }, [medicineStockReload, mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId]);
+  }, [medicineStockReload, mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId, plannedScheduleId]);
 
   useEffect(() => {
     if (form.medicineSource !== 'farm_stock') return;
@@ -419,7 +421,7 @@ export function TreatmentForm({ mode }: Props) {
   };
 
   useEffect(() => {
-    if (mode !== 'create' || aiDraft.draft || initialRecordType === '投薬' || isMedication || isObservation) {
+    if (mode !== 'create' || plannedScheduleId || aiDraft.draft || initialRecordType === '投薬' || isMedication || isObservation) {
       // An explicit AI candidate (e.g. hoof trimming) is a new record, not an
       // inferred continuation of an unrelated treatment for the same number.
       // Medication also records an administration independently of that course.
@@ -480,7 +482,7 @@ export function TreatmentForm({ mode }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [mode, form.targetNumber, form.targetName, isMedication, sourceTreatmentId, initialTargetNumber, initialTargetName, initialRecordType]);
+  }, [mode, form.targetNumber, form.targetName, isMedication, sourceTreatmentId, initialTargetNumber, initialTargetName, initialRecordType, plannedScheduleId]);
 
   const applyMedicineWithdrawal = (medicine: MedicineOption | null, treatmentDate: string) => {
     if (!medicine || medicine.autoCalculateWithdrawal === false || medicine.meatWithdrawalDays === undefined || !treatmentDate) return '';
@@ -607,13 +609,14 @@ export function TreatmentForm({ mode }: Props) {
     }
   };
 
-  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity, verifiedCourseId?: string): Promise<Treatment | undefined> => {
+  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity, verifiedCourseId?: string, verifiedScheduleReference?: string): Promise<Treatment | undefined> => {
     assertSaveAttempt(attempt);
     if (mode === 'create') {
       const calfIdentity = verifiedCalf || selectedCalf;
       const input = {
       ...form,
       ...(verifiedCattle || {}),
+      ...(verifiedScheduleReference ? { sourceScheduleId: verifiedScheduleReference } : {}),
       ...(calfIdentity ? { targetCalfId: calfIdentity.id, targetCalfNumber: calfIdentity.number } : {}),
       // A new prevention record has no treatment course to track by default.
       // Keep explicit input, AI candidates and existing/continued records intact.
@@ -991,7 +994,23 @@ export function TreatmentForm({ mode }: Props) {
             : {}),
         }, { cattle, calves }, treatmentHistory);
       }
-      const savedTreatment = await saveTreatment(attempt, verifiedCattle, verifiedCourseId);
+      let verifiedScheduleReference: string | undefined;
+      if (plannedScheduleId) {
+        if (sourceScheduleId) throw new Error('予定の参照先が重複しています。予定を開き直してください。');
+        const [schedule, cattle, calves] = await Promise.all([getSchedule(plannedScheduleId), getCattleList(), getCalfList()]);
+        assertCurrent();
+        const ledger = { cattle, calves };
+        const target = resolveScheduleAnimal(schedule, ledger);
+        const actual = resolveScheduleAnimal({ ...form, ...(verifiedCattle || {}),
+          ...(verifiedCalf ? { targetAnimalKind: 'calf' } : {}) }, ledger);
+        if (!isPendingSchedule(schedule) || schedule.synchronizationProgramId || !target || !actual ||
+            target.animal !== actual.animal || target.kind !== actual.kind ||
+            !treatmentScheduleAction(form.recordType) || treatmentScheduleAction(form.recordType) !== scheduleAction(schedule)) {
+          throw new Error('予定の対象または作業内容が変わりました。予定を開き直してください。');
+        }
+        verifiedScheduleReference = scheduleReference(schedule);
+      }
+      const savedTreatment = await saveTreatment(attempt, verifiedCattle, verifiedCourseId, verifiedScheduleReference);
       if (savedTreatment) savedTreatmentId = String(savedTreatment.id);
       assertCurrent();
       if (savedTreatment) {

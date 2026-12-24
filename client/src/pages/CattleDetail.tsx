@@ -15,6 +15,7 @@ import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { CattleBreedingPlanItems } from '../components/CattleBreedingPlanItems';
 import { localCattlePlanToday, planAnimalMatch, resolveCattleBreedingPlans, type CattlePlanSnapshot } from '../utils/cattleBreedingPlans';
 import { getVaccineList } from '../services/vaccineApi';
+import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
 import { getScheduleList } from '../services/scheduleApi';
 import { getTreatmentList } from '../services/treatmentApi';
 import { isTreatmentRecovered } from '../utils/treatmentRecovery';
@@ -294,7 +295,8 @@ export function CattleDetail() {
       const cycleDays = snapshot.cycleDays || 21;
       setBreedings(breedingData.map((row) => withEtHeatBasedSchedule(row, cycleDays)).filter((row) => hasBreedingAnimalLink(row) ? String(resolveBoundBreedingCow(row,cattleLedger)?.id ?? '')===String(selected.id) : sameCow(row, selected)));
       setVaccines((vaccineData as AnyRow[]).filter((row) => sameCow(row, selected)));
-      setSchedules((scheduleData as AnyRow[]).filter((row) => sameCow(row, selected)));
+      const completed = completedScheduleIds(scheduleData, { cattle: cattleLedger, calves: calfData }, { treatments: treatmentData.rows, vaccines: vaccineData, ...snapshot }, localCattlePlanToday());
+      setSchedules((scheduleData as AnyRow[]).filter((row) => sameCow(row, selected)).map(row => completed.has(String(row.id)) ? { ...row, status: '完了' } : row));
       const treatmentLedger = {
         cattle: [selected, ...cattleLedger.filter(row => String(row.id) !== String(selected.id))], calves: calfData,
       };
@@ -665,7 +667,7 @@ export function CattleDetail() {
     sales.filter((row) => row.status === '出荷予定' && dateOnly(row.shippingPlanDate)).forEach((row) => actions.push({ id: `shipping-${row.id}`, title: '出荷予定', date: dateOnly(row.shippingPlanDate), note: row.marketName || row.buyer || row.reason || undefined }));
     schedules
       .filter(row => !isAnimalBreedingInactive(cattle) || !isBreedingLifecycleSchedule(row))
-      .filter((row) => row.status !== '完了' && dateOnly(row.dueDate))
+      .filter((row) => isPendingSchedule(row) && dateOnly(row.dueDate))
       .filter((row) => {
         const label = `${row.scheduleType || ''} ${row.title || ''}`;
         const dueDate = dateOnly(row.dueDate);

@@ -1,6 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Stack } from '@mui/material';
+import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
+import { scheduleDestination } from '../utils/scheduleDestination';
+import { getScheduleCalvingEvidence } from '../services/scheduleCalvingEvidence';
+import { getBreedingList } from '../services/breedingApi';
 import { getScheduleList } from '../services/scheduleApi';
 import { getVaccineList } from '../services/vaccineApi';
 import { getBlvTestList } from '../services/blvApi';
@@ -93,11 +97,12 @@ function followUpAlreadyCompleted(row: Row, treatments: Row[]) {
 const EMPTY_SUPPRESSED_KEYS: string[] = [];
 
 type TodayTasksProps = {
+  breedingEvidence?: { breedings: readonly Row[]; calvings: readonly Row[] } | null;
   suppressedScheduleKeys?: string[];
   renderItems?: (items: HomeTaskItem[], loading: boolean, issues: string[]) => ReactNode;
 };
 
-export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, renderItems }: TodayTasksProps) {
+export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, breedingEvidence, renderItems }: TodayTasksProps) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [issues, setIssues] = useState<string[]>([]);
@@ -112,7 +117,7 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
         unavailable.push(`${label}を読み込めませんでした。表示されていない対応がある可能性があります。`);
         return [];
       };
-      const [schedules, vaccines, blv, treatments, sales, calves, cattle] = await Promise.all([
+      const [schedules, vaccines, blv, treatments, sales, calves, cattle, breedings, calvings] = await Promise.all([
         getScheduleList().catch(failed('作業予定')),
         getVaccineList().catch(failed('ワクチン')),
         getBlvTestList().catch(failed('BLV検査')),
@@ -120,14 +125,17 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
         getSalesList().catch(failed('出荷予定')),
         getCalfList().catch(() => { unavailableAnimals.push('calf'); return failed('子牛情報')(); }),
         getCattleList().catch(() => { unavailableAnimals.push('cattle'); return failed('牛台帳')(); }),
+        breedingEvidence === undefined ? getBreedingList().catch(failed('繁殖記録')) : Promise.resolve(breedingEvidence?.breedings || []),
+        breedingEvidence === undefined ? getScheduleCalvingEvidence().catch(failed('分娩記録')) : Promise.resolve(breedingEvidence?.calvings || []),
       ]);
       const result: Task[] = [];
       const ledger = { cattle, calves, unavailable: unavailableAnimals };
       const asOf = localDateText();
+      const completed = completedScheduleIds(schedules, ledger, { treatments, vaccines, breedings, calvings, sales }, asOf);
       const suppressed = new Set(suppressedScheduleKeys);
       (schedules as Row[]).forEach((row) => {
         if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) return;
-        const status = ['完了', '取消', '取消済み', '中止'].includes(row.status) ? '' : dateStatus(row.dueDate, String(row.title || ''));
+        const status = !isPendingSchedule(row) || completed.has(String(row.id)) ? '' : dateStatus(row.dueDate, String(row.title || ''));
         const targetNumber = String(row.targetNumber || row.cowEarTag || '').trim();
         const targetName = String(row.targetName || row.cowName || '').trim();
         const title = String(row.title || '作業予定').trim();
@@ -138,7 +146,7 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
           label: title,
           target: targetName || targetNumber || '農場全体',
           status,
-          link: '/schedules',
+          link: scheduleDestination(row, ledger, '/'),
           targetNumber,
           targetName,
           plannedDate: String(row.dueDate || '').slice(0, 10),
@@ -247,7 +255,7 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
       setLoading(false);
     });
     return () => { active = false; };
-  }, [suppressedScheduleKeys]);
+  }, [suppressedScheduleKeys, breedingEvidence]);
 
   const items: HomeTaskItem[] = tasks.map((task) => ({
     id: task.id,
