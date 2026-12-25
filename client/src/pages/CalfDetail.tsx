@@ -1,3 +1,4 @@
+import { getAnimalActivityItems } from '../utils/activityRegistration';
 import { useEffect, useMemo, useState } from 'react';
 import { AnimalActivityRecords } from '../components/AnimalActivityRecords';
 import { QrAnimalLabelButton } from '../components/QrAnimalLabelButton';
@@ -491,13 +492,12 @@ export function CalfDetail() {
           <Stack spacing={1}>
             <Typography variant="h6" fontWeight={900}>QRからの活動登録</Typography>
             <Alert severity="info">対象の子牛を確認してから記録を入力してください。QRを読み取るだけでは保存しません。</Alert>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-              <Button component={RouterLink} variant="contained" fullWidth to={`/activities/new?${new URLSearchParams({ type: 'animal', animalKind: 'calf', animalId: calfId, returnTo: `/calves/${calfId}` })}`}>
-                子牛の記録を追加
-              </Button>
-              <Button component={RouterLink} variant="outlined" fullWidth to={`/treatments/new?${treatmentQuery}`}>
-                治療・投薬を記録
-              </Button>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} useFlexGap flexWrap="wrap">
+              {getAnimalActivityItems({ kind: 'calf', id: calfId, number: calf.calfNumber || '', name: calf.name || '',
+                sex: calf.sex, birthday: calf.birthday, motherName: calf.motherName, isSold, isDeceased, breedingInactive,
+                isWeaned: calf.weaningStatus === '離乳済み' || Boolean(calf.weaningDate) }).map(item => (
+                <Button key={item.key} component={RouterLink} variant="outlined" to={item.path}>{item.label}</Button>
+              ))}
             </Stack>
           </Stack>
         </CardContent></Card>

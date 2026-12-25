@@ -687,6 +687,8 @@ describe('AppLayout quick record menu additional entries', () => {
     expect(screen.getByRole('menuitem', { name: '離乳' })).toHaveAttribute('href', '/calf-feeding-weaning');
     expect(screen.getByRole('menuitem', { name: '去勢' })).toHaveAttribute('href', '/treatments/new?recordType=去勢');
     expect(screen.getByRole('menuitem', { name: '削蹄' })).toHaveAttribute('href', '/hoof-care/new');
+    expect(screen.getByRole('menuitem', { name: '除角' })).toHaveAttribute('href', '/treatments/new?recordType=除角');
+    expect(screen.getByRole('menuitem', { name: '出荷・販売' })).toHaveAttribute('href', '/sales/new');
     expect(screen.getByRole('menuitem', { name: '治療' })).toHaveAttribute('href', '/treatments/new');
     expect(screen.getByRole('menuitem', { name: '投薬' })).toHaveAttribute('href', '/treatments/new?recordType=投薬');
   });

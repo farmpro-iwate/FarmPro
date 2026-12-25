@@ -1,3 +1,4 @@
+import { getAnimalActivityItems } from '../utils/activityRegistration';
 import { pregnancyHistory } from '../../../server/src/shared/pregnancyCheckHistory';
 import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
 import { resolveHistoryCalvingCow, resolveHistorySaleCow } from '../services/legacyHistoryAnimal';
@@ -899,7 +900,10 @@ export function CattleDetail() {
               </CardContent>
             </Card>
           </Stack>
-          {showActivityChoices && <Card variant="outlined" className="no-print"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}><Typography fontWeight={900}>登録する活動を選んでください</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} useFlexGap flexWrap="wrap">{!breedingInactive && <><Button component={RouterLink} to={`/breedings/new?${query}`} variant="outlined">発情・種付・移植</Button><Button component={RouterLink} to={`/treatments/new?${breedingCheckQuery}`} variant="outlined">繁殖検診</Button><Button component={RouterLink} to={`/calvings/new?${query}`} variant="outlined">分娩</Button></>}<Button component={RouterLink} to={`/treatments/new?${query}`} variant="outlined">治療・投薬</Button><Button component={RouterLink} to={`/hoof-care/new?${query}`} variant="outlined">削蹄</Button><Button component={RouterLink} to={`/vaccines/new?${query}`} variant="outlined">ワクチン</Button><Button component={RouterLink} to={`/sales/new?${query}`} variant="outlined">出荷・販売</Button><Button component={RouterLink} to={`/animal-lifecycle/new?${lifecycleQuery}`} variant="outlined">死亡・廃用</Button></Stack></Stack></CardContent></Card>}
+          {showActivityChoices && <Card variant="outlined" className="no-print"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}><Typography fontWeight={900}>登録する活動を選んでください</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} useFlexGap flexWrap="wrap">
+            {getAnimalActivityItems({ kind: 'cattle', id: cattle.id, number: cattle.earTag || '', name: cattle.name || '', isSold, isDeceased, breedingInactive }).map(item => <Button key={item.key} component={RouterLink} to={item.path} variant="outlined">{item.label}</Button>)}
+            {!breedingInactive && <Button component={RouterLink} to={`/treatments/new?${breedingCheckQuery}`} variant="outlined">繁殖検診</Button>}
+          </Stack></Stack></CardContent></Card>}
         </>}
         <Divider sx={{ my: 0.25 }} />
         <Typography variant="h5" fontWeight={900}>個体ストーリー</Typography>

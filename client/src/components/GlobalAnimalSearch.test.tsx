@@ -24,7 +24,7 @@ describe('GlobalAnimalSearch contextual activity menu', () => {
     render(<MemoryRouter initialEntries={['/cattle/101']}><GlobalAnimalSearch /><LocationProbe /></MemoryRouter>);
     await user.click(screen.getByRole('button', { name: 'この牛の記録' }));
     await screen.findByText(/死亡履歴として保存されています/);
-    expect(screen.queryByRole('button', { name: /種付|治療|投薬|ワクチン|出荷・販売/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /種付|治療|投薬|去勢|削蹄|除角|ワクチン|出荷・販売/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '死亡・廃用の記録を確認' }));
     const location = new URL(screen.getByTestId('location').textContent || '', 'https://fixture.invalid');
     expect(location.pathname).toBe('/animal-lifecycle/new');
@@ -52,7 +52,7 @@ describe('GlobalAnimalSearch contextual activity menu', () => {
     render(<MemoryRouter initialEntries={['/calves/202']}><GlobalAnimalSearch /></MemoryRouter>);
     await user.click(screen.getByRole('button', { name: 'この牛の記録' }));
     await screen.findByText(/死亡履歴として保存されています/);
-    expect(screen.queryByRole('button', { name: /哺育|治療|投薬|出荷・販売/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /哺育|治療|投薬|去勢|削蹄|除角|出荷・販売/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '死亡・廃用の記録を確認' })).toBeInTheDocument();
   });
 
@@ -185,6 +185,28 @@ describe('GlobalAnimalSearch contextual activity menu', () => {
     expect(location.searchParams.has('animalId')).toBe(false);
     expect(location.searchParams.has('targetNumber')).toBe(false);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ['去勢', '/treatments/new', '去勢'],
+    ['削蹄', '/hoof-care/new', null],
+    ['除角', '/treatments/new', '除角'],
+    ['ワクチン', '/vaccines/new', null],
+  ])('子牛カルテの %s は共通の入力先へ対象ID・種別を渡す', async (label, expectedPath, recordType) => {
+    vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([
+      { id: 202, calfNumber: 'TEMP-20260102-001', name: '', birthday: '2026-01-02', managementStatus: '育成中' },
+    ] as any);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/calves/202']}><GlobalAnimalSearch /><LocationProbe /></MemoryRouter>);
+    await user.click(screen.getByRole('button', { name: 'この牛の記録' }));
+    await user.click(await screen.findByRole('button', { name: new RegExp(label) }));
+    const destination = new URL(screen.getByTestId('location').textContent || '', 'https://fixture.invalid');
+    expect(destination.pathname).toBe(expectedPath);
+    expect(destination.searchParams.get('recordType')).toBe(recordType);
+    expect(destination.searchParams.get('targetNumber')).toBe('TEMP-20260102-001');
+    expect(destination.searchParams.get('returnTo')).toBe('/calves/202');
+    if (label === 'ワクチン') expect(destination.searchParams.get('targetType')).toBe('子牛');
+    else expect(destination.searchParams.get('calfId')).toBe('202');
   });
 
 });
