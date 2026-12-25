@@ -69,7 +69,7 @@ async function verifyBatchPreview(page,names) {
   for(const name of names) assert.equal(await sheets.getByText(name,{exact:true}).count(),1);
 }
 
-async function verifyBatchPrint({pc,phone,android,account,origin,sandbox,token}) {
+async function verifyBatchPrint({pc,phone,android,account,origin,sandbox,token,navigate}) {
   const names=seedBatchPrintMasters(sandbox);
   const before=stocks(sandbox);
   await pc.getByRole('link',{name:'一覧でまとめて印刷',exact:true}).click();
@@ -108,7 +108,7 @@ async function verifyBatchPrint({pc,phone,android,account,origin,sandbox,token})
   await pc.emulateMedia({media:'screen'});
 
   // Independent iPhone-size WebKit receives the same masters and reuses labels.
-  await phone.goto(origin+'/feed-inventory/qr-labels?batch=1');
+  await navigate(phone,origin+'/feed-inventory/qr-labels?batch=1');
   await verifyBatchPreview(phone,names);
   assert.ok(await phone.locator('.qr-batch-print').evaluate(element=>{
     const box=element.getBoundingClientRect();
@@ -134,17 +134,115 @@ async function verifyBatchPrint({pc,phone,android,account,origin,sandbox,token})
     await page.emulateMedia({media:'screen'});
   };
   await printMobile(phone,false);
-  await android.goto(origin+'/login'); await signIn(android,account); await android.waitForURL(origin+'/');
-  await android.goto(origin+'/feed-inventory/qr-labels?batch=1');
+  await navigate(android,origin+'/login'); await signIn(android,account); await android.waitForURL(origin+'/');
+  await navigate(android,origin+'/feed-inventory/qr-labels?batch=1');
   await verifyBatchPreview(android,names);
   await printMobile(android,true);
   assert.deepEqual(stocks(sandbox),before,'batch issuing, preview and printing do not write inventory');
   console.log('FEED_QR_BATCH_BROWSER: selected 7 labels, stable QR, A4 portrait 6+1 PDF, long names, guarded print, iPhone WebKit print media and Android Chromium PDF PASS');
 
   // Restore the existing single-label screen for the revocation scenario below.
-  await pc.goto(origin+'/feed-inventory/qr-labels');
+  await navigate(pc,origin+'/feed-inventory/qr-labels');
   await pc.getByRole('combobox',{name:'発行対象の飼料'}).click();
   await pc.getByRole('option',{name:feedName,exact:true}).click();
+}
+
+// External QR scans intentionally use a full document navigation. Unlike
+// in-app transitions, this destroys the old JS realm and can interrupt its
+// outstanding API reads. Wait for the preceding operation's actual traffic,
+// rather than immediately destroying the page as soon as its URL changes.
+// Do not suppress any browser exceptions, or weaken normal SPA transitions.
+export function monitorFeedQrTraffic(page,name,origin,errors) {
+  const pending=new Map();
+  let lastChange=Date.now(), stage='initial';
+  const describe=request=>request.method()+' '+new URL(request.url()).pathname;
+  const isApi=request=>{
+    const url=new URL(request.url());
+    return url.origin===origin&&url.pathname.startsWith('/api/');
+  };
+  page.on('request',request=>{
+    if(isApi(request)){pending.set(request,describe(request));lastChange=Date.now();}
+  });
+  const complete=request=>{
+    if(pending.delete(request))lastChange=Date.now();
+  };
+  page.on('requestfinished',complete);
+  page.on('requestfailed',request=>{
+    if(isApi(request))console.log('FEED_QR_NETWORK '+name+' '+stage+' '+describe(request)+' '+request.failure()?.errorText);
+    complete(request);
+  });
+  page.on('pageerror',error=>{
+    const message=name+' '+stage+': '+error.message;
+    errors.push(message);
+    console.error('FEED_QR_PAGE_ERROR '+message+'; pending='+JSON.stringify([...pending.values()]));
+  });
+  async function waitForQuiet(){
+    const deadline=Date.now()+15000;
+    // Set a new quiet window even if the preceding API call just finished.
+    const since=Date.now();
+    while(Date.now()<deadline){
+      if(!pending.size&&Date.now()-Math.max(since,lastChange)>=300)return;
+      await delay(25);
+    }
+    throw Error('FEED_QR_NETWORK_TIMEOUT '+name+' '+stage+' '+JSON.stringify([...pending.values()]));
+  }
+  async function navigate(url){
+    await waitForQuiet();
+    stage='navigate '+new URL(url).pathname;
+    await page.goto(url);
+    stage='on '+new URL(url).pathname;
+  }
+  return {waitForQuiet,navigate};
+}
+
+// Force a slow *real* authenticated read, so the navigation guard is tested
+// even when CI's network is fast. A cancelled read or an unsuccessful HTTP
+// result must fail; ordinary page errors are still collected by the monitor.
+async function verifySlowReadBeforeExternalNavigation(phone,navigate,monitor,origin){
+  await monitor.waitForQuiet();
+  let entered, release;
+  const started=new Promise(resolve=>{entered=resolve;});
+  const unblocked=new Promise(resolve=>{release=resolve;});
+  const handler=async route=>{
+    entered();
+    await unblocked;
+    await route.continue();
+  };
+  await phone.route('**/api/qr-management/access',handler,{times:1});
+  const url=origin+'/api/qr-management/access';
+  const response=phone.waitForResponse(r=>r.url()===url&&r.request().method()==='GET');
+  // Catch here to prevent an orphaned test-side promise if a preceding assertion fails.
+  response.catch(()=>{});
+  await phone.evaluate(()=>{
+    window.__feedQrSlowRead='pending';
+    void fetch('/api/qr-management/access',{
+      headers:{Authorization:'Bearer '+localStorage.getItem('farmpro.authToken')},cache:'no-store',
+    }).then(async r=>{const data=await r.json();window.__feedQrSlowRead=r.ok&&data.available===true?'ok':'error';})
+      .catch(()=>{window.__feedQrSlowRead='error';});
+  });
+  try{
+    await Promise.race([started,delay(10000).then(()=>{throw Error('slow feed QR read was not started');})]);
+    let navigationStarted=false;
+    const onNavigation=frame=>{if(frame===phone.mainFrame())navigationStarted=true;};
+    phone.on('framenavigated',onNavigation);
+    try{
+      const navigation=navigate(phone,origin+'/feed-inventory');
+      navigation.catch(()=>{});
+      await delay(450);
+      assert.equal(navigationStarted,false,'external navigation must not destroy an in-flight API read');
+      release();
+      const received=await response;
+      assert.equal(received.status(),200);
+      assert.equal((await received.json()).available,true);
+      await phone.waitForFunction(()=>window.__feedQrSlowRead==='ok');
+      await navigation;
+      assert.equal(navigationStarted,true);
+    }finally{phone.off('framenavigated',onNavigation);}
+  }finally{
+    release();
+    await phone.unroute('**/api/qr-management/access',handler);
+  }
+  console.log('FEED_QR_SLOW_READ: delayed authenticated read completed before full document navigation PASS');
 }
 
 export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccount,playwrightModule}) {
@@ -163,9 +261,12 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
       await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
     const pc=await pcContext.newPage(), phone=await phoneContext.newPage(), android=await androidContext.newPage(), denied=await deniedContext.newPage();
     for(const page of [pc,phone,android,denied])page.setDefaultTimeout(30000);
-    const errors=[];pc.on('pageerror',e=>errors.push(e.message));phone.on('pageerror',e=>errors.push(e.message));android.on('pageerror',e=>errors.push(e.message));
-    await pc.goto(origin+'/login');await signIn(pc,account);await pc.waitForURL(origin+'/');
-    await pc.goto(origin+'/feed-inventory/qr-labels');
+    const errors=[];
+    const monitors=new Map([[pc,'PC'],[phone,'iPhone WebKit'],[android,'Android Chromium'],[denied,'denied Chromium']]
+      .map(([page,name])=>[page,monitorFeedQrTraffic(page,name,origin,errors)]));
+    const navigate=(page,url)=>monitors.get(page).navigate(url);
+    await navigate(pc,origin+'/login');await signIn(pc,account);await pc.waitForURL(origin+'/');
+    await navigate(pc,origin+'/feed-inventory/qr-labels');
     await pc.getByRole('combobox',{name:'発行対象の飼料'}).click();
     await pc.getByRole('option',{name:feedName,exact:true}).click();
     const issue=pc.waitForResponse(r=>r.url().endsWith('/api/feed-qr/labels/print')&&r.status()===200);
@@ -176,7 +277,7 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     assert.ok((await pc.getByRole('img',{name:'飼料QRコード'}).locator('path').getAttribute('d')).length>100);
     assert.equal(stocks(sandbox).length,0,'issue alone does not write inventory');
     // Reopen and reprint the same QR instead of invalidating existing labels.
-    await pc.goto(origin+'/feed-inventory/qr-labels');
+    await navigate(pc,origin+'/feed-inventory/qr-labels');
     await pc.getByRole('combobox',{name:'発行対象の飼料'}).click();
     await pc.getByRole('option',{name:feedName,exact:true}).click();
     const reprint=pc.waitForResponse(r=>r.url().endsWith('/api/feed-qr/labels/print')&&r.status()===200);
@@ -186,7 +287,7 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     const url=origin+'/qr-management/scan?token='+token;
 
     // The external QR landing must survive login in independent mobile WebKit.
-    await phone.goto(url);
+    await navigate(phone,url);
     await phone.waitForURL(origin+'/login');
     await signIn(phone,account);
     await phone.getByRole('heading',{name:feedName,exact:true}).waitFor({state:'visible'});
@@ -202,7 +303,7 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     await phone.waitForURL(origin+'/feed-inventory',{timeout:30000});
     const inbound=(await waitStock(sandbox,1))[0];
     assert.equal(inbound.feedName,feedName);assert.equal(inbound.transactionType,'入庫');assert.equal(String(inbound.quantity),'10');
-    await phone.goto(url);
+    await navigate(phone,url);
     await phone.getByText('10kg',{exact:true}).waitFor({state:'visible'});
     await phone.getByRole('button',{name:'使用・出庫する',exact:true}).click();
     assert.ok(await phone.getByLabel('飼料名',{exact:true}).isDisabled());
@@ -211,29 +312,29 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     await phone.waitForURL(origin+'/feed-inventory',{timeout:30000});
     const outbound=(await waitStock(sandbox,2)).find(r=>r.transactionType==='出庫');
     assert.equal(outbound?.feedName,feedName);assert.equal(String(outbound?.quantity),'2');
-    await phone.goto(url);
+    await navigate(phone,url);
     await phone.getByText('8kg',{exact:true}).waitFor({state:'visible'});
     await phone.getByRole('button',{name:'入庫する',exact:true}).click();
     await phone.getByRole('button',{name:'一覧へ戻る',exact:true}).click();
     assert.equal(stocks(sandbox).length,2,'cancel does not write inventory');
     console.log('FEED_QR_BROWSER: stable issuance, signed-out mobile link, scoped master, stock 10→8kg, real inbound/outbound sync and cancel PASS');
 
-    await verifyBatchPrint({pc,phone,android,account,origin,sandbox,token});
+    await verifyBatchPrint({pc,phone,android,account,origin,sandbox,token,navigate});
 
     // A Standard owner without the QR add-on cannot resolve or issue.
-    await denied.goto(origin+'/login');await signIn(denied,deniedAccount);await denied.waitForURL(origin+'/');
-    await denied.goto(url);
+    await navigate(denied,origin+'/login');await signIn(denied,deniedAccount);await denied.waitForURL(origin+'/');
+    await navigate(denied,url);
     await denied.getByText('QR管理オプションの利用対象外です。',{exact:true}).waitFor({state:'visible'});
     assert.equal(await denied.getByRole('button',{name:'入庫する',exact:true}).count(),0);
-    await denied.goto(origin+'/feed-inventory/qr-labels');
+    await navigate(denied,origin+'/feed-inventory/qr-labels');
     await denied.getByText('QR管理オプションの利用対象外です。',{exact:true}).waitFor({state:'visible'});
     assert.equal(await denied.getByRole('button',{name:'QRを発行する',exact:true}).count(),0);
-    await denied.goto(origin+'/feed-inventory/qr-labels?batch=1');
+    await navigate(denied,origin+'/feed-inventory/qr-labels?batch=1');
     await denied.getByText('QR管理オプションの利用対象外です。',{exact:true}).waitFor({state:'visible'});
     assert.equal(await denied.getByRole('button',{name:'まとめて印刷する',exact:true}).count(),0);
 
     // Revoke while the phone already has the selected QR draft. Save must fail.
-    await phone.goto(url);await phone.getByRole('button',{name:'入庫する',exact:true}).click();
+    await navigate(phone,url);await phone.getByRole('button',{name:'入庫する',exact:true}).click();
     await phone.getByLabel(/数量/).fill('1');
     await phone.getByRole('checkbox',{name:'経費にも登録する'}).uncheck();
     await pc.getByRole('button',{name:'QRを無効にする',exact:true}).click();
@@ -242,8 +343,11 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     await phone.getByRole('button',{name:'入庫のみ登録',exact:true}).click();
     await phone.getByText('この飼料QRは無効か、現在の農場では使用できません。',{exact:true}).waitFor({state:'visible'});
     assert.equal(stocks(sandbox).length,2,'revocation blocks even a pending stock form');
-    await phone.goto(url);
+    await navigate(phone,url);
     await phone.getByText('この飼料QRは無効か、現在の農場では使用できません。',{exact:true}).waitFor({state:'visible'});
+    await verifySlowReadBeforeExternalNavigation(phone,navigate,monitors.get(phone),origin);
+    assert.equal(stocks(sandbox).length,2,'slow read and navigation do not write inventory');
+    await Promise.all([...monitors.values()].map(m=>m.waitForQuiet()));
     assert.deepEqual(errors,[]);
     console.log('FEED_QR_BROWSER: non-entitled farm denied, revoke and stale form blocked; no unintended writes PASS');
   }finally{await Promise.allSettled([desktop?.close(),mobile?.close()].filter(Boolean));}
