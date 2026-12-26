@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFarmProQrScan } from './qrScanPayload';
+import { parseFarmProQrScan, qrScanRejection } from './qrScanPayload';
 
 const origin = 'https://app.farmpro-app.jp';
 const token = 'fpqr1_' + 'A'.repeat(43);
@@ -26,4 +26,11 @@ describe('untrusted FarmPro QR scan payload', () => {
   it('rejects non-https or invalid configured origins', () => {
     expect(parseFarmProQrScan(origin + '/qr-management/scan?token=' + token, 'http://app.farmpro-app.jp')).toBeNull();
   });
+});
+
+it('identifies other-environment labels without relaxing same-origin validation',()=>{
+  const other='https://some-other-farm.example/qr-management/scan?token='+token;
+  expect(parseFarmProQrScan(other,origin)).toBeNull();
+  expect(qrScanRejection(other,origin)).toBe('other-origin');
+  expect(qrScanRejection(other+'&extra=1',origin)).toBe('not-farmpro');
 });

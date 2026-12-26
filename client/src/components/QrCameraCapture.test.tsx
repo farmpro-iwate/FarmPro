@@ -23,17 +23,53 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();nextFrame=undefined;});
 describe('アプリ内QRカメラ',()=>{
-  it('BarcodeDetectorなしでも2フレーム照合して一度だけ通知しカメラを停止する',async()=>{
+  it('BarcodeDetectorなしでも鮮明な1フレームで一度だけ通知しカメラを停止する',async()=>{
     const scan=vi.fn();
     render(<QrCameraCapture disabled={false} onScan={scan}/>);
     fireEvent.click(screen.getByRole('button',{name:'カメラでQRを読み取る'}));
     await waitFor(()=>expect(nextFrame).toBeDefined());
     act(()=>nextFrame?.(200));
-    expect(scan).not.toHaveBeenCalled();
-    act(()=>nextFrame?.(400));
     expect(scan).toHaveBeenCalledExactlyOnceWith(qr);
     expect(stop).toHaveBeenCalledTimes(1);
     expect(nextFrame).toBeUndefined();
+  });
+  it('別環境のQRを拒否して理由を示し、続けて有効なQRを読める',async()=>{
+    const scan=vi.fn();
+    decode.mockReturnValue({data:'https://other-farm.example/qr-management/scan?token='+qr});
+    render(<QrCameraCapture disabled={false} onScan={scan}/>);
+    fireEvent.click(screen.getByRole('button',{name:'カメラでQRを読み取る'}));
+    await waitFor(()=>expect(nextFrame).toBeDefined());
+    act(()=>nextFrame?.(200));
+    expect(scan).not.toHaveBeenCalled();
+    expect(screen.getByText(/別の環境で発行されたQR/)).toBeInTheDocument();
+    decode.mockReturnValue({data:qr});
+    act(()=>nextFrame?.(400));
+    expect(scan).toHaveBeenCalledExactlyOnceWith(qr);
+  });
+  it('ソフトウェアで読めないフレームを端末標準解析で読み取る',async()=>{
+    const scan=vi.fn();
+    vi.stubGlobal('BarcodeDetector',class {async detect(){return [{rawValue:qr}];}});
+    decode.mockReturnValue(null);
+    render(<QrCameraCapture disabled={false} onScan={scan}/>);
+    fireEvent.click(screen.getByRole('button',{name:'カメラでQRを読み取る'}));
+    await waitFor(()=>expect(nextFrame).toBeDefined());
+    await act(async()=>nextFrame?.(200));
+    expect(scan).toHaveBeenCalledExactlyOnceWith(qr);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+  it('端末のネイティブ解析が遅れて成功してもソフトウェア解析と二重通知しない',async()=>{
+    const scan=vi.fn();
+    let finish:(results:Array<{rawValue:string}>)=>void=()=>{};
+    vi.stubGlobal('BarcodeDetector',class {detect(){return new Promise<Array<{rawValue:string}>>(resolve=>{finish=resolve;});}});
+    decode.mockReturnValue(null);
+    render(<QrCameraCapture disabled={false} onScan={scan}/>);
+    fireEvent.click(screen.getByRole('button',{name:'カメラでQRを読み取る'}));
+    await waitFor(()=>expect(nextFrame).toBeDefined());
+    act(()=>nextFrame?.(200));
+    decode.mockReturnValue({data:qr});
+    act(()=>nextFrame?.(400));
+    await act(async()=>finish([{rawValue:qr}]));
+    expect(scan).toHaveBeenCalledExactlyOnceWith(qr);
   });
   it('連続モードは直前QRを明示操作まで再通知しない',async()=>{
     const scan=vi.fn();
