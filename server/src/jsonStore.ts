@@ -92,7 +92,7 @@ export async function readJson<T>(fileName: string, fallback?: T): Promise<T[] |
 }
 
 export async function writeJson<T>(fileName: string, data: T, options?: {observePlanChangeFor:string}) {
-  await lifecycleLock(async () => {
+  await lifecycleLock(async root => {
     const closed = await withdrawalCompletions();
     if (!GLOBAL_FILES.has(fileName) && closed.some(row => row.farmId === resolvedFarmId())) throw new Error('FARM_WITHDRAWN');
     if (fileName === 'users.json' && Array.isArray(data) && data.some(user => closed.some(row => row.userId === user.id))) throw new Error('USER_WITHDRAWN');
@@ -122,6 +122,18 @@ export async function writeJson<T>(fileName: string, data: T, options?: {observe
           const after=data.find(row=>row?.id===accountId);
           if(before && after) usageTransition={accountId,before:before.plan===undefined?'free':before.plan,after:after.plan};
         }
+      }
+      // Compare with the authoritative snapshot under the same lock as LINE
+      // contact confirmation. Do not change login/password-reset lookup, nor
+      // block unrelated profile/plan writes for already registered addresses.
+      const normalize = (email: unknown) => typeof email === 'string' ? email.trim().toLowerCase() : '';
+      const previous = new Map((Array.isArray(saved) ? saved : []).map(row => [row?.id, normalize(row?.email)]));
+      const changed = data.map(row => ({ id: row?.id, email: normalize(row?.email) }))
+        .filter(row => row.email && previous.get(row.id) !== row.email)
+        .map(row => row.email);
+      if (changed.length) {
+        const { assertLegacyLoginEmailsAvailable } = await import('./lineBillingVerification');
+        await assertLegacyLoginEmailsAvailable(root, changed);
       }
     }
     await fs.mkdir(path.dirname(target), { recursive: true });

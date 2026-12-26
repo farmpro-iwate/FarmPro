@@ -38,6 +38,7 @@ export function getLineLoginConfig(env: NodeJS.ProcessEnv = process.env): LineLo
 export function makeLineAuthorizationUrl(
   config: LineLoginConfig,
   challenge: { state: string; nonce: string },
+  reauthentication?: { codeVerifier: string },
 ): string {
   if (!/^[a-f0-9]{64}$/.test(challenge.state) || !/^[a-f0-9]{64}$/.test(challenge.nonce)) {
     throw new Error('LINE_INVALID_CHALLENGE');
@@ -49,6 +50,13 @@ export function makeLineAuthorizationUrl(
   url.searchParams.set('state', challenge.state);
   url.searchParams.set('nonce', challenge.nonce);
   url.searchParams.set('scope', 'openid profile');
+  if (reauthentication) {
+    if (!/^[A-Za-z0-9_-]{43,128}$/.test(reauthentication.codeVerifier)) throw new Error('LINE_INVALID_PKCE');
+    url.searchParams.set('prompt', 'login');
+    url.searchParams.set('max_age', '0');
+    url.searchParams.set('code_challenge_method', 'S256');
+    url.searchParams.set('code_challenge', crypto.createHash('sha256').update(reauthentication.codeVerifier).digest('base64url'));
+  }
   return url.toString();
 }
 
@@ -56,8 +64,11 @@ export async function exchangeAndVerifyLineCode(
   config: LineLoginConfig,
   code: string,
   nonce: string,
+  reauthentication?: { codeVerifier: string; startedAt: number },
 ): Promise<VerifiedLineIdentity> {
   if (!code || !nonce) throw new Error('LINE_MISSING_CODE_OR_NONCE');
+  if (reauthentication && (!/^[A-Za-z0-9_-]{43,128}$/.test(reauthentication.codeVerifier) ||
+      !Number.isFinite(reauthentication.startedAt))) throw new Error('LINE_INVALID_PKCE');
 
   const tokenResponse = await fetch(TOKEN_URL, {
     method: 'POST',
@@ -68,6 +79,7 @@ export async function exchangeAndVerifyLineCode(
       redirect_uri: config.redirectUri,
       client_id: config.clientId,
       client_secret: config.clientSecret,
+      ...(reauthentication ? { code_verifier: reauthentication.codeVerifier } : {}),
     }),
     signal: AbortSignal.timeout(10000),
   });
@@ -108,11 +120,17 @@ export async function exchangeAndVerifyLineCode(
     aud?: string;
     exp?: number;
     nonce?: string;
+    auth_time?: number;
   };
   if (!identity.sub || identity.iss !== 'https://access.line.me' ||
       identity.aud !== config.clientId || identity.nonce !== nonce ||
       typeof identity.exp !== 'number' || identity.exp * 1000 <= Date.now()) {
     throw new Error('LINE_ID_TOKEN_CLAIMS_INVALID');
+  }
+  if (reauthentication && (!Number.isInteger(identity.auth_time) ||
+      identity.auth_time! < Math.floor(reauthentication.startedAt / 1000) - 5 ||
+      identity.auth_time! > Math.floor(Date.now() / 1000) + 5)) {
+    throw new Error('LINE_REAUTHENTICATION_NOT_FRESH');
   }
   return {
     subject: identity.sub,
