@@ -27,8 +27,9 @@ export function UsageConsentCard({accountId}:{accountId:string}) {
     });
     return ()=>{controller.abort();mutation.current?.abort();mutation.current=null;};
   },[accountId,revision]);
+  const consentAvailable=status?.consentAvailable??status?.available??false;
   const change=async(enabled:boolean)=>{
-    if(mutation.current || busy || loading || (enabled && (!status?.available || status.enabled || !checked))) return;
+    if(mutation.current || busy || loading || (enabled && (!status || !consentAvailable || status.enabled || !checked))) return;
     const controller=new AbortController();
     mutation.current=controller;setBusy(true);setError('');setMessage('');
     try{
@@ -59,10 +60,10 @@ export function UsageConsentCard({accountId}:{accountId:string}) {
     </Typography>
     <Typography variant="body2" color="text.secondary">Free登録数は既存アカウント情報から集計します。同意した利用者がFreeからStandardへ移行した場合は、確認できた移行日だけを計測します。牛の個体情報、農場の経営情報、記録内容はこの計測で収集しません。観測情報は90日を目安に定期削除します。同意はいつでも取り消せます。同意取消や集計区分の変更時は同意・計測情報を削除します。運営者による集計区分の設定だけでは同意したことにはなりません。</Typography>
     <Typography fontWeight={700} aria-live="polite">現在の同意：{loading?'確認中':status?(status.enabled?'同意済み':'未同意'):'確認できません'}</Typography>
-    {status && !status.available && <Alert severity="info">計測は準備中・停止中、または計測対象外です。新規同意は受け付けていません。</Alert>}
+    {status && !status.available && <Alert severity="info">{consentAvailable?'同意受付中です。利用状況の計測はまだ開始していません。開始後も同意した場合だけ計測されます。':'計測は準備中・停止中、または計測対象外です。新規同意は受け付けていません。'}</Alert>}
     {error && <Alert severity="warning">{error}</Alert>}
     {message && <Alert severity="success">{message}</Alert>}
-    {status?.available && !status.enabled && <>
+    {status && consentAvailable && !status.enabled && <>
       <FormControlLabel control={<Checkbox checked={checked} disabled={busy} onChange={e=>setChecked(e.target.checked)}/>} label="説明を確認し、任意の利用状況集計に協力します"/>
       <Button variant="contained" disabled={busy||!checked} onClick={()=>void change(true)}>同意して協力する</Button>
     </>}

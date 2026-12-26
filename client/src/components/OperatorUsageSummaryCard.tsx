@@ -40,6 +40,7 @@ export function OperatorUsageSummaryCard({accountId}:{accountId:string}){
     </Stack>
     {error && <Alert severity="error">{error}</Alert>}
     {summary && !summary.available && <Alert severity="info">計測は停止中です。未計測の項目は0件ではありません。</Alert>}
+    {summary && !summary.available && typeof summary.consentReceptionCount==='number' && <Alert severity="info">同意受付中（計測停止中）：同意済み一般Free {summary.consentReceptionCount.toLocaleString('ja-JP')} 人。利用状況の計測は開始していません。</Alert>}
     {summary && summary.unknownFree>0 && <Alert severity="warning">区分未確認のFreeアカウントが{summary.unknownFree}件あります。登録総数は未確定です。</Alert>}
     <Grid container spacing={1.5}>
       {rows.map(row=>{
