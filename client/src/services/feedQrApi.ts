@@ -112,3 +112,16 @@ export function getFeedQrDraft(id: unknown, direction: 'in'|'out') {
   try { assertFeedQrSession(draft.selection.session); return draft.selection; } catch { return null; }
 }
 export function clearFeedQrDraft(id: unknown) { if (draft?.id === id) draft = undefined; }
+
+// The previous token stays in memory and is bound to the same authenticated
+// session. Router state carries only a boolean requesting camera continuation.
+let previousScan: FeedQrSelection | undefined;
+export function rememberFeedQrContinuation(selection: FeedQrSelection) {
+  assertFeedQrSession(selection.session);
+  previousScan = selection;
+}
+export function previousFeedQrToken(): string | undefined {
+  if (!previousScan) return;
+  try { assertFeedQrSession(previousScan.session); return previousScan.qrToken; }
+  catch { previousScan = undefined; return undefined; }
+}

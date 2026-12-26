@@ -427,7 +427,7 @@ export function FeedInventoryList() {
           <Button component="a" href="#purchase-history" variant="outlined">購入履歴・経費確認</Button>
           <Button component={RouterLink} to="/feed-inventory/stocktake" variant="outlined">月末棚卸</Button>
           <Button component={RouterLink} to="/feed-inventory/new?source=feed-document" variant="outlined" sx={{ minHeight: 44 }}>納品書・請求書から入力</Button>
-          {feedQr.available && <Button component={RouterLink} to="/qr-management/scan" variant="outlined">飼料QRを読み取る</Button>}
+          {feedQr.available && <Button component={RouterLink} to="/qr-management/scan" state={{feedOnly:true}} variant="outlined">飼料QRを読み取る</Button>}
           {feedQr.available && feedQr.owner && <Button component={RouterLink} to="/feed-inventory/qr-labels" variant="outlined">飼料QR発行・印刷</Button>}
           <Button component={RouterLink} to="/feed-inventory/new" variant="contained">新規登録</Button>
         </Stack>

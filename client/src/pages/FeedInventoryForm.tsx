@@ -1,4 +1,4 @@
-import { assertFeedQrSession, clearFeedQrDraft, getFeedQrDraft, revalidateFeedQr } from '../services/feedQrApi';
+import { assertFeedQrSession, clearFeedQrDraft, getFeedQrDraft, revalidateFeedQr, rememberFeedQrContinuation } from '../services/feedQrApi';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { isAnimalDeceased } from '../utils/animalLifecycle';
 import { animalLifecycleLabel } from '../utils/animalLifecycleDisplay';
@@ -18,6 +18,7 @@ import {
 } from '@mui/material';
 import {
   createFeedInventory,
+  confirmQrInventorySync,
   emptyFeedInventoryInput,
   FeedInventoryInput,
   type FeedInventoryRecord,
@@ -324,7 +325,7 @@ export function FeedInventoryForm() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (savingRef.current || (savedPurchaseRef.current && !expensePendingRef.current)) return;
+    if (savingRef.current || (savedPurchaseRef.current && !expensePendingRef.current && !qrDraft)) return;
     setError('');
     if (qrRequested && (!qrDraft || form.feedName !== qrDraft.feed.name ||
       form.transactionType !== (useMode?'出庫':'入庫'))) {
@@ -433,7 +434,7 @@ export function FeedInventoryForm() {
         const expectedOwner = qrDraft ? {farmId:qrDraft.session.farmId,userId:qrDraft.session.userId} : documentOwner || (saveExpense && paymentOwner.farmId
           ? { farmId: paymentOwner.farmId, userId: paymentOwner.userId || '' } : undefined);
         created = expectedOwner
-          ? await createFeedInventory(submitData, expectedOwner)
+          ? await (qrDraft ? createFeedInventory(submitData, expectedOwner, String(draftId)) : createFeedInventory(submitData, expectedOwner))
           : await createFeedInventory(submitData);
         // Stock may already be saved even if the account changed during sync.
         // Keep its receipt before any check or await so retries never add stock.
@@ -449,6 +450,7 @@ export function FeedInventoryForm() {
         }
       }
       requireDocumentOwner();
+      if (qrDraft) await confirmQrInventorySync(created.id, () => assertFeedQrSession(qrDraft.session));
       if (saveExpense) {
         assertExpenseSyncContext(paymentOwner);
         if (!prepared?.ready) throw new Error('経費の入力内容を確認してください。');
@@ -461,8 +463,10 @@ export function FeedInventoryForm() {
         setExpenseComplete(true);
       }
       if (documentOwner && documentSelection) return;
-      if (qrDraft) clearFeedQrDraft(draftId);
-      navigate('/feed-inventory');
+      if (qrDraft) {
+        rememberFeedQrContinuation(qrDraft); clearFeedQrDraft(draftId);
+        navigate('/qr-management/scan', {replace:true,state:{resumeFeedQr:true,feedOnly:true}});
+      } else navigate('/feed-inventory');
     } catch (err) {
       setError(err instanceof Error ? err.message : '飼料在庫記録を登録できませんでした。');
     } finally {
@@ -491,11 +495,20 @@ export function FeedInventoryForm() {
     }
   }
 
-  function deferExpense() {
+  async function deferExpense() {
     if (savingRef.current) return;
+    if (qrDraft && savedPurchaseRef.current) {
+      savingRef.current = true; setSaving(true);
+      try { await confirmQrInventorySync(savedPurchaseRef.current.id, () => assertFeedQrSession(qrDraft.session)); }
+      catch (err) { setError(err instanceof Error ? err.message : '同期を確認できません。'); return; }
+      finally { savingRef.current = false; setSaving(false); }
+    }
     expensePendingRef.current = false;
     setExpensePending(false); setError('');
-    if (!documentOwner) { if (qrDraft) clearFeedQrDraft(draftId); navigate('/feed-inventory'); }
+    if (!documentOwner) {
+      if (qrDraft) { rememberFeedQrContinuation(qrDraft); clearFeedQrDraft(draftId); navigate('/qr-management/scan',{replace:true,state:{resumeFeedQr:true,feedOnly:true}}); }
+      else navigate('/feed-inventory');
+    }
   }
 
   if (qrRequested && !qrDraft) return <Stack spacing={2}>
@@ -843,7 +856,7 @@ export function FeedInventoryForm() {
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
                 <Button type="submit" variant="contained" disabled={saving}
                   sx={{ minHeight: 44 }}>
-                  {saving ? '登録中...' : expensePending ? '経費の登録を再試行' : useMode ? '使用を記録'
+                  {saving ? '登録中...' : expensePending ? '経費の登録を再試行' : qrDraft && savedPurchaseRecord ? '同期を再確認' : useMode ? '使用を記録'
                     : isPurchasedInbound && expenseEnabled ? '入庫と経費を登録'
                     : documentOwner ? '入庫を登録' : isPurchasedInbound ? '入庫のみ登録' : '登録'}
                 </Button>

@@ -4,15 +4,28 @@ import { useNavigate } from 'react-router-dom';
 import type { FeedQrSelection } from '../services/feedQrApi';
 import { assertFeedQrSession, stageFeedQrDraft } from '../services/feedQrApi';
 import { getAllRecords } from '../storage/repository';
-import type { FeedInventoryRecord } from '../services/feedInventoryApi';
+import { listPendingQrInventory, confirmQrInventorySync, type FeedInventoryRecord } from '../services/feedInventoryApi';
 import { weightInventoryByFeed, rollInventoryByFeed, countInventoryByFeed } from '../utils/feedInventorySummary';
 
 export function FeedQrLookup({ selection }: { selection: FeedQrSelection }) {
   const navigate = useNavigate();
   const [rows, setRows] = useState<FeedInventoryRecord[] | null>(null);
   const [error, setError] = useState('');
+  const [pending,setPending]=useState<FeedInventoryRecord[]|null>(null);
+  const [recovering,setRecovering]=useState(false);
+  async function recover(){
+    if(recovering || !pending?.length) return;
+    setRecovering(true);setError('');
+    try{
+      for(const row of pending) await confirmQrInventorySync(row.id,()=>assertFeedQrSession(selection.session));
+      const left=await listPendingQrInventory();assertFeedQrSession(selection.session);setPending(left);
+      setRows((await getAllRecords<FeedInventoryRecord>('feedInventory')).filter(r=>r.feedName===selection.feed.name));
+    }catch(err){setError(err instanceof Error?err.message:'同期を確認できません。');}
+    finally{setRecovering(false);}
+  }
   useEffect(() => {
-    let active = true; setRows(null); setError('');
+    let active = true; setRows(null); setPending(null); setError('');
+    void listPendingQrInventory().then(all=>{assertFeedQrSession(selection.session);if(active)setPending(all);}).catch(()=>{if(active)setError('QR登録の同期状態を確認できません。');});
     void getAllRecords<FeedInventoryRecord>('feedInventory').then(all => {
       assertFeedQrSession(selection.session);
       if (active) setRows(all.filter(row => row.feedName === selection.feed.name));
@@ -21,6 +34,7 @@ export function FeedQrLookup({ selection }: { selection: FeedQrSelection }) {
   }, [selection]);
   function next(direction: 'in'|'out') {
     try {
+      if (!pending || pending.length || recovering) return;
       const draftId = stageFeedQrDraft(selection, direction);
       navigate('/feed-inventory/new?source=feed-qr'+(direction==='out'?'&mode=use':''), { replace:true, state:{feedQrDraftId:draftId} });
     } catch (e) {setError(e instanceof Error?e.message:'QRを読み直してください。');}
@@ -39,8 +53,9 @@ export function FeedQrLookup({ selection }: { selection: FeedQrSelection }) {
         <Typography key={r.unit} variant="h6" fontWeight={800}>{r.amount.toLocaleString('ja-JP')}{r.unit}</Typography>) : <Typography>在庫記録はありません</Typography>}
       {error && <Alert severity="warning">{error}</Alert>}
       <Alert severity="info">対象の飼料を確認してください。読み取りでは在庫は変更されません。</Alert>
-      <Button variant="contained" size="large" onClick={()=>next('in')}>入庫する</Button>
-      <Button variant="outlined" size="large" onClick={()=>next('out')}>使用・出庫する</Button>
+      {!!pending?.length && <Alert severity="warning">同期未確認のQR登録 {pending.length}件があります。再登録せず保存状態を確認してください。<Button disabled={recovering} onClick={()=>void recover()}>既存登録の同期を再確認</Button></Alert>}
+      <Button disabled={!pending || !!pending.length || recovering} variant="contained" size="large" onClick={()=>next('in')}>入庫する</Button>
+      <Button disabled={!pending || !!pending.length || recovering} variant="outlined" size="large" onClick={()=>next('out')}>使用・出庫する</Button>
     </Stack>
   </Paper>;
 }
