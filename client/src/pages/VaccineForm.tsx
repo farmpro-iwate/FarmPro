@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { Vaccine, VaccineInput } from '../types/vaccine';
-import { createVaccine, deleteVaccine, getVaccine, updateVaccine, VaccineExpenseCleanupError } from '../services/vaccineApi';
+import { isPendingSchedule, resolveScheduleAnimal, scheduleAction, scheduleReference } from '../../../server/src/shared/scheduleCompletion';
+import { getSchedule } from '../services/scheduleApi';
+import { getVaccineSyncContext, assertVaccineSyncContext, createVaccine, deleteVaccine, getVaccine, updateVaccine, VaccineExpenseCleanupError } from '../services/vaccineApi';
 import { deleteExpenseBySource, upsertExpenseBySource } from '../services/expensesApi';
 import { getCattleList } from '../services/api';
 import { getCalfList } from '../services/calfApi';
@@ -14,6 +16,8 @@ import { MedicineSearchField } from '../components/MedicineSearchField';
 import { useAiRecordFormDraft } from '../ai/useAiRecordFormDraft';
 import { getAiRecordFormValues } from '../ai/recordFormDraft';
 import { AiRecordDraftNotice } from '../components/AiRecordDraftNotice';
+
+import { procedureOutcomes, procedureReference } from '../../../server/src/shared/procedureCare';
 
 type Props = { mode: 'create' | 'edit' };
 
@@ -36,7 +40,9 @@ export function VaccineForm({ mode }: Props) {
   const [searchParams] = useSearchParams();
   const initialTargetNumber = mode === 'create' ? searchParams.get('targetNumber') ?? '' : '';
   const initialTargetName = mode === 'create' ? searchParams.get('targetName') ?? '' : '';
+  const plannedScheduleId = mode === 'create' ? searchParams.get('plannedScheduleId') ?? '' : '';
   const requestedTargetType = mode === 'create' ? searchParams.get('targetType') ?? '' : '';
+  const priorProcedureId = mode === 'create' ? searchParams.get('priorProcedureId') || '' : '';
   const returnTo = searchParams.get('returnTo') || '/vaccines';
   const hasLinkedInput = Array.from(searchParams.keys()).some(key => key !== 'returnTo');
   const aiDraft = useAiRecordFormDraft('vaccine', mode === 'create' && !hasLinkedInput);
@@ -48,7 +54,9 @@ export function VaccineForm({ mode }: Props) {
     targetType: aiDraft.draft ? '' : initialTargetType,
     targetNumber: initialTargetNumber,
     targetName: initialTargetName,
+    vaccineName: mode === 'create' ? searchParams.get('vaccineName') || '' : '',
     ...(aiDraft.draft ? aiInitialValues : {}),
+    ...(aiInitialValues.status === '接種済み' ? { procedureOutcome: '未確認' } : {}),
   }));
   const [loading, setLoading] = useState(mode === 'edit');
   const [saving, setSaving] = useState(false);
@@ -66,7 +74,9 @@ export function VaccineForm({ mode }: Props) {
         targetType: aiDraft.draft ? '' : initialTargetType,
         targetNumber: initialTargetNumber,
         targetName: initialTargetName,
+    vaccineName: mode === 'create' ? searchParams.get('vaccineName') || '' : '',
         ...(aiDraft.draft ? aiInitialValues : {}),
+    ...(aiInitialValues.status === '接種済み' ? { procedureOutcome: '未確認' } : {}),
       });
       return;
     }
@@ -83,6 +93,10 @@ export function VaccineForm({ mode }: Props) {
           vaccinationDate: data.vaccinationDate,
           nextDueDate: data.nextDueDate,
           status: data.status,
+          priorProcedureReference: data.priorProcedureReference,
+          nextScheduledDate: data.nextScheduledDate,
+          procedureOutcome: data.procedureOutcome,
+          progress: data.progress,
           note: data.note
         });
       }).finally(() => setLoading(false));
@@ -153,6 +167,7 @@ export function VaccineForm({ mode }: Props) {
       }
     }
 
+    if (form.procedureOutcome && form.status === '接種済み' && !form.vaccinationDate) { alert('接種日を入力してください'); return false; }
     return true;
   };
 
@@ -236,7 +251,30 @@ export function VaccineForm({ mode }: Props) {
       aiDraft.assertCurrent();
       // Retain legacy payment metadata in existing records, but never discard
       // entered amounts based on payment method. New records leave it unset.
-      const input = form;
+      let input = form;
+      if (plannedScheduleId) {
+        const context = getVaccineSyncContext();
+        const [schedule, cattle, calves] = await Promise.all([getSchedule(plannedScheduleId), getCattleList(), getCalfList()]);
+        aiDraft.assertCurrent();
+        assertVaccineSyncContext(context);
+        const ledger = { cattle, calves };
+        const target = resolveScheduleAnimal(schedule, ledger);
+        const actual = resolveScheduleAnimal(form, ledger);
+        if (!isPendingSchedule(schedule) || schedule.synchronizationProgramId || scheduleAction(schedule) !== 'vaccine' ||
+            !target || !actual || target.kind !== actual.kind || target.animal !== actual.animal) {
+          throw new Error('予定の対象または作業内容が変わりました。予定を開き直してください。');
+        }
+        input = { ...form, sourceScheduleId: scheduleReference(schedule) };
+      }
+      if (priorProcedureId) {
+        const context = getVaccineSyncContext();
+        const [source,cattle,calves] = await Promise.all([getVaccine(priorProcedureId),getCattleList(),getCalfList()]);
+        aiDraft.assertCurrent(); assertVaccineSyncContext(context);
+        const ledger = {cattle,calves};
+        const previous = resolveScheduleAnimal(source,ledger), actual = resolveScheduleAnimal(form,ledger);
+        if (!previous || !actual || previous.animal !== actual.animal || source.status !== '接種済み' || form.status !== '接種済み' || source.vaccineName !== form.vaccineName || !source.nextDueDate || form.vaccinationDate <= source.vaccinationDate) throw new Error('次回接種の対象・ワクチン名・接種日を確認してください。');
+        input = {...input,priorProcedureReference:procedureReference(source,true)};
+      }
       const saved = mode === 'create'
         ? await createVaccine(input)
         : id
@@ -369,13 +407,24 @@ export function VaccineForm({ mode }: Props) {
               <Grid item xs={12} sm={4}><TextField label="接種日" type="date" value={form.vaccinationDate} onChange={(e) => setValue('vaccinationDate', e.target.value)} InputLabelProps={{ shrink: true }} fullWidth /></Grid>
               <Grid item xs={12} sm={4}><TextField label="次回予定日" type="date" value={form.nextDueDate} onChange={(e) => setValue('nextDueDate', e.target.value)} InputLabelProps={{ shrink: true }} fullWidth /></Grid>
               <Grid item xs={12} sm={4}>
-                <TextField label="状態" select value={form.status} onChange={(e) => setValue('status', e.target.value)} fullWidth>
+                <TextField label="状態" select value={form.status} onChange={(e) => setForm(prev => ({ ...prev, status: e.target.value, ...(e.target.value === '接種済み' ? { procedureOutcome: prev.procedureOutcome || '未確認' } : { procedureOutcome: '', progress: '', nextScheduledDate: '' }) }))} fullWidth>
                   <MenuItem value="未接種">未接種</MenuItem>
                   <MenuItem value="接種済み">接種済み</MenuItem>
                 </TextField>
               </Grid>
             </Grid>
 
+            {form.status === '接種済み' && <>
+              <TextField label="接種後の状態" select value={form.procedureOutcome || ''} onChange={e => setValue('procedureOutcome', e.target.value)} fullWidth>
+                {mode === 'edit' && !form.procedureOutcome && <MenuItem value="">従来記録・未分類</MenuItem>}
+                {procedureOutcomes.map(outcome => <MenuItem key={outcome} value={outcome}>{outcome}</MenuItem>)}
+              </TextField>
+              {form.procedureOutcome && <TextField label="治療経過（必要な場合）" select value={form.progress || ''} onChange={e => setForm(prev => ({...prev,progress:e.target.value,...(e.target.value === '回復' ? {nextScheduledDate:''} : {})}))} fullWidth>
+                <MenuItem value="">治療経過なし</MenuItem>
+                {['治療中','経過観察','様子見','要再診','回復'].map(p => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+              </TextField>}
+              {form.procedureOutcome && form.progress !== '回復' && <TextField label="次回経過確認日（任意）" type="date" value={form.nextScheduledDate || ''} onChange={e => setValue('nextScheduledDate',e.target.value)} InputLabelProps={{shrink:true}} fullWidth />}
+            </>}
             <TextField
               label="ワクチン費用（円）"
               type="number"

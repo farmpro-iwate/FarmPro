@@ -11,6 +11,7 @@ import { isolatedEnvironment } from './run-tests.mjs';
 import { seedBrowserFixture, runBrowserSyncSmoke } from './browser-sync-smoke.mjs';
 import { seedFeedQrDeniedFixture, runFeedQrBrowserSmoke } from './feed-qr-browser-smoke.mjs';
 import { runFeedBarcodeBrowserSmoke } from './feed-barcode-browser-smoke.mjs';
+import { runUsageAnalyticsBrowserSmoke } from './usage-analytics-browser-smoke.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const sandbox = mkdtempSync(join(tmpdir(), 'farmpro-release-smoke-'));
@@ -72,6 +73,7 @@ try {
   await runBrowserSyncSmoke({ origin, sandbox, account, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
   await runFeedBarcodeBrowserSmoke({ origin, sandbox, account, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
   await runFeedQrBrowserSmoke({ origin, sandbox, account, deniedAccount, playwrightModule: process.env.FARMPRO_PLAYWRIGHT_MODULE });
+  await runUsageAnalyticsBrowserSmoke({playwrightModule:process.env.FARMPRO_PLAYWRIGHT_MODULE});
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
     const closed = new Promise(resolve => child.once('close', resolve));

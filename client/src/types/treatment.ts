@@ -23,6 +23,11 @@ export type Treatment = {
   diseaseMasterId?: number;
   treatmentProcedure?: string;
   treatmentProcedureMasterId?: number;
+  procedurePerformer?: string;
+  procedurePurpose?: string;
+  procedureOutcome?: string;
+  priorProcedureReference?: string;
+  nextProcedureDate?: string;
   hoofAbnormality?: string;
   nextScheduledDate?: string;
   treatmentDate: string;
@@ -67,6 +72,11 @@ export type TreatmentInput = {
   diseaseMasterId?: number;
   treatmentProcedure?: string;
   treatmentProcedureMasterId?: number;
+  procedurePerformer?: string;
+  procedurePurpose?: string;
+  procedureOutcome?: string;
+  priorProcedureReference?: string;
+  nextProcedureDate?: string;
   hoofAbnormality?: string;
   nextScheduledDate?: string;
   treatmentDate: string;

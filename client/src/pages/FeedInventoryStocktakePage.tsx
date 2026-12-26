@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   Alert,
@@ -13,7 +13,7 @@ import {
   Typography,
 } from '@mui/material';
 import {
-  createFeedInventory,
+  commitStocktake, prepareStocktakeCommit, stocktakeLedgerVersion,
   getFeedInventoryList,
   type FeedInventoryInput,
   type FeedInventoryRecord,
@@ -23,6 +23,11 @@ import {
   type FeedAllocationTargetType,
 } from '../services/feedCostAllocation';
 import { buildFeedCostingSnapshot } from '../services/feedCostingSnapshot';
+
+import { QrCameraCapture } from '../components/QrCameraCapture';
+import { useFeedQrAccess } from '../services/useFeedQrAccess';
+import { resolveFeedQr, revalidateFeedQr, type FeedQrSelection } from '../services/feedQrApi';
+import { getAuthToken, getStoredAuthUser } from '../services/authClient';
 
 type GroupTarget = Exclude<FeedAllocationTargetType, 'farm' | 'individual'>;
 
@@ -166,7 +171,32 @@ export function summarizeMonth(
   };
 }
 
+export function classifyStocktakeDifference(difference: number, usage: string) {
+  if (usage.trim() === '') return null;
+  const amount=Number(usage);
+  if (!Number.isFinite(amount) || amount<0 || amount>Math.max(0,difference)+0.001) return null;
+  return {usage:amount, variance:difference-amount};
+}
+
 export function FeedInventoryStocktakePage() {
+  const qrAccess=useFeedQrAccess();
+  const [qrMode,setQrMode]=useState(false);
+  const [qrSelection,setQrSelection]=useState<FeedQrSelection|null>(null);
+  const [previousToken,setPreviousToken]=useState<string>();
+  const [reading,setReading]=useState(false);
+  const readingRef=useRef(false);
+  const savingRef=useRef(false);
+  const batchRef=useRef<ReturnType<typeof prepareStocktakeCommit>|null>(null);
+  const [retryBatch,setRetryBatch]=useState(false);
+  const [usage,setUsage]=useState('');
+  const [confirmed,setConfirmed]=useState<string[]>([]);
+  const [receiveError,setReceiveError]=useState('');
+  const [owner]=useState(()=>({user:getStoredAuthUser(),token:getAuthToken()}));
+  function requireOwner() {
+    const current=getStoredAuthUser();
+    if(current?.id!==owner.user?.id || current?.farmId!==owner.user?.farmId || current?.plan!==owner.user?.plan || getAuthToken()!==owner.token)
+      throw new Error('ログイン先が変わりました。画面を開き直してください。');
+  }
   const [rows, setRows] = useState<FeedInventoryRecord[]>([]);
   const [month, setMonth] = useState(previousMonthValue());
   const [feedKey, setFeedKey] = useState('');
@@ -185,8 +215,10 @@ export function FeedInventoryStocktakePage() {
     setLoading(true);
     setError('');
     try {
-      const data = await getFeedInventoryList();
-      setRows(data);
+      let incomplete='';
+      const data = await getFeedInventoryList(message=>{incomplete=message;});
+      requireOwner();
+      setRows(data); setReceiveError(incomplete);
     } catch (err) {
       setError(err instanceof Error ? err.message : '飼料在庫記録を取得できませんでした。');
     } finally {
@@ -210,7 +242,36 @@ export function FeedInventoryStocktakePage() {
     [groupQuantities],
   );
 
-  const usageToAllocate = summary && summary.stocktakeUsage > 0 ? summary.stocktakeUsage : 0;
+  const classification=summary ? classifyStocktakeDifference(summary.stocktakeUsage,summary.stocktakeUsage<=0.001?'0':usage):null;
+  const usageToAllocate = classification?.usage ?? 0;
+  const varianceResolved=!!classification && Math.abs(classification.variance)<=0.001;
+  const validGroups=groupOptions.every(g=>groupQuantities[g.value].trim()==='' || (Number.isFinite(Number(groupQuantities[g.value])) && Number(groupQuantities[g.value])>=0));
+  const ledger=useMemo(()=>summarizeMonth(rows,selected,month,'0'),[rows,selected,month]);
+  const locked=saving || retryBatch || reading;
+  const availableOptions=qrSelection ? options.filter(o=>o.feedName===qrSelection.feed.name) : options;
+  function resetEntry() {
+    setPhysicalInventory(''); setUsage('');
+    setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});
+  }
+  async function scanStocktake(token:string) {
+    if(readingRef.current || savingRef.current || retryBatch) return;
+    readingRef.current=true; setReading(true);setError('');setSuccess('');
+    try {
+      const selection=await resolveFeedQr(token); requireOwner();
+      let incomplete='';
+      const fresh=await getFeedInventoryList(message=>{incomplete=message;}); requireOwner();
+      if(incomplete) throw new Error(incomplete);
+      const matches=makeFeedOptions(fresh).filter(o=>o.feedName===selection.feed.name);
+      if(!matches.length) throw new Error('帳簿在庫の記録がありません。ゼロ在庫として扱いません。');
+      setRows(fresh);setReceiveError('');setQrSelection(selection);setFeedKey(matches.length===1?matches[0].key:'');resetEntry();
+    } catch(err){setError(err instanceof Error?err.message:'QRを確認できません。');}
+    finally{readingRef.current=false;setReading(false);}
+  }
+  function finishEntry() {
+    if(selected) setConfirmed(current=>Array.from(new Set([...current,selected.key])));
+    resetEntry();
+    if(qrSelection){setPreviousToken(qrSelection.qrToken);setQrSelection(null);setFeedKey('');}
+  }
   const allocationMatches = Math.abs(groupTotal - usageToAllocate) <= 0.001;
   const { end: monthEnd } = monthRange(month);
 
@@ -221,18 +282,27 @@ export function FeedInventoryStocktakePage() {
   }
 
   async function confirmStocktake() {
-    if (!selected || !summary || !monthEnd) {
+    if (savingRef.current || readingRef.current) return;
+    if (!selected || !summary || !monthEnd || receiveError) {
       setError('棚卸する月・飼料・月末実在庫を入力してください。');
       return;
     }
 
-    if (summary.stocktakeUsage < -0.001) {
-      setError('月末実在庫が帳簿上の在庫より多いため、先に未登録の入庫または在庫調整を確認してください。');
+    if (!varianceResolved || !validGroups) {
+      setError('未記録使用量と実際の在庫差異を分け、残る差異は既存の在庫調整で確認してください。');
       return;
     }
 
     if (usageToAllocate <= 0.001) {
-      setSuccess('追加で記録する使用量はありません。月末実在庫と帳簿在庫は一致しています。');
+      savingRef.current=true;setSaving(true);
+      try {
+        if(qrSelection) await revalidateFeedQr(qrSelection);
+        let incomplete='';
+        const fresh=await getFeedInventoryList(message=>{incomplete=message;});requireOwner();
+        if(incomplete || JSON.stringify(stocktakeLedgerVersion(fresh,selected.feedName,monthEnd))!==JSON.stringify(stocktakeLedgerVersion(rows,selected.feedName,monthEnd))) throw new Error('帳簿が変更されました。再確認してください。');
+        setSuccess('月末実在庫と帳簿在庫は一致しています。');finishEntry();
+      }catch(err){setError(err instanceof Error?err.message:'帳簿を確認できません。');}
+      finally{savingRef.current=false;setSaving(false);}
       return;
     }
 
@@ -250,11 +320,17 @@ export function FeedInventoryStocktakePage() {
       return;
     }
 
-    setSaving(true);
+    savingRef.current=true;setSaving(true);
     setError('');
     setSuccess('');
 
     try {
+      requireOwner();
+      if (!batchRef.current) {
+      if(qrSelection) await revalidateFeedQr(qrSelection);
+      let incomplete='';
+      const fresh=await getFeedInventoryList(message=>{incomplete=message;});requireOwner();
+      if(incomplete || JSON.stringify(stocktakeLedgerVersion(fresh,selected.feedName,monthEnd))!==JSON.stringify(stocktakeLedgerVersion(rows,selected.feedName,monthEnd))) throw new Error('帳簿が変更されました。画面を開き直して再確認してください。');
       const prepared: FeedInventoryInput[] = [];
 
       // Validate every selected group before writing anything. This prevents a partial
@@ -283,22 +359,19 @@ export function FeedInventoryStocktakePage() {
         prepared.push(input);
       }
 
-      for (const input of prepared) {
-        await createFeedInventory(input);
+      batchRef.current=prepareStocktakeCommit(prepared,fresh,selected.feedName,monthEnd,selected.costUnit,Number(physicalInventory));
       }
+      await commitStocktake(batchRef.current,requireOwner);
+      batchRef.current=null;setRetryBatch(false);
 
       await load();
       setSuccess(`${month}の棚卸を確定しました。未記録使用量 ${formatQuantity(usageToAllocate, selected.costUnit)} を牛群別の飼料使用として記録しました。`);
-      setPhysicalInventory('');
-      setGroupQuantities({
-        calfGroup: '',
-        growingCattleGroup: '',
-        breedingCattleGroup: '',
-      });
+      finishEntry();
     } catch (err) {
+      setRetryBatch(Boolean(batchRef.current));
       setError(err instanceof Error ? err.message : '棚卸を確定できませんでした。');
     } finally {
-      setSaving(false);
+      savingRef.current=false;setSaving(false);
     }
   }
 
@@ -313,9 +386,14 @@ export function FeedInventoryStocktakePage() {
       </Stack>
 
       <Alert severity="info">
-        個別管理は従来どおり「飼料を使用」で個体へ直接記録します。牛群管理は、この棚卸で月末実在庫との差から未記録使用量を確定し、牛群へ配賦します。
+        個別管理は従来どおり「飼料を使用」で個体へ直接記録します。牛群管理では未記録使用量を確認して配賦します。実際の差異は使用量と分け、未確認の飼料はゼロとして扱いません。
       </Alert>
 
+      {receiveError && <Alert severity="warning">{receiveError}</Alert>}
+      {qrAccess.available && <Button disabled={locked} variant="outlined" onClick={()=>{setQrMode(v=>!v);setQrSelection(null);setFeedKey('');resetEntry();}}>{qrMode?'手動選択に戻る':'QRで棚卸する'}</Button>}
+      {qrMode && qrAccess.available && !qrSelection && <QrCameraCapture disabled={locked||loading} feedOnly autoStart previousToken={previousToken} onScan={scanStocktake}/>}
+      {qrSelection && <Alert severity="success">QR照合済み：{qrSelection.feed.name}</Alert>}
+      <Typography variant="body2">今回確認済み：{confirmed.length} / {options.length}品目・単位（未確認は変更しません）</Typography>
       {error && <Alert severity="error">{error}</Alert>}
       {success && <Alert severity="success">{success}</Alert>}
 
@@ -327,9 +405,10 @@ export function FeedInventoryStocktakePage() {
               <TextField
                 label="棚卸月"
                 type="month"
+                disabled={locked}
                 value={month}
                 onChange={(e) => {
-                  setMonth(e.target.value);
+                  setMonth(e.target.value);setConfirmed([]);resetEntry();
                   setError('');
                   setSuccess('');
                 }}
@@ -343,17 +422,17 @@ export function FeedInventoryStocktakePage() {
                 label="飼料"
                 value={feedKey}
                 onChange={(e) => {
-                  setFeedKey(e.target.value);
+                  setFeedKey(e.target.value);setUsage('');
                   setPhysicalInventory('');
                   setGroupQuantities({ calfGroup: '', growingCattleGroup: '', breedingCattleGroup: '' });
                   setError('');
                   setSuccess('');
                 }}
                 fullWidth
-                disabled={loading}
+                disabled={loading || locked || (qrMode && !qrSelection)}
               >
                 <MenuItem value="">選択してください</MenuItem>
-                {options.map((item) => (
+                {availableOptions.map((item) => (
                   <MenuItem key={item.key} value={item.key}>{item.feedName}（{item.costUnit}）</MenuItem>
                 ))}
               </TextField>
@@ -363,17 +442,19 @@ export function FeedInventoryStocktakePage() {
                 label={selected ? `月末実在庫（${selected.costUnit}）` : '月末実在庫'}
                 value={physicalInventory}
                 onChange={(e) => {
-                  setPhysicalInventory(e.target.value);
+                  setPhysicalInventory(e.target.value);setUsage('');setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});
                   setError('');
                   setSuccess('');
                 }}
                 type="number"
                 inputProps={{ min: 0, step: 'any' }}
                 fullWidth
-                disabled={!selected}
+                disabled={!selected || locked}
               />
             </Grid>
           </Grid>
+          {ledger && selected && <Typography sx={{mt:1}}>帳簿在庫：{formatQuantity(ledger.expectedBeforeStocktake,selected.costUnit)}</Typography>}
+          {qrSelection && <Button disabled={locked} onClick={()=>{setPreviousToken(qrSelection.qrToken);setQrSelection(null);setFeedKey('');resetEntry();}}>未確認のまま次へ</Button>}
         </CardContent>
       </Card>
 
@@ -399,7 +480,7 @@ export function FeedInventoryStocktakePage() {
                 <Typography fontWeight={800}>{formatQuantity(summary.adjustments, selected.costUnit)}</Typography>
               </Grid>
               <Grid item xs={12} md={2.4}>
-                <Typography variant="caption" color="text.secondary">棚卸で追加する使用量</Typography>
+                <Typography variant="caption" color="text.secondary">帳簿－実在庫の差</Typography>
                 <Typography fontWeight={900} color={summary.stocktakeUsage < -0.001 ? 'error.main' : 'primary.main'}>
                   {formatQuantity(summary.stocktakeUsage, selected.costUnit)}
                 </Typography>
@@ -408,13 +489,16 @@ export function FeedInventoryStocktakePage() {
 
             <Box sx={{ mt: 2, p: 1.5, borderRadius: 1.5, bgcolor: 'action.hover' }}>
               <Typography variant="body2" color="text.secondary">
-                月初在庫 ＋ 当月入庫 ＋ 調整 － 記録済み使用 － 月末実在庫 ＝ 棚卸で追加する使用量
+                月初在庫 ＋ 当月入庫 ＋ 調整 － 記録済み使用 － 月末実在庫 ＝ 帳簿－実在庫の差
               </Typography>
               <Typography fontWeight={800} sx={{ mt: 0.5 }}>
-                確定後の当月使用量：{formatQuantity(summary.totalMonthlyUsage, selected.costUnit)}
+                確認した使用量のみ加算：{formatQuantity(summary.recordedOutbound + usageToAllocate, selected.costUnit)}
               </Typography>
             </Box>
 
+            {summary.stocktakeUsage>0.001 && <TextField sx={{mt:2}} fullWidth type="number" label={`確認した未記録使用量（${selected.costUnit}）`} value={usage} disabled={locked} inputProps={{min:0,step:'any'}} onChange={e=>setUsage(e.target.value)} helperText="差のうち実際に使用したと確認できる量を入力してください。"/>}
+            {classification && <Typography sx={{mt:1}}>残る在庫差異：{formatQuantity(classification.variance, selected.costUnit)}</Typography>}
+            {classification && !varianceResolved && <Alert severity="warning">残る差異は使用量に含めません。在庫調整を確認してから確定してください。</Alert>}
             {summary.stocktakeUsage < -0.001 && (
               <Alert severity="warning" sx={{ mt: 1.5 }}>
                 実在庫が帳簿在庫を {formatQuantity(Math.abs(summary.stocktakeUsage), selected.costUnit)} 上回っています。未登録の入庫などを確認してから棚卸を確定してください。
@@ -438,6 +522,7 @@ export function FeedInventoryStocktakePage() {
                   <TextField
                     label={`${item.label}（${selected.costUnit}）`}
                     value={groupQuantities[item.value]}
+                    disabled={locked}
                     onChange={(e) => updateGroup(item.value, e.target.value)}
                     type="number"
                     inputProps={{ min: 0, step: 'any' }}
@@ -463,9 +548,9 @@ export function FeedInventoryStocktakePage() {
         <Button
           variant="contained"
           onClick={() => void confirmStocktake()}
-          disabled={saving || !selected || !summary || summary.stocktakeUsage < -0.001 || (usageToAllocate > 0.001 && !allocationMatches)}
+          disabled={saving || reading || loading || !!receiveError || !selected || !summary || !varianceResolved || !validGroups || (usageToAllocate > 0.001 && !allocationMatches)}
         >
-          {saving ? '確定中...' : '棚卸を確定'}
+          {saving ? '確定中...' : retryBatch ? '同じ棚卸の確定を再試行' : '棚卸を確定'}
         </Button>
         <Button component={RouterLink} to="/feed-inventory" variant="outlined" disabled={saving}>
           キャンセル

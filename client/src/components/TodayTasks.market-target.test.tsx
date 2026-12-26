@@ -10,6 +10,8 @@ import * as treatmentApi from '../services/treatmentApi';
 import * as salesApi from '../services/salesApi';
 import * as calfApi from '../services/calfApi';
 import * as cattleApi from '../services/api';
+import * as breedingApi from '../services/breedingApi';
+import * as calvingEvidence from '../services/scheduleCalvingEvidence';
 
 function makeSale(id: string, number: string, birthday: string): salesApi.SaleRecord {
   return {
@@ -38,12 +40,34 @@ describe('home market cards use current calf ledger identity', () => {
     vi.spyOn(salesApi, 'getSalesList').mockResolvedValue([] as any);
     vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([] as any);
     vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([] as any);
+    vi.spyOn(breedingApi, 'getBreedingList').mockResolvedValue([]);
+    vi.spyOn(calvingEvidence, 'getScheduleCalvingEvidence').mockResolvedValue([]);
   });
 
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('keeps only the pending market hoof check and opens the exact calf', async () => {
+    vi.setSystemTime(new Date(2026, 11, 24, 12));
+    const birthday = '2026-04-23';
+    const records = ['8765', '9999'].map((number, index) => ({
+      ...makeSale(String(index), number, birthday), shippingPlanDate: '2027-01-20', targetName: `架空牛${index}`,
+    }));
+    vi.mocked(salesApi.getSalesList).mockResolvedValue(records);
+    vi.mocked(calfApi.getCalfList).mockResolvedValue(records.map((row, index) => ({
+      id: index + 90, calfNumber: row.targetNumber, name: row.targetName, birthday,
+    })) as any);
+    vi.mocked(treatmentApi.getTreatmentList).mockResolvedValue([{
+      id: 'hoof-actual', targetNumber: '8765', recordType: '削蹄', treatmentDate: '2026-12-23', progress: '回復',
+    }] as any);
+    renderTasks();
+    const pending = await screen.findByRole('link', { name: /9999.*架空牛1/ });
+    expect(pending).toHaveAttribute('href', '/calves/91');
+    expect(pending).toHaveTextContent('削蹄確認');
+    expect(screen.queryByRole('link', { name: /8765.*架空牛0/ })).not.toBeInTheDocument();
   });
 
   it('shows the two current names while keeping market dates, preparation, group and links', async () => {

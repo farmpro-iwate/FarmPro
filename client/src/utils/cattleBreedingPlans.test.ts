@@ -458,7 +458,7 @@ describe('attention filtering and links are separate from plan existence', () =>
     expect(cattlePlanDestination(diagnosis, cow, '/cattle/cow-1').label).toBe('妊娠鑑定を登録');
 
     const recheck = resolve([{ ...ai, pregnancyResult: '再鑑定予定', recheckExpectedDate: '2026-10-15' }]).plans[0];
-    expect(cattlePlanDestination(recheck, cow, '/').to).toBe('/pregnancy-checks/ai-1/edit?returnTo=%2F');
+    expect(cattlePlanDestination(recheck, cow, '/').to).toBe('/pregnancy-checks/ai-1/edit?returnTo=%2F&recheck=1');
     expect(cattlePlanDestination(recheck, cow, '/').label).toBe('再鑑定を登録');
 
     const calvingPlan = resolve([{ ...et, pregnancyResult: '受胎' }], { calvings: [] }).plans.find((item) => item.kind === 'calving')!;

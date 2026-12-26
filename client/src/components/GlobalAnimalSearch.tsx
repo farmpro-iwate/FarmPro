@@ -26,6 +26,7 @@ import { formatSex } from '../utils/sex';
 import { formatTemporaryCalfNumber } from '../utils/temporaryCalfNumber';
 import { getAnimalLifecycleLabel, isAnimalBreedingInactive, isAnimalDeceased } from '../utils/animalLifecycle';
 import type { AnimalLifecycle } from '../types/animalLifecycle';
+import { getAnimalActivityItems } from '../utils/activityRegistration';
 
 type SearchItem = {
   id: string | number;
@@ -234,60 +235,9 @@ export function GlobalAnimalSearch() {
     navigate(path);
   };
 
-  const contextualPath = (path: string) => {
-    if (path === '/activities/new?type=farm') return path;
-    if (path === '/animal-lifecycle/new' && activityTarget) {
-      const params = new URLSearchParams({ animalKind: activityTarget.kind === '子牛' ? 'calf' : 'cattle',
-        animalId: String(activityTarget.id), returnTo: activityTarget.path });
-      return `${path}?${params}`;
-    }
-    if (path === '/activities/new?type=animal' && activityTarget) {
-      const params = new URLSearchParams({
-        type: 'animal', animalKind: activityTarget.kind === '子牛' ? 'calf' : 'cattle',
-        animalId: String(activityTarget.id), returnTo: activityTarget.path,
-      });
-      return `/activities/new?${params.toString()}`;
-    }
-    if (!activityTarget) return path;
-
-    if (activityTarget.kind === '子牛' && path === '/calf-feeding-weaning') {
-      return `/calf-feeding-weaning/${activityTarget.id}/edit`;
-    }
-
-    if (path === '/sales/new') {
-      const params = new URLSearchParams({
-        source: activityTarget.kind === '子牛' ? 'calf' : 'cattle',
-        targetType: activityTarget.kind === '子牛' ? '子牛' : '成牛',
-        targetNumber: activityTarget.kind === '子牛'
-          ? ((activityTarget.rawNumber || '').startsWith('TEMP-') ? '' : activityTarget.rawNumber || '')
-          : activityTarget.rawNumber || activityTarget.primaryNumber || '',
-        targetName: activityTarget.name || '',
-        returnTo: activityTarget.path,
-      });
-
-      if (activityTarget.kind === '子牛') {
-        params.set('calfId', String(activityTarget.id));
-        params.set('sex', activityTarget.sex || '');
-        params.set('birthday', activityTarget.birthday || '');
-        params.set('motherName', activityTarget.motherName || '');
-      } else {
-        params.set('cattleId', String(activityTarget.id));
-      }
-
-      return `${path}?${params.toString()}`;
-    }
-
-    const [pathname, search = ''] = path.split('?');
-    const params = new URLSearchParams(search);
-    params.set('targetNumber', activityTarget.rawNumber || activityTarget.primaryNumber || '');
-    params.set('targetName', activityTarget.name || '');
-    params.set('returnTo', activityTarget.path);
-    return `${pathname}?${params.toString()}`;
-  };
-
   const handleActivitySelect = (path: string) => {
     setActivityOpen(false);
-    navigate(contextualPath(path));
+    navigate(path);
   };
 
   const handleVoiceSearch = () => {
@@ -336,14 +286,19 @@ export function GlobalAnimalSearch() {
   );
   const isDeceased = Boolean(activityTarget && isAnimalDeceased(activityTarget));
   const breedingInactive = Boolean(activityTarget && isAnimalBreedingInactive(activityTarget));
-  const showCattleActivities = activityTarget?.kind === '繁殖牛' && !breedingInactive;
-  const showCalfActivities = activityTarget?.kind === '子牛' && !isSoldCalf && !isDeceased;
-  const showTreatmentActivity = Boolean(activityTarget) && !isSoldCalf && !isDeceased;
-  const calfActivityLabel = !activityTarget
-    ? '🥛 哺育・離乳'
-    : isWeanedCalf
-      ? '🥛 離乳記録を確認・修正'
-      : '🥛 哺育・離乳を入力';
+  const activityItems = getAnimalActivityItems(activityTarget ? {
+    kind: activityTarget.kind === '子牛' ? 'calf' : 'cattle',
+    id: activityTarget.id,
+    number: activityTarget.rawNumber || activityTarget.primaryNumber || '',
+    name: activityTarget.name,
+    sex: activityTarget.sex,
+    birthday: activityTarget.birthday,
+    motherName: activityTarget.motherName,
+    isSold: isSoldCalf,
+    isDeceased,
+    breedingInactive,
+    isWeaned: isWeanedCalf,
+  } : null);
 
   return (
     <>
@@ -404,59 +359,13 @@ export function GlobalAnimalSearch() {
             {isDeceased && <Alert severity="info">この牛は死亡履歴として保存されています。過去の記録は個体カルテで確認できます。</Alert>}
             {!isDeceased && breedingInactive && <Alert severity="info">廃用（繁殖終了）の牛です。治療・飼養・出荷の記録は続けられます。</Alert>}
 
-            {showCattleActivities && (
-              <>
-                <Button variant="contained" size="large" onClick={() => handleActivitySelect('/breedings/new')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  ❤️ 発情
-                </Button>
-                <Button variant="contained" size="large" onClick={() => handleActivitySelect('/breedings/method')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  🐂 種付
-                </Button>
-                <Button variant="contained" size="large" onClick={() => handleActivitySelect('/pregnancy-checks')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  🔍 妊娠鑑定
-                </Button>
-                <Button variant="outlined" size="large" onClick={() => handleActivitySelect('/calvings/new')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  🍼 分娩
-                </Button>
-              </>
-            )}
-
-            {showCalfActivities && (
-              <Button
-                variant={activityTarget?.kind === '子牛' && !isWeanedCalf ? 'contained' : 'outlined'}
-                size="large"
-                onClick={() => handleActivitySelect('/calf-feeding-weaning')}
-                sx={{ minHeight: 48, fontWeight: 800 }}
-              >
-                {calfActivityLabel}
+            {activityItems.map(item => (
+              <Button key={item.key}
+                variant={['heat', 'breeding', 'pregnancy'].includes(item.key) || (item.key === 'weaning' && !isWeanedCalf) ? 'contained' : 'outlined'}
+                size="large" onClick={() => handleActivitySelect(item.path)} sx={{ minHeight: 48, fontWeight: 800 }}>
+                {item.icon ? `${item.icon} ` : ''}{item.label}
               </Button>
-            )}
-
-            {showTreatmentActivity && (
-              <>
-                <Button variant="outlined" size="large" onClick={() => handleActivitySelect('/treatments/new')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  💉 治療
-                </Button>
-                <Button variant="outlined" size="large" onClick={() => handleActivitySelect('/treatments/new?recordType=投薬')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  💊 投薬
-                </Button>
-                <Button variant="outlined" size="large" onClick={() => handleActivitySelect('/vaccines/new')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  💉 ワクチン
-                </Button>
-                <Button variant="outlined" size="large" onClick={() => handleActivitySelect('/sales/new')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  💰 出荷・販売
-                </Button>
-                <Button variant="outlined" size="large" onClick={() => handleActivitySelect('/activities/new?type=animal')} sx={{ minHeight: 48, fontWeight: 800 }}>
-                  📝 個体の記録
-                </Button>
-              </>
-            )}
-            <Button variant="outlined" size="large" onClick={() => handleActivitySelect('/activities/new?type=farm')} sx={{ minHeight: 48, fontWeight: 800 }}>
-              🧹 農場作業
-            </Button>
-            {activityTarget && !isSoldCalf && <Button variant="outlined" size="large" onClick={() => handleActivitySelect('/animal-lifecycle/new')} sx={{ minHeight: 48, fontWeight: 800 }}>
-              {isDeceased ? '死亡・廃用の記録を確認' : '死亡・廃用'}
-            </Button>}
+            ))}
           </Stack>
         </DialogContent>
       </Dialog>

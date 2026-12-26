@@ -145,20 +145,22 @@ export function treatmentCourseDisplay(row: Row, rows: readonly Row[]): string {
 }
 
 /** Display only: saving and inventory changes remain in the existing treatment form. */
-export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true, canDeleteRecord, onRecordDeleted }: {
+export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true, canDeleteRecord, onRecordDeleted, historyKind = 'treatment', courseRows = rows }: {
   rows: readonly Row[]; returnTo: string; initialLimit?: number; canEdit?: boolean;
   canDeleteRecord?: (row: Row) => boolean;
+  historyKind?: 'treatment' | 'hoof'; courseRows?: readonly Row[];
   onRecordDeleted?: (id: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [deletedIds, setDeletedIds] = useState<string[]>([]);
   const records = rows.filter(row => !row.deletedAt && !row.treatmentSyncDeletePending && !deletedIds.includes(text(row.id)))
     .sort((a, b) => text(b.treatmentDate).localeCompare(text(a.treatmentDate)));
+  const activeCourseRows = courseRows.filter(row => !row.deletedAt && !row.treatmentSyncDeletePending && !deletedIds.includes(text(row.id)));
   const visible = !expanded && initialLimit ? records.slice(0, initialLimit) : records;
-  if (!records.length) return <Typography color="text.secondary">この個体の治療・投薬記録はまだありません。</Typography>;
+  if (!records.length) return <Typography color="text.secondary">この個体の{historyKind === 'hoof' ? '削蹄' : '治療・投薬'}記録はまだありません。</Typography>;
   return <Stack spacing={1}>
     <Box sx={{ overflowX: 'auto' }}>
-      <Table size="small" aria-label="治療・投薬の履歴">
+      <Table size="small" aria-label={historyKind === 'hoof' ? '削蹄の履歴' : '治療・投薬の履歴'}>
         <TableHead><TableRow>
           <TableCell>実施日</TableCell><TableCell>区分</TableCell><TableCell>内容</TableCell>
           <TableCell>休薬終了日</TableCell>{canEdit && <TableCell className="no-print">操作</TableCell>}
@@ -172,8 +174,14 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true,
               {!medication && text(row.symptom || row.diagnosis) && <Typography variant="body2">{text(row.symptom || row.diagnosis)}</Typography>}
               {text(row.medicine) && <Typography variant="body2">薬品：{text(row.medicine)}</Typography>}
               {text(row.dosage) && <Typography variant="body2">投薬量：{text(row.dosage)}</Typography>}
+              {historyKind === 'hoof' && text(row.treatmentProcedure) && <Typography variant="body2">{text(row.treatmentProcedure)}</Typography>}
+              {historyKind === 'hoof' && text(row.procedurePerformer || row.veterinarian) && <Typography variant="body2">実施者：{text(row.procedurePerformer || row.veterinarian)}</Typography>}
+              {historyKind === 'hoof' && text(row.nextProcedureDate) && <Typography variant="body2">次回削蹄日：{text(row.nextProcedureDate).slice(0,10)}</Typography>}
+              {text(row.procedurePurpose) && <Typography variant="body2">{text(row.procedurePurpose)}</Typography>}
+              {historyKind === 'hoof' && !text(row.procedureOutcome) && text(row.hoofAbnormality) && <Typography variant="body2">異常の有無：{text(row.hoofAbnormality)}</Typography>}
+              {text(row.procedureOutcome) && <Typography variant="body2">実施後：{text(row.procedureOutcome)}</Typography>}
               {!medication && text(row.progress) && <Typography variant="body2" color="text.secondary">{text(row.progress)}</Typography>}
-              {treatmentCourseDisplay(row, records) && <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(row, records)}</Typography>}
+              {treatmentCourseDisplay(row, activeCourseRows) && <Typography variant="caption" color="text.secondary">{treatmentCourseDisplay(row, activeCourseRows)}</Typography>}
             </TableCell>
             <TableCell sx={{ whiteSpace: 'nowrap' }}>{text(row.withdrawalEndDate).slice(0, 10) || '未設定'}</TableCell>
             {canEdit && <TableCell className="no-print"><Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
@@ -195,17 +203,27 @@ export function TreatmentHistory({ rows, returnTo, initialLimit, canEdit = true,
 }
 
 /** Same entry and history presentation for cattle and calf charts. */
-export function TreatmentHistoryPanel({ rows, returnTo, createPath, loadError, canEdit = true, canDeleteRecord, onRecordDeleted }: {
-  rows: readonly Row[]; returnTo: string; createPath?: string; loadError?: string;
+export function TreatmentHistoryPanel({ rows, returnTo, createPath, hoofCreatePath, loadError, canEdit = true, canDeleteRecord, onRecordDeleted }: {
+  rows: readonly Row[]; returnTo: string; createPath?: string; hoofCreatePath?: string; loadError?: string;
   canEdit?: boolean; canDeleteRecord?: (row: Row) => boolean; onRecordDeleted?: (id: string) => void;
 }) {
-  return <Stack spacing={1} component="section" aria-label="治療・投薬">
+  return <Stack spacing={2}>
+  <Stack spacing={1} component="section" aria-label="治療・投薬">
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} alignItems={{ sm: 'center' }}>
       <Typography variant="h6" fontWeight={800} sx={{ flexGrow: 1 }}>治療・投薬の履歴</Typography>
       {createPath && <Button component={RouterLink} to={createPath} variant="contained"
         className="no-print" sx={{ minHeight: 44 }}>治療・投薬を記録</Button>}
     </Stack>
     {loadError ? <Alert severity="warning">{loadError}</Alert>
-      : <TreatmentHistory rows={rows} returnTo={returnTo} initialLimit={5} canEdit={canEdit} canDeleteRecord={canDeleteRecord} onRecordDeleted={onRecordDeleted} />}
+      : <TreatmentHistory rows={rows.filter(row => row.recordType !== '削蹄')} courseRows={rows} returnTo={returnTo} initialLimit={5} canEdit={canEdit} canDeleteRecord={canDeleteRecord} onRecordDeleted={onRecordDeleted} />}
+  </Stack>
+  {(hoofCreatePath || rows.some(row => row.recordType === '削蹄')) && <Stack spacing={1} component="section" aria-label="削蹄">
+    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} alignItems={{ sm: 'center' }}>
+      <Typography variant="h6" fontWeight={800} sx={{flexGrow:1}}>削蹄の履歴</Typography>
+      {hoofCreatePath && <Button component={RouterLink} to={hoofCreatePath} variant="outlined" className="no-print" sx={{minHeight:44}}>削蹄を記録</Button>}
+    </Stack>
+    {loadError ? <Alert severity="warning">削蹄記録も読み込めませんでした。画面を開き直してください。</Alert>
+      : <TreatmentHistory rows={rows.filter(row => row.recordType === '削蹄')} courseRows={rows} historyKind="hoof" returnTo={returnTo} initialLimit={5} canEdit={canEdit} canDeleteRecord={canDeleteRecord} onRecordDeleted={onRecordDeleted} />}
+  </Stack>}
   </Stack>;
 }

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link as RouterLink } from 'react-router-dom';
 import { Button, Card, CardContent, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { scheduleAction } from '../../../server/src/shared/scheduleCompletion';
 import { ScheduleInput } from '../types/schedule';
 import { createSchedule, deleteSchedule, getSchedule, updateSchedule } from '../services/scheduleApi';
 import { daysUntil, judgeSchedule } from '../utils/schedule';
 import { CattlePicker } from '../components/CattlePicker';
+import { getCattleList } from '../services/api';
 import { CalfPicker } from '../components/CalfPicker';
 
 type Props = { mode: 'create' | 'edit' };
@@ -14,20 +16,30 @@ const scheduleContentOptions = [
   '人工授精',
   '受精卵移植',
   '妊娠鑑定',
+  '再鑑定',
   '分娩予定',
   'ワクチン接種',
   '治療',
-  '削蹄'
+  '去勢',
+  '削蹄',
+  '除角',
+  '離乳',
+  '出荷'
 ];
 const scheduleTypeByContent: Record<string, string> = {
   '発情確認': 'その他',
   '人工授精': 'その他',
   '受精卵移植': 'その他',
   '妊娠鑑定': '妊娠鑑定',
+  '再鑑定': '妊娠鑑定',
   '分娩予定': '分娩',
   'ワクチン接種': 'ワクチン',
   '治療': '治療',
   '削蹄': 'その他',
+  '除角': 'その他',
+  '去勢': 'その他',
+  '離乳': 'その他',
+  '出荷': 'その他',
   'その他': 'その他'
 };
 const initialForm: ScheduleInput = {
@@ -55,16 +67,22 @@ export function ScheduleForm({ mode }: Props) {
   }));
   const [loading, setLoading] = useState(mode === 'edit');
   const [contentOption, setContentOption] = useState('');
+  const [savedPlanCanLink,setSavedPlanCanLink] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(mode === 'edit');
 
   useEffect(() => {
     if (mode === 'edit' && id) {
       getSchedule(id).then((data) => {
+        setSavedPlanCanLink(Boolean(!data.synchronizationProgramId && data.status !== '完了' && scheduleAction(data) && scheduleAction(data)!=='weaning'));
         setForm({
           scheduleType: data.scheduleType,
           title: data.title,
           targetNumber: data.targetNumber,
           targetName: data.targetName,
+          targetAnimalKind: data.targetAnimalKind,
+          targetAnimalUid: data.targetAnimalUid,
+          targetAnimalSyncId: data.targetAnimalSyncId,
+          targetBirthday: data.targetBirthday,
           dueDate: data.dueDate,
           status: data.status,
           note: data.note
@@ -84,7 +102,21 @@ export function ScheduleForm({ mode }: Props) {
       return;
     }
 
-    const payload = mode === 'create' ? { ...form, status: '未完了' } : form;
+    let payload = mode === 'create' ? { ...form, status: '未完了' } : form;
+    // A card provides its local ID only as a selection hint, never as a
+    // portable identity. Verify against the ledger before persisting.
+    const cattleId = openedFromAnimal ? searchParams.get('cattleId') : '';
+    if (cattleId) {
+      try {
+        const cows = await getCattleList();
+        const matches = cows.filter(cow => String(cow.id) === cattleId && cow.earTag === form.targetNumber && cow.name === form.targetName);
+        if (matches.length !== 1) throw new Error('対象を確認できません。個体カルテから予定を開き直してください。');
+        payload = { ...payload, targetAnimalKind: 'cattle', targetAnimalUid: matches[0].animalUid || '', targetBirthday: matches[0].birthday || '' };
+      } catch (error) {
+        alert(error instanceof Error ? error.message : '対象牛を確認できませんでした。');
+        return;
+      }
+    }
 
     if (mode === 'create') await createSchedule(payload);
     else if (id) await updateSchedule(id, payload);
@@ -127,7 +159,11 @@ export function ScheduleForm({ mode }: Props) {
                     setForm((prev) => ({
                       ...prev,
                       targetNumber: cattle.earTag,
-                      targetName: cattle.name
+                      targetName: cattle.name,
+                      targetAnimalKind: 'cattle',
+                      targetAnimalUid: cattle.animalUid || '',
+                      targetAnimalSyncId: '',
+                      targetBirthday: cattle.birthday || ''
                     }));
                   }}
                 />
@@ -138,7 +174,11 @@ export function ScheduleForm({ mode }: Props) {
                     setForm((prev) => ({
                       ...prev,
                       targetNumber: calf.calfNumber,
-                      targetName: calf.name
+                      targetName: calf.name,
+                      targetAnimalKind: 'calf',
+                      targetAnimalUid: calf.animalUid || '',
+                      targetAnimalSyncId: '',
+                      targetBirthday: calf.birthday || ''
                     }));
                   }}
                 />
@@ -211,6 +251,7 @@ export function ScheduleForm({ mode }: Props) {
               </>
             )}
 
+            {mode==='edit' && savedPlanCanLink && <Button component={RouterLink} to={`/schedules/${id}/evidence?returnTo=${encodeURIComponent(returnTo)}`} variant="outlined" fullWidth>既存の実施記録を紐付け</Button>}
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <Button variant="contained" size="large" onClick={handleSubmit} fullWidth>{mode === 'create' ? '予定を保存' : '保存'}</Button>
               <Button component={RouterLink} to={returnTo} variant="outlined" size="large" fullWidth>戻る</Button>

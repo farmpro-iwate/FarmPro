@@ -40,6 +40,44 @@ describe('FeedInventoryForm', () => {
 
   afterEach(() => cleanup());
 
+  it('在庫カード入庫は飼料と区分を固定し、袋・kgだけを選べる', async () => {
+    const create = vi.spyOn(inventoryApi,'createFeedInventory').mockResolvedValue({id:'card-in'} as any);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/feed-inventory/new?source=inventory-card&feedName=試験飼料&unit=kg&bagWeightKg=20']}><FeedInventoryForm /></MemoryRouter>);
+    expect(screen.getByLabelText('飼料名')).toHaveValue('試験飼料');
+    expect(screen.getByLabelText('飼料名')).toBeDisabled();
+    expect(screen.getByRole('combobox',{name:'区分'})).toHaveAttribute('aria-disabled','true');
+    await user.click(screen.getByRole('combobox',{name:'単位'}));
+    expect(screen.queryByRole('option',{name:'ロール'})).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option',{name:'袋'}));
+    expect(screen.getByLabelText(/1袋の重量/)).toHaveValue('20');
+    await user.type(screen.getByLabelText(/数量/),'2');
+    await user.click(screen.getByRole('checkbox',{name:'経費にも登録する'}));
+    await user.click(screen.getByRole('button',{name:'入庫のみ登録'}));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({feedName:'試験飼料',transactionType:'入庫',unit:'袋',totalWeightKg:'40'}));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('在庫カード出庫はロール単位を固定し使用先・原価処理を維持する', async () => {
+    const create=vi.spyOn(inventoryApi,'createFeedInventory').mockResolvedValue({id:'card-out'} as any);
+    const cost=vi.spyOn(costingApi,'buildFeedCostingSnapshot').mockResolvedValue({averageUnitCost:100,usedCost:200} as any);
+    const user=userEvent.setup();
+    render(<MemoryRouter initialEntries={['/feed-inventory/new?source=inventory-card&feedName=試験牧草&unit=ロール&mode=use']}><FeedInventoryForm /></MemoryRouter>);
+    expect(screen.getByLabelText('飼料名')).toHaveValue('試験牧草');
+    expect(screen.getByRole('combobox',{name:'単位'})).toHaveAttribute('aria-disabled','true');
+    await user.type(screen.getByLabelText(/数量/),'2');
+    await user.click(screen.getByRole('button',{name:'使用を記録'}));
+    expect(cost).toHaveBeenCalledWith(expect.objectContaining({feedName:'試験牧草',transactionType:'出庫',unit:'ロール'}),'farm',undefined);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({feedName:'試験牧草',transactionType:'出庫',unit:'ロール',totalPrice:'200'}));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('不正なカード単位から保存画面へ進めない', () => {
+    render(<MemoryRouter initialEntries={['/feed-inventory/new?source=inventory-card&feedName=試験飼料&unit=その他']}><FeedInventoryForm /></MemoryRouter>);
+    expect(screen.getByText('在庫カードの飼料または単位を確認できません。')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/数量/)).not.toBeInTheDocument();
+  });
+
   it('個体出庫では死亡牛を除外し廃用後も在籍する牛を選択できる', async () => {
     const event = { date: '2026-09-01', reason: '検証', note: '', recordedAt: '2026-09-01T00:00:00Z' };
     const base = { id: 1, earTag: 'LIVE-COW', name: '在籍牛', stage: '繁殖牛' };

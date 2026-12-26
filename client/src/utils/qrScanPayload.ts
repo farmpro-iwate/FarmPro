@@ -27,3 +27,14 @@ export function parseFarmProQrScan(payload: string, expectedOrigin: string): str
   return token && QR_TOKEN.test(token) ? token : null;
 }
 
+/** Diagnose a decoded but rejected QR without trusting, fetching or displaying its URL. */
+export function qrScanRejection(payload: string, expectedOrigin: string): 'other-origin' | 'not-farmpro' {
+  if (typeof payload !== 'string' || payload.length > 2048) return 'not-farmpro';
+  try {
+    const url = new URL(payload.trim());
+    const expected = new URL(expectedOrigin);
+    if (url.origin !== expected.origin && url.protocol === 'https:' &&
+        parseFarmProQrScan(payload, url.origin)) return 'other-origin';
+  } catch { /* raw non-URL payload */ }
+  return 'not-farmpro';
+}

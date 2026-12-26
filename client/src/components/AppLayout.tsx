@@ -4,6 +4,7 @@ import { AppBar, Box, Button, Container, IconButton, ListSubheader, Menu, MenuIt
 import MenuIcon from '@mui/icons-material/Menu';
 import CloseIcon from '@mui/icons-material/Close';
 import { GlobalAnimalSearch } from './GlobalAnimalSearch';
+import { activityRegistrationItems } from '../utils/activityRegistration';
 import { getAuthToken, getStoredAuthUser } from '../services/authClient';
 import { canRetryUnsentExpensesOnPage, retryUnsentExpenses } from '../services/expensesApi';
 import { retryPendingCattleSync } from '../services/api';
@@ -355,21 +356,7 @@ export function AppLayout({ children }: Props) {
       : []),
   ];
 
-  const activityItems: NavItem[] = [
-    { label: '発情', path: '/breedings/new' },
-    { label: '種付', path: '/breedings/method' },
-    { label: '妊娠鑑定', path: '/breedings' },
-    { label: '分娩', path: '/calvings/new' },
-    { label: '離乳', path: '/calf-feeding-weaning' },
-    { label: '治療', path: '/treatments/new' },
-    { label: '投薬', path: '/treatments/new?recordType=投薬' },
-    { label: '去勢', path: '/treatments/new?recordType=去勢' },
-    { label: '削蹄', path: '/treatments/new?recordType=削蹄' },
-    { label: 'ワクチン', path: '/vaccines/new' },
-    { label: '農場作業', path: '/activities/new?type=farm' },
-    { label: '個体の記録', path: '/activities/new?type=animal' },
-    { label: '死亡・廃用', path: '/animal-lifecycle/new' },
-  ];
+  const activityItems = activityRegistrationItems;
 
   const otherItems = otherGroups.flatMap((group) => group.items);
   const isActiveOtherItem = (item: NavItem) => {

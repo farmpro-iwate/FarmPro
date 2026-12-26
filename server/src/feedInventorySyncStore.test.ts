@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runWithFarm } from './farmContext';
 import { readJson, writeJson } from './jsonStore';
-import { listSyncedFeedInventory, syncFeedInventory, type SyncedFeedInventoryRecord } from './feedInventorySyncStore';
+import { listSyncedFeedInventory, syncFeedInventory, commitInventoryStocktake, type SyncedFeedInventoryRecord } from './feedInventorySyncStore';
 
 const oldRoot = process.env.FARMPRO_DATA_DIR;
 let root: string;
@@ -60,5 +60,39 @@ test('other farms receive none of these stock records', async () => {
   });
   await runWithFarm('feed-concurrency-fixture', async () => {
     assert.equal((await listSyncedFeedInventory()).find(row => row.id === 'base')?.quantity, '2');
+  });
+});
+
+test('stocktake batch is atomic, exact-replay safe and rejects a second device stale ledger', async () => {
+  await runWithFarm('stocktake-batch-test', async () => {
+    const opening=await syncFeedInventory('opening',{id:'opening',feedName:'試験飼料',transactionDate:'2026-09-01',transactionType:'入庫',quantity:'100',unit:'kg'});
+    const operationId='a'.repeat(32);
+    const rows=['calfGroup','breedingCattleGroup'].map((target,i)=>({
+      id:'feed-inventory:stocktake-'+operationId+'-'+target,feedName:'試験飼料',transactionDate:'2026-09-30',transactionType:'出庫',quantity:String(i?30:20),unit:'kg',
+      costing:{targetType:target,allocationMethod:'equal',costUnit:'kg',averageUnitCost:10,usedQuantity:i?30:20,usedCost:i?300:200,allocations:[],calculatedAt:'2026-10-01'}
+    })) as SyncedFeedInventoryRecord[];
+    const batch={operationId,feedName:'試験飼料',monthEnd:'2026-09-30',unit:'kg',actual:50,expected:[{id:opening.id,revision:opening.cloudUpdatedAt!}],rows};
+    await assert.rejects(commitInventoryStocktake({...batch,actual:60}),/RECORD_REVISION_CONFLICT/);
+    assert.equal((await listSyncedFeedInventory()).length,1);
+    const saved=await commitInventoryStocktake(batch);
+    assert.equal(saved.length,2);
+    assert.deepEqual(await commitInventoryStocktake(batch),JSON.parse(JSON.stringify(saved)));
+    const other='b'.repeat(32);
+    await assert.rejects(commitInventoryStocktake({...batch,operationId:other,rows:rows.map(r=>({...r,id:r.id.replace(operationId,other)}))}),/RECORD_REVISION_CONFLICT/);
+    assert.equal((await listSyncedFeedInventory()).length,3);
+  });
+});
+
+test('QR create-only retry never replaces changed or deleted records', async () => {
+  await runWithFarm('qr-create-replay-test', async () => {
+    const id='feed-inventory:qr-'+'c'.repeat(32);
+    const input={id,feedName:'試験飼料',transactionDate:'2026-09-01',transactionType:'入庫',quantity:'2',unit:'kg',createdAt:'2026-09-01T08:00:00Z',updatedAt:'2026-09-01T08:00:00Z',cloudSyncPending:true};
+    const saved=await syncFeedInventory(id,input,{ifNoneMatch:'*'});
+    assert.equal((await syncFeedInventory(id,input,{ifNoneMatch:'*'})).cloudUpdatedAt,saved.cloudUpdatedAt);
+    await syncFeedInventory(id,{...input,quantity:'3'});
+    await assert.rejects(syncFeedInventory(id,input,{ifNoneMatch:'*'}),/RECORD_REVISION_CONFLICT/);
+    assert.equal((await listSyncedFeedInventory())[0].quantity,'3');
+    await syncFeedInventory(id,{id,deletedAt:'2026-09-02T08:00:00Z'});
+    await assert.rejects(syncFeedInventory(id,input,{ifNoneMatch:'*'}),/RECORD_ALREADY_DELETED/);
   });
 });

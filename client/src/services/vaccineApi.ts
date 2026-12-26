@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 ﻿import {
   getAllRecords,
   getRecordById,
@@ -494,11 +495,13 @@ async function pullVaccineChangesFromCloud(context: VaccineSyncContext) {
   return applied;
 }
 
-export async function getVaccineList(): Promise<Vaccine[]> {
+export async function getVaccineList(options: {requireCloudSync?: boolean} = {}): Promise<Vaccine[]> {
   return withVaccineSync(async (context) => {
     try {
+      if (options.requireCloudSync && context.cloudEnabled && !context.token) throw new Error('ログインが必要です。');
       await pullVaccineChangesFromCloud(context);
     } catch (error) {
+      if (options.requireCloudSync) throw error;
       console.warn('ワクチン記録のクラウド取り込みをスキップしました。', error);
     }
 
@@ -548,6 +551,7 @@ function prepareVaccineSave(
 }
 
 export async function createVaccine(input: VaccineInput): Promise<Vaccine> {
+  return observeUsageSave(async () => {
   return withVaccineSync(async (context) => {
     let id = Date.now();
     while (await getRecordById<SyncedVaccine>(STORE_NAME, id)) {
@@ -560,12 +564,14 @@ export async function createVaccine(input: VaccineInput): Promise<Vaccine> {
     assertVaccineSyncContext(context);
     return result;
   });
+  });
 }
 
 export async function updateVaccine(
   id: string | number,
   input: VaccineInput,
 ): Promise<Vaccine> {
+  return observeUsageSave(async () => {
   return withVaccineSync(async (context) => {
     const current = await getRecordById<SyncedVaccine>(STORE_NAME, Number(id));
     assertVaccineSyncContext(context);
@@ -578,6 +584,7 @@ export async function updateVaccine(
     const result = await syncVaccineAfterLocalSave(saved, context);
     assertVaccineSyncContext(context);
     return result;
+  });
   });
 }
 

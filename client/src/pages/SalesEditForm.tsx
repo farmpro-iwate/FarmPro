@@ -1,7 +1,8 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Grid, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import { emptySaleInput, getSale, recordToInput, SaleInput, SaleStatus, TargetType, updateSale } from '../services/salesApi';
+import { loadPlannedExecution, plannedExecutionReturnTo, possibleSaleConflict, saleExecutionCandidate, matchesPlannedRecord } from '../services/plannedCattleExecution';
+import { getSalesList, emptySaleInput, getSale, recordToInput, SaleInput, SaleStatus, TargetType, updateSale } from '../services/salesApi';
 import { getCalfList, markCalfSold, resetCalfSoldStatus } from '../services/calfApi';
 import { clearSaleCostSnapshot, refreshSaleProfitFromFixedCost } from '../services/saleCostSnapshot';
 import { PartnerSearchField } from '../components/PartnerSearchField';
@@ -22,7 +23,8 @@ export function SalesEditForm() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const soldHistoryEdit = searchParams.get('source') === 'sold-history';
-  const returnPath = soldHistoryEdit ? '/calves?state=sold' : '/sales';
+  const plannedScheduleId = soldHistoryEdit ? '' : searchParams.get('plannedScheduleId') || '';
+  const returnPath = plannedScheduleId ? plannedExecutionReturnTo(searchParams.get('returnTo') || '', '/sales') : soldHistoryEdit ? '/calves?state=sold' : '/sales';
   const [loadFailed, setLoadFailed] = useState(false);
   const [form, setForm] = useState<SaleInput>(emptySaleInput);
   const [loading, setLoading] = useState(true);
@@ -42,7 +44,7 @@ export function SalesEditForm() {
           throw new Error('販売済み子牛の記録ではありません。販売一覧から確認してください。');
         }
         setLoadFailed(false);
-        setForm(recordToInput(record));
+        setForm({ ...recordToInput(record), ...(plannedScheduleId && record.status==='出荷予定' ? {status:'出荷済み' as const} : {}) });
         setError('');
       })
       .catch((err) => {
@@ -50,7 +52,7 @@ export function SalesEditForm() {
         setError(err instanceof Error ? err.message : '出荷・販売記録を取得できませんでした。');
       })
       .finally(() => setLoading(false));
-  }, [id, soldHistoryEdit]);
+  }, [id, soldHistoryEdit, plannedScheduleId]);
 
   function update<K extends keyof SaleInput>(key: K, value: SaleInput[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -84,14 +86,27 @@ export function SalesEditForm() {
     setSaving(true);
     try {
       // History corrections do not change any calf lifecycle or resolve a stale numeric calf ID.
-      const resolvedCalfId = soldHistoryEdit ? '' : await resolveCalfId(form);
+      let resolvedCalfId = soldHistoryEdit || plannedScheduleId ? '' : await resolveCalfId(form);
       if (form.targetType === '子牛' && form.status === '取消' && !resolvedCalfId) {
         throw new Error('販売取消の対象子牛を特定できません。対象番号・生年月日などを確認してください。');
       }
 
+      let sourceScheduleId = '';
+      if (plannedScheduleId) {
+        const context = await loadPlannedExecution(plannedScheduleId,'shipping');
+        const conflicts=(await getSalesList({requireCloudSync:true})).filter(row=>possibleSaleConflict(context,row));
+        if (conflicts.length!==1 || conflicts[0].id!==id ||
+            !saleExecutionCandidate(context,conflicts[0]) || !matchesPlannedRecord(context,form)) {
+          throw new Error('対象または出荷記録が変更されました。予定を開き直してください。');
+        }
+        if (!['出荷済み','販売済み'].includes(form.status) || !form.shippingDate) throw new Error('出荷の実施日と状態を確認してください。');
+        sourceScheduleId=context.reference;
+        resolvedCalfId=context.target.kind==='calf'?String(context.target.animal.id):'';
+      }
+      const linkedForm = sourceScheduleId ? {...form,sourceScheduleId} : form;
       const formToSave = resolvedCalfId
-        ? { ...form, calfId: resolvedCalfId }
-        : form;
+        ? { ...linkedForm, calfId: resolvedCalfId }
+        : linkedForm;
 
       if (soldHistoryEdit) await updateSale(id, formToSave, { preserveSoldCalfStatus: true });
       else await updateSale(id, formToSave);
@@ -123,7 +138,7 @@ export function SalesEditForm() {
     <Stack spacing={2}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
         <Typography variant="h5" fontWeight={800} sx={{ flexGrow: 1 }}>出荷・販売 編集</Typography>
-        <Button component={RouterLink} to={returnPath} variant="outlined" sx={{ width: { xs: '100%', sm: 'auto' } }}>一覧へ戻る</Button>
+        <Button component={RouterLink} to={returnPath} variant="outlined" sx={{ width: { xs: '100%', sm: 'auto' } }}>{plannedScheduleId ? '元の画面へ戻る' : '一覧へ戻る'}</Button>
       </Stack>
 
       <Alert severity="info">登録済みの出荷・販売記録を編集できます。更新後は一覧へ戻ります。</Alert>
@@ -136,14 +151,14 @@ export function SalesEditForm() {
             <Typography variant="h6" fontWeight={800}>対象情報</Typography>
             <Grid container spacing={2}>
               <Grid item xs={12} sm={4}>
-                <TextField select disabled={soldHistoryEdit} label="区分" value={form.targetType} onChange={(e) => update('targetType', e.target.value as TargetType)} fullWidth>
+                <TextField select disabled={soldHistoryEdit || Boolean(plannedScheduleId)} label="区分" value={form.targetType} onChange={(e) => update('targetType', e.target.value as TargetType)} fullWidth>
                   {targetTypes.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}
                 </TextField>
               </Grid>
-              <Grid item xs={12} sm={4}><TextField label="対象番号" value={form.targetNumber} onChange={(e) => update('targetNumber', e.target.value)} fullWidth /></Grid>
-              <Grid item xs={12} sm={4}><TextField label="対象名" value={form.targetName} onChange={(e) => update('targetName', e.target.value)} fullWidth /></Grid>
+              <Grid item xs={12} sm={4}><TextField disabled={Boolean(plannedScheduleId)} label="対象番号" value={form.targetNumber} onChange={(e) => update('targetNumber', e.target.value)} fullWidth /></Grid>
+              <Grid item xs={12} sm={4}><TextField disabled={Boolean(plannedScheduleId)} label="対象名" value={form.targetName} onChange={(e) => update('targetName', e.target.value)} fullWidth /></Grid>
               <Grid item xs={12} sm={4}><TextField label="性別" select value={form.sex} onChange={(e) => update('sex', e.target.value)} fullWidth><MenuItem value="雌">♀</MenuItem><MenuItem value="雄">♂</MenuItem><MenuItem value="去勢">♂去</MenuItem><MenuItem value="不明">－</MenuItem></TextField></Grid>
-              <Grid item xs={12} sm={4}><TextField label="生年月日" type="date" value={form.birthday} onChange={(e) => update('birthday', e.target.value)} fullWidth InputLabelProps={{ shrink: true }} /></Grid>
+              <Grid item xs={12} sm={4}><TextField disabled={Boolean(plannedScheduleId)} label="生年月日" type="date" value={form.birthday} onChange={(e) => update('birthday', e.target.value)} fullWidth InputLabelProps={{ shrink: true }} /></Grid>
               <Grid item xs={12} sm={4}><TextField label="母牛" value={form.motherName} onChange={(e) => update('motherName', e.target.value)} fullWidth /></Grid>
             </Grid>
 

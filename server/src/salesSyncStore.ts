@@ -22,6 +22,7 @@ export type SyncedSaleRecord = {
   motherCowId?: string;
   shippingPlanDate?: string;
   shippingDate?: string;
+  sourceScheduleId?: string;
   saleDate?: string;
   buyer?: string;
   marketName?: string;

@@ -7,6 +7,7 @@ import { readJson, writeJson } from './jsonStore';
 export type SyncedCalvingRecord = {
   id: string;
   cowId?: string;
+  sourceScheduleId?: string;
   cattleId?: string;
   targetAnimalUid?:string;
   targetAnimalSyncId?:string;

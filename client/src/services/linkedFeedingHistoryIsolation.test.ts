@@ -1,0 +1,23 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { clearStore, getAllRecords, saveRecordPreservingTimestamps } from '../storage/repository';
+import { getFeedInventoryList } from './feedInventoryApi';
+vi.mock('../plans/current-plan',()=>({getCurrentFarmProPlanId:()=> 'standard'}));
+vi.mock('./authClient',()=>({getAuthToken:()=> 'fixture-token',getStoredAuthUser:()=>({id:'history-fixture-user',farmId:'history-fixture-farm'})}));
+const at='2026-12-26T00:00:00.000Z';
+const old='架空試験飼料',current='架空連動確認飼料';
+const tx=(id:string,feedName:string,transactionType:string,quantity:string,transactionDate:string)=>({id,feedName,transactionType,quantity,unit:'kg',transactionDate,createdAt:at,updatedAt:at,cloudUpdatedAt:at,cloudSyncPending:false});
+const stock={...tx('linked-reconcile-stock',current,'入庫','10','2026-12-25'),totalPrice:'1650',taxExcludedPrice:'1500'};
+const pairs=[2,3].map((q,i)=>({feeding:{id:`feeding:trial-${i}`,feedingDate:'2026-12-26',feedName:current,amount:String(q),unit:'kg',pairOperation:`op-${i}`,createdAt:at,updatedAt:at,cloudUpdatedAt:at},inventory:{...tx(`feed-inventory:feeding-inventory:trial-${i}`,current,'出庫',String(q),'2026-12-26'),pairFeedingId:`feeding:trial-${i}`,pairOperation:`op-${i}`,costing:{targetType:'individual',allocationMethod:'individual',costUnit:'kg',averageUnitCost:150,usedQuantity:q,usedCost:q*150,allocations:[{animalType:'calf',animalId:`fixture-${i}`,earTag:'9999',animalName:'架空牛',weight:1,allocatedQuantity:q,allocatedCost:q*150}],calculatedAt:at}}}));
+const inventory=[stock,...pairs.map(p=>p.inventory)];
+const snapshot={feedings:pairs.map(p=>p.feeding),inventory};
+beforeEach(async()=>{vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','true');await clearStore('feedInventory');await clearStore('feedings');await clearStore('metadata');vi.stubGlobal('fetch',vi.fn(async(url,init)=>{if(init?.method)throw new Error('A read must not transmit or delete old history');if(String(url)==='/api/feedings/linked-sync')return Response.json(snapshot);if(String(url)==='/api/feed-inventory/record-sync')return Response.json(inventory);throw new Error('Unexpected request');}));});
+afterEach(()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();});
+const check=(rows:Awaited<ReturnType<typeof getFeedInventoryList>>)=>{const target=rows.filter(r=>r.feedName===current);expect(target).toHaveLength(3);expect(target.reduce((s,r)=>s+(r.transactionType==='入庫'?1:-1)*Number(r.quantity),0)).toBe(5);expect(target.reduce((s,r)=>s+(r.costing?.usedCost||0),0)).toBe(750);};
+it('an older trial browser with two previously confirmed records shows five total, while a fresh one shows three; the current feed agrees and no old data is silently deleted',async()=>{
+ await saveRecordPreservingTimestamps('feedInventory',{...tx('old-stock',old,'入庫','10','2026-12-24'),syncRecordId:'report-test-stock-in'});
+ await saveRecordPreservingTimestamps('feedInventory',{...tx('old-out',old,'出庫','2','2026-12-24'),syncRecordId:'report-test-stock-out'});
+ const older=await getFeedInventoryList();expect(older).toHaveLength(5);check(older);expect((await getAllRecords('feedInventory')).filter(r=>r.feedName===old)).toHaveLength(2);
+ await clearStore('feedInventory');await clearStore('feedings');const fresh=await getFeedInventoryList();expect(fresh).toHaveLength(3);check(fresh);
+ expect(vi.mocked(fetch).mock.calls.every(([,init])=>!init?.method)).toBe(true);
+});

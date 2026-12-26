@@ -6,6 +6,7 @@ import { VaccineForm } from './VaccineForm';
 import * as vaccineApi from '../services/vaccineApi';
 import * as expensesApi from '../services/expensesApi';
 import * as cattleApi from '../services/api';
+import * as scheduleApi from '../services/scheduleApi';
 import * as calfApi from '../services/calfApi';
 
 vi.mock('../components/CattlePicker', () => ({
@@ -52,6 +53,28 @@ describe('VaccineForm', () => {
 
     expect(alertSpy).toHaveBeenCalledWith('必須項目を入力してください');
     expect(createVaccine).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('予定の対象が一致する場合だけ接種記録を紐付ける（%s）', async (same) => {
+    vi.spyOn(cattleApi, 'getCattleList').mockResolvedValue([{ id: 1, earTag: '9130', name: 'はな' }, { id: 2, earTag: '9999', name: '別牛' }] as any);
+    vi.spyOn(scheduleApi, 'getSchedule').mockResolvedValue({ id: 5, status: '未完了', title: 'ワクチン接種', targetNumber: same ? '9130' : '9999' } as any);
+    const save = vi.spyOn(vaccineApi, 'createVaccine').mockResolvedValue({ id: 55 } as any);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/vaccines/new?targetNumber=9130&targetName=%E3%81%AF%E3%81%AA&plannedScheduleId=5&returnTo=/']}>
+      <Routes><Route path="/vaccines/new" element={<VaccineForm mode="create" />} /><Route path="/" element={<div>ホームに戻る</div>} /></Routes>
+    </MemoryRouter>);
+    await user.type(screen.getByLabelText('ワクチン名'), '試験用');
+    await user.type(screen.getByLabelText('接種日'), '2026-12-23');
+    await user.click(screen.getByRole('combobox', { name: /状態/ }));
+    await user.click(screen.getByRole('option', { name: '接種済み' }));
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    if (same) {
+      expect(await screen.findByText('ホームに戻る')).toBeInTheDocument();
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ sourceScheduleId: 'schedule:5', status: '接種済み' }));
+    } else {
+      expect(await screen.findByText(/予定の対象または作業内容が変わりました/)).toBeInTheDocument();
+      expect(save).not.toHaveBeenCalled();
+    }
   });
 
   it('接種済みで費用がある場合は接種日を必須にする', async () => {

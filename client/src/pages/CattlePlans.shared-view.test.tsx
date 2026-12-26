@@ -120,10 +120,10 @@ describe('shared breeding plans in real list and detail components', () => {
     expect(screen.getByText('理由：繁殖終了の検証')).toBeInTheDocument();
     expect(screen.getByText('種付履歴')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: '活動を登録' }));
-    expect(screen.queryByRole('link', { name: '発情・種付・移植' })).not.toBeInTheDocument();
+    for (const label of ['発情・種付・移植', '発情', '種付', '妊娠鑑定', '分娩']) expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '繁殖検診' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '治療・投薬' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: '投薬' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '治療' })).toBeInTheDocument();
+    for (const label of ['投薬', '去勢', '削蹄', '除角', 'ワクチン']) expect(screen.getByRole('link', { name: label })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '出荷・販売' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '死亡・廃用' })).toHaveAttribute('href', expect.stringContaining('/animal-lifecycle/new?'));
   });

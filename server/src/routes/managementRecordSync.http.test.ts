@@ -132,7 +132,8 @@ test('new feeding action sync is paid, farm-scoped and never adopts the old glob
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), []);
   await assert.rejects(fs.access(path.join(root, 'runtime', 'farms', farm, 'feeding-alert-actions-sync.json')), { code: 'ENOENT' });
-  assert.deepEqual(await (await call('/api/feeding-alert-actions')).json(), [{ id: 'global-or-unrelated-fixture', marker: 'must remain unchanged' }]);
+  // The old shared route must not reveal the fixture to any farm.
+  assert.equal((await call('/api/feeding-alert-actions')).status, 410);
 });
 
 test('feeding action HTTP forwards mandatory conditions, exact replay and tombstones without rewriting other ledgers', async () => {

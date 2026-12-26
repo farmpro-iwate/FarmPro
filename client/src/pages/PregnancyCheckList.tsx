@@ -1,3 +1,4 @@
+import { canRegisterPregnancyRecheck } from '../../../server/src/shared/pregnancyCheckHistory';
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
@@ -185,6 +186,7 @@ function PregnancyCard({ row }: { row: PregnancyRow }) {
           </Grid>
 
           {row.note && <Alert severity="info">{row.note}</Alert>}
+          {!row.lifecycleInactive&&canRegisterPregnancyRecheck(row)&&<Button component={RouterLink} to={`/pregnancy-checks/${row.id}/edit?recheck=1`} variant="contained">再鑑定を登録</Button>}
           <Button component={RouterLink} to={`/pregnancy-checks/${row.id}/edit`} variant="outlined">
             {checked || row.lifecycleInactive ? '鑑定内容を見る・修正' : '妊娠鑑定を入力'}
           </Button>
@@ -333,7 +335,7 @@ export function PregnancyCheckList() {
                 </TableCell>
                 <TableCell><Chip size="small" color={resultColor(result) as any} label={result} /></TableCell>
                 <TableCell>{value(row.expectedCalvingDate)}</TableCell>
-                <TableCell><Button component={RouterLink} to={`/pregnancy-checks/${row.id}/edit`} size="small">{checked || row.lifecycleInactive ? '見る・修正' : '入力'}</Button></TableCell>
+                <TableCell>{!row.lifecycleInactive&&canRegisterPregnancyRecheck(row)&&<Button component={RouterLink} to={`/pregnancy-checks/${row.id}/edit?recheck=1`} size="small">再鑑定を登録</Button>}<Button component={RouterLink} to={`/pregnancy-checks/${row.id}/edit`} size="small">{checked || row.lifecycleInactive ? '見る・修正' : '入力'}</Button></TableCell>
               </TableRow>;
             })}
           </TableBody></Table></CardContent></Card></Box>

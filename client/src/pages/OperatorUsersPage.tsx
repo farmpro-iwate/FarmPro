@@ -1,3 +1,5 @@
+import { OperatorUsageSummaryCard } from '../components/OperatorUsageSummaryCard';
+import { OperatorUsageRosterCard } from '../components/OperatorUsageRosterCard';
 import { useEffect, useState } from 'react';
 import {
   Alert,
@@ -67,6 +69,7 @@ export function OperatorUsersPage() {
   const [message, setMessage] = useState('');
   const [processingId, setProcessingId] = useState('');
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [usageRosterRevision, setUsageRosterRevision] = useState(0);
   const currentUserId = getStoredAuthUser()?.id || '';
   const [listView, setListView] = useState<'visible' | 'hidden' | 'all'>('visible');
   const visibility = useOperatorListVisibility(currentUserId);
@@ -250,6 +253,10 @@ export function OperatorUsersPage() {
 
       {!loading && !error && (
         <>
+          {currentUserId && <>
+            <OperatorUsageSummaryCard key={currentUserId+':'+usageRosterRevision} accountId={currentUserId} />
+            <OperatorUsageRosterCard key={currentUserId} accountId={currentUserId} users={users} onChanged={()=>setUsageRosterRevision(v=>v+1)} />
+          </>}
           <Card>
             <CardContent>
               <Stack direction="row" spacing={1.5} flexWrap="wrap" useFlexGap>

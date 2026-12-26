@@ -8,6 +8,12 @@ import AddIcon from '@mui/icons-material/Add';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { Schedule } from '../types/schedule';
 import { deleteSchedule, getScheduleList } from '../services/scheduleApi';
+import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
+import { projectProcedureCare } from '../../../server/src/shared/alertRules';
+import { procedureCareDestination } from '../utils/procedureCareDestination';
+import { scheduleDestination } from '../utils/scheduleDestination';
+import { getTreatmentList } from '../services/treatmentApi';
+import { getVaccineList } from '../services/vaccineApi';
 import { getCattleList } from '../services/api';
 import { getCalfList } from '../services/calfApi';
 import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
@@ -58,6 +64,9 @@ function buildExecuteUrl(item: Schedule): string {
 }
 
 export function ScheduleList() {
+  const [completionIds, setCompletionIds] = useState<Set<string>>(new Set());
+  const [ledger, setLedger] = useState<Parameters<typeof scheduleDestination>[1]>({ cattle: [], calves: [] });
+  const [procedurePlans,setProcedurePlans] = useState<{id:string;title:string;target:string;date:string;link:string}[]>([]);
   const [items, setItems] = useState<Schedule[]>([]);
   const [stoppedScheduleIds, setStoppedScheduleIds] = useState<Set<number>>(new Set());
   const [includeStopped, setIncludeStopped] = useState(false);
@@ -72,17 +81,29 @@ export function ScheduleList() {
   const load = async () => {
     setLoading(true);
     const unavailableAnimals: LifecycleAnimalKind[] = [];
-    const [scheduleItems, cattle, calves, snapshot] = await Promise.all([
+    const [scheduleItems, cattle, calves, snapshot, treatments, vaccines] = await Promise.all([
       getScheduleList(),
       getCattleList().catch(() => { unavailableAnimals.push('cattle'); return []; }),
       getCalfList().catch(() => { unavailableAnimals.push('calf'); return []; }),
       getCattlePlanSnapshot(),
+      getTreatmentList().catch(() => []),
+      getVaccineList().catch(() => []),
     ]);
-    setItems(scheduleItems);
+    
 
     const today = localCattlePlanToday();
     const ledger = { cattle, calves, unavailable: unavailableAnimals };
-    setStoppedScheduleIds(new Set(scheduleItems.filter(item => item.status !== '完了' &&
+    setLedger(ledger);
+    const completed = completedScheduleIds(scheduleItems, ledger, { treatments, vaccines, ...snapshot }, today);
+    setCompletionIds(completed);
+    const carePlans = [ ...treatments.map(row => ({row,vaccine:false})), ...vaccines.map(row => ({row,vaccine:true})) ].flatMap(({row,vaccine}) => {
+      if (isLifecycleAlertSuppressed(row,ledger,{asOf:today})) return [];
+      return projectProcedureCare(row,ledger,{treatments,vaccines},today,vaccine).filter(plan => plan.kind === 'health' || plan.days !== null && plan.days >= -7)
+        .map(plan => ({id:(vaccine?'v-':'t-')+row.id+'-'+plan.kind,title:plan.title,target:[row.targetNumber,row.targetName].filter(Boolean).join(' '),date:plan.days===null?'':plan.date,link:procedureCareDestination(row,ledger,plan.kind,vaccine,'/schedules')}));
+    });
+    setProcedurePlans(carePlans);
+    setItems(scheduleItems.map(item => completed.has(String(item.id)) ? { ...item, status: '完了' } : item));
+    setStoppedScheduleIds(new Set(scheduleItems.filter(item => isPendingSchedule(item) && !completed.has(String(item.id)) &&
       isLifecycleAlertSuppressed(item, ledger, { breeding: isBreedingLifecycleSchedule(item), asOf: today }),
     ).map(item => item.id)));
     const automaticPlans: Array<{ animal: Record<string, any>; summary: CattlePlanSummary }> = [];
@@ -214,6 +235,13 @@ export function ScheduleList() {
         </CardContent>
       </Card>
 
+      {procedurePlans.length > 0 && <Card variant="outlined"><CardContent><Stack spacing={1}>
+        <Typography variant="h6" fontWeight={800}>処置・接種記録から自動表示される予定</Typography>
+        {procedurePlans.map(plan => <Stack key={plan.id} direction={{xs:'column',sm:'row'}} alignItems={{sm:'center'}} spacing={1}>
+          <Box sx={{flexGrow:1}}><Typography fontWeight={700}>{plan.title}</Typography><Typography color="text.secondary">{plan.target}{plan.date ? '　'+plan.date : '　継続中'}</Typography></Box>
+          <Button component={RouterLink} to={plan.link} variant="outlined">開く</Button>
+        </Stack>)}
+      </Stack></CardContent></Card>}
       {searchOpen && (
         <Card>
           <CardContent sx={{ py: 1.5 }}>
@@ -234,6 +262,7 @@ export function ScheduleList() {
         </Card>
       )}
 
+      {completionIds.size > 0 && <Typography variant="body2" color="text.secondary">実施記録により完了した予定は元の予定を保持します。実施記録の訂正・削除で状態を再判定します。</Typography>}
       {stoppedScheduleIds.size > 0 && (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
           <Typography variant="body2" color="text.secondary">死亡・廃用により停止した予定は、履歴として確認できます。</Typography>
@@ -250,8 +279,8 @@ export function ScheduleList() {
               <Stack spacing={1} sx={{ display: { xs: 'flex', md: 'none' } }}>
                 {filteredItems.map((item) => {
                   const stopped = stoppedScheduleIds.has(item.id);
-                  const label = stopped ? '停止' : judgeSchedule(item.status, item.dueDate);
-                  const canExecute = Boolean(!stopped && item.synchronizationProgramId && item.status !== '完了');
+                  const label = stopped ? '停止' : isPendingSchedule(item) ? judgeSchedule(item.status, item.dueDate) : item.status;
+                  const canExecute = !stopped && isPendingSchedule(item) && Boolean(item.synchronizationProgramId || !scheduleDestination(item, ledger, '/schedules').includes('/edit?returnTo='));
                   return (
                     <Card key={item.id} variant="outlined">
                       <CardContent>
@@ -262,10 +291,10 @@ export function ScheduleList() {
                           </Stack>
                           <Typography><b>対象：</b>{item.targetName || '-'}{item.targetNumber ? ` (${item.targetNumber})` : ''}</Typography>
                           <Typography><b>予定日：</b>{item.dueDate}</Typography>
-                          <Typography color="text.secondary">{stopped ? '死亡・廃用により停止' : item.status === '完了' ? '完了済み' : `あと${daysUntil(item.dueDate)}日`}</Typography>
+                          <Typography color="text.secondary">{stopped ? '死亡・廃用により停止' : completionIds.has(String(item.id)) ? '実施記録により完了' : item.status === '完了' ? '完了済み' : !isPendingSchedule(item) ? item.status : `あと${daysUntil(item.dueDate)}日`}</Typography>
                           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
                             {canExecute && (
-                              <Button component={RouterLink} to={buildExecuteUrl(item)} variant="contained" startIcon={<PlayArrowIcon />} fullWidth>実施</Button>
+                              <Button component={RouterLink} to={item.synchronizationProgramId ? buildExecuteUrl(item) : scheduleDestination(item, ledger, '/schedules')} variant="contained" startIcon={<PlayArrowIcon />} fullWidth>実施</Button>
                             )}
                             <Button component={RouterLink} to={`/schedules/${item.id}/edit`} variant="outlined" startIcon={<EditIcon />} fullWidth>編集</Button>
                             <Button color="error" variant="outlined" startIcon={<DeleteIcon />} onClick={() => handleDelete(item)} fullWidth>削除</Button>
@@ -283,17 +312,17 @@ export function ScheduleList() {
                   <TableBody>
                     {filteredItems.map((item) => {
                       const stopped = stoppedScheduleIds.has(item.id);
-                      const label = stopped ? '停止' : judgeSchedule(item.status, item.dueDate);
-                      const canExecute = Boolean(!stopped && item.synchronizationProgramId && item.status !== '完了');
+                      const label = stopped ? '停止' : isPendingSchedule(item) ? judgeSchedule(item.status, item.dueDate) : item.status;
+                      const canExecute = !stopped && isPendingSchedule(item) && Boolean(item.synchronizationProgramId || !scheduleDestination(item, ledger, '/schedules').includes('/edit?returnTo='));
                       return (
                         <TableRow key={item.id}>
                           <TableCell>{item.scheduleType}</TableCell>
                           <TableCell>{item.title}</TableCell>
                           <TableCell>{item.targetName || '-'}{item.targetNumber && <><br /><Typography variant="caption" color="text.secondary">{item.targetNumber}</Typography></>}</TableCell>
-                          <TableCell>{item.dueDate}<br /><Typography variant="caption" color="text.secondary">{stopped ? '死亡・廃用により停止' : item.status === '完了' ? '完了済み' : `あと${daysUntil(item.dueDate)}日`}</Typography></TableCell>
+                          <TableCell>{item.dueDate}<br /><Typography variant="caption" color="text.secondary">{stopped ? '死亡・廃用により停止' : completionIds.has(String(item.id)) ? '実施記録により完了' : item.status === '完了' ? '完了済み' : !isPendingSchedule(item) ? item.status : `あと${daysUntil(item.dueDate)}日`}</Typography></TableCell>
                           <TableCell><Chip size="small" label={label} color={statusColor(label) as any} /></TableCell>
                           <TableCell align="right">
-                            {canExecute && <IconButton component={RouterLink} to={buildExecuteUrl(item)} color="primary"><PlayArrowIcon /></IconButton>}
+                            {canExecute && <IconButton component={RouterLink} to={item.synchronizationProgramId ? buildExecuteUrl(item) : scheduleDestination(item, ledger, '/schedules')} color="primary"><PlayArrowIcon /></IconButton>}
                             <IconButton component={RouterLink} to={`/schedules/${item.id}/edit`}><EditIcon /></IconButton>
                             <IconButton color="error" onClick={() => handleDelete(item)}><DeleteIcon /></IconButton>
                           </TableCell>

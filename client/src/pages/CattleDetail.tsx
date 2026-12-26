@@ -1,3 +1,5 @@
+import { getAnimalActivityItems } from '../utils/activityRegistration';
+import { pregnancyHistory } from '../../../server/src/shared/pregnancyCheckHistory';
 import { hasBreedingAnimalLink,resolveBoundBreedingCow } from '../services/breedingAnimalLink';
 import { resolveHistoryCalvingCow, resolveHistorySaleCow } from '../services/legacyHistoryAnimal';
 import { Fragment, useEffect, useMemo, useState } from 'react';
@@ -15,6 +17,7 @@ import { getCattlePlanSnapshot } from '../services/cattlePlanSnapshot';
 import { CattleBreedingPlanItems } from '../components/CattleBreedingPlanItems';
 import { localCattlePlanToday, planAnimalMatch, resolveCattleBreedingPlans, type CattlePlanSnapshot } from '../utils/cattleBreedingPlans';
 import { getVaccineList } from '../services/vaccineApi';
+import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
 import { getScheduleList } from '../services/scheduleApi';
 import { getTreatmentList } from '../services/treatmentApi';
 import { isTreatmentRecovered } from '../utils/treatmentRecovery';
@@ -294,7 +297,8 @@ export function CattleDetail() {
       const cycleDays = snapshot.cycleDays || 21;
       setBreedings(breedingData.map((row) => withEtHeatBasedSchedule(row, cycleDays)).filter((row) => hasBreedingAnimalLink(row) ? String(resolveBoundBreedingCow(row,cattleLedger)?.id ?? '')===String(selected.id) : sameCow(row, selected)));
       setVaccines((vaccineData as AnyRow[]).filter((row) => sameCow(row, selected)));
-      setSchedules((scheduleData as AnyRow[]).filter((row) => sameCow(row, selected)));
+      const completed = completedScheduleIds(scheduleData, { cattle: cattleLedger, calves: calfData }, { treatments: treatmentData.rows, vaccines: vaccineData, ...snapshot }, localCattlePlanToday());
+      setSchedules((scheduleData as AnyRow[]).filter((row) => sameCow(row, selected)).map(row => completed.has(String(row.id)) ? { ...row, status: '完了' } : row));
       const treatmentLedger = {
         cattle: [selected, ...cattleLedger.filter(row => String(row.id) !== String(selected.id))], calves: calfData,
       };
@@ -345,6 +349,8 @@ export function CattleDetail() {
       if (inseminationDate) items.push({ id: `insemination-${row.id}`, date: inseminationDate, category: '種付', title: '人工授精・種付', detail: common, to });
       const transferDate = dateOnly(row.transferDate || row.actualTransferDate);
       if (transferDate) items.push({ id: `transfer-${row.id}`, date: transferDate, category: '移植', title: '受精卵移植', detail: common, to });
+      for(const check of pregnancyHistory(row)) items.push({id:`pregnancy-${row.id}-${check.id||'initial'}`,date:check.date,category:'妊娠鑑定',
+        title:`結果：${check.result}（過去の鑑定）`, detail:value(check.note),to:`/pregnancy-checks/${row.id}/edit?returnTo=${encodeURIComponent(`/cattle/${id}`)}`});
       const pregnancyDate = dateOnly(row.pregnancyCheckDate || row.pregnancyDiagnosisDate);
       if (pregnancyDate) items.push({ id: `pregnancy-${row.id}`, date: pregnancyDate, category: '妊娠鑑定', title: `結果：${value(row.pregnancyResult)}`, detail: value(row.pregnancyMemo || row.note), to: `/pregnancy-checks/${row.id}/edit?returnTo=${encodeURIComponent(`/cattle/${id}`)}` });
     });
@@ -356,8 +362,8 @@ export function CattleDetail() {
       const date = dateOnly(row.treatmentDate);
       const medication = row.recordType === '投薬';
       const observation = row.recordType === '経過観察';
-      if (date) items.push({ id: `treatment-${row.id}`, date, category: medication ? '投薬' : observation ? '経過観察' : '治療',
-        title: medication ? '投薬を記録' : observation ? value(row.symptom || '経過・様子見を記録') : value(row.symptom || '治療記録'),
+      if (date) items.push({ id: `treatment-${row.id}`, date, category: row.recordType === '削蹄' ? '削蹄' : medication ? '投薬' : observation ? '経過観察' : '治療',
+        title: row.recordType === '削蹄' ? value(row.procedurePurpose || '削蹄') : medication ? '投薬を記録' : observation ? value(row.symptom || '経過・様子見を記録') : value(row.symptom || '治療記録'),
         detail: medication ? medicationHistoryDetail(row) : observation ? `経過：${value(row.progress)}　${value(row.note)}` : `薬剤：${value(row.medicine)}　経過：${value(row.progress)}`,
         to: treatmentHistoryEditPath(row, `/cattle/${cattle?.id || id}`) });
     });
@@ -665,7 +671,7 @@ export function CattleDetail() {
     sales.filter((row) => row.status === '出荷予定' && dateOnly(row.shippingPlanDate)).forEach((row) => actions.push({ id: `shipping-${row.id}`, title: '出荷予定', date: dateOnly(row.shippingPlanDate), note: row.marketName || row.buyer || row.reason || undefined }));
     schedules
       .filter(row => !isAnimalBreedingInactive(cattle) || !isBreedingLifecycleSchedule(row))
-      .filter((row) => row.status !== '完了' && dateOnly(row.dueDate))
+      .filter((row) => isPendingSchedule(row) && dateOnly(row.dueDate))
       .filter((row) => {
         const label = `${row.scheduleType || ''} ${row.title || ''}`;
         const dueDate = dateOnly(row.dueDate);
@@ -780,6 +786,7 @@ export function CattleDetail() {
         <Card variant="outlined"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}>
           <TreatmentHistoryPanel rows={treatments} returnTo={`/cattle/${cattle.id}`}
             createPath={canRegisterActivity ? `/treatments/new?${query}` : undefined}
+            hoofCreatePath={canRegisterActivity ? `/hoof-care/new?${query}` : undefined}
             loadError={treatmentLoadWarning ? '治療・投薬の一覧を読み込めませんでした。履歴がないわけではありません。画面を開き直して確認してください。' : undefined}
             canEdit={!isSold} canDeleteRecord={row => verifiedTreatmentIds.has(String(row.id))} onRecordDeleted={id => setTreatments(current => current.filter(row => String(row.id) !== id))} />
           {historyIdentityHoldCount > 0 && <Alert severity="warning" className="no-print">個体との紐付けが確認できない販売・分娩記録が{historyIdentityHoldCount}件あります。元の記録は各一覧に保持しています。</Alert>}
@@ -893,7 +900,10 @@ export function CattleDetail() {
               </CardContent>
             </Card>
           </Stack>
-          {showActivityChoices && <Card variant="outlined" className="no-print"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}><Typography fontWeight={900}>登録する活動を選んでください</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} useFlexGap flexWrap="wrap">{!breedingInactive && <><Button component={RouterLink} to={`/breedings/new?${query}`} variant="outlined">発情・種付・移植</Button><Button component={RouterLink} to={`/treatments/new?${breedingCheckQuery}`} variant="outlined">繁殖検診</Button><Button component={RouterLink} to={`/calvings/new?${query}`} variant="outlined">分娩</Button></>}<Button component={RouterLink} to={`/treatments/new?${query}`} variant="outlined">治療・投薬</Button><Button component={RouterLink} to={`/vaccines/new?${query}`} variant="outlined">ワクチン</Button><Button component={RouterLink} to={`/sales/new?${query}`} variant="outlined">出荷・販売</Button><Button component={RouterLink} to={`/animal-lifecycle/new?${lifecycleQuery}`} variant="outlined">死亡・廃用</Button></Stack></Stack></CardContent></Card>}
+          {showActivityChoices && <Card variant="outlined" className="no-print"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}><Typography fontWeight={900}>登録する活動を選んでください</Typography><Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} useFlexGap flexWrap="wrap">
+            {getAnimalActivityItems({ kind: 'cattle', id: cattle.id, number: cattle.earTag || '', name: cattle.name || '', isSold, isDeceased, breedingInactive }).map(item => <Button key={item.key} component={RouterLink} to={item.path} variant="outlined">{item.label}</Button>)}
+            {!breedingInactive && <Button component={RouterLink} to={`/treatments/new?${breedingCheckQuery}`} variant="outlined">繁殖検診</Button>}
+          </Stack></Stack></CardContent></Card>}
         </>}
         <Divider sx={{ my: 0.25 }} />
         <Typography variant="h5" fontWeight={900}>個体ストーリー</Typography>

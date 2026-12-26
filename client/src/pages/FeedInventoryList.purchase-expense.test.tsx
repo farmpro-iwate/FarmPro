@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -68,4 +68,36 @@ it('rechecks on foreground, shows retry only on failed reception and hides it on
   act(() => { window.dispatchEvent(new Event('focus')); });
   await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
   expect(screen.queryByRole('button', { name: '再確認' })).not.toBeInTheDocument();
+});
+
+
+it('在庫カードの入出庫は選択した飼料・単位を既存フォームへ引き継ぎ、修正は完全一致の履歴だけを表示する', async () => {
+  const user = userEvent.setup();
+  const base = { ...inventoryApi.emptyFeedInventoryInput, quantity:'2',
+    createdAt:'2026-12-01T00:00:00Z', updatedAt:'2026-12-01T00:00:00Z' };
+  const make = (id:string, feedName:string, unit:string, transactionDate:string, bagWeightKg='') =>
+    ({...base,id,feedName,unit,transactionDate,bagWeightKg});
+  vi.mocked(inventoryApi.getFeedInventoryList).mockResolvedValue([
+    make('kg','試験飼料 & A','kg','2026-12-05'),
+    make('bag','試験飼料 & A','袋','2026-12-04','20'),
+    make('roll','試験飼料 & A','ロール','2026-12-03'),
+    make('count','試験飼料 & A','個','2026-12-02'),
+    make('other','試験飼料 & A 補助','kg','2026-12-01'),
+  ]);
+  const create = vi.spyOn(inventoryApi,'createFeedInventory');
+  const update = vi.spyOn(inventoryApi,'updateFeedInventory');
+  render(<MemoryRouter><FeedInventoryList /></MemoryRouter>);
+  const link = await screen.findByRole('link',{name:'試験飼料 & A（kg）の入庫'});
+  const query = new URL(link.getAttribute('href')!, 'https://example.invalid').searchParams;
+  expect(Object.fromEntries(query)).toEqual({source:'inventory-card',feedName:'試験飼料 & A',unit:'kg',bagWeightKg:'20'});
+  const outbound = screen.getByRole('link',{name:'試験飼料 & A（ロール）の出庫'});
+  expect(new URL(outbound.getAttribute('href')!, 'https://example.invalid').searchParams.get('mode')).toBe('use');
+  await user.click(screen.getByRole('button',{name:'試験飼料 & A（kg）の修正'}));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getAllByRole('link').map(x=>x.getAttribute('href'))).toEqual(['/feed-inventory/kg/edit','/feed-inventory/bag/edit']);
+  await user.click(within(dialog).getByRole('button',{name:'閉じる'}));
+  await user.click(await screen.findByRole('button',{name:'試験飼料 & A（個）の修正'}));
+  expect(within(screen.getByRole('dialog')).getAllByRole('link').map(x=>x.getAttribute('href'))).toEqual(['/feed-inventory/count/edit']);
+  expect(create).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
 });

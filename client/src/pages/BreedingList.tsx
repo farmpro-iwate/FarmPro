@@ -105,7 +105,7 @@ function calvingRegistrationUrl(item: Breeding) {
 
 function pregnancyCheckAction(item: Breeding) {
   if (item.pregnancyResult === '再鑑定予定') {
-    return { label: '再鑑定', to: `/pregnancy-checks/${item.id}/edit?returnTo=${encodeURIComponent('/breedings')}` };
+    return { label: '再鑑定', to: `/pregnancy-checks/${item.id}/edit?returnTo=${encodeURIComponent('/breedings')}&recheck=1` };
   }
   if (currentStage(item) === '妊娠鑑定待ち') {
     return { label: '妊娠鑑定', to: `/pregnancy-checks/${item.id}/edit?returnTo=${encodeURIComponent('/breedings')}` };

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as repository from '../storage/repository';
 import type { StoredRecord, StoreName } from '../storage/types';
-import { createFeedInventory, emptyFeedInventoryInput, type FeedInventoryRecord } from './feedInventoryApi';
+import { createFeedInventory, confirmQrInventorySync, listPendingQrInventory, emptyFeedInventoryInput, type FeedInventoryRecord } from './feedInventoryApi';
 
 const session = vi.hoisted(() => ({
   user: { id: 'fixture-owner-a', farmId: 'fixture-document-farm-a' } as { id: string; farmId: string } | null,
@@ -143,5 +143,29 @@ describe('document import save ownership', () => {
     const saved = await pending;
     expect(acknowledgement).not.toHaveBeenCalled();
     await expectOriginalPending(saved);
+  });
+});
+
+describe('QR stock operation receipt',()=>{
+  it('keeps the operation ID on a lost acknowledgement and never creates a second stock row',async()=>{
+    const operation='d'.repeat(32);
+    vi.mocked(fetch).mockRejectedValue(new Error('offline'));
+    const first=await createFeedInventory(input,owner,operation);
+    expect(first.id).toBe('qr-'+operation);
+    expect(await listPendingQrInventory()).toHaveLength(1);
+    await expect(createFeedInventory(input,owner,'e'.repeat(32))).rejects.toThrow(/同期未確認/);
+    expect(await rowsForFarm(owner.farmId)).toHaveLength(1);
+    vi.mocked(fetch).mockImplementation(async (_url,init)=>{
+      if(init?.method==='PUT'){
+        expect(init.headers).toMatchObject({'If-None-Match':'*'});
+        return Response.json({...JSON.parse(String(init.body)),cloudUpdatedAt:'2026-11-01T12:00:00.000Z'});
+      }
+      return Response.json([]);
+    });
+    await confirmQrInventorySync(first.id,()=>{});
+    expect(await listPendingQrInventory()).toHaveLength(0);
+    const replay=await createFeedInventory(input,owner,operation);
+    expect(replay.id).toBe(first.id);
+    expect(await rowsForFarm(owner.farmId)).toHaveLength(1);
   });
 });

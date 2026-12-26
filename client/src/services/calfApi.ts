@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import { matchingPromotionSource, promotionSourceSyncId } from './animalPromotionIdentity';
 import { fetchSyncedCattleRecords } from './cattleRecordSyncApi';
 import { compatibleAnimalUid, sameAnimalUid, uniqueAnimalUid } from './animalUidIdentity';
@@ -939,11 +940,14 @@ async function withEffectiveCalfStatuses<T extends Calf>(rows: T[], context: Ani
   return rows.map(row => effectiveCalfStatus(row, sales));
 }
 
-export async function getCalfList() {
+export async function getCalfList(options: {requireCloudSync?: boolean} = {}) {
   return withAnimalSync('calves', async context => {
-    try { await pullCalfChangesFromCloud(context); }
+    try {
+      if (options.requireCloudSync && context.cloudEnabled && !context.token) throw new Error('ログインが必要です。');
+      await pullCalfChangesFromCloud(context); }
     catch (error) {
       assertAnimalSyncContext(context);
+      if (options.requireCloudSync) throw error;
       console.warn('子牛台帳のクラウド取り込みをスキップしました', error);
     }
     const records = await getAllRecords<StoredCalf>('calves');
@@ -1124,6 +1128,7 @@ export type CalfFeedingWeaningInput = Pick<CalfInput,
 >;
 
 export async function updateCalfFeedingWeaning(id: string, input: CalfFeedingWeaningInput) {
+  return observeUsageSave(async () => {
   if (input.weaningStatus === '離乳済み' && !input.weaningDate) {
     throw new Error('離乳済みにする場合は、実際の離乳日を入力してください。');
   }
@@ -1140,6 +1145,7 @@ export async function updateCalfFeedingWeaning(id: string, input: CalfFeedingWea
     milkEndDate: input.milkEndDate,
     motherSeparationDate: input.motherSeparationDate ?? '',
   }));
+  });
 }
 
 /** Lifecycle and the legacy calf status commit in the same source transaction. */

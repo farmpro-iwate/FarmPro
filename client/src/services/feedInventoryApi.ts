@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import { sumPortableFeedCosts, type FeedIdentityAnimal } from './feedAllocationIdentity';
 ﻿import {
   deleteRecord,
@@ -11,6 +12,7 @@ import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import type { FarmTaxRate } from '../types/settings';
 import { getAuthToken, getStoredAuthUser } from './authClient';
+import { linkedFeedingEnabled, isManagedLinkedFeeding, linkedFeedingOwner, receiveLinkedFeedings, isLinkedFreeDelete, allocateLinkedFeeding, repriceLinkedFeeding } from './linkedFeedingCommit';
 import {
   allocateByWeight,
   calculateMovingAverageCost,
@@ -62,6 +64,8 @@ type SyncedFeedInventoryRecord = FeedInventoryRecord & {
   cloudUpdatedAt?: string;
   cloudSyncPending?: boolean;
   deletedAt?: string;
+  pairOperation?: string;
+  pairFeedingId?: string;
 };
 
 type CloudFeedInventoryRecord = Omit<Partial<SyncedFeedInventoryRecord>, 'id'> & {
@@ -159,7 +163,7 @@ async function readSyncError(response: Response) {
 async function syncFeedInventoryRecordToCloud(
   record: SyncedFeedInventoryRecord,
 ): Promise<CloudFeedInventoryRecord | null> {
-  if (!shouldUseCloudSync()) return null;
+  if (isManagedLinkedFeeding(record) || !shouldUseCloudSync()) return null;
 
   const token = getAuthToken();
   if (!token) return null;
@@ -172,6 +176,7 @@ async function syncFeedInventoryRecordToCloud(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...(record.id.startsWith('qr-') && !record.cloudUpdatedAt ? {'If-None-Match':'*'} : {}),
       },
       body: JSON.stringify({ ...record, id: syncRecordId, syncRecordId }),
     },
@@ -226,7 +231,7 @@ async function syncFeedInventoryAfterLocalSave(record: SyncedFeedInventoryRecord
 
 export async function syncLinkedFeedInventoryRecord(id: string): Promise<void> {
   const record = await getRecordById<SyncedFeedInventoryRecord>('feedInventory', id);
-  if (!record) return;
+  if (!record || isManagedLinkedFeeding(record)) return;
   await syncFeedInventoryAfterLocalSave(record);
 }
 
@@ -291,6 +296,8 @@ async function pullFeedInventoryChangesFromCloud() {
     }
   };
   assertOwner();
+  if (linkedFeedingEnabled()) await receiveLinkedFeedings(linkedFeedingOwner());
+  assertOwner();
 
   const response = await fetch('/api/feed-inventory/record-sync', {
     headers: { Authorization: `Bearer ${token}` },
@@ -302,6 +309,8 @@ async function pullFeedInventoryChangesFromCloud() {
   const cloudRecords = await response.json() as CloudFeedInventoryRecord[];
   assertOwner();
   if (!Array.isArray(cloudRecords)) throw new Error('飼料在庫の同期データを確認できません。');
+  if (!linkedFeedingEnabled() && cloudRecords.some(isManagedLinkedFeeding)) await receiveLinkedFeedings(linkedFeedingOwner());
+  assertOwner();
   const remoteIds = new Set<string>();
   for (const row of cloudRecords) {
     if (!row || typeof row.id !== 'string' || !row.id.trim() || remoteIds.has(row.id.trim())) {
@@ -315,9 +324,11 @@ async function pullFeedInventoryChangesFromCloud() {
   const database = await openFarmProDatabase();
   assertOwner();
   return new Promise<number>((resolve, reject) => {
-    const transaction = database.transaction('feedInventory', 'readwrite');
+    const transaction = database.transaction(['feedInventory','metadata'], 'readwrite');
     const store = transaction.objectStore('feedInventory');
     const request = store.getAll() as IDBRequest<SyncedFeedInventoryRecord[]>;
+    const meta=transaction.objectStore('metadata').getAll();
+    let completed=0;
     let applied = 0;
     let failure: unknown;
     transaction.oncomplete = () => {
@@ -327,9 +338,11 @@ async function pullFeedInventoryChangesFromCloud() {
     transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('飼料在庫の取り込みを中止しました。'));
     transaction.onerror = () => { failure ??= transaction.error; };
 
-    request.onsuccess = () => {
+    const receive = () => {
       try {
+        if(++completed!==2)return;
         assertOwner();
+        const protectedIds=new Set(meta.result.filter(isLinkedFreeDelete).map(row=>row.inventorySyncId));
         const localBySyncId = new Map<string, SyncedFeedInventoryRecord>();
         const occupied = new Set(request.result.map(row => String(row.id)));
         for (const row of request.result) {
@@ -341,8 +354,10 @@ async function pullFeedInventoryChangesFromCloud() {
         }
 
         for (const cloud of cloudRecords) {
+          if (protectedIds.has(cloud.id) || isManagedLinkedFeeding(cloud)) continue;
           const syncId = cloud.id.trim();
           const local = localBySyncId.get(syncId);
+          if (isManagedLinkedFeeding(local)) continue;
           if (local && (local.cloudSyncPending || !cloudRecordIsNewer(cloud, local))) continue;
           if (cloud.deletedAt) {
             if (local) { store.delete(local.id); applied += 1; }
@@ -366,6 +381,7 @@ async function pullFeedInventoryChangesFromCloud() {
         transaction.abort();
       }
     };
+    request.onsuccess=receive;meta.onsuccess=receive;
   });
 }
 
@@ -403,7 +419,7 @@ async function normalizeLegacyManualCostingRecords() {
 
   for (const record of records) {
     // A paid read must not turn an unconfirmed Free edit into an upload.
-    if (shouldUseCloudSync() && record.cloudSyncPending === true) {
+    if ((isManagedLinkedFeeding(record)) || (shouldUseCloudSync() && record.cloudSyncPending === true)) {
       normalized.push(record);
       continue;
     }
@@ -458,24 +474,32 @@ function recalculateCostingToAverage(costing: FeedCostingSnapshot, averageUnitCo
   };
 }
 
-async function reconcileTaxAdjustedOutboundCosts(records: SyncedFeedInventoryRecord[]) {
+async function reconcileTaxAdjustedOutboundCosts(records: SyncedFeedInventoryRecord[], onIncomplete?:(message:string)=>void) {
   const hasTaxExcludedPurchase = new Set(
     records
       .filter((row) => row.transactionType === '入庫' && Number(row.taxExcludedPrice || 0) > 0)
       .map((row) => row.feedName.trim()),
   );
-  if (hasTaxExcludedPurchase.size === 0) return records;
+  if (hasTaxExcludedPurchase.size === 0 && !records.some(row=>isManagedLinkedFeeding(row))) return records;
 
-  const ordered = [...records].sort(compareFeedRows);
+  const protect = linkedFeedingEnabled() || records.some(isManagedLinkedFeeding);
+  const ordered = [...records].sort((a,b)=>compareFeedRows(a,b) ||
+    (protect?String(a.syncRecordId||'feed-inventory:'+a.id).localeCompare(String(b.syncRecordId||'feed-inventory:'+b.id)):0));
   const working: SyncedFeedInventoryRecord[] = [];
   const changed = new Map<string, SyncedFeedInventoryRecord>();
+  const blocked = new Set<string>();
+  const block=(name:string)=>{blocked.add(name);};
 
   for (const record of ordered) {
+    const name=record.feedName.trim();
+    if(protect&&blocked.has(name)){working.push(record);continue;}
+    if(protect&&shouldUseCloudSync()&&record.cloudSyncPending){block(name);working.push(record);continue;}
     if (
+      (isManagedLinkedFeeding(record) && !shouldUseCloudSync()) ||
       (shouldUseCloudSync() && record.cloudSyncPending === true) ||
       record.transactionType !== '出庫' ||
       !record.costing ||
-      !hasTaxExcludedPurchase.has(record.feedName.trim())
+      (!hasTaxExcludedPurchase.has(record.feedName.trim()) && !(isManagedLinkedFeeding(record)))
     ) {
       working.push(record);
       continue;
@@ -494,14 +518,16 @@ async function reconcileTaxAdjustedOutboundCosts(records: SyncedFeedInventoryRec
       record.transactionDate,
     );
     if (movingAverage.averageUnitCost <= 0) {
+      if(isManagedLinkedFeeding(record)&&shouldUseCloudSync())block(name);
       working.push(record);
       continue;
     }
 
     const expectedUsedCost = record.costing.usedQuantity * movingAverage.averageUnitCost;
+    const managed=isManagedLinkedFeeding(record);
     const alreadyCorrect =
-      Math.abs(Number(record.costing.averageUnitCost || 0) - movingAverage.averageUnitCost) < 0.005 &&
-      Math.abs(Number(record.costing.usedCost || 0) - expectedUsedCost) < 0.5;
+      Math.abs(Number(record.costing.averageUnitCost || 0) - movingAverage.averageUnitCost) < (managed?0.000001:0.005) &&
+      Math.abs(Number(record.costing.usedCost || 0) - expectedUsedCost) < (managed?0.000001:0.5);
 
     if (alreadyCorrect) {
       working.push(record);
@@ -509,6 +535,17 @@ async function reconcileTaxAdjustedOutboundCosts(records: SyncedFeedInventoryRec
     }
 
     const costing = recalculateCostingToAverage(record.costing, movingAverage.averageUnitCost);
+    if(isManagedLinkedFeeding(record)){
+      // A local-only or pending stock change cannot authorize a derived cloud mutation.
+      if(working.some(row=>row.feedName.trim()===record.feedName.trim() && (row.cloudSyncPending || !row.cloudUpdatedAt))){
+        block(name);working.push(record);continue;
+      }
+      try{
+        const saved=await repriceLinkedFeeding(linkedFeedingOwner(),record,costing) as SyncedFeedInventoryRecord;
+        changed.set(saved.id,saved);working.push(saved);
+      }catch(error){console.warn('給与連動原価の再計算を確認できませんでした。',error);block(name);working.push(record);}
+      continue;
+    }
     const saved = await saveRecord<SyncedFeedInventoryRecord>('feedInventory', {
       ...record,
       unitPrice: String(movingAverage.averageUnitCost),
@@ -523,6 +560,7 @@ async function reconcileTaxAdjustedOutboundCosts(records: SyncedFeedInventoryRec
     working.push(saved);
   }
 
+  if(blocked.size)onIncomplete?.('飼料の原価再計算が確認待ちです。同期状況を確認してから再表示してください。');
   return records.map((record) => changed.get(record.id) || record);
 }
 
@@ -562,8 +600,12 @@ export async function getFeedInventoryList(onReceiveError?: (message: string) =>
     return getAllRecords<SyncedFeedInventoryRecord>('feedInventory');
   }
 
+  if((await getAllRecords('metadata')).some(isLinkedFreeDelete)){
+    onReceiveError?.('Free期間に削除した給与の確認が必要です。飼料給与一覧で確認するまで、連動原価の再計算を保留します。');
+    return getAllRecords<SyncedFeedInventoryRecord>('feedInventory');
+  }
   const normalized = await normalizeLegacyManualCostingRecords();
-  return reconcileTaxAdjustedOutboundCosts(normalized);
+  return reconcileTaxAdjustedOutboundCosts(normalized,onReceiveError);
 }
 
 export async function getAnimalFeedCostTotal(
@@ -574,7 +616,9 @@ export async function getAnimalFeedCostTotal(
   const targetId = String(animalId || '').trim();
   if (!targetId) return 0;
 
-  const records = await getFeedInventoryList();
+  let incomplete='';
+  const records = await getFeedInventoryList(message=>{incomplete=message;});
+  if((linkedFeedingEnabled()||records.some(isManagedLinkedFeeding))&&incomplete)throw new Error(incomplete);
   // Keep the original device-only Free calculation unchanged. Records with
   // cloud history remain protected even after a downgrade to Free.
   const portable = shouldUseCloudSync() || records.some(row => {
@@ -616,7 +660,7 @@ export async function getFeedInventory(
     throw new Error('飼料在庫記録を取得できませんでした。');
   }
 
-  if (shouldUseCloudSync() && record.cloudSyncPending === true) return record;
+  if ((isManagedLinkedFeeding(record)) || (shouldUseCloudSync() && record.cloudSyncPending === true)) return record;
   const costing = normalizeLegacyManualCosting(record.costing);
   if (costing === record.costing) return record;
 
@@ -634,7 +678,9 @@ export async function getFeedInventory(
 export async function createFeedInventory(
   input: FeedInventoryInput,
   expectedOwner?: { farmId: string; userId: string },
+  operationId?: string,
 ): Promise<FeedInventoryRecord> {
+  return observeUsageSave(async () => {
   let requireOwner: (() => void) | undefined;
   if (expectedOwner) {
     const { farmId, userId } = expectedOwner;
@@ -648,27 +694,81 @@ export async function createFeedInventory(
     requireOwner();
   }
   const now = new Date().toISOString();
-  const id = createLocalRecordId();
-
-  const saved = await saveRecord<SyncedFeedInventoryRecord>('feedInventory', {
-    id,
-    ...input,
-    syncRecordId: `feed-inventory:${id}`,
-    cloudSyncPending: shouldUseCloudSync(),
-    createdAt: now,
-    updatedAt: now,
-  });
+  const id = operationId ? 'qr-' + operationId : createLocalRecordId();
+  const initial: SyncedFeedInventoryRecord = {
+    id, ...input, syncRecordId: `feed-inventory:${id}`,
+    cloudSyncPending: shouldUseCloudSync(), createdAt:now, updatedAt:now,
+  };
+  let saved: SyncedFeedInventoryRecord;
+  if (operationId) {
+    if (!expectedOwner || !/^[a-f0-9]{32}$/.test(operationId)) throw new Error('QR登録情報が不正です。');
+    const database=await openFarmProDatabase();
+    requireOwner?.();
+    saved=await new Promise<SyncedFeedInventoryRecord>((resolve,reject)=>{
+      const transaction=database.transaction('feedInventory','readwrite'), store=transaction.objectStore('feedInventory');
+      let failure:unknown, result=initial;
+      transaction.oncomplete=()=>resolve(result);
+      transaction.onabort=()=>reject(failure ?? transaction.error);
+      const req=store.getAll() as IDBRequest<SyncedFeedInventoryRecord[]>;
+      req.onsuccess=()=>{
+        try {
+          requireOwner?.();
+          const receipt=req.result.find(r=>r.id===id);
+          if (receipt) {
+            if (receipt.deletedAt || receipt.feedName!==input.feedName || receipt.quantity!==input.quantity ||
+                receipt.unit!==input.unit || receipt.transactionType!==input.transactionType || receipt.transactionDate!==input.transactionDate)
+              throw new Error('このQR登録は既に処理されています。在庫一覧で確認してください。');
+            result=receipt;return;
+          }
+          if(req.result.some(r=>r.cloudSyncPending && r.id.startsWith('qr-')))
+            throw new Error('同期未確認のQR登録があります。既存記録の同期を確認してから登録してください。');
+          store.add(initial);
+        } catch(err){failure=err;transaction.abort();}
+      };
+    });
+    if(!saved.cloudSyncPending) return saved;
+  } else {
+    saved=await saveRecord<SyncedFeedInventoryRecord>('feedInventory',initial);
+  }
 
   // An account change after the local save must leave this record pending in
   // its original farm instead of sending or acknowledging it for another one.
   await syncFeedInventoryAfterLocalSave(saved, requireOwner);
   return saved;
+  });
+}
+
+/** Confirm an existing receipt without creating another inventory row. */
+export async function confirmQrInventorySync(id: string, requireOwner: () => void) {
+  requireOwner();
+  let record = await getRecordById<SyncedFeedInventoryRecord>('feedInventory', id);
+  requireOwner();
+  if (!record || record.deletedAt || !shouldUseCloudSync()) throw new Error('QR登録の保存先を確認できません。');
+  if (record.cloudSyncPending) {
+    // Receive first: a previous request may have committed before the response was lost.
+    await pullFeedInventoryChangesFromCloud();
+    requireOwner();
+    record = await getRecordById<SyncedFeedInventoryRecord>('feedInventory', id);
+    requireOwner();
+    if (!record || record.deletedAt) throw new Error('QR登録の同期先を確認できません。');
+    if (record.cloudSyncPending) await syncFeedInventoryAfterLocalSave(record, requireOwner);
+  }
+  requireOwner();
+  const receipt = await getRecordById<SyncedFeedInventoryRecord>('feedInventory', id);
+  requireOwner();
+  if (!receipt || receipt.deletedAt || receipt.cloudSyncPending || !receipt.cloudUpdatedAt)
+    throw new Error('端末に保存済みです。再登録せず、「同期を再確認」を押してください。');
+}
+
+export async function listPendingQrInventory() {
+  return (await getAllRecords<SyncedFeedInventoryRecord>('feedInventory')).filter(r=>r.id.startsWith('qr-') && r.cloudSyncPending && !r.deletedAt);
 }
 
 export async function updateFeedInventory(
   id: string,
   input: FeedInventoryInput,
 ): Promise<FeedInventoryRecord> {
+  return observeUsageSave(async () => {
   const existing = await getRecordById<SyncedFeedInventoryRecord>(
     'feedInventory',
     id,
@@ -678,6 +778,7 @@ export async function updateFeedInventory(
     throw new Error('飼料在庫記録を更新できませんでした。');
   }
 
+  if (isManagedLinkedFeeding(existing)) throw new Error('連動した給与記録の編集から変更してください。');
   const saved = await saveRecord<SyncedFeedInventoryRecord>('feedInventory', {
     ...existing,
     ...input,
@@ -690,12 +791,14 @@ export async function updateFeedInventory(
 
   await syncFeedInventoryAfterLocalSave(saved);
   return saved;
+  });
 }
 
 export async function updateFeedInventoryCosting(
   id: string,
   costing: FeedCostingSnapshot,
 ): Promise<FeedInventoryRecord> {
+  return observeUsageSave(async () => {
   const existing = await getRecordById<SyncedFeedInventoryRecord>(
     'feedInventory',
     id,
@@ -705,6 +808,10 @@ export async function updateFeedInventoryCosting(
     throw new Error('原価按分を更新できませんでした。');
   }
 
+  if (isManagedLinkedFeeding(existing)) {
+    if (!shouldUseCloudSync() || !getAuthToken()) throw new Error('連動済み原価の変更にはクラウドの確認が必要です。');
+    return await allocateLinkedFeeding(linkedFeedingOwner(),id,costing,existing) as SyncedFeedInventoryRecord;
+  }
   const saved = await saveRecord<SyncedFeedInventoryRecord>('feedInventory', {
     ...existing,
     costing,
@@ -716,6 +823,7 @@ export async function updateFeedInventoryCosting(
 
   await syncFeedInventoryAfterLocalSave(saved);
   return saved;
+  });
 }
 
 export async function deleteFeedInventory(
@@ -725,6 +833,7 @@ export async function deleteFeedInventory(
     'feedInventory',
     id,
   );
+  if (isManagedLinkedFeeding(current)) throw new Error('連動した給与記録の削除から変更してください。');
   const syncRecordId = current?.syncRecordId || `feed-inventory:${id}`;
 
   await deleteRecord('feedInventory', id);
@@ -737,4 +846,57 @@ export async function deleteFeedInventory(
       error,
     );
   }
+}
+
+export function stocktakeLedgerVersion(rows: FeedInventoryRecord[], feedName: string, monthEnd: string) {
+  return (rows as SyncedFeedInventoryRecord[]).filter(r=>!r.deletedAt && r.feedName.trim()===feedName && r.transactionDate<=monthEnd)
+    .map(r=>({id:r.syncRecordId || 'feed-inventory:'+r.id, revision:r.cloudUpdatedAt || r.updatedAt})).sort((a,b)=>a.id.localeCompare(b.id));
+}
+
+export function prepareStocktakeCommit(inputs: FeedInventoryInput[], rows: FeedInventoryRecord[], feedName:string, monthEnd:string, unit:string, actual:number) {
+  const operationId = Array.from(crypto.getRandomValues(new Uint8Array(16)), v=>v.toString(16).padStart(2,'0')).join('');
+  if ((rows as SyncedFeedInventoryRecord[]).some(r=>r.cloudSyncPending)) throw new Error('同期未確認の在庫記録があります。棚卸を確定できません。');
+  const now = new Date().toISOString();
+  return {operationId,feedName,monthEnd,unit,actual,expected:stocktakeLedgerVersion(rows,feedName,monthEnd),
+    rows:inputs.map(input=>({...input,id:'feed-inventory:stocktake-'+operationId+'-'+input.costing?.targetType,createdAt:now,updatedAt:now}))};
+}
+
+export async function commitStocktake(batch: ReturnType<typeof prepareStocktakeCommit>, requireOwner:()=>void) {
+  requireOwner();
+  if (shouldUseCloudSync()) {
+    const token = getAuthToken();
+    if (!token) throw new Error('ログインを確認してください。');
+    const response = await fetch('/api/feed-inventory/stocktake-commit',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(batch)});
+    requireOwner();
+    if (!response.ok) throw new Error(await readSyncError(response));
+    await pullFeedInventoryChangesFromCloud();
+    requireOwner();
+    const local = await getAllRecords<SyncedFeedInventoryRecord>('feedInventory');
+    requireOwner();
+    if (!batch.rows.every(r=>local.some(l=>l.syncRecordId===r.id && !l.cloudSyncPending && l.cloudUpdatedAt)))
+      throw new Error('棚卸の保存結果を確認できません。同じ確定処理を再試行してください。');
+    return;
+  }
+  // Free uses one IndexedDB transaction, never a per-group save loop.
+  const database = await openFarmProDatabase();
+  requireOwner();
+  await new Promise<void>((resolve,reject)=>{
+    const transaction=database.transaction('feedInventory','readwrite'), store=transaction.objectStore('feedInventory');
+    let failure: unknown;
+    transaction.oncomplete=()=>resolve();
+    transaction.onabort=()=>reject(failure ?? transaction.error ?? new Error('棚卸を保存できません。'));
+    const req=store.getAll() as IDBRequest<SyncedFeedInventoryRecord[]>;
+    req.onsuccess=()=>{
+      try {
+        requireOwner();
+        const saved=batch.rows.map(r=>({...r,id:r.id.slice('feed-inventory:'.length),syncRecordId:r.id,cloudSyncPending:false}));
+        const existing=saved.filter(r=>req.result.some(l=>l.id===r.id));
+        if (existing.length===saved.length && existing.every(r=>req.result.some(l=>l.id===r.id && l.updatedAt===r.updatedAt))) return;
+        if (existing.length || JSON.stringify(stocktakeLedgerVersion(req.result,batch.feedName,batch.monthEnd))!==JSON.stringify(batch.expected))
+          throw new Error('帳簿在庫が変更されました。確認し直してください。');
+        for(const row of saved) store.add(row);
+      } catch(err){failure=err;transaction.abort();}
+    };
+  });
+  requireOwner();
 }

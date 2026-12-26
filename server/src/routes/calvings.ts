@@ -1,3 +1,4 @@
+import { rejectUnscopedLegacyRecord } from './rejectUnscopedLegacyRecord';
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -202,12 +203,12 @@ function isDuplicateCalf(calves: CalfRecord[], record: CalvingRecord) {
   });
 }
 
-calvingsRouter.get('/', (_req, res) => {
+calvingsRouter.get('/', rejectUnscopedLegacyRecord, (_req, res) => {
   const records = readRecords();
   res.json(records.map(withComputedFields));
 });
 
-calvingsRouter.get('/summary', (_req, res) => {
+calvingsRouter.get('/summary', rejectUnscopedLegacyRecord, (_req, res) => {
   const records = readRecords().map((record) => ({
     ...record,
     calvingResult: normalizeCalvingResult(record.calvingResult)
@@ -280,7 +281,7 @@ calvingsRouter.delete('/record-sync/:id', async (req, res) => {
   }
 });
 
-calvingsRouter.post('/:id/register-calf', (req, res) => {
+calvingsRouter.post('/:id/register-calf', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const index = records.findIndex((item) => item.id === req.params.id);
 
@@ -340,7 +341,7 @@ calvingsRouter.post('/:id/register-calf', (req, res) => {
   });
 });
 
-calvingsRouter.get('/:id', (req, res) => {
+calvingsRouter.get('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const record = records.find((item) => item.id === req.params.id);
 
@@ -352,7 +353,7 @@ calvingsRouter.get('/:id', (req, res) => {
   res.json(withComputedFields(record));
 });
 
-calvingsRouter.post('/', (req, res) => {
+calvingsRouter.post('/', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const record = normalizeRecord(req.body || {});
 
@@ -362,7 +363,7 @@ calvingsRouter.post('/', (req, res) => {
   res.status(201).json(withComputedFields(record));
 });
 
-calvingsRouter.put('/:id', (req, res) => {
+calvingsRouter.put('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const index = records.findIndex((item) => item.id === req.params.id);
 
@@ -384,7 +385,7 @@ calvingsRouter.put('/:id', (req, res) => {
   res.json(withComputedFields(updated));
 });
 
-calvingsRouter.delete('/:id', (req, res) => {
+calvingsRouter.delete('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const exists = records.some((item) => item.id === req.params.id);
 

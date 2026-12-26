@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import {bindCalvingMother,retainCalvingLinks,hasCalvingMotherLink,hasCalvingChildLink,hasPortableCalving,resolveCalvingMother,resolveCalvingChild,portableCalvingWire} from './calvingAnimalLink';
 import { hasBreedingAnimalLink,resolveBoundBreedingCow } from './breedingAnimalLink';
 import {
@@ -27,6 +28,7 @@ import type { StoredRecord } from '../storage/types';
 export type CalvingRecord = {
   id?: string;
   cowId?: string;
+  sourceScheduleId?: string;
   cattleId?: string;
   targetAnimalUid?:string;
   targetAnimalSyncId?:string;
@@ -413,6 +415,7 @@ export async function fetchCalving(id: string) {
 }
 
 export async function createCalving(record: CalvingRecord) {
+  return observeUsageSave(async () => {
   const context = calvingSyncContext();
   let normalized = protectFreeCalvingEdit(normalizeRecord(record), getFarmProPlan(context.plan).multiDeviceSync);
   if(hasCalvingChildLink(record)||record.parentageAtCalving)throw new Error('新規分娩に既存の産子リンクを指定できません。');
@@ -506,9 +509,11 @@ export async function createCalving(record: CalvingRecord) {
   ]);
   await waitForTransaction(transaction);
   return withComputedFields(await syncSavedCalvingIfEnabled(linkedCalving, context));
+  });
 }
 
 export async function updateCalving(id: string, record: CalvingRecord) {
+  return observeUsageSave(async () => {
   return withCalvingSync(async (context) => {
     const existing = await getRecordById<StoredCalvingRecord>('calvings', id);
     assertCalvingSyncContext(context);
@@ -521,6 +526,7 @@ export async function updateCalving(id: string, record: CalvingRecord) {
     const acknowledged = await syncSavedCalvingIfEnabled(saved, context);
     assertCalvingSyncContext(context);
     return withComputedFields(acknowledged);
+  });
   });
 }
 

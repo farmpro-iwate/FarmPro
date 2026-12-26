@@ -1,3 +1,4 @@
+import {observeUsageSave} from './usageAnalyticsTracking';
 import type { ActivityRecord, ActivityRecordInput } from '../types/activityRecord';
 import { createFeedingFatteningSync } from './feedingFatteningSync';
 
@@ -46,8 +47,8 @@ export const getActivityRecords = sync.list;
 export const getActivityRecord = sync.get;
 export const deleteActivityRecord = sync.remove;
 export async function createActivityRecord(input: ActivityRecordInput): Promise<ActivityRecord> {
-  return sync.create(normalizeInput(input));
+  return observeUsageSave(() => sync.create(normalizeInput(input)));
 }
 export async function updateActivityRecord(id: string, input: ActivityRecordInput): Promise<ActivityRecord> {
-  return sync.update(id, normalizeInput(input));
+  return observeUsageSave(() => sync.update(id, normalizeInput(input)));
 }

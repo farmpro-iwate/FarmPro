@@ -1,20 +1,30 @@
 import { Router } from 'express';
-import fs from 'fs';
-import path from 'path';
 import { listLiveFeedingAlertActions } from '../managementRecordSyncStore';
+import { listSyncedCattleRecords } from '../cattleRecordSyncStore';
+import { listSyncedCalves } from '../calfSyncStore';
+import { listStoredBreedings } from '../breedingStore';
+import { listSyncedVaccines } from '../vaccineSyncStore';
+import { listSyncedTreatments } from '../treatmentSyncStore';
+import { listSyncedSchedules } from '../scheduleSyncStore';
+import { listSyncedSales } from '../salesSyncStore';
+import { listSyncedExpenses } from '../expenseSyncStore';
+import { listSyncedFeedings } from '../feedingSyncStore';
+import { listSyncedFeedInventory } from '../feedInventorySyncStore';
+import { listSyncedFeedingGuide } from '../feedingGuideSyncStore';
 
 export const reportsRouter = Router();
 
-function readJsonFile<T>(fileName: string, fallback: T): T {
-  try {
-    const dataPath = path.join(process.cwd(), 'src', 'data', fileName);
-    if (!fs.existsSync(dataPath)) return fallback;
+// Use the same farm-scoped ledgers as the record-sync endpoints. Do not
+// resurrect deleted rows or read shared legacy files for a farm's report.
+function live<T extends { deletedAt?: string }>(rows: T[]): T[] {
+  if (!Array.isArray(rows)) throw new Error('INVALID_REPORT_SOURCE');
+  return rows.filter(row => !row.deletedAt);
+}
 
-    const raw = fs.readFileSync(dataPath, 'utf-8');
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
+function amount(value: unknown): number {
+  const n = Number(String(value ?? '').replace(/,/g, ''));
+  if (!Number.isFinite(n)) throw new Error('INVALID_REPORT_AMOUNT');
+  return n;
 }
 
 function currentMonthText() {
@@ -156,10 +166,7 @@ function calcFeedingAlertActionDueAlerts(actions: any[]) {
   };
 }
 
-function calcFeedingAlertsSummary() {
-  const calves = readJsonFile<any[]>('calves.json', []);
-  const feedings = readJsonFile<any[]>('feedings.json', []);
-  const guides = readJsonFile<any[]>('feedingGuide.json', []);
+function calcFeedingAlertsSummary(calves: any[], feedings: any[], guides: any[]) {
 
   function toNumber(value: unknown) {
     if (value === null || value === undefined || value === '') return 0;
@@ -322,70 +329,68 @@ function calcFeedingAlertsSummary() {
 
 reportsRouter.get('/summary', async (_req, res) => {
   if (!res.locals.authUser) { res.status(401).json({ message: 'ログインが必要です。' }); return; }
-  let feedingAlertActions;
-  try { feedingAlertActions = await listLiveFeedingAlertActions(); }
-  catch { res.status(500).json({ message: '給与アラート対応記録の集計を取得できませんでした。' }); return; }
-  const cattle = readJsonFile<any[]>('cattle.json', []);
-  const calves = readJsonFile<any[]>('calves.json', []);
-  const breedings = readJsonFile<any[]>('breedings.json', []).filter(item => !item.deletedAt);
-  const vaccines = readJsonFile<any[]>('vaccines.json', []);
-  const treatments = readJsonFile<any[]>('treatments.json', []);
-  const schedules = readJsonFile<any[]>('schedules.json', []);
-  const sales = readJsonFile<any[]>('sales.json', []);
-  const expenses = readJsonFile<any[]>('expenses.json', []);
-  const feedings = readJsonFile<any[]>('feedings.json', []);
-  const feedInventory = readJsonFile<any[]>('feedInventory.json', []);
-  const feedingGuide = readJsonFile<any[]>('feedingGuide.json', []);
+  try {
+    const [cattle, calves, breedings, vaccines, treatments, schedules, sales, expenses,
+      feedings, feedInventory, feedingGuide, feedingAlertActions] = await Promise.all([
+      listSyncedCattleRecords().then(live), listSyncedCalves().then(live), listStoredBreedings(),
+      listSyncedVaccines().then(live), listSyncedTreatments().then(live), listSyncedSchedules().then(live),
+      listSyncedSales().then(live), listSyncedExpenses().then(live), listSyncedFeedings().then(live),
+      listSyncedFeedInventory().then(live), listSyncedFeedingGuide().then(live), listLiveFeedingAlertActions(),
+    ]);
+    const sold = sales.filter(item => item.status === '販売済み');
 
-  const now = new Date();
-  const currentMonth = currentMonthText();
-  const currentYear = String(now.getFullYear());
+    const now = new Date();
+    const currentMonth = currentMonthText();
+    const currentYear = String(now.getFullYear());
 
-  const salesTotal = sales.reduce((sum, item) => sum + Number(item.amount || item.totalAmount || 0), 0);
-  const expenseTotal = expenses.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const salesTotal = sold.reduce((sum, item) => sum + amount(item.salePrice), 0);
+    const expenseTotal = expenses.reduce((sum, item) => sum + amount(item.amount), 0);
 
-  const thisMonthSalesTotal = sales
-    .filter((item) => String(item.saleDate || item.shippingDate || '').startsWith(currentMonth))
-    .reduce((sum, item) => sum + Number(item.amount || item.totalAmount || 0), 0);
-  const thisMonthExpenseTotal = expenses
-    .filter((item) => String(item.expenseDate || '').startsWith(currentMonth))
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  const thisYearSalesTotal = sales
-    .filter((item) => String(item.saleDate || item.shippingDate || '').startsWith(currentYear))
-    .reduce((sum, item) => sum + Number(item.amount || item.totalAmount || 0), 0);
-  const thisYearExpenseTotal = expenses
-    .filter((item) => String(item.expenseDate || '').startsWith(currentYear))
-    .reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const thisMonthSalesTotal = sold
+      .filter((item) => String(item.saleDate || '').startsWith(currentMonth))
+      .reduce((sum, item) => sum + amount(item.salePrice), 0);
+    const thisMonthExpenseTotal = expenses
+      .filter((item) => String(item.paymentDate || '').startsWith(currentMonth))
+      .reduce((sum, item) => sum + amount(item.amount), 0);
+    const thisYearSalesTotal = sold
+      .filter((item) => String(item.saleDate || '').startsWith(currentYear))
+      .reduce((sum, item) => sum + amount(item.salePrice), 0);
+    const thisYearExpenseTotal = expenses
+      .filter((item) => String(item.paymentDate || '').startsWith(currentYear))
+      .reduce((sum, item) => sum + amount(item.amount), 0);
 
-  res.json({
-    cattleCount: cattle.length,
-    calfCount: calves.length,
-    breedingCount: breedings.length,
-    vaccineCount: vaccines.length,
-    treatmentCount: treatments.length,
-    scheduleCount: schedules.length,
-    salesCount: sales.length,
-    expenseCount: expenses.length,
-    feedingCount: feedings.length,
-    feedInventoryCount: feedInventory.length,
-    feedingGuideCount: feedingGuide.length,
-    salesTotal,
-    expenseTotal,
-    balanceTotal: salesTotal - expenseTotal,
-    monthlyBalance: {
-      salesTotal: thisMonthSalesTotal,
-      expenseTotal: thisMonthExpenseTotal,
-      balanceTotal: thisMonthSalesTotal - thisMonthExpenseTotal
-    },
-    yearlyBalance: {
-      salesTotal: thisYearSalesTotal,
-      expenseTotal: thisYearExpenseTotal,
-      balanceTotal: thisYearSalesTotal - thisYearExpenseTotal
-    },
-    feedingAlerts: calcFeedingAlertsSummary(),
-    feedingAlertActions: calcFeedingAlertActionsSummary(feedingAlertActions),
-    feedingAlertActionDueAlerts: calcFeedingAlertActionDueAlerts(feedingAlertActions)
-  });
+    res.json({
+      cattleCount: cattle.length,
+      calfCount: calves.length,
+      breedingCount: breedings.length,
+      vaccineCount: vaccines.length,
+      treatmentCount: treatments.length,
+      scheduleCount: schedules.length,
+      salesCount: sales.length,
+      expenseCount: expenses.length,
+      feedingCount: feedings.length,
+      feedInventoryCount: feedInventory.length,
+      feedingGuideCount: feedingGuide.length,
+      salesTotal,
+      expenseTotal,
+      balanceTotal: salesTotal - expenseTotal,
+      monthlyBalance: {
+        salesTotal: thisMonthSalesTotal,
+        expenseTotal: thisMonthExpenseTotal,
+        balanceTotal: thisMonthSalesTotal - thisMonthExpenseTotal
+      },
+      yearlyBalance: {
+        salesTotal: thisYearSalesTotal,
+        expenseTotal: thisYearExpenseTotal,
+        balanceTotal: thisYearSalesTotal - thisYearExpenseTotal
+      },
+      feedingAlerts: calcFeedingAlertsSummary(calves, feedings, feedingGuide),
+      feedingAlertActions: calcFeedingAlertActionsSummary(feedingAlertActions),
+      feedingAlertActionDueAlerts: calcFeedingAlertActionDueAlerts(feedingAlertActions)
+    });
+  } catch {
+    res.status(503).json({ message: '集計元の記録を確認できませんでした。再度お試しください。' });
+  }
 });
 
 export default reportsRouter;

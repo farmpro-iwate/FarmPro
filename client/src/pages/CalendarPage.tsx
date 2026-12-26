@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Card, CardContent, Chip, Grid, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
+import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
+import { scheduleDestination } from '../utils/scheduleDestination';
+import { getTreatmentList } from '../services/treatmentApi';
 import { getScheduleList } from '../services/scheduleApi';
 import { getCattleList } from '../services/api';
 import { getCalfList } from '../services/calfApi';
@@ -84,13 +87,14 @@ export function CalendarPage() {
       setLoading(true);
 
       const unavailableAnimals: LifecycleAnimalKind[] = [];
-      const [scheduleData, cattleData, calfData, planSnapshot, vaccineData, blvData] = await Promise.all([
+      const [scheduleData, cattleData, calfData, planSnapshot, vaccineData, blvData, treatments] = await Promise.all([
         getScheduleList().catch(() => []),
         getCattleList().catch(() => { unavailableAnimals.push('cattle'); return []; }),
         getCalfList().catch(() => { unavailableAnimals.push('calf'); return []; }),
         getCattlePlanSnapshot(),
         getVaccineList().catch(() => []),
-        getBlvTestList().catch(() => [])
+        getBlvTestList().catch(() => []),
+        getTreatmentList().catch(() => [])
       ]);
       const todayKey = localCattlePlanToday();
       const ledger = { cattle: cattleData, calves: calfData, unavailable: unavailableAnimals };
@@ -98,6 +102,7 @@ export function CalendarPage() {
       // unfinished work is removed from this active plan view.
       const inPast = (date: unknown) => String(date || '').slice(0, 10) < todayKey;
 
+      const completed = completedScheduleIds(scheduleData, ledger, { treatments, vaccines: vaccineData, ...planSnapshot }, todayKey);
       const scheduleEvents: CalendarEvent[] = (scheduleData as AnyRow[])
         .filter((row) => isValidDateString(row.dueDate))
         .filter(row => row.status === '完了' || inPast(row.dueDate) ||
@@ -108,8 +113,8 @@ export function CalendarPage() {
           type: '予定',
           title: row.title || row.scheduleType || '予定',
           target: row.targetName || row.targetNumber || '',
-          status: row.status || '',
-          editTo: `/schedules/${row.id}/edit?returnTo=/calendar`
+          status: completed.has(String(row.id)) ? '完了' : row.status || '',
+          editTo: isPendingSchedule(row) && !completed.has(String(row.id)) ? scheduleDestination(row, ledger, '/calendar') : `/schedules/${row.id}/edit?returnTo=/calendar`
         }));
 
       const sharedBreedingEvents: CalendarEvent[] = [];

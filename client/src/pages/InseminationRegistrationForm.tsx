@@ -13,7 +13,8 @@ import {
 import { CattlePicker } from '../components/CattlePicker';
 import { InseminatorSearchField } from '../components/InseminatorSearchField';
 import { SireSearchField } from '../components/SireSearchField';
-import { createBreeding } from '../services/breedingApi';
+import { verifyPlannedCattleExecution, plannedExecutionReturnTo, loadPlannedExecution, breedingExecutionCandidate, plannedBreedingAlreadyExecuted } from '../services/plannedCattleExecution';
+import { createBreeding, getBreedingList } from '../services/breedingApi';
 import { getFarmSettings } from '../services/settingsApi';
 import type { BreedingInput } from '../types/breeding';
 import {
@@ -69,7 +70,9 @@ export function InseminationRegistrationForm() {
   const [searchParams] = useSearchParams();
   const targetNumber = searchParams.get('targetNumber') || '';
   const targetName = searchParams.get('targetName') || '';
-  const returnTo = searchParams.get('returnTo') || '/breedings';
+  const plannedScheduleId = searchParams.get('plannedScheduleId') || '';
+  const cattleId = searchParams.get('cattleId') || '';
+  const returnTo = plannedScheduleId ? plannedExecutionReturnTo(searchParams.get('returnTo') || '', '/breedings') : searchParams.get('returnTo') || '/breedings';
   const openedFromAnimal = Boolean(targetNumber && targetName);
   const [form, setForm] = useState<BreedingInput>(() => ({
     ...initialForm,
@@ -96,14 +99,23 @@ export function InseminationRegistrationForm() {
       const cycleDays = settings.estrousCycleDays || 21;
       const actionDate = form.inseminationDate;
 
+      const inseminationScheduleId = plannedScheduleId
+        ? await verifyPlannedCattleExecution(plannedScheduleId,'ai',cattleId,form.cowEarTag,form.cowName) : '';
+      if (plannedScheduleId) {
+        const context=await loadPlannedExecution(plannedScheduleId,'ai');
+        const rows=await getBreedingList({requireCloudSync:true});
+        if (plannedBreedingAlreadyExecuted(context,rows)) throw new Error('この予定の実施記録があります。再登録せず予定を確認してください。');
+        if (rows.some(row=>breedingExecutionCandidate(context,'ai',row))) throw new Error('既存の発情記録があります。予定を開き直して選択してください。');
+      }
       await createBreeding({
         ...form,
+        ...(inseminationScheduleId ? {inseminationScheduleId} : {}),
         breedingMethod: '種付',
         breedingStatus: '種付実施',
         nextHeatExpectedDate: calculateNextHeatExpectedDate(actionDate, cycleDays),
         pregnancyCheckExpectedDate: calculatePregnancyCheckExpectedDate(actionDate, cycleDays),
         expectedCalvingDate: calculateExpectedCalvingDate(actionDate),
-      });
+      }, ...(plannedScheduleId ? [cattleId] as [string] : []));
       navigate(returnTo);
     } catch (error) {
       alert(error instanceof Error ? error.message : '種付を保存できませんでした。');

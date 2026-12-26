@@ -86,14 +86,50 @@ describe('TreatmentForm', () => {
   it.each([
     ['去勢', '去勢を記録'],
     ['削蹄', '削蹄を記録'],
+    ['除角', '除角を記録'],
   ] as const)('記録メニューの%sは専用タイトルを表示し同期化導線を出さない', (recordType, title) => {
     render(<MemoryRouter initialEntries={[`/treatments/new?recordType=${encodeURIComponent(recordType)}`]}>
       <TreatmentForm mode="create" />
     </MemoryRouter>);
     expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: '治療区分' })).toHaveTextContent(recordType);
+    if (recordType === '削蹄') {
+      expect(screen.queryByRole('combobox', { name: '治療区分' })).not.toBeInTheDocument();
+      expect(screen.getByRole('combobox', { name: /削蹄の目的/ })).toBeInTheDocument();
+      expect(screen.queryByLabelText('薬剤')).not.toBeInTheDocument();
+    } else expect(screen.getByRole('combobox', { name: '治療区分' })).toHaveTextContent(recordType);
     expect(screen.queryByRole('link', { name: '同期化を開始' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: '同期化進捗' })).not.toBeInTheDocument();
+  });
+
+  it('dedicated hoof entry ignores incompatible URL recordType, expands clinical details only when needed', async () => {
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={['/hoof-care/new?recordType=去勢']}><TreatmentForm mode="create" hoofEntry /></MemoryRouter>);
+    expect(screen.getByRole('heading', { name:'削蹄を記録' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('薬剤')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('次回削蹄日（任意）')).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox',{name:/削蹄の目的/}));
+    await user.click(screen.getByRole('option',{name:'治療的削蹄'}));
+    expect(screen.getByLabelText('薬剤')).toBeInTheDocument();
+    expect(screen.getByLabelText('次回経過確認日（任意）')).toBeInTheDocument();
+    expect(screen.getByLabelText('次回削蹄日（任意）')).toBeInTheDocument();
+  });
+
+  it('links a verified castration plan to the saved execution without rewriting the plan', async () => {
+    const calf = { id: 89, calfNumber: '8765', name: '確認子牛', birthday: '2026-07-21' };
+    vi.spyOn(calfApi, 'getCalf').mockResolvedValue(calf as any);
+    vi.spyOn(calfApi, 'getCalfList').mockResolvedValue([calf] as any);
+    vi.spyOn(scheduleApi, 'getSchedule').mockResolvedValue({ id: 5, status: '未完了', title: '去勢', targetNumber: '8765', dueDate: '2026-12-22' } as any);
+    const save = vi.spyOn(treatmentApi, 'createTreatment').mockResolvedValue({ id: 8 } as any);
+    const query = new URLSearchParams({ plannedScheduleId: '5', calfId: '89', targetNumber: '8765', targetName: calf.name, recordType: '去勢', returnTo: '/' });
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={[`/treatments/new?${query}`]}><Routes>
+      <Route path="/treatments/new" element={<TreatmentForm mode="create" />} /><Route path="/" element={<div>ホームに戻る</div>} />
+    </Routes></MemoryRouter>);
+    await user.type(screen.getByLabelText(/実施日/), '2026-12-23');
+    await user.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('ホームに戻る')).toBeInTheDocument();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ sourceScheduleId: 'schedule:5', recordType: '去勢', targetCalfId: '89', procedureOutcome: '未確認', progress: '' }), expect.anything());
+    expect(scheduleApi.updateSchedule).not.toHaveBeenCalled();
   });
 
   it('一般治療と経過・様子見では無関係な同期化導線を出さない', async () => {

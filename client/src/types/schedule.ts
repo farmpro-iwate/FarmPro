@@ -1,3 +1,4 @@
+import type { HistoricalScheduleEvidence } from '../../../server/src/shared/scheduleCompletion';
 export type SynchronizationPurpose = '発情同期化' | '排卵同期化' | '定時人工授精' | 'ET向け';
 
 export type Schedule = {
@@ -6,6 +7,11 @@ export type Schedule = {
   title: string;
   targetNumber: string;
   targetName: string;
+  targetAnimalKind?: 'cattle' | 'calf';
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetBirthday?: string;
+  historicalEvidence?: HistoricalScheduleEvidence | null;
   dueDate: string;
   status: string;
   note: string;
@@ -23,6 +29,11 @@ export type ScheduleInput = {
   title: string;
   targetNumber: string;
   targetName: string;
+  targetAnimalKind?: 'cattle' | 'calf';
+  targetAnimalUid?: string;
+  targetAnimalSyncId?: string;
+  targetBirthday?: string;
+  historicalEvidence?: HistoricalScheduleEvidence | null;
   dueDate: string;
   status: string;
   note: string;

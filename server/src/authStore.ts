@@ -226,7 +226,7 @@ export async function updateUserPlan(emailInput: string, planInput: string, opti
   const updatedUser: FarmProUser = { ...users[index], plan };
   const updatedUsers = [...users];
   updatedUsers[index] = updatedUser;
-  await writeJson(USERS_FILE, updatedUsers);
+  await writeJson(USERS_FILE, updatedUsers, {observePlanChangeFor:updatedUser.id});
   if(plan==='free'&&process.env.FARMPRO_QR_STRIPE_LIVE_ENABLED==='true'){
     // The base plan change must not fail because Stripe's separate QR API
     // is temporarily unavailable. A persisted-ledger scan retries the stop.
@@ -247,7 +247,7 @@ export async function updateUserPlanById(userIdInput: string, planInput: string,
   const updatedUser: FarmProUser = { ...users[index], plan };
   const updatedUsers = [...users];
   updatedUsers[index] = updatedUser;
-  await writeJson(USERS_FILE, updatedUsers);
+  await writeJson(USERS_FILE, updatedUsers, {observePlanChangeFor:updatedUser.id});
   if(plan==='free'&&process.env.FARMPRO_QR_STRIPE_LIVE_ENABLED==='true'){
     // The base plan change must not fail because Stripe's separate QR API
     // is temporarily unavailable. A persisted-ledger scan retries the stop.

@@ -1,3 +1,4 @@
+import { type LinkedFreeDelete } from '../services/linkedFeedingCommit';
 import { sortChronologically } from '../utils/search';
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -25,7 +26,7 @@ import {
   FeedingRecord,
   feedingPurposeOptions,
   feedingUnitOptions,
-  getFeedingsList
+  getFeedingsList, getLinkedFeedingFreeDeletes, canResolveLinkedFeedingFreeDeletes, resolveLinkedFeedingFreeDelete
 } from '../services/feedingsApi';
 
 function value(v: unknown) {
@@ -62,6 +63,8 @@ export function FeedingList() {
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState('');
   const [error, setError] = useState('');
+  const [freeDeletes,setFreeDeletes]=useState<LinkedFreeDelete[]>([]);
+  const [resolving,setResolving]=useState(false);
   const [success, setSuccess] = useState('');
   const [keyword, setKeyword] = useState('');
   const [purposeFilter, setPurposeFilter] = useState('');
@@ -73,7 +76,7 @@ export function FeedingList() {
   async function loadFeedings() {
     setLoading(true);
     setError('');
-    try { setRows(await getFeedingsList()); }
+    try { setRows(await getFeedingsList()); setFreeDeletes(await getLinkedFeedingFreeDeletes()); }
     catch (err) { setError(err instanceof Error ? err.message : '飼料給与記録を取得できませんでした。'); }
     finally { setLoading(false); }
   }
@@ -86,6 +89,14 @@ export function FeedingList() {
     try { await deleteFeeding(row.id); setSuccess('飼料給与記録を削除しました。'); await loadFeedings(); }
     catch (err) { setError(err instanceof Error ? err.message : '飼料給与記録を削除できませんでした。'); }
     finally { setDeletingId(''); }
+  }
+
+  async function handleFreeDelete(marker:LinkedFreeDelete, action:'delete'|'restore'){
+    if(!window.confirm(action==='delete'?'この給与と連動在庫をクラウドからも削除しますか？':'クラウドの給与と連動在庫を端末に戻しますか？'))return;
+    setResolving(true);setError('');setSuccess('');
+    try{await resolveLinkedFeedingFreeDelete(marker,action);await loadFeedings();setSuccess('給与・在庫の確認が完了しました。');}
+    catch(error){setError(error instanceof Error?error.message:'給与・在庫を確認できませんでした。');}
+    finally{setResolving(false);}
   }
 
   function clearFilters() { setKeyword(''); setPurposeFilter(''); setUnitFilter(''); setStartDate(''); setEndDate(''); }
@@ -159,6 +170,13 @@ export function FeedingList() {
       {success && <Alert severity="success" className="no-print">{success}</Alert>}
       {loading && <Typography>読み込み中...</Typography>}
       {error && <Alert severity="error">{error}</Alert>}
+      {freeDeletes.length>0 && <Alert severity="warning">Free期間に端末で削除した給与・在庫があります。クラウドには自動反映していません。
+        {canResolveLinkedFeedingFreeDeletes() && freeDeletes.map(marker=><Stack key={marker.id} spacing={0.5} sx={{mt:1}}>
+          <Typography variant="body2">{[marker.feedingDate,marker.feedName,marker.amount&&`${marker.amount}${marker.unit||''}`].filter(Boolean).join('　')||'削除確認待ちの給与記録'}</Typography>
+          <Stack direction={{xs:'column',sm:'row'}} spacing={0.5}>{marker.request&&<Button color="error" size="small" disabled={resolving} onClick={()=>handleFreeDelete(marker,'delete')}>クラウドも削除</Button>}<Button size="small" disabled={resolving} onClick={()=>handleFreeDelete(marker,'restore')}>クラウド記録を戻す</Button></Stack>
+        </Stack>)}
+      </Alert>}
+      {rows.some(row => Boolean((row as FeedingRecord & {pairPending?:unknown}).pairPending)) && <Alert severity="warning">給与・在庫のクラウド同期確認待ちの記録があります。端末間の一致を確認するまでは重複登録しないでください。</Alert>}
       {!loading && !error && filteredRows.length === 0 && (
         <Box
           className="no-print"

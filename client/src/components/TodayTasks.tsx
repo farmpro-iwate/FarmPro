@@ -1,6 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Stack } from '@mui/material';
+import { completedScheduleIds, isPendingSchedule } from '../../../server/src/shared/scheduleCompletion';
+import { hasProcedureOutcome } from '../../../server/src/shared/procedureCare';
+import { procedureCareDestination } from '../utils/procedureCareDestination';
+import { projectMarketPreparation, projectProcedureCare } from '../../../server/src/shared/alertRules';
+import { marketPreparationDestination } from '../utils/marketPreparationDestination';
+import { scheduleDestination } from '../utils/scheduleDestination';
+import { getScheduleCalvingEvidence } from '../services/scheduleCalvingEvidence';
+import { getBreedingList } from '../services/breedingApi';
 import { getScheduleList } from '../services/scheduleApi';
 import { getVaccineList } from '../services/vaccineApi';
 import { getBlvTestList } from '../services/blvApi';
@@ -41,26 +49,6 @@ function dateStatus(value?: string, title = '') {
   return value ? homeTaskStatus(String(value).slice(0, 10), localDateText(), title) || '' : '';
 }
 
-function daysUntil(value?: string) {
-  if (!value) return null;
-  const today = new Date(`${localDateText()}T00:00:00`);
-  const target = new Date(`${String(value).slice(0, 10)}T00:00:00`);
-  if (Number.isNaN(target.getTime())) return null;
-  return Math.ceil((target.getTime() - today.getTime()) / 86400000);
-}
-
-function marketPreparation(days: number) {
-  if (days > 30 || days < -7) return null;
-  if (days >= 29) return { label: '出荷候補確認', status: `市場まで${days}日` };
-  if (days >= 22) return { label: '削蹄確認', status: `市場まで${days}日` };
-  if (days >= 15) return { label: 'ワクチン・治療歴確認', status: `市場まで${days}日` };
-  if (days >= 8) return { label: '体重確認', status: `市場まで${days}日` };
-  if (days >= 4) return { label: '耳標・個体識別番号確認', status: `市場まで${days}日` };
-  if (days >= 1) return { label: '搬出準備', status: `市場まで${days}日` };
-  if (days === 0) return { label: '市場出荷', status: '今日' };
-  return { label: '市場出荷状況を確認', status: '要対応' };
-}
-
 function taskColor(status: string) {
   if (status === '要対応' || status === '期限超過') return 'error';
   if (status === '今日') return 'warning';
@@ -93,11 +81,12 @@ function followUpAlreadyCompleted(row: Row, treatments: Row[]) {
 const EMPTY_SUPPRESSED_KEYS: string[] = [];
 
 type TodayTasksProps = {
+  breedingEvidence?: { breedings: readonly Row[]; calvings: readonly Row[] } | null;
   suppressedScheduleKeys?: string[];
   renderItems?: (items: HomeTaskItem[], loading: boolean, issues: string[]) => ReactNode;
 };
 
-export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, renderItems }: TodayTasksProps) {
+export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, breedingEvidence, renderItems }: TodayTasksProps) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [issues, setIssues] = useState<string[]>([]);
@@ -112,7 +101,7 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
         unavailable.push(`${label}を読み込めませんでした。表示されていない対応がある可能性があります。`);
         return [];
       };
-      const [schedules, vaccines, blv, treatments, sales, calves, cattle] = await Promise.all([
+      const [schedules, vaccines, blv, treatments, sales, calves, cattle, breedings, calvings] = await Promise.all([
         getScheduleList().catch(failed('作業予定')),
         getVaccineList().catch(failed('ワクチン')),
         getBlvTestList().catch(failed('BLV検査')),
@@ -120,14 +109,17 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
         getSalesList().catch(failed('出荷予定')),
         getCalfList().catch(() => { unavailableAnimals.push('calf'); return failed('子牛情報')(); }),
         getCattleList().catch(() => { unavailableAnimals.push('cattle'); return failed('牛台帳')(); }),
+        breedingEvidence === undefined ? getBreedingList().catch(failed('繁殖記録')) : Promise.resolve(breedingEvidence?.breedings || []),
+        breedingEvidence === undefined ? getScheduleCalvingEvidence().catch(failed('分娩記録')) : Promise.resolve(breedingEvidence?.calvings || []),
       ]);
       const result: Task[] = [];
       const ledger = { cattle, calves, unavailable: unavailableAnimals };
       const asOf = localDateText();
+      const completed = completedScheduleIds(schedules, ledger, { treatments, vaccines, breedings, calvings, sales }, asOf);
       const suppressed = new Set(suppressedScheduleKeys);
       (schedules as Row[]).forEach((row) => {
         if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) return;
-        const status = ['完了', '取消', '取消済み', '中止'].includes(row.status) ? '' : dateStatus(row.dueDate, String(row.title || ''));
+        const status = !isPendingSchedule(row) || completed.has(String(row.id)) ? '' : dateStatus(row.dueDate, String(row.title || ''));
         const targetNumber = String(row.targetNumber || row.cowEarTag || '').trim();
         const targetName = String(row.targetName || row.cowName || '').trim();
         const title = String(row.title || '作業予定').trim();
@@ -138,7 +130,7 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
           label: title,
           target: targetName || targetNumber || '農場全体',
           status,
-          link: '/schedules',
+          link: scheduleDestination(row, ledger, '/'),
           targetNumber,
           targetName,
           plannedDate: String(row.dueDate || '').slice(0, 10),
@@ -146,6 +138,11 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
       });
       (vaccines as Row[]).forEach((row) => {
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) return;
+        for (const alert of projectProcedureCare(row, ledger, {treatments, vaccines}, asOf, true)) {
+          const status = alert.kind === 'health' ? (alert.days !== null ? dateStatus(alert.date) || '注意' : '注意') : dateStatus(alert.date);
+          if (status) result.push({id:'v-care-'+row.id+'-'+alert.kind,label:alert.title,target:row.targetName || row.targetNumber || '-',status,
+            link:procedureCareDestination(row,ledger,alert.kind,true,'/'),targetNumber:row.targetNumber,targetName:row.targetName,plannedDate:alert.kind === 'next' || alert.days !== null && dateStatus(alert.date) ? alert.date : ''});
+        }
         const status = row.status === '接種済み' ? '' : dateStatus(row.nextDueDate);
         const targetNumber = String(row.targetNumber || '').trim();
         const targetName = String(row.targetName || '').trim();
@@ -198,7 +195,12 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
         const followUpCompleted = followUpAlreadyCompleted(row, treatmentRows);
         const treatmentStatus = dateStatus(row.nextScheduledDate || row.treatmentDate);
 
-        if ((row.progress === '治療中' || row.progress === '要再診') && !followUpCompleted && !isTreatmentRecovered(row, treatmentRows) && treatmentStatus) result.push({
+        for (const alert of projectProcedureCare(row, ledger, {treatments, vaccines}, asOf)) {
+          const status = alert.kind === 'health' ? (alert.days !== null ? dateStatus(alert.date) || '注意' : '注意') : dateStatus(alert.date);
+          if (status) result.push({id:'t-care-'+row.id+'-'+alert.kind,label:alert.title,target:targetName || targetNumber || '-',status,
+            link:procedureCareDestination(row,ledger,alert.kind,false,'/'),targetNumber,targetName,plannedDate:alert.kind === 'next' || alert.days !== null && dateStatus(alert.date) ? alert.date : ''});
+        }
+        if (!hasProcedureOutcome(row) && (row.progress === '治療中' || row.progress === '要再診') && !followUpCompleted && !isTreatmentRecovered(row, treatmentRows) && treatmentStatus) result.push({
           id: `t-${row.id}`,
           label: row.progress,
           target: targetName || targetNumber || '-',
@@ -216,9 +218,7 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
         if (completedPlanIds.has(String(row.id))) return;
         if (row.status !== '出荷予定') return;
         if (isLifecycleAlertSuppressed(row, ledger, { asOf })) return;
-        const remainingDays = daysUntil(row.shippingPlanDate);
-        if (remainingDays === null) return;
-        const preparation = marketPreparation(remainingDays);
+        const preparation = projectMarketPreparation(row, ledger, { treatments: treatmentRows }, asOf);
         if (!preparation) return;
         const { targetNumber, targetName } = resolveMarketTaskTarget(row, calves);
         const numberAndName = [targetNumber, targetName].filter(Boolean).join(' ');
@@ -226,10 +226,10 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
         const date = String(row.shippingPlanDate || '').slice(0, 10);
         result.push({
           id: `market-${row.id}`,
-          label: preparation.label,
+          label: preparation.title,
           target: `${numberAndName || '対象未登録'}　${market}`,
-          status: preparation.status,
-          link: '/market-shipping-plan',
+          status: preparation.days > 0 ? `市場まで${preparation.days}日` : preparation.days === 0 ? '今日' : '要対応',
+          link: marketPreparationDestination(preparation),
           targetNumber,
           targetName,
           plannedDate: date,
@@ -247,7 +247,7 @@ export function TodayTasks({ suppressedScheduleKeys = EMPTY_SUPPRESSED_KEYS, ren
       setLoading(false);
     });
     return () => { active = false; };
-  }, [suppressedScheduleKeys]);
+  }, [suppressedScheduleKeys, breedingEvidence]);
 
   const items: HomeTaskItem[] = tasks.map((task) => ({
     id: task.id,

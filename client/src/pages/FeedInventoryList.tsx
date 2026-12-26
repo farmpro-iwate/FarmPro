@@ -46,6 +46,15 @@ import {
   type FeedCostAllocationItem,
 } from '../services/feedCostAllocation';
 
+type InventoryCardSelection = { feedName: string; unit: string; bagWeightKg?: string };
+
+function cardRegistrationPath(card: InventoryCardSelection, direction: '入庫' | '出庫') {
+  const params = new URLSearchParams({ source: 'inventory-card', feedName: card.feedName, unit: card.unit });
+  if (direction === '出庫') params.set('mode', 'use');
+  if (card.bagWeightKg) params.set('bagWeightKg', card.bagWeightKg);
+  return `/feed-inventory/new?${params.toString()}`;
+}
+
 function value(v: unknown) {
   if (v === null || v === undefined || v === '') return '-';
   return String(v);
@@ -199,6 +208,7 @@ export function FeedInventoryList() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [correctionCard, setCorrectionCard] = useState<InventoryCardSelection | null>(null);
 
   async function loadInventory() {
     const version = ++loadVersion.current;
@@ -231,7 +241,7 @@ export function FeedInventoryList() {
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === 'hidden' || loadingRequest.current ||
-          allocationRow || expenseRecord || deletingId || mobileMenuAnchor) return;
+          allocationRow || expenseRecord || deletingId || mobileMenuAnchor || correctionCard) return;
       void loadInventory();
     };
     window.addEventListener('focus', refresh);
@@ -242,7 +252,7 @@ export function FeedInventoryList() {
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [allocationRow, expenseRecord, deletingId, mobileMenuAnchor]);
+  }, [allocationRow, expenseRecord, deletingId, mobileMenuAnchor, correctionCard]);
 
   useEffect(() => {
     if (!loading && hash === '#purchase-history') {
@@ -416,6 +426,23 @@ export function FeedInventoryList() {
   const rollInventoryStatuses = useMemo(() => rollInventoryByFeed(rows), [rows]);
   const countInventoryStatuses = useMemo(() => countInventoryByFeed(rows), [rows]);
   const inventoryStatusCount = weightInventoryStatuses.length + rollInventoryStatuses.length + countInventoryStatuses.length;
+  const correctionRows = useMemo(() => correctionCard ? rows.filter(row =>
+    row.feedName === correctionCard.feedName &&
+    (correctionCard.unit === 'kg' ? row.unit === 'kg' || row.unit === '袋' : row.unit === correctionCard.unit)
+  ).sort((a, b) => String(b.transactionDate || '').localeCompare(String(a.transactionDate || '')) ||
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))) : [], [rows, correctionCard]);
+
+  function cardActions(card: InventoryCardSelection) {
+    const disabled = loading || Boolean(error) || !card.feedName.trim() || card.feedName === '名称未登録';
+    return <Stack direction="row" spacing={1}>
+      <Button component={RouterLink} to={cardRegistrationPath(card, '入庫')} disabled={disabled}
+        aria-label={`${card.feedName}（${card.unit}）の入庫`} variant="outlined" fullWidth sx={{ minHeight: 44 }}>入庫</Button>
+      <Button component={RouterLink} to={cardRegistrationPath(card, '出庫')} disabled={disabled}
+        aria-label={`${card.feedName}（${card.unit}）の出庫`} variant="outlined" fullWidth sx={{ minHeight: 44 }}>出庫</Button>
+      <Button disabled={disabled} aria-label={`${card.feedName}（${card.unit}）の修正`} variant="outlined" fullWidth
+        onClick={() => setCorrectionCard(card)} sx={{ minHeight: 44 }}>修正</Button>
+    </Stack>;
+  }
 
   return (
     <Stack spacing={2}>
@@ -427,7 +454,7 @@ export function FeedInventoryList() {
           <Button component="a" href="#purchase-history" variant="outlined">購入履歴・経費確認</Button>
           <Button component={RouterLink} to="/feed-inventory/stocktake" variant="outlined">月末棚卸</Button>
           <Button component={RouterLink} to="/feed-inventory/new?source=feed-document" variant="outlined" sx={{ minHeight: 44 }}>納品書・請求書から入力</Button>
-          {feedQr.available && <Button component={RouterLink} to="/qr-management/scan" variant="outlined">飼料QRを読み取る</Button>}
+          {feedQr.available && <Button component={RouterLink} to="/qr-management/scan" state={{feedOnly:true}} variant="outlined">飼料QRを読み取る</Button>}
           {feedQr.available && feedQr.owner && <Button component={RouterLink} to="/feed-inventory/qr-labels" variant="outlined">飼料QR発行・印刷</Button>}
           <Button component={RouterLink} to="/feed-inventory/new" variant="contained">新規登録</Button>
         </Stack>
@@ -487,6 +514,7 @@ export function FeedInventoryList() {
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
+                {cardActions({ ...status, unit: 'kg' })}
               </Stack></CardContent></Card></Grid>;
             })}
             {rollInventoryStatuses.map((status) => {
@@ -499,6 +527,7 @@ export function FeedInventoryList() {
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
                 
+                {cardActions({ ...status, unit: 'ロール' })}
               </Stack></CardContent></Card></Grid>;
             })}
             {countInventoryStatuses.map((status) => {
@@ -511,6 +540,7 @@ export function FeedInventoryList() {
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
                 
+                {cardActions(status)}
               </Stack></CardContent></Card></Grid>;
             })}
           </Grid>
@@ -578,6 +608,26 @@ export function FeedInventoryList() {
           </TableRow>)}
         </TableBody></Table></TableContainer></CardContent></Card>
       </>}
+
+      <Dialog open={Boolean(correctionCard)} onClose={() => setCorrectionCard(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{correctionCard?.feedName}の記録を修正（{correctionCard?.unit === 'kg' ? 'kg・袋' : correctionCard?.unit}）</DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>修正する入出庫・調整記録を選択してください。</Typography>
+          <Stack spacing={1}>
+            {correctionRows.map(row => <Stack key={row.id} direction="row" spacing={1} alignItems="center"
+              sx={{ borderBottom: 1, borderColor: 'divider', pb: 1 }}>
+              <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                <Typography fontWeight={700}>{value(row.transactionDate)}</Typography>
+                <Typography variant="body2">{row.transactionType} ／ {inventoryQuantity(row)}{row.memo ? ` ／ ${row.memo}` : ''}</Typography>
+              </Box>
+              <Button component={RouterLink} to={`/feed-inventory/${row.id}/edit`} variant="outlined"
+                onClick={() => setCorrectionCard(null)} sx={{ minHeight: 44, flexShrink: 0 }}>記録を修正</Button>
+            </Stack>)}
+            {correctionRows.length === 0 && <Typography color="text.secondary">該当する記録はありません。</Typography>}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setCorrectionCard(null)} sx={{ minHeight: 44 }}>閉じる</Button></DialogActions>
+      </Dialog>
 
       <FeedPurchaseExpenseDialog record={expenseRecord} onClose={() => setExpenseRecord(null)}
         onSaved={() => setSuccess('飼料購入と経費を関連付けました。経費管理・月別収支で確認できます。')} />

@@ -1,3 +1,4 @@
+import { guardRecordMutation, storedRecordRevision, nextRecordRevision, type RecordRevisionConditions } from './recordRevisionGuard';
 import { readJson, writeJson } from './jsonStore';
 import { currentFarmId } from './farmContext';
 import { withFarmRequest } from './farmRequestGate';
@@ -17,13 +18,21 @@ export type SyncedFeedInventoryRecord = {
   updatedAt?: string;
   cloudUpdatedAt?: string;
   deletedAt?: string;
+  bagWeightKg?: string;
+  totalWeightKg?: string;
+  taxExcludedPrice?: string;
+  costing?: FeedCostingSnapshot;
+  pairFeedingId?: string;
+  pairOperation?: string;
+  pairDigest?: string;
 };
 
-const fileName = 'feed-inventory-sync.json';
+import { inventoryFile as fileName, recoverFeedingPair } from './feedingPairJournal';
+import type { FeedCostingSnapshot } from './feedingPairCost';
 const validRevision = (...values: (string | undefined)[]) =>
   values.find(value => Boolean(value) && Number.isFinite(Date.parse(value!))) ?? '1970-01-01T00:00:00.000Z';
 
-function normalizeRecord(
+export function normalizeInventoryRecord(
   input: SyncedFeedInventoryRecord,
   existing?: SyncedFeedInventoryRecord,
 ): SyncedFeedInventoryRecord {
@@ -50,9 +59,10 @@ function normalizeRecord(
 
 export async function listSyncedFeedInventory() {
   return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    await recoverFeedingPair();
     const records = await readJson<SyncedFeedInventoryRecord[]>(fileName, []);
     return records
-      .map((record) => normalizeRecord(record, record))
+      .map((record) => normalizeInventoryRecord(record, record))
       .sort((a, b) =>
         String(b.cloudUpdatedAt ?? '').localeCompare(String(a.cloudUpdatedAt ?? '')),
       );
@@ -62,28 +72,83 @@ export async function listSyncedFeedInventory() {
 export async function syncFeedInventory(
   id: string,
   input: SyncedFeedInventoryRecord,
+  conditions: RecordRevisionConditions = {},
 ) {
   if (!id.trim()) throw new Error('INVALID_FEED_INVENTORY_ID');
 
   // A PUT and a DELETE must not both read the same old array and lose one
   // another's changes. Serialize the read-modify-write within the farm.
   return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    await recoverFeedingPair();
     const records = await readJson<SyncedFeedInventoryRecord[]>(fileName, []);
     const index = records.findIndex((record) => String(record.id) === id);
     const existing = index >= 0 ? records[index] : undefined;
-    const previousRevision = existing ? Date.parse(validRevision(existing.cloudUpdatedAt,
-      existing.deletedAt, existing.updatedAt, existing.createdAt)) : 0;
-    const now = new Date(Math.max(Date.now(), previousRevision + 1)).toISOString();
-    const synced = normalizeRecord({ ...input, id,
+    if (existing?.pairOperation || input.pairOperation || input.pairDigest || input.pairFeedingId) throw new Error('RECORD_REVISION_CONFLICT');
+    const now = nextRecordRevision(existing);
+    const synced = normalizeInventoryRecord({ ...input, id,
       createdAt: input.createdAt ?? existing?.createdAt ?? now,
       updatedAt: input.updatedAt ?? existing?.updatedAt ?? now,
       cloudUpdatedAt: now,
     }, existing);
 
+    const unchanged = guardRecordMutation(existing, { ...synced, deletedAt: input.deletedAt }, conditions);
+    if (unchanged) return { ...unchanged, cloudUpdatedAt: storedRecordRevision(unchanged) };
     if (index >= 0) records[index] = synced;
     else records.push(synced);
 
     await writeJson(fileName, records);
     return synced;
+  });
+}
+
+// Stocktake writes the entire group allocation under the same farm lock as
+// ordinary inventory edits. A stale ledger cannot be used for a second count.
+export async function commitInventoryStocktake(input: {
+  operationId: string; feedName: string; monthEnd: string; unit: string;
+  actual: number; expected: Array<{id:string; revision:string}>;
+  rows: SyncedFeedInventoryRecord[];
+}) {
+  const {operationId, feedName, monthEnd, unit, actual, expected, rows} = input;
+  if (!/^[a-f0-9]{32}$/.test(operationId) || !feedName || !/^\d{4}-\d{2}-\d{2}$/.test(monthEnd) ||
+      !unit || !Number.isFinite(actual) || actual < 0 || !Array.isArray(expected) || !Array.isArray(rows) ||
+      rows.length < 1 || rows.length > 3) throw new Error('INVALID_STOCKTAKE');
+  const targets = new Set<string>();
+  let quantity = 0;
+  for (const row of rows) {
+    const target = row.costing?.targetType;
+    const amount = Number(row.quantity);
+    if (!target || !['calfGroup','growingCattleGroup','breedingCattleGroup'].includes(target) || targets.has(target) ||
+        row.id !== `feed-inventory:stocktake-${operationId}-${target}` ||
+        row.feedName !== feedName || row.transactionDate !== monthEnd || row.unit !== unit ||
+        row.transactionType !== '出庫' || row.bagWeightKg || row.totalWeightKg || row.deletedAt ||
+        row.pairOperation || row.pairDigest || row.pairFeedingId ||
+        !Number.isFinite(amount) || amount <= 0 || row.costing?.costUnit !== unit ||
+        !Number.isFinite(row.costing?.usedQuantity) || Math.abs((row.costing?.usedQuantity ?? NaN) - amount) > 0.001) throw new Error('INVALID_STOCKTAKE');
+    targets.add(target); quantity += amount;
+  }
+  return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    await recoverFeedingPair();
+    const records = await readJson<SyncedFeedInventoryRecord[]>(fileName, []);
+    const existing = rows.map(row => records.find(r => r.id === row.id));
+    if (existing.some(Boolean)) {
+      if (existing.every((row,i) => row && !row.deletedAt &&
+        guardRecordMutation(row, normalizeInventoryRecord({...rows[i], cloudUpdatedAt:row.cloudUpdatedAt},row), {ifNoneMatch:'*'})))
+        return existing as SyncedFeedInventoryRecord[];
+      throw new Error('RECORD_REVISION_CONFLICT');
+    }
+    const relevant = records.filter(r => !r.deletedAt && r.feedName?.trim() === feedName && String(r.transactionDate) <= monthEnd);
+    const key = (r:{id:string;revision:string}) => JSON.stringify([r.id,r.revision]);
+    if (JSON.stringify(relevant.map(r=>key({id:r.id,revision:storedRecordRevision(r)})).sort()) !== JSON.stringify(expected.map(key).sort()))
+      throw new Error('RECORD_REVISION_CONFLICT');
+    const { feedCostQuantity } = await import('./feedingPairCost');
+    let ledger = 0;
+    for (const r of relevant) {
+      const normalized = feedCostQuantity({quantity:r.quantity || '', unit:r.unit || '', bagWeightKg:r.bagWeightKg || '', totalWeightKg:r.totalWeightKg || ''});
+      if (normalized.costUnit === unit) ledger += normalized.quantity * (r.transactionType === '出庫' ? -1 : r.transactionType === '入庫' || r.transactionType === '調整' ? 1 : 0);
+    }
+    if (Math.abs(ledger - actual - quantity) > 0.001) throw new Error('RECORD_REVISION_CONFLICT');
+    const saved = rows.map(row => normalizeInventoryRecord({...row, cloudUpdatedAt: nextRecordRevision()}));
+    await writeJson(fileName, [...records, ...saved]);
+    return saved;
   });
 }

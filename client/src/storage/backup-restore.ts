@@ -1,6 +1,7 @@
 import { FARM_PRO_STORE_NAMES, openFarmProDatabase } from './db';
 import { getStoredAuthUser } from '../services/authClient';
 import { assertNoPendingSnapshotWrites } from '../services/snapshotPendingGuard';
+import { assertLinkedFeedingSnapshot, assertLinkedFeedingReplacement } from '../services/linkedFeedingSnapshotGuard';
 import type { FarmProBackup } from './backup';
 import type { StoredRecord } from './types';
 
@@ -29,6 +30,8 @@ export async function restoreFarmProBackup(backup: FarmProBackup, assertCurrentS
       ids.add(key);
     }
   }
+
+  assertLinkedFeedingSnapshot(backup.stores);
 
   // Explicit farm identities from recent backups must never be restored
   // into another user's farm. Old 'local-farm'/absent IDs have no verified
@@ -85,6 +88,7 @@ export async function restoreFarmProBackup(backup: FarmProBackup, assertCurrentS
               delete restored.ownerId;
             }
             if (storeName === 'treatments') delete restored.treatmentSyncOrigin;
+            if (storeName === 'feedings') delete restored.pairRetryOrigin;
             if (storeName === 'breedings') delete restored.breedingSyncOrigin;
             if (storeName === 'blvTests') delete restored.blvSyncOrigin;
             if (storeName === 'feedingAlertActions') delete restored.feedingAlertActionSyncOrigin;
@@ -131,7 +135,7 @@ export async function restoreFarmProBackup(backup: FarmProBackup, assertCurrentS
     }
     };
     const protectPending = currentUser.plan === 'standard' || currentUser.plan === 'pro';
-    if (!assertCurrentStores && !protectPending) { checkVersionThenReplace(); return; }
+
     const current = {} as FarmProBackup['stores'];
     let remaining = FARM_PRO_STORE_NAMES.length;
     for (const name of FARM_PRO_STORE_NAMES) {
@@ -142,6 +146,7 @@ export async function restoreFarmProBackup(backup: FarmProBackup, assertCurrentS
         try {
           verifyOwner();
           if (protectPending) assertNoPendingSnapshotWrites(current);
+          assertLinkedFeedingReplacement(current,backup.stores);
           assertCurrentStores?.(current);
           checkVersionThenReplace();
         }

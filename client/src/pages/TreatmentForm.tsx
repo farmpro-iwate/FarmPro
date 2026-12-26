@@ -10,6 +10,7 @@ import { createTreatment, getTreatment, getTreatmentList, linkLegacyTreatmentToC
 import { deleteExpenseBySource, getExpensesList, upsertExpenseBySource } from '../services/expensesApi';
 import { getCattleList } from '../services/api';
 import { getCalf, getCalfList } from '../services/calfApi';
+import { isPendingSchedule, resolveScheduleAnimal, scheduleAction, scheduleReference, treatmentScheduleAction } from '../../../server/src/shared/scheduleCompletion';
 import { getSchedule, updateSchedule } from '../services/scheduleApi';
 import { daysUntil, judgeWithdrawal } from '../utils/treatment';
 import { isTreatmentRecovered, treatmentCourseKey } from '../utils/treatmentRecovery';
@@ -31,13 +32,15 @@ import { assertSafeLinkedCalfMedication } from '../services/calfMedicationIdenti
 import { shouldVerifyTreatmentCattleAtSave, verifyTreatmentCattleAtSave, type TreatmentCattleIdentity } from '../services/treatmentCattleIdentity';
 import { verifiedMedicationCourseLink, verifiedObservationCourseLink } from '../services/treatmentCourseMedicationLink';
 
-type Props = { mode: 'create' | 'edit' };
+type Props = { mode: 'create' | 'edit'; hoofEntry?: boolean };
 
 function treatmentFormContext() {
   const user = getStoredAuthUser();
   return { farmId: user?.farmId ?? null, userId: user?.id ?? null,
     token: getAuthToken(), planId: getCurrentFarmProPlanId() };
 }
+import { isProcedureType, hasProcedureOutcome, procedureOutcomes, hoofPurposes, procedureReference } from '../../../server/src/shared/procedureCare';
+
 type SaveAttempt = { context: ReturnType<typeof treatmentFormContext>; localId: number | null };
 
 const recordTypeOptions = [
@@ -46,6 +49,7 @@ const recordTypeOptions = [
   { value: '予防', label: '予防' },
   { value: '去勢', label: '去勢' },
   { value: '削蹄', label: '削蹄' },
+  { value: '除角', label: '除角' },
   { value: 'その他の処置', label: 'その他の処置' }
 ] as const;
 
@@ -124,7 +128,7 @@ function DosageInput({ value, onChange, required = false }: {
   );
 }
 
-export function TreatmentForm({ mode }: Props) {
+export function TreatmentForm({ mode, hoofEntry = false }: Props) {
   const navigate = useNavigate();
   const { id } = useParams();
   const [searchParams] = useSearchParams();
@@ -132,16 +136,18 @@ export function TreatmentForm({ mode }: Props) {
   const initialTargetName = mode === 'create' ? searchParams.get('targetName') ?? '' : '';
   const linkedCalfId = mode === 'create' ? searchParams.get('calfId') ?? '' : '';
   const linkedCattleId = mode === 'create' ? searchParams.get('cattleId') ?? '' : '';
-  const initialRecordType = mode === 'create' ? searchParams.get('recordType') ?? '' : '';
+  const initialRecordType = mode === 'create' ? hoofEntry ? '削蹄' : searchParams.get('recordType') ?? '' : '';
   const initialBreedingTreatmentType = mode === 'create' ? searchParams.get('breedingTreatmentType') ?? '' : '';
   const initialTreatmentDate = mode === 'create' ? searchParams.get('treatmentDate') ?? '' : '';
   const initialSymptom = mode === 'create' ? searchParams.get('symptom') ?? '' : '';
+  const plannedScheduleId = mode === 'create' ? searchParams.get('plannedScheduleId') ?? '' : '';
   const sourceScheduleId = mode === 'create' ? searchParams.get('sourceScheduleId') ?? '' : '';
   const sourceTreatmentId = mode === 'create' ? searchParams.get('sourceTreatmentId') ?? '' : '';
   const entry = mode === 'create' ? searchParams.get('entry') ?? '' : '';
+  const priorProcedureId = mode === 'create' ? searchParams.get('priorProcedureId') || '' : '';
   const returnTo = searchParams.get('returnTo') ?? '';
   const hasLinkedInput = Array.from(searchParams.keys()).some(key => key !== 'returnTo');
-  const aiDraft = useAiRecordFormDraft('treatment', mode === 'create' && !hasLinkedInput);
+  const aiDraft = useAiRecordFormDraft('treatment', mode === 'create' && !hasLinkedInput && !hoofEntry);
   const [aiInitialValues] = useState(() => getAiRecordFormValues<TreatmentInput>(aiDraft.draft));
   const [verifiedCalf, setVerifiedCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
   const [selectedCalf, setSelectedCalf] = useState<{ id: string; number: string; name: string; birthday: string } | null>(null);
@@ -166,7 +172,9 @@ export function TreatmentForm({ mode }: Props) {
     targetName: initialTargetName,
     treatmentDate: initialTreatmentDate,
     symptom: initialSymptom,
-    progress: initialRecordType === '投薬' ? '' : initialRecordType === '繁殖治療' ? '繁殖継続' : initialForm.progress,
+    procedureOutcome: isProcedureType(initialRecordType || aiInitialValues.recordType) ? '未確認' : undefined,
+    procedurePurpose: (initialRecordType || aiInitialValues.recordType) === '削蹄' ? (hoofPurposes.find(p => p === aiInitialValues.treatmentProcedure) || '') : undefined,
+    progress: isProcedureType(initialRecordType || aiInitialValues.recordType) || initialRecordType === '投薬' ? '' : initialRecordType === '繁殖治療' ? '繁殖継続' : initialForm.progress,
     ...(aiDraft.draft ? aiInitialValues : {}),
   }));
   const isMedication = form.recordType === '投薬';
@@ -212,7 +220,9 @@ export function TreatmentForm({ mode }: Props) {
         targetName: initialTargetName,
         treatmentDate: initialTreatmentDate,
         symptom: initialSymptom,
-        progress: initialRecordType === '投薬' ? '' : initialRecordType === '繁殖治療' ? '繁殖継続' : initialForm.progress,
+        procedureOutcome: isProcedureType(initialRecordType || aiInitialValues.recordType) ? '未確認' : undefined,
+    procedurePurpose: (initialRecordType || aiInitialValues.recordType) === '削蹄' ? (hoofPurposes.find(p => p === aiInitialValues.treatmentProcedure) || '') : undefined,
+    progress: isProcedureType(initialRecordType || aiInitialValues.recordType) || initialRecordType === '投薬' ? '' : initialRecordType === '繁殖治療' ? '繁殖継続' : initialForm.progress,
         ...(aiDraft.draft ? aiInitialValues : {}),
       });
       setSelectedMedicine(null);
@@ -243,6 +253,11 @@ export function TreatmentForm({ mode }: Props) {
           diseaseMasterId: data.diseaseMasterId,
           treatmentProcedure: data.treatmentProcedure || '',
           treatmentProcedureMasterId: data.treatmentProcedureMasterId,
+          priorProcedureReference: data.priorProcedureReference,
+          nextProcedureDate: data.nextProcedureDate,
+          procedurePerformer: data.procedurePerformer,
+          procedurePurpose: data.procedurePurpose,
+          procedureOutcome: data.procedureOutcome,
           hoofAbnormality: data.hoofAbnormality || '未記録',
           nextScheduledDate: data.nextScheduledDate || '',
           treatmentDate: data.treatmentDate,
@@ -261,7 +276,7 @@ export function TreatmentForm({ mode }: Props) {
       }).finally(() => setLoading(false));
     }
     return invalidateAttempt;
-  }, [mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId]);
+  }, [mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId, plannedScheduleId]);
 
   // Inspect the exact saved record against the same device ledger used by the
   // cattle story. This is diagnostic only: never mutate or infer an owner.
@@ -317,7 +332,7 @@ export function TreatmentForm({ mode }: Props) {
     };
     void load();
     return () => { active = false; };
-  }, [medicineStockReload, mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId]);
+  }, [medicineStockReload, mode, id, initialTargetNumber, initialTargetName, initialRecordType, initialBreedingTreatmentType, initialTreatmentDate, initialSymptom, sourceScheduleId, sourceTreatmentId, plannedScheduleId]);
 
   useEffect(() => {
     if (form.medicineSource !== 'farm_stock') return;
@@ -414,12 +429,13 @@ export function TreatmentForm({ mode }: Props) {
     setForm((prev) => ({
       ...prev,
       [key]: value,
+      ...(key === 'recordType' && value !== prev.recordType ? { procedureOutcome: isProcedureType(value) ? '未確認' : '', procedurePurpose: '', ...(isProcedureType(value) ? { progress: '' } : isProcedureType(prev.recordType) ? { progress: '治療中' } : {}) } : {}),
       ...(key === 'progress' && value === '回復' ? { nextScheduledDate: '' } : {}),
     }));
   };
 
   useEffect(() => {
-    if (mode !== 'create' || aiDraft.draft || initialRecordType === '投薬' || isMedication || isObservation) {
+    if (mode !== 'create' || plannedScheduleId || aiDraft.draft || isProcedureType(initialRecordType) || isProcedureType(form.recordType) || initialRecordType === '投薬' || isMedication || isObservation) {
       // An explicit AI candidate (e.g. hoof trimming) is a new record, not an
       // inferred continuation of an unrelated treatment for the same number.
       // Medication also records an administration independently of that course.
@@ -480,7 +496,7 @@ export function TreatmentForm({ mode }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [mode, form.targetNumber, form.targetName, isMedication, sourceTreatmentId, initialTargetNumber, initialTargetName, initialRecordType]);
+  }, [mode, form.targetNumber, form.targetName, isMedication, sourceTreatmentId, initialTargetNumber, initialTargetName, initialRecordType, plannedScheduleId, form.recordType]);
 
   const applyMedicineWithdrawal = (medicine: MedicineOption | null, treatmentDate: string) => {
     if (!medicine || medicine.autoCalculateWithdrawal === false || medicine.meatWithdrawalDays === undefined || !treatmentDate) return '';
@@ -547,7 +563,7 @@ export function TreatmentForm({ mode }: Props) {
       alert('対象区分を選択するか、台帳から対象を選択してください。');
       return false;
     }
-    const verifiedUnnamedCalf = form.recordType === '投薬' && targetKind === 'calf' &&
+    const verifiedUnnamedCalf = ['投薬', '削蹄'].includes(form.recordType || '') && targetKind === 'calf' &&
       (verifiedCalf || selectedCalf) &&
       form.targetNumber === (verifiedCalf || selectedCalf)?.number &&
       form.targetName === (verifiedCalf || selectedCalf)?.name;
@@ -561,9 +577,9 @@ export function TreatmentForm({ mode }: Props) {
       Boolean(legacyLinkRecord.targetNumber?.trim()) &&
       form.targetNumber.trim() === legacyLinkRecord.targetNumber.trim();
     if (!form.targetNumber || (!form.targetName && !verifiedUnnamedCalf && !unchangedUnnamedTreatmentTarget) || !form.treatmentDate) {
-      alert(form.recordType === '投薬' && targetKind === 'calf'
-        ? '対象の子牛を台帳から選択し、投薬日を入力してください。名号未登録でも登録できます。'
-        : `耳標番号、名号、${form.recordType === '投薬' ? '投薬日' : openedFromBreedingCheck ? '検診日' : '治療日'}は必須です`);
+      alert(['投薬', '削蹄'].includes(form.recordType || '') && targetKind === 'calf'
+        ? `対象の子牛を台帳から選択し、${form.recordType === '投薬' ? '投薬日' : '実施日'}を入力してください。名号未登録でも登録できます。`
+        : `耳標番号、名号、${form.recordType === '投薬' ? '投薬日' : openedFromBreedingCheck ? '検診日' : form.recordType === '削蹄' ? '実施日' : '治療日'}は必須です`);
       return false;
     }
 
@@ -571,6 +587,7 @@ export function TreatmentForm({ mode }: Props) {
       alert('投薬内容が入力されています。経過・様子見だけの記録にする場合は、薬剤や在庫、医薬品費を確認して空欄にしてください。');
       return false;
     }
+    if (form.recordType === '削蹄' && hasProcedureOutcome(form) && !hoofPurposes.some(p => p === form.procedurePurpose)) { alert('削蹄の目的を選択してください'); return false; }
     if (form.recordType === '投薬' && (!form.medicine.trim() || !form.dosage.trim())) {
       alert('薬剤名と投薬量を入力してください。');
       return false;
@@ -607,13 +624,15 @@ export function TreatmentForm({ mode }: Props) {
     }
   };
 
-  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity, verifiedCourseId?: string): Promise<Treatment | undefined> => {
+  const saveTreatment = async (attempt: SaveAttempt, verifiedCattle?: TreatmentCattleIdentity, verifiedCourseId?: string, verifiedScheduleReference?: string, priorProcedureReference?: string): Promise<Treatment | undefined> => {
     assertSaveAttempt(attempt);
     if (mode === 'create') {
       const calfIdentity = verifiedCalf || selectedCalf;
       const input = {
       ...form,
       ...(verifiedCattle || {}),
+      ...(priorProcedureReference ? { priorProcedureReference } : {}),
+      ...(verifiedScheduleReference ? { sourceScheduleId: verifiedScheduleReference } : {}),
       ...(calfIdentity ? { targetCalfId: calfIdentity.id, targetCalfNumber: calfIdentity.number } : {}),
       // A new prevention record has no treatment course to track by default.
       // Keep explicit input, AI candidates and existing/continued records intact.
@@ -690,7 +709,7 @@ export function TreatmentForm({ mode }: Props) {
     const common = {
       paymentDate: form.treatmentDate,
       expenseCategoryMasterId: undefined,
-      vendor: form.veterinarian || '',
+      vendor: form.recordType === '削蹄' && hasProcedureOutcome(form) ? (form.procedurePerformer ?? form.veterinarian ?? '') : form.veterinarian || '',
       vendorMasterId: undefined,
       paymentMethod: '',
       target: `${form.targetNumber} ${form.targetName}`.trim(),
@@ -718,7 +737,7 @@ export function TreatmentForm({ mode }: Props) {
       await upsertExpenseBySource({
         ...common,
         category: '診療費',
-        description: form.diagnosis ? `診療：${form.diagnosis}` : '診療費',
+        description: form.recordType === '削蹄' && hasProcedureOutcome(form) && form.procedurePurpose !== '治療的削蹄' ? '削蹄料' : isProcedureType(form.recordType) && hasProcedureOutcome(form) ? `${form.recordType}処置費` : form.diagnosis ? `診療：${form.diagnosis}` : '診療費',
         amount: String(medicalFee),
       });
     } else {
@@ -991,7 +1010,33 @@ export function TreatmentForm({ mode }: Props) {
             : {}),
         }, { cattle, calves }, treatmentHistory);
       }
-      const savedTreatment = await saveTreatment(attempt, verifiedCattle, verifiedCourseId);
+      let verifiedScheduleReference: string | undefined;
+      if (plannedScheduleId) {
+        if (sourceScheduleId) throw new Error('予定の参照先が重複しています。予定を開き直してください。');
+        const [schedule, cattle, calves] = await Promise.all([getSchedule(plannedScheduleId), getCattleList(), getCalfList()]);
+        assertCurrent();
+        const ledger = { cattle, calves };
+        const target = resolveScheduleAnimal(schedule, ledger);
+        const actual = resolveScheduleAnimal({ ...form, ...(verifiedCattle || {}),
+          ...(verifiedCalf ? { targetAnimalKind: 'calf' } : {}) }, ledger);
+        if (!isPendingSchedule(schedule) || schedule.synchronizationProgramId || !target || !actual ||
+            target.animal !== actual.animal || target.kind !== actual.kind ||
+            !treatmentScheduleAction(form.recordType) || treatmentScheduleAction(form.recordType) !== scheduleAction(schedule)) {
+          throw new Error('予定の対象または作業内容が変わりました。予定を開き直してください。');
+        }
+        verifiedScheduleReference = scheduleReference(schedule);
+      }
+      let priorReference: string | undefined;
+      if (priorProcedureId) {
+        const [source, cattle, calves] = await Promise.all([getTreatment(priorProcedureId),getCattleList(),getCalfList()]);
+        assertCurrent();
+        const ledger = {cattle, calves};
+        const oldTarget = resolveScheduleAnimal(source,ledger);
+        const newTarget = resolveScheduleAnimal({...form,...(verifiedCattle || {}),...(verifiedCalf ? {targetAnimalKind:'calf'} : {})},ledger);
+        if (!oldTarget || !newTarget || oldTarget.animal !== newTarget.animal || source.recordType !== '削蹄' || form.recordType !== '削蹄' || !source.nextProcedureDate || form.treatmentDate <= source.treatmentDate) throw new Error('次回削蹄の対象・実施日を確認してください。');
+        priorReference = procedureReference(source);
+      }
+      const savedTreatment = await saveTreatment(attempt, verifiedCattle, verifiedCourseId, verifiedScheduleReference, priorReference);
       if (savedTreatment) savedTreatmentId = String(savedTreatment.id);
       assertCurrent();
       if (savedTreatment) {
@@ -1050,6 +1095,14 @@ export function TreatmentForm({ mode }: Props) {
   const needsDisease = recordType === '治療' || recordType === '繁殖治療';
   const isCastration = recordType === '去勢';
   const isHoof = recordType === '削蹄';
+  const isProcedure = isProcedureType(recordType);
+  const modernProcedure = isProcedure && hasProcedureOutcome(form);
+  const compactHoof = isHoof && modernProcedure;
+  // Existing clinical details must never be hidden when reopening a record.
+  const showHoofClinical = compactHoof && (detailsOpen || form.procedurePurpose === '治療的削蹄' ||
+    form.procedureOutcome === '異常あり' || Boolean(form.symptom || form.diagnosis || form.treatmentProcedure || form.medicine || form.dosage ||
+      form.medicineCost || form.medicineSource || form.medicineInventoryBatchKey || form.withdrawalEndDate ||
+      form.progress || form.nextScheduledDate));
   const showWithdrawalFields = Boolean(form.medicine?.trim());
   const withdrawal = judgeWithdrawal(form.withdrawalEndDate);
   const automaticWithdrawalAvailable = Boolean(selectedMedicine && selectedMedicine.autoCalculateWithdrawal !== false && selectedMedicine.meatWithdrawalDays !== undefined);
@@ -1059,6 +1112,7 @@ export function TreatmentForm({ mode }: Props) {
     : isMedication
     ? mode === 'create' ? '投薬を記録' : '投薬記録を編集'
     : isCastration ? mode === 'create' ? '去勢を記録' : '去勢記録を編集'
+    : recordType === '除角' ? mode === 'create' ? '除角を記録' : '除角記録を編集'
     : isHoof ? mode === 'create' ? '削蹄を記録' : '削蹄記録を編集'
     : synchronizationCompact
     ? '同期化処置を実施'
@@ -1208,6 +1262,7 @@ export function TreatmentForm({ mode }: Props) {
         </Grid>
         {!isPrevention && <Grid item xs={12} sm={6}>
           <TextField label="経過" select value={form.progress} onChange={(e) => setValue('progress', e.target.value)} fullWidth>
+            {modernProcedure && <MenuItem value="">治療経過なし</MenuItem>}
             <MenuItem value="治療中">治療中</MenuItem>
             <MenuItem value="経過観察">経過観察</MenuItem>
             <MenuItem value="様子見">様子見</MenuItem>
@@ -1290,19 +1345,62 @@ export function TreatmentForm({ mode }: Props) {
           <Grid container spacing={1.25}>
             <Grid item xs={12} sm={4}><TextField label="医薬品費（円）" type="number" value={form.medicineCost || ''} onChange={(e) => setValue('medicineCost', e.target.value)} inputProps={{ min: 0, step: 1 }} fullWidth /></Grid>
             <Grid item xs={12} sm={4}><TextField label="診療費（円）" type="number" value={form.medicalFee || ''} onChange={(e) => setValue('medicalFee', e.target.value)} inputProps={{ min: 0, step: 1 }} fullWidth /></Grid>
-            <Grid item xs={12} sm={4}><StaffSearchField label="獣医師名" value={form.veterinarian} onChange={(value) => setValue('veterinarian', value)} /></Grid>
+            <Grid item xs={12} sm={4}>{modernProcedure ? <TextField label="実施者（削蹄師・獣医師など）" value={form.procedurePerformer ?? form.veterinarian ?? ''} onChange={e => setValue('procedurePerformer',e.target.value)} fullWidth /> : <StaffSearchField label="獣医師名" value={form.veterinarian} onChange={(value) => setValue('veterinarian', value)} />}</Grid>
           </Grid>
         </Stack>
       )}
     </Stack>
   ) : null;
 
+  const hoofFields = (
+    <Stack spacing={1.5}>
+      <TextField label="削蹄の目的" select required value={form.procedurePurpose || ''} onChange={e => setValue('procedurePurpose', e.target.value)} fullWidth>
+        <MenuItem value="">選択してください</MenuItem>
+        {hoofPurposes.map(p => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+      </TextField>
+      <TextField label="実施後の状態" select value={form.procedureOutcome} onChange={e => setForm(prev => ({ ...prev, procedureOutcome: e.target.value, hoofAbnormality: e.target.value === '未確認' ? '未記録' : e.target.value }))} fullWidth>
+        {procedureOutcomes.map(outcome => <MenuItem key={outcome} value={outcome}>{outcome}</MenuItem>)}
+      </TextField>
+      <Grid container spacing={1.25}>
+        <Grid item xs={12} sm={6}><TextField label="実施者（任意）" value={form.procedurePerformer ?? form.veterinarian ?? ''} onChange={e => setValue('procedurePerformer',e.target.value)} fullWidth /></Grid>
+        <Grid item xs={12} sm={6}><TextField label={form.procedurePurpose === '治療的削蹄' ? '診療・処置費（円）' : '削蹄料（円）'} type="number" value={form.medicalFee || ''} onChange={e => setValue('medicalFee',e.target.value)} inputProps={{min:0,step:1}} fullWidth /></Grid>
+        <Grid item xs={12}><TextField label="次回削蹄日（任意）" type="date" value={form.nextProcedureDate || ''} onChange={e => setValue('nextProcedureDate',e.target.value)} InputLabelProps={{shrink:true}} fullWidth /></Grid>
+      </Grid>
+      <TextField label="メモ" value={form.note} onChange={e => setValue('note',e.target.value)} multiline minRows={2} fullWidth />
+      {!showHoofClinical && <Button variant="outlined" onClick={() => setDetailsOpen(true)}>治療・投薬や経過の詳細を入力</Button>}
+      {showHoofClinical && <Stack spacing={1.25}>
+        <Typography fontWeight={800}>治療・投薬・経過（必要な場合）</Typography>
+        <TextField label="症状・蹄の所見（任意）" value={form.symptom} onChange={e => setValue('symptom',e.target.value)} fullWidth />
+        <DiseaseSearchField label="疾病名（任意）" value={form.diagnosis} masterId={form.diseaseMasterId} onChange={(value,masterId) => setForm(prev => ({...prev, diagnosis:value, diseaseMasterId:masterId}))} />
+        <TreatmentProcedureSearchField value={form.treatmentProcedure || ''} masterId={form.treatmentProcedureMasterId} onChange={(value,masterId) => setForm(prev => ({...prev,treatmentProcedure:value,treatmentProcedureMasterId:masterId}))} />
+        <Grid container spacing={1.25}>
+          <Grid item xs={12} sm={6}><MedicineSearchField value={form.medicine} onChange={handleMedicineChange} /></Grid>
+          <Grid item xs={12} sm={6}><DosageInput value={form.dosage} onChange={value => setValue('dosage',value)} /></Grid>
+          <Grid item xs={12} sm={6}><TextField label="医薬品費（円）" type="number" value={form.medicineCost || ''} onChange={e => setValue('medicineCost',e.target.value)} inputProps={{min:0,step:1}} fullWidth /></Grid>
+        </Grid>
+        {medicineStockFields}
+        {(showWithdrawalFields || form.withdrawalEndDate) && <>
+          {selectedMedicine && <Alert severity={automaticWithdrawalAvailable ? 'info' : 'warning'}>製品表示・獣医師の指示を優先し、休薬終了日を確認してください。</Alert>}
+          <TextField label="休薬期間終了日" type="date" value={form.withdrawalEndDate} onChange={e => setValue('withdrawalEndDate',e.target.value)} InputLabelProps={{shrink:true}} fullWidth />
+          <Typography color="text.secondary">休薬判定：{withdrawal}</Typography>
+        </>}
+        <Grid container spacing={1.25}>
+          <Grid item xs={12} sm={6}><TextField label="治療経過（任意）" select value={form.progress || ''} onChange={e => setValue('progress',e.target.value)} fullWidth>
+            <MenuItem value="">治療経過なし</MenuItem>
+            {['治療中','経過観察','様子見','回復','要再診'].map(p => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+          </TextField></Grid>
+          <Grid item xs={12} sm={6}><TextField label="次回経過確認日（任意）" type="date" value={form.nextScheduledDate || ''} onChange={e => setValue('nextScheduledDate',e.target.value)} InputLabelProps={{shrink:true}} fullWidth /></Grid>
+        </Grid>
+      </Stack>}
+    </Stack>
+  );
+
   const detailFields = (
     <Stack spacing={1.5}>
       <Grid container spacing={1.25}>
         {!isPrevention && <Grid item xs={12} sm={6}>
           <DiseaseSearchField
-            label={isBreedingTreatment ? '繁殖診断名' : isCastration || isHoof ? '疾病名（任意）' : '疾病名（診断名）'}
+            label={isBreedingTreatment ? '繁殖診断名' : isProcedure ? '疾病名（任意）' : '疾病名（診断名）'}
             value={form.diagnosis}
             masterId={form.diseaseMasterId}
             onChange={(value, masterId) => { setValue('diagnosis', value); setForm((prev) => ({ ...prev, diseaseMasterId: masterId })); }}
@@ -1310,11 +1408,25 @@ export function TreatmentForm({ mode }: Props) {
           />
         </Grid>}
         <Grid item xs={12} sm={isPrevention ? 12 : 6}>
-          <TreatmentProcedureSearchField value={form.treatmentProcedure || ''} masterId={form.treatmentProcedureMasterId} onChange={(value, masterId) => setForm((prev) => ({ ...prev, treatmentProcedure: value, treatmentProcedureMasterId: masterId }))} required={isCastration || isHoof} />
+          <TreatmentProcedureSearchField value={form.treatmentProcedure || ''} masterId={form.treatmentProcedureMasterId} onChange={(value, masterId) => setForm((prev) => ({ ...prev, treatmentProcedure: value, treatmentProcedureMasterId: masterId }))} required={isProcedure} />
         </Grid>
       </Grid>
 
-      {isHoof && (
+      {isProcedure && (
+        <Stack spacing={1.25}>
+          {!modernProcedure && <Button variant="outlined" onClick={() => setForm(prev => ({ ...prev, procedureOutcome: prev.hoofAbnormality === '異常なし' ? '異常なし' : prev.hoofAbnormality === '異常あり' ? '異常あり' : '未確認' }))}>実施後の状態を区別して記録する</Button>}
+          {modernProcedure && <>
+            {isHoof && <TextField label="削蹄の目的" select required value={form.procedurePurpose || ''} onChange={e => setValue('procedurePurpose', e.target.value)} fullWidth>
+              <MenuItem value="">選択してください</MenuItem>
+              {hoofPurposes.map(p => <MenuItem key={p} value={p}>{p}</MenuItem>)}
+            </TextField>}
+            <TextField label="実施後の状態" select value={form.procedureOutcome} onChange={e => setForm(prev => ({ ...prev, procedureOutcome: e.target.value, ...(isHoof ? { hoofAbnormality: e.target.value === '未確認' ? '未記録' : e.target.value } : {}) }))} fullWidth>
+              {procedureOutcomes.map(outcome => <MenuItem key={outcome} value={outcome}>{outcome}</MenuItem>)}
+            </TextField>
+          </>}
+        </Stack>
+      )}
+      {isHoof && !modernProcedure && (
         <TextField label="異常の有無" select value={form.hoofAbnormality || '未記録'} onChange={(e) => setValue('hoofAbnormality', e.target.value)} fullWidth>
           {hoofAbnormalityOptions.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}
         </TextField>
@@ -1339,7 +1451,7 @@ export function TreatmentForm({ mode }: Props) {
         </Grid>
         <Grid item xs={12} sm={6}>
           <TextField
-            label="診療費（円）"
+            label={modernProcedure && isHoof && form.procedurePurpose !== '治療的削蹄' ? "削蹄料（円）" : modernProcedure ? "診療・処置費（円）" : "診療費（円）"}
             type="number"
             value={form.medicalFee || ''}
             onChange={(e) => setValue('medicalFee', e.target.value)}
@@ -1370,9 +1482,10 @@ export function TreatmentForm({ mode }: Props) {
       )}
 
       <Grid container spacing={1.25}>
-        <Grid item xs={12} sm={isPrevention ? 6 : 4}><StaffSearchField label="獣医師名" value={form.veterinarian} onChange={(value) => setValue('veterinarian', value)} /></Grid>
+        <Grid item xs={12} sm={isPrevention ? 6 : 4}>{modernProcedure ? <TextField label="実施者（削蹄師・獣医師など）" value={form.procedurePerformer ?? form.veterinarian ?? ''} onChange={e => setValue('procedurePerformer',e.target.value)} fullWidth /> : <StaffSearchField label="獣医師名" value={form.veterinarian} onChange={(value) => setValue('veterinarian', value)} />}</Grid>
         {!isPrevention && <Grid item xs={12} sm={4}>
-          <TextField label="経過" select value={form.progress} onChange={(e) => setValue('progress', e.target.value)} fullWidth>
+          <TextField label={modernProcedure ? "治療経過（必要な場合）" : "経過"} select value={form.progress} onChange={(e) => setValue('progress', e.target.value)} fullWidth>
+            {modernProcedure && <MenuItem value="">治療経過なし</MenuItem>}
             <MenuItem value="治療中">治療中</MenuItem>
             <MenuItem value="経過観察">経過観察</MenuItem>
             <MenuItem value="様子見">様子見</MenuItem>
@@ -1392,7 +1505,7 @@ export function TreatmentForm({ mode }: Props) {
         </Grid>}
         <Grid item xs={12} sm={isPrevention ? 6 : 4}>
           <TextField
-            label={isBreedingTreatment ? '次回予定日（再診・発情確認・授精）' : '次回予定日（任意）'}
+            label={isBreedingTreatment ? '次回予定日（再診・発情確認・授精）' : modernProcedure ? '次回経過確認日（任意）' : '次回予定日（任意）'}
             type="date"
             value={form.nextScheduledDate || ''}
             onChange={(e) => setValue('nextScheduledDate', e.target.value)}
@@ -1402,6 +1515,7 @@ export function TreatmentForm({ mode }: Props) {
         </Grid>
       </Grid>
 
+      {modernProcedure && isHoof && <TextField label="次回削蹄日（任意）" type="date" value={form.nextProcedureDate || ''} onChange={e => setValue('nextProcedureDate', e.target.value)} InputLabelProps={{shrink:true}} fullWidth />}
       <TextField label="メモ" value={form.note} onChange={(e) => setValue('note', e.target.value)} multiline minRows={2} fullWidth />
     </Stack>
   );
@@ -1484,7 +1598,7 @@ export function TreatmentForm({ mode }: Props) {
                   </TextField>
                 </Grid>}
                 <Grid item xs={12} sm={6}>
-                  <CattlePicker label="登録済み繁殖牛から選択" onSelect={(cattle) => {
+                  <CattlePicker label={compactHoof ? '登録済み牛から選択' : '登録済み繁殖牛から選択'} onSelect={(cattle) => {
                     setTargetKind('cattle');
                     setSelectedCalf(null);
                     setSelectedCattleId(String(cattle.id));
@@ -1501,7 +1615,7 @@ export function TreatmentForm({ mode }: Props) {
                   }} />
                 </Grid>
                 <Grid item xs={12} sm={6}><TextField label="耳標番号" value={form.targetNumber} onChange={(e) => setValue('targetNumber', e.target.value)} required fullWidth /></Grid>
-                <Grid item xs={12} sm={6}><TextField label={isMedication && targetKind === 'calf' ? '名号（未登録でも可）' : '名号'} value={form.targetName} onChange={(e) => setValue('targetName', e.target.value)} required={!(isMedication && targetKind === 'calf')} fullWidth /></Grid>
+                <Grid item xs={12} sm={6}><TextField label={(isMedication || compactHoof) && targetKind === 'calf' ? '名号（未登録でも可）' : '名号'} value={form.targetName} onChange={(e) => setValue('targetName', e.target.value)} required={!((isMedication || compactHoof) && targetKind === 'calf')} fullWidth /></Grid>
               </Grid>
             )}
 
@@ -1524,7 +1638,9 @@ export function TreatmentForm({ mode }: Props) {
                 </Grid>
                 <Grid item xs={12} sm={4}><TextField label="検診日" type="date" value={form.treatmentDate} onChange={(e) => handleTreatmentDateChange(e.target.value)} InputLabelProps={{ shrink: true }} required fullWidth /></Grid>
               </Grid>
-            ) : continuationSource ? null : (
+            ) : continuationSource ? null : compactHoof ? (
+              <TextField label="実施日" type="date" value={form.treatmentDate} onChange={e => handleTreatmentDateChange(e.target.value)} InputLabelProps={{shrink:true}} required fullWidth />
+            ) : (
               <Grid container spacing={1.25}>
                 <Grid item xs={12} sm={isPrevention ? 6 : 4}>
                   <TextField label="治療区分" select value={recordType} onChange={(e) => setValue('recordType', e.target.value)} fullWidth>
@@ -1541,7 +1657,7 @@ export function TreatmentForm({ mode }: Props) {
                     fullWidth
                   />
                 </Grid>}
-                <Grid item xs={12} sm={isPrevention ? 6 : 3}><TextField label="治療日" type="date" value={form.treatmentDate} onChange={(e) => handleTreatmentDateChange(e.target.value)} InputLabelProps={{ shrink: true }} required fullWidth /></Grid>
+                <Grid item xs={12} sm={isPrevention ? 6 : 3}><TextField label={modernProcedure ? "実施日" : "治療日"} type="date" value={form.treatmentDate} onChange={(e) => handleTreatmentDateChange(e.target.value)} InputLabelProps={{ shrink: true }} required fullWidth /></Grid>
               </Grid>
             )}
 
@@ -1573,7 +1689,7 @@ export function TreatmentForm({ mode }: Props) {
                 </Button>
                 {detailsOpen && detailFields}
               </>
-            ) : detailFields}
+            ) : compactHoof ? hoofFields : detailFields}
 
             {mode === 'edit' && legacyLinkRecord?.recordType === '投薬' &&
               !legacyLinkRecord.targetCalfId && !legacyLinkRecord.targetCalfNumber &&

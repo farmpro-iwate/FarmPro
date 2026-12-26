@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import { atomicWrite, lifecycleLock, runtimeRoot, strictRead } from './accountLifecycle';
 import { runWithFarm } from './farmContext';
+import { completedScheduleIds, isPendingSchedule } from './shared/scheduleCompletion';
 import { readFarmAlertInputs } from './alertInputs';
-import { datedAlertDays, isDatedAlertVisible, marketPreparation, projectDatedBreedingAlerts } from './shared/alertRules';
+import { datedAlertDays, isDatedAlertVisible, projectMarketPreparation, projectDatedBreedingAlerts, projectProcedureCare } from './shared/alertRules';
+import { hasProcedureOutcome } from './shared/procedureCare';
 import { isTreatmentRecovered } from './shared/treatmentRecovery';
 import { findSupersededShippingPlans } from './shared/saleAlertIdentity';
 import { getSubscribedFarmIds, sendPushToFarm } from './routes/pushNotifications';
@@ -59,11 +61,12 @@ async function markFarmChecked(farmId: string, date: string) {
  * records cannot be sent as automatic push notifications. */
 export async function collectFarmAlerts(asOf = jstPushDate().date): Promise<AlertItem[]> {
   const [inputs, ledger] = await Promise.all([readFarmAlertInputs(), readLifecycleAlertLedger()]);
-  const { schedules, breedings, vaccines, treatments, sales, settings, cycleDays } = inputs;
+  const { schedules, breedings, vaccines, treatments, sales, settings, cycleDays, calvings } = inputs;
   const result: AlertItem[] = [];
 
+  const completed = completedScheduleIds(schedules, ledger, { treatments, vaccines, breedings, calvings, sales }, asOf);
   for (const row of schedules) {
-    if (row.status === '完了') continue;
+    if (!isPendingSchedule(row) || completed.has(String(row.id))) continue;
     if (isLifecycleAlertSuppressed(row, ledger, { breeding: isBreedingLifecycleSchedule(row), asOf })) continue;
     const days = datedAlertDays(row.dueDate, asOf);
     if (days !== null && isDatedAlertVisible(days, settings.scheduleDays)) {
@@ -81,6 +84,9 @@ export async function collectFarmAlerts(asOf = jstPushDate().date): Promise<Aler
   }
 
   for (const row of vaccines) {
+    if (!isLifecycleAlertSuppressed(row,ledger,{asOf})) for (const alert of projectProcedureCare(row,ledger,{treatments,vaccines},asOf,true)) {
+      if (alert.kind === 'health' || isDatedAlertVisible(alert.days,settings.vaccineDays)) result.push({...alert,id:'v-care-'+row.id+'-'+alert.kind,target:row.targetName || row.targetNumber || ''});
+    }
     if (row.status === '接種済み') continue;
     if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
     const days = datedAlertDays(row.nextDueDate, asOf);
@@ -92,7 +98,10 @@ export async function collectFarmAlerts(asOf = jstPushDate().date): Promise<Aler
 
   for (const row of treatments) {
     if (isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
-    if ((row.progress === '治療中' || row.progress === '要再診') && !isTreatmentRecovered(row, treatments)) {
+    for (const alert of projectProcedureCare(row,ledger,{treatments,vaccines},asOf)) {
+      if (alert.kind === 'health' || isDatedAlertVisible(alert.days,settings.scheduleDays)) result.push({...alert,id:'t-care-'+row.id+'-'+alert.kind,target:row.targetName || row.targetNumber || ''});
+    }
+    if (!hasProcedureOutcome(row) && (row.progress === '治療中' || row.progress === '要再診') && !isTreatmentRecovered(row, treatments)) {
       result.push({ id: `treatment-${row.id}`, title: row.progress || '治療中',
         target: row.targetName || row.targetNumber || '', days: datedAlertDays(row.treatmentDate, asOf),
         level: row.progress === '要再診' ? 'danger' : 'warning' });
@@ -107,10 +116,9 @@ export async function collectFarmAlerts(asOf = jstPushDate().date): Promise<Aler
   const completedPlanIds = new Set(findSupersededShippingPlans(sales).map(row => row.id));
   for (const row of sales) {
     if (row.status !== '出荷予定' || completedPlanIds.has(row.id) || isLifecycleAlertSuppressed(row, ledger, { asOf })) continue;
-    const days = datedAlertDays(row.shippingPlanDate, asOf);
-    const preparation = days === null ? null : marketPreparation(days);
+    const preparation = projectMarketPreparation(row, ledger, { treatments }, asOf);
     if (preparation) result.push({ id: `market-${row.id}`, title: preparation.title,
-      target: [row.targetNumber, row.targetName].filter(Boolean).join(' '), days, level: preparation.level });
+      target: [row.targetNumber, row.targetName].filter(Boolean).join(' '), days: preparation.days, level: preparation.level });
   }
 
   const order = { danger: 0, warning: 1, info: 2 };
