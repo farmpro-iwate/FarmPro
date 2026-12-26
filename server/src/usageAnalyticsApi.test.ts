@@ -69,3 +69,31 @@ test('feature flag OFF rejects new grants, accepts revoke, reports unmeasured',(
   assert.equal((await a.summary(admin,7)).metrics.freeRegistered.value,null);
   await assert.rejects(fs.stat(dir),{code:'ENOENT'});
 }));
+
+test('consent-only reception requires published notice; accepts only eligible explicit opt-in without measurement',()=>fixture(readUsageConfig({...env,FARMPRO_USAGE_ANALYTICS_ENABLED:'false',FARMPRO_USAGE_CONSENT_RECEPTION_ENABLED:'true'}),async(a,dir)=>{
+  const unannounced=readUsageConfig({...env,FARMPRO_USAGE_ANALYTICS_ENABLED:'false',FARMPRO_USAGE_CONSENT_RECEPTION_ENABLED:'true',FARMPRO_USAGE_NOTICE_VERSION:'0'});
+  assert.equal(unannounced?.consentReception,false);
+  assert.deepEqual(await a.status(user),{available:false,consentAvailable:true,enabled:false,version:1,generation:null});
+  const first=await a.summary(admin,7);
+  assert.equal('consentReceptionCount' in first && first.consentReceptionCount,0);
+  assert.ok(Object.values(first.metrics).every(m=>m.status==='unmeasured'));
+  await assert.rejects(fs.stat(dir),{code:'ENOENT'});
+  await assert.rejects(a.consent({id:'test',operator:false},{enabled:true,version:1}),error(403));
+  await assert.rejects(a.consent({id:'unknown',operator:false},{enabled:true,version:1}),error(403));
+  const grant=await a.consent(user,{enabled:true,version:1});
+  assert.equal(grant.enabled,true);
+  assert.equal(grant.generation,null);
+  assert.equal((await a.status(user)).generation,null);
+  await assert.rejects(a.event(user,{generation:'22222222-2222-4222-8222-222222222222',event:{kind:'record'}}),error(503));
+  const raw=JSON.parse(await fs.readFile(path.join(dir,'usage-v1.json'),'utf8'));
+  assert.equal(raw.startDay,null);
+  assert.equal(raw.coverageStartDay,undefined);
+  assert.ok(Object.values(raw.states).every((v:any)=>v.views.length===0 && v.recordDay===undefined && v.snapshot===undefined && v.conversionDays===undefined));
+  const accepted=await a.summary(admin,7);
+  assert.equal('consentReceptionCount' in accepted && accepted.consentReceptionCount,1);
+  assert.ok(Object.values(accepted.metrics).every(m=>m.status==='unmeasured'));
+  await a.consent(user,{enabled:false,version:1});
+  assert.equal((await a.status(user)).enabled,false);
+  const revoked=await a.summary(admin,7);
+  assert.equal('consentReceptionCount' in revoked && revoked.consentReceptionCount,0);
+}));

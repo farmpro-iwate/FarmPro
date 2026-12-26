@@ -40,7 +40,7 @@ describe('consent-gated usage tracking',()=>{
   });
   it('does not submit when consent is disabled or unavailable',async()=>{
     const f=setup();
-    for(const status of [{...enabled,enabled:false,generation:null},{...enabled,available:false,generation:null}]){
+    for(const status of [{...enabled,enabled:false,generation:null},{...enabled,available:false,generation:null},{...enabled,available:false,consentAvailable:true,generation:null}]){
       f.setConsent(async()=>status);f.tracker.standardView();await tick();
     }expect(f.events).toEqual([]);
   });

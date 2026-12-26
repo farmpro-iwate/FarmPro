@@ -18,6 +18,7 @@ test('HTTP analytics route: read-only auth, operator isolation, strict consent a
     FARMPRO_USAGE_EXCLUDED_IDS:'test',
     FARMPRO_USAGE_NOTICE_VERSION:'1',
     FARMPRO_USAGE_ANALYTICS_ENABLED:'false',
+    FARMPRO_USAGE_CONSENT_RECEPTION_ENABLED:'false',
   };
   const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
   for(const [key,value] of Object.entries(settings)) process.env[key]=value;
@@ -65,6 +66,19 @@ test('HTTP analytics route: read-only auth, operator isolation, strict consent a
     const dir=path.join(root,'usage-analytics');
     assert.deepEqual(await fs.readdir(dir),['roster-v1.json']);
     assert.equal((await request('/consent',3,{enabled:true,version:1})).status,503);
+    process.env.FARMPRO_USAGE_CONSENT_RECEPTION_ENABLED='true';
+    const receipt=await request('/consent',0,{enabled:true,version:1});
+    assert.equal(receipt.status,200);
+    assert.equal((await receipt.json() as {generation:unknown}).generation,null);
+    const receiptStatus=await (await request('/consent',0)).json() as {available:boolean;consentAvailable:boolean;enabled:boolean;generation:unknown};
+    assert.deepEqual(receiptStatus,{available:false,consentAvailable:true,enabled:true,version:1,generation:null});
+    assert.equal((await request('/event',0,{generation:'22222222-2222-4222-8222-222222222222',event:{kind:'record'}})).status,503);
+    const receiptSummary=await (await request('/summary?periodDays=7',2)).json() as {consentReceptionCount:number;available:boolean;metrics:Record<string,{status:string}>};
+    assert.equal(receiptSummary.consentReceptionCount,1);
+    assert.equal(receiptSummary.available,false);
+    assert.ok(Object.values(receiptSummary.metrics).every(m=>m.status==='unmeasured'));
+    assert.equal((await request('/consent',0,{enabled:false,version:1})).status,200);
+    process.env.FARMPRO_USAGE_CONSENT_RECEPTION_ENABLED='false';
     process.env.FARMPRO_USAGE_ANALYTICS_ENABLED='true';
     assert.equal((await request('/consent',1,{enabled:true,version:1})).status,403);
     let response=await request('/consent',0,{enabled:true,version:1});

@@ -48,8 +48,15 @@ function validLedger(v: unknown): v is Ledger {
     (v.coverageStartDay===undefined || v.coverageStartDay===null || isDay(v.coverageStartDay)) &&
     (v.lastActiveDay===undefined || isDay(v.lastActiveDay)) &&
     (v.startDay === null || isDay(v.startDay)) && !!v.states && typeof v.states === 'object' &&
-    !Array.isArray(v.states) && (v.startDay !== null || Object.keys(v.states).length === 0) &&
-    Object.entries(v.states).every(([k,s]) => isKey(k) && validState(s));
+    !Array.isArray(v.states) && (v.startDay !== null || ((v.coverageStartDay===undefined || v.coverageStartDay===null) && v.lastActiveDay===undefined)) &&
+    Object.entries(v.states).every(([k,s]) => isKey(k) && validState(s) && (v.startDay!==null ||
+      (s.views.length===0 && s.snapshot===undefined && s.recordDay===undefined && (s.conversionDays?.length??0)===0)));
+}
+function beginMeasurement(ledger:Ledger,day:number,fullDay=false) {
+  if(ledger.startDay!==null) return;
+  ledger.startDay=day;
+  ledger.coverageStartDay=fullDay?day:day+1;
+  ledger.lastActiveDay=day;
 }
 function validAccounts(accounts:readonly EligibleAccount[]) {
   return Array.isArray(accounts) &&
@@ -124,18 +131,18 @@ export class UsageAnalyticsStore {
   /** Explicit opt-in, not an automatic event. Existing grant is idempotent.
    * Caller must validate current explanation version and eligibility before calling.
    */
-  async consent(key: string, on: boolean, day: number, eligible: boolean) {
+  async consent(key: string, on: boolean, day: number, eligible: boolean, collecting=true) {
     if (!isKey(key) || !isDay(day)) throw new Error('USAGE_KEY_INVALID');
     return this.lock(async()=>{
       const ledger = await this.read();
       const old = ledger.states[key];
       if (on) {
         if (!eligible) throw new Error('USAGE_NOT_ELIGIBLE');
-        if (!old) {
-          ledger.states[key] = grantUsageConsent(day,crypto.randomUUID());
-          if(ledger.startDay===null){ledger.startDay=day;ledger.coverageStartDay=day;ledger.lastActiveDay=day;}
-          await this.write(ledger);
-        }
+        const starting=collecting && ledger.startDay===null;
+        const firstGrant=Object.keys(ledger.states).length===0;
+        if (!old) ledger.states[key] = grantUsageConsent(day,crypto.randomUUID());
+        if(starting) beginMeasurement(ledger,day,firstGrant);
+        if(!old || starting) await this.write(ledger);
       } else if (old) {
         delete ledger.states[key];
         await this.write(ledger);
@@ -155,6 +162,7 @@ export class UsageAnalyticsStore {
       const next = applyUsageEvent(old,parsed,{day,generation,eligible,enabled:true});
       if (!next) return false;
       if (next.views.filter(v=>v.day===day).length > MAX_DAILY_VIEWS) throw new Error('USAGE_RATE_LIMIT');
+      beginMeasurement(ledger,day);
       ledger.states[key] = next;
       await this.write(ledger);
       return true;
@@ -170,6 +178,7 @@ export class UsageAnalyticsStore {
       if(!eligible || !old || day<old.consent.day) return false;
       const next=pruneUsage(old,day);
       next.conversionDays=[...new Set([...(next.conversionDays??[]),day])].sort((a,b)=>a-b);
+      beginMeasurement(ledger,day);
       ledger.states[key]=next;
       await this.write(ledger);
       return true;
@@ -184,14 +193,8 @@ export class UsageAnalyticsStore {
     if(!isDay(day)) throw new Error('USAGE_PERIOD_INVALID');
     await this.lock(async()=>{
       const ledger=await this.read();
-      if(ledger.startDay===null) return;
+      if(ledger.startDay===null && Object.keys(ledger.states).length===0) return;
       const before=JSON.stringify(ledger);
-      if(!enabled){ledger.coverageStartDay=null;delete ledger.lastActiveDay;}
-      else{
-        if(restarted || ledger.coverageStartDay==null || ledger.lastActiveDay===undefined ||
-           ledger.lastActiveDay<day-1 || ledger.lastActiveDay>day) ledger.coverageStartDay=day+1;
-        ledger.lastActiveDay=day;
-      }
       let keep:Set<string>|undefined;
       if(readAccounts){
         try{
@@ -204,7 +207,23 @@ export class UsageAnalyticsStore {
         if(keep && !keep.has(key)) delete ledger.states[key];
         else ledger.states[key]=pruneUsage(ledger.states[key],day);
       }
+      if(!enabled){ledger.coverageStartDay=null;delete ledger.lastActiveDay;}
+      else if(ledger.startDay!==null || Object.keys(ledger.states).length>0){
+        beginMeasurement(ledger,day);
+        if(restarted || ledger.coverageStartDay==null || ledger.lastActiveDay===undefined ||
+           ledger.lastActiveDay<day-1 || ledger.lastActiveDay>day) ledger.coverageStartDay=day+1;
+        ledger.lastActiveDay=day;
+      }
       if(before!==JSON.stringify(ledger)) await this.write(ledger);
+    });
+  }
+  /** Consent receipt count only. Read-only; no observation, coverage or file creation. */
+  async countConsentingFree(accounts:readonly EligibleAccount[],day:number):Promise<number>{
+    if(!isDay(day) || !validAccounts(accounts)) throw new Error('USAGE_ROSTER_INVALID');
+    return this.lock(async()=>{
+      const ledger=await this.read();
+      return accounts.filter(a=>a.active&&!a.excluded&&a.plan==='free'&&
+        ledger.states[a.key]&&ledger.states[a.key].consent.day<=day).length;
     });
   }
   /** Caller must provide a complete, validated account roster including inactive
@@ -220,6 +239,9 @@ export class UsageAnalyticsStore {
         if (!keep.has(key)) delete ledger.states[key];
         else ledger.states[key] = pruneUsage(ledger.states[key],day);
       }
+      // Consent-only grants do not establish a measurement date. This method
+      // is reached only after collection activation; begin with a conservative coverage window.
+      if(ledger.startDay===null && Object.keys(ledger.states).length>0) beginMeasurement(ledger,day);
       // No file creation on a mere read before the first grant.
       if (ledger.startDay !== null) await this.write(ledger);
       const coverageStartDay=ledger.lastActiveDay!==undefined && ledger.lastActiveDay>=day-1 &&
