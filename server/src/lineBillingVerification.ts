@@ -67,6 +67,16 @@ function parse(value: unknown): Store {
   return s;
 }
 async function load(root: string) { return parse(await strictRead(root, FILE, true)); }
+/** Called only inside the users.json lifecycle lock, before a new or changed
+ * login email is committed. Pending codes do not reserve another person's
+ * address; only a verified contact is exclusive. Never use this in login or
+ * password reset lookup. */
+export async function assertLegacyLoginEmailsAvailable(root: string, emails: string[]) {
+  if (!emails.length) return;
+  const s = await load(root);
+  const candidates = new Set(emails.map(email => email.trim().toLowerCase()));
+  if (s.contacts.some(contact => candidates.has(contact.email))) throw new Error('EMAIL_ALREADY_EXISTS');
+}
 async function save(root: string, s: Store) { await atomicWrite(root, FILE, parse(s)); }
 function prune(s: Store, now: number) {
   s.pending = s.pending.filter(p => p.expiresAt > now);

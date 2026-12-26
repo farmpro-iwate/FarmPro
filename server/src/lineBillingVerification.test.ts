@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createToken, type AuthUser } from './authStore';
+import { createToken, createVerifiedUser, updateUserEmailById, emailExists, type AuthUser } from './authStore';
 import { createLineLoginChallenge, makeLineAuthorizationUrl, exchangeAndVerifyLineCode } from './lineLoginOAuth';
 import { beginLineBillingReauthentication as begin, completeLineBillingReauthentication as complete,
   issueLineBillingEmailCode as issue, confirmLineBillingEmail as confirm } from './lineBillingVerification';
@@ -198,4 +198,26 @@ test('ordinary LINE login remains unchanged when the new reauthentication option
   assert.equal(url.searchParams.has('code_challenge'), false);
   assert.equal((await exchangeAndVerifyLineCode(config, 'mock-code', challenge.nonce)).subject, 'subject-a');
   assert.equal(provider.params[0].has('code_verifier'), false);
+}));
+
+
+test('verified LINE billing contact cannot become a legacy login email in another farm', async () => isolated(async (root) => {
+  const token = tokenFor(), c = await proof(token), result = await issue(token, c.browserSecret, 'bill@example.test');
+  await confirm(token, c.browserSecret, result.code);
+  const before = await fs.readFile(path.join(root, 'users.json'), 'utf8');
+  await assert.rejects(createVerifiedUser({farmId:'farm-new', farmName:'New', name:'New', email:' BILL@example.test ',
+    passwordSalt:'test', passwordHash:'test'}), /EMAIL_ALREADY_EXISTS/);
+  await assert.rejects(updateUserEmailById('email-c', result.email), /EMAIL_ALREADY_EXISTS/);
+  assert.equal(await fs.readFile(path.join(root, 'users.json'), 'utf8'), before);
+  assert.equal(await emailExists(result.email), false, 'billing address must never become a password-reset identity');
+}));
+
+test('legacy email change and LINE confirmation racing for one address cannot both commit', async () => isolated(async (root) => {
+  const token = tokenFor(), c = await proof(token), result = await issue(token, c.browserSecret, 'race@example.test');
+  const outcomes = await Promise.allSettled([updateUserEmailById('email-c', result.email), confirm(token, c.browserSecret, result.code)]);
+  assert.equal(outcomes.filter(x => x.status === 'fulfilled').length, 1);
+  const saved = JSON.parse(await fs.readFile(path.join(root, 'users.json'), 'utf8'));
+  const ledger = JSON.parse(await fs.readFile(path.join(root, FILE), 'utf8'));
+  assert.equal(saved.filter((u: { email?: string }) => u.email === result.email).length +
+    ledger.contacts.filter((v: { email: string }) => v.email === result.email).length, 1);
 }));

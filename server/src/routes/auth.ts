@@ -123,6 +123,10 @@ authRouter.post('/register/verify', async (req, res) => {
     res.status(201).json({ token: createToken(user), user });
   } catch (error) {
     const errorCode = error instanceof Error ? error.message : '';
+    if (errorCode === 'EMAIL_ALREADY_EXISTS') {
+      res.status(409).json({ message: 'このメールアドレスはすでに登録されています' });
+      return;
+    }
     if (errorCode === 'INVALID_VERIFICATION_CODE') {
       res.status(400).json({ message: '確認コードが違います' });
       return;
@@ -340,6 +344,10 @@ authRouter.post('/email-change/verify', requireAuth, async (req, res) => {
     res.json({ user: updatedUser });
   } catch (error) {
     const errorCode = error instanceof Error ? error.message : '';
+    if (errorCode === 'EMAIL_ALREADY_EXISTS') {
+      res.status(409).json({ message: 'このメールアドレスはすでに登録されています' });
+      return;
+    }
     if (errorCode === 'INVALID_VERIFICATION_CODE') {
       res.status(400).json({ message: '確認コードが違います' });
       return;
