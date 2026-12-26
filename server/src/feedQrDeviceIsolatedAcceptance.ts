@@ -1,0 +1,43 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+// Separate acceptance branch only. Never run on production, or import live credentials.
+const origin='https://farmpro-feed-qr-test-20261226.onrender.com';
+const root='/tmp/farmpro-feed-qr-device-20261226';
+if(process.env.FARMPRO_FEED_QR_DEVICE_ACCEPTANCE!=='true' ||
+ process.env.RENDER_EXTERNAL_URL!==origin || process.env.FARMPRO_ALLOWED_ORIGIN!==origin ||
+ process.env.FARMPRO_DATA_DIR!==root || process.env.RENDER_GIT_BRANCH!=='test/feed-qr-device-isolated-20261226' ||
+ process.env.NODE_ENV!=='production' ||
+ Object.keys(process.env).some(k=>/^(STRIPE_|FARMPRO_STRIPE_|FARMPRO_QR_|FARMPRO_BANK_|FARMPRO_OPERATOR_|RESEND_|OPENAI_|LINE_LOGIN_|FARMPRO_LINE_|DATABASE_URL$|VAPID_|FARMPRO_PUSH_|SMTP_|SENDGRID_|MAILGUN_)/.test(k)&&!!process.env[k]))
+  throw new Error('FEED_QR_DEVICE_ISOLATION_REQUIRED');
+const password=process.env.FEED_QR_DEVICE_PASSWORD;
+if(!password||password.length<20) throw new Error('FEED_QR_FIXTURE_PASSWORD_REQUIRED');
+process.env.FARMPRO_AUTH_SECRET=crypto.randomBytes(48).toString('hex');
+const {createUser,authenticate}=await import('./authStore');
+const {runWithFarm}=await import('./farmContext');
+const {syncMasterRecord}=await import('./masterRecordSyncStore');
+const {syncFeedInventory}=await import('./feedInventorySyncStore');
+const {syncCattleRecord}=await import('./cattleRecordSyncStore');
+const fixture={farmId:'farm-feed-qr-device-test',farmName:'飼料QR実機試験農場（架空）',name:'試験利用者',email:'feed-qr-test@example.invalid',role:'owner' as const,plan:'standard' as const};
+let users:unknown;
+try {users=JSON.parse(await fs.readFile(path.join(root,'users.json'),'utf8'));}
+catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT') throw e;}
+if(users!==undefined&&(!Array.isArray(users)||users.length!==1||!users.some(u=>u.email===fixture.email&&u.farmId===fixture.farmId&&u.active===true&&u.role==='owner'&&u.plan==='standard')))throw new Error('FEED_QR_FIXTURE_MISMATCH');
+if(users===undefined){
+ await createUser({...fixture,password});
+ await runWithFarm(fixture.farmId,async()=>{
+  const now=new Date().toISOString();
+  for(const [i,name,amount] of [[1,'試験用配合飼料',100],[2,'試験用乾草',80],[3,'未確認試験飼料',40]] as const){
+   await syncMasterRecord('fixture-feed-'+i,{id:'fixture-feed-'+i,category:'feed',name,active:true,createdAt:now,updatedAt:now},{createOnly:true});
+   await syncFeedInventory('feed-inventory:fixture-opening-'+i,{id:'feed-inventory:fixture-opening-'+i,feedName:name,transactionDate:'2026-11-01',transactionType:'入庫',unit:'kg',quantity:String(amount),unitPrice:'50',totalPrice:String(amount*50),taxExcludedPrice:String(amount*50),createdAt:now,updatedAt:now});
+  }
+  await syncCattleRecord('ear:9901',{id:'ear:9901',earTag:'9901',name:'架空繁殖牛',birthday:'2021-01-01',stage:'繁殖牛',sex:'雌',animalUid:crypto.randomUUID()},{ifNoneMatch:'*'});
+  await syncCattleRecord('ear:9902',{id:'ear:9902',earTag:'9902',name:'架空育成牛',birthday:'2025-01-01',stage:'育成牛',sex:'雌',animalUid:crypto.randomUUID()},{ifNoneMatch:'*'});
+ });
+}
+if(!await authenticate(fixture.email,password))throw new Error('FEED_QR_FIXTURE_AUTH');
+process.env.FARMPRO_QR_PILOT_FARM_ID=fixture.farmId;
+process.env.FARMPRO_QR_PILOT_UNTIL=new Date(Date.now()+7*24*60*60*1000).toISOString();
+console.log('FEED_QR_DEVICE_FIXTURE_READY: isolated synthetic Standard farm; no live integrations');
+await import('./app');
