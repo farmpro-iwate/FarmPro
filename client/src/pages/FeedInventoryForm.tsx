@@ -89,6 +89,11 @@ export function FeedInventoryForm() {
   const qrRequested = searchParams.get('source') === 'feed-qr';
   const draftId: unknown = location.state?.feedQrDraftId;
   const [qrDraft] = useState(() => qrRequested ? getFeedQrDraft(draftId, useMode?'out':'in') : null);
+  const cardRequested = searchParams.get('source') === 'inventory-card';
+  const cardName = searchParams.get('feedName') || '';
+  const cardUnit = searchParams.get('unit') || '';
+  const cardUnits = cardUnit === 'kg' ? ['kg', '袋'] : ['ロール', '束', '個'].includes(cardUnit) ? [cardUnit] : [];
+  const validCard = Boolean(cardName.trim() && cardName !== '名称未登録' && cardUnits.length);
   const openedForDocument = !useMode && searchParams.get('source') === 'feed-document';
   const [formOwner] = useState(() => getStoredAuthUser());
   const [paymentOwner] = useState(expenseSyncContext);
@@ -121,6 +126,11 @@ export function FeedInventoryForm() {
       ...emptyFeedInventoryInput, transactionDate: todayDateValue(),
       transactionType: useMode ? '出庫' : '入庫', feedName: qrDraft?.feed.name || '',
     };
+    if (cardRequested) return {
+      ...emptyFeedInventoryInput, transactionDate: todayDateValue(),
+      transactionType: useMode ? '出庫' : '入庫', feedName: cardName, unit: cardUnit,
+      bagWeightKg: cardUnit === 'kg' ? searchParams.get('bagWeightKg') || '' : '',
+    };
     if (!useMode) return emptyFeedInventoryInput;
 
     return {
@@ -149,7 +159,7 @@ export function FeedInventoryForm() {
   }
 
   function applyFeedDocument(selection: FeedDocumentSelection) {
-    if (savingRef.current || useMode) throw new Error('登録処理中は書類を反映できません。');
+    if (savingRef.current || useMode || cardRequested) throw new Error('登録処理中は書類を反映できません。');
     if (expensePendingRef.current) throw new Error('保存済みの入庫の経費を確認するか、「経費はあとで確認」を選んでください。');
     const owner = getStoredAuthUser();
     if (!owner?.farmId || !formOwner?.farmId || owner.farmId !== formOwner.farmId ||
@@ -332,6 +342,13 @@ export function FeedInventoryForm() {
       setError('飼料QRを読み直してください。'); return;
     }
 
+    if (cardRequested && (!validCard || form.feedName !== cardName || !cardUnits.includes(form.unit) ||
+      form.transactionType !== (useMode ? '出庫' : '入庫'))) {
+      setError('在庫カードから飼料を選び直してください。'); return;
+    }
+    if (cardRequested && (!Number.isFinite(Number(form.quantity)) || Number(form.quantity) <= 0)) {
+      setError('数量は0より大きい数値を入力してください。'); return;
+    }
     if (!form.transactionDate) {
       setError('入出庫日を入力してください。');
       return;
@@ -370,6 +387,7 @@ export function FeedInventoryForm() {
         : undefined,
       taxExcludedPrice: form.transactionType === '入庫' ? taxBreakdown.taxExcludedPrice : '',
       taxAmount: form.transactionType === '入庫' ? taxBreakdown.taxAmount : '',
+      ...(cardRequested && form.unit !== '袋' ? { bagWeightKg: '' } : {}),
       totalWeightKg: form.unit === '袋' ? calculatedTotalWeightKg : '',
       totalPrice: displayedTotalPrice
     };
@@ -378,6 +396,12 @@ export function FeedInventoryForm() {
     setSaving(true);
     try {
       requireDocumentOwner();
+      if (cardRequested) {
+        const owner = getStoredAuthUser();
+        if (owner?.farmId !== formOwner?.farmId || owner?.id !== formOwner?.id) {
+          throw new Error('ログイン中の農場または利用者が変わりました。画面を開き直してください。');
+        }
+      }
       if (qrDraft) {
         assertFeedQrSession(qrDraft.session);
         if (!savedPurchaseRef.current) await revalidateFeedQr(qrDraft);
@@ -431,7 +455,7 @@ export function FeedInventoryForm() {
       let created = savedPurchaseRef.current;
       if (!created) {
         if (qrDraft) await revalidateFeedQr(qrDraft);
-        const expectedOwner = qrDraft ? {farmId:qrDraft.session.farmId,userId:qrDraft.session.userId} : documentOwner || (saveExpense && paymentOwner.farmId
+        const expectedOwner = qrDraft ? {farmId:qrDraft.session.farmId,userId:qrDraft.session.userId} : documentOwner || (cardRequested && formOwner?.farmId ? {farmId:formOwner.farmId,userId:formOwner.id || ''} : undefined) || (saveExpense && paymentOwner.farmId
           ? { farmId: paymentOwner.farmId, userId: paymentOwner.userId || '' } : undefined);
         created = expectedOwner
           ? await (qrDraft ? createFeedInventory(submitData, expectedOwner, String(draftId)) : createFeedInventory(submitData, expectedOwner))
@@ -511,6 +535,10 @@ export function FeedInventoryForm() {
     }
   }
 
+  if (cardRequested && !validCard) return <Stack spacing={2}>
+    <Alert severity="warning">在庫カードの飼料または単位を確認できません。</Alert>
+    <Button component={RouterLink} to="/feed-inventory" variant="outlined">飼料在庫へ戻る</Button>
+  </Stack>;
   if (qrRequested && !qrDraft) return <Stack spacing={2}>
     <Alert severity="warning">有効な飼料QRの照合結果がありません。スマホの標準カメラなどから再度読み取ってください。</Alert>
     <Button component={RouterLink} to="/qr-management/scan" variant="contained">QRを読み直す</Button>
@@ -520,7 +548,7 @@ export function FeedInventoryForm() {
   return (
     <Stack spacing={2}>
       <Typography variant="h5" fontWeight={800}>
-        {useMode ? '飼料を使用' : openedForDocument ? '納品書・請求書から入庫' : '飼料在庫 新規登録'}
+        {cardRequested ? (useMode ? '飼料 出庫' : '飼料 入庫') : useMode ? '飼料を使用' : openedForDocument ? '納品書・請求書から入庫' : '飼料在庫 新規登録'}
       </Typography>
 
       <Alert severity="info">
@@ -545,7 +573,7 @@ export function FeedInventoryForm() {
           </Stack>
         </Stack>
       </Alert>}
-      {!qrDraft && !useMode && form.transactionType === '入庫' && form.sourceType !== 'homegrown' && <FeedDocumentImport
+      {!qrDraft && !cardRequested && !useMode && form.transactionType === '入庫' && form.sourceType !== 'homegrown' && <FeedDocumentImport
         onApply={applyFeedDocument}
         initialSelection={documentSelection}
         completedLineIndexes={Object.keys(completedLines).map(Number)}
@@ -590,7 +618,7 @@ export function FeedInventoryForm() {
                       value={form.transactionType}
                       onChange={(e) => updateField('transactionType', e.target.value)}
                       fullWidth
-                      disabled={stockFieldsDisabled || Boolean(documentOwner) || Boolean(qrDraft)}
+                      disabled={stockFieldsDisabled || Boolean(documentOwner) || Boolean(qrDraft) || cardRequested}
                     >
                       {feedInventoryTransactionTypeOptions.map((item) => (
                         <MenuItem key={item} value={item}>{item}</MenuItem>
@@ -606,9 +634,9 @@ export function FeedInventoryForm() {
                     value={form.unit}
                     onChange={(e) => updateField('unit', e.target.value)}
                     fullWidth
-                    disabled={stockFieldsDisabled || (useMode && Boolean(searchParams.get('unit')))}
+                    disabled={stockFieldsDisabled || (cardRequested ? cardUnits.length === 1 : useMode && Boolean(searchParams.get('unit')))}
                   >
-                    {feedInventoryUnitOptions.map((item) => (
+                    {feedInventoryUnitOptions.filter(item => !cardRequested || cardUnits.includes(item)).map((item) => (
                       <MenuItem key={item} value={item}>{item}</MenuItem>
                     ))}
                   </TextField>
@@ -657,7 +685,7 @@ export function FeedInventoryForm() {
                 )}
 
                 <Grid item xs={12} md={useMode ? 4 : 6}>
-                  {savedPurchaseRecord || qrDraft ? <TextField label="飼料名" value={form.feedName} disabled fullWidth /> : <FeedSearchField
+                  {savedPurchaseRecord || qrDraft || cardRequested ? <TextField label="飼料名" value={form.feedName} disabled fullWidth /> : <FeedSearchField
                     value={form.feedName}
                     onChange={(name) => updateField('feedName', name)}
                     enableBarcode
