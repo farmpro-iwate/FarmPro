@@ -42,6 +42,7 @@ let requests: Array<{ method: string; pathname: string; status?: number; ifMatch
 let protectedFiles: string[];
 let protectedBefore: string[];
 let holdPut = false;
+let expenseAckDelayMs = 0;
 let putArrived: () => void;
 let putArrival: Promise<void>;
 let releasePut: () => void;
@@ -124,6 +125,7 @@ beforeEach(async () => {
   protectedBefore = await Promise.all(protectedFiles.map(raw));
   requests = [];
   holdPut = false;
+  expenseAckDelayMs = 0;
   putArrival = new Promise(resolve => { putArrived = resolve; });
   putRelease = new Promise(resolve => { releasePut = resolve; });
   const app = express();
@@ -148,6 +150,9 @@ beforeEach(async () => {
     requests.push(request);
     const response = await nativeFetch(url.href, init);
     request.status = response.status;
+    if (expenseAckDelayMs && request.method === 'PUT' && url.pathname.startsWith('/api/expenses/')) {
+      await new Promise(resolve => setTimeout(resolve, expenseAckDelayMs));
+    }
     if (holdPut && request.method === 'PUT' && url.pathname.startsWith('/api/breedings/record-sync/')) {
       putArrived();
       await putRelease;
@@ -241,7 +246,7 @@ it('retains a newer independent-tab edit when the form receives a delayed PUT re
     updatedAt: '2026-11-02T23:45:00.000Z', cloudSyncPending: true };
   await independentWriter(client.factory, client.databaseName, changed);
   await act(async () => { releasePut(); });
-  await waitFor(() => expect(Boolean(screen.queryByText('繁殖一覧へ戻った') || screen.queryByText(/古い保存結果は反映していません/))).toBe(true));
+  await waitFor(() => expect(Boolean(screen.queryByText('繁殖一覧へ戻った') || screen.queryByText(/古い保存結果は反映していません/))).toBe(true), { timeout: 5000 });
 
   expect.soft(await client.repository.getRecordById('breedings', saved.id)).toEqual(changed);
   expect.soft(screen.queryByText(/古い保存結果は反映していません/)).not.toBeNull();
@@ -252,7 +257,7 @@ it('retains a newer independent-tab edit when the form receives a delayed PUT re
   expect(JSON.parse(await raw(farmFile('breedings.json')))[0]).toMatchObject({ inseminationCost: '2300', note: 'この画面からの更新' });
 }, 20000);
 
-it('completes an unchanged form save, updates its linked expense once, and exposes the result to an independent browser', async () => {
+it.each([0, 1800])('completes an unchanged form save, updates its linked expense once, and exposes the result to an independent browser (expense acknowledgement delay %i ms)', async (delayMs) => {
   const client = await browser();
   const saved = await client.breedings.createBreeding(breedingInput);
   const user = userEvent.setup();
@@ -260,8 +265,10 @@ it('completes an unchanged form save, updates its linked expense once, and expos
   const cost = await screen.findByLabelText('人工授精・種付費（円）');
   await user.clear(cost);
   await user.type(cost, '2300');
+  expenseAckDelayMs = delayMs;
   await user.click(screen.getByRole('button', { name: '保存' }));
-  expect(await screen.findByText('繁殖一覧へ戻った')).toBeInTheDocument();
+  // Await the actual completed navigation, not an assumed fast HTTP response.
+  expect(await screen.findByText('繁殖一覧へ戻った', {}, { timeout: 5000 })).toBeInTheDocument();
   expect(await client.repository.getRecordById('breedings', saved.id)).toMatchObject({ inseminationCost: '2300', cloudSyncPending: false });
   expect(await client.expenses.getExpensesList()).toMatchObject([{ amount: '2300', sourceType: 'breeding', sourceId: String(saved.id), sourceDetail: 'insemination' }]);
   expect(requests.filter(request => request.method === 'PUT' && request.pathname.startsWith('/api/expenses/'))).toHaveLength(2);

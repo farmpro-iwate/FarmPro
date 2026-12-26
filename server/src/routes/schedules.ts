@@ -1,3 +1,4 @@
+import { recordRevisionErrorStatus } from '../recordRevisionGuard';
 import { Router } from 'express';
 import { createSchedule, deleteSchedule, findSchedule, listSchedules, updateSchedule } from '../scheduleStore';
 import { listSyncedSchedules, syncSchedule, syncHistoricalEvidence } from '../scheduleSyncStore';
@@ -16,8 +17,9 @@ schedulesRouter.put('/record-sync/:id', async (req, res) => {
   }
 
   try {
-    res.json(await syncSchedule(id, { ...req.body, id }));
-  } catch {
+    res.json(await syncSchedule(id, { ...req.body, id }, { ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match') }));
+  } catch (error) {
+    if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '予定記録の同期に失敗しました' });
   }
 });
@@ -43,8 +45,9 @@ schedulesRouter.delete('/record-sync/:id', async (req, res) => {
   const deletedAt = new Date().toISOString();
 
   try {
-    res.json(await syncSchedule(id, { id, deletedAt }));
-  } catch {
+    res.json(await syncSchedule(id, { id, deletedAt }, { ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match') }));
+  } catch (error) {
+    if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '予定記録の削除同期に失敗しました' });
   }
 });

@@ -1,3 +1,4 @@
+import { rejectUnscopedLegacyRecord } from './rejectUnscopedLegacyRecord';
 import express from 'express';
 import fs from 'fs/promises';
 import path from 'path';
@@ -100,7 +101,7 @@ function toRecord(body: Partial<SaleRecord>, existing?: SaleRecord): SaleRecord 
   };
 }
 
-router.get('/', async (_req, res) => {
+router.get('/', rejectUnscopedLegacyRecord, async (_req, res) => {
   const records = await readSales();
   res.json(records);
 });
@@ -152,7 +153,7 @@ router.delete('/record-sync/:id', async (req, res) => {
   }
 });
 
-router.get('/:id', async (req, res) => {
+router.get('/:id', rejectUnscopedLegacyRecord, async (req, res) => {
   const records = await readSales();
   const record = records.find((item) => item.id === req.params.id);
 
@@ -163,7 +164,7 @@ router.get('/:id', async (req, res) => {
   res.json(record);
 });
 
-router.post('/', async (req, res) => {
+router.post('/', rejectUnscopedLegacyRecord, async (req, res) => {
   const records = await readSales();
   const record = toRecord(req.body);
   records.unshift(record);
@@ -171,7 +172,7 @@ router.post('/', async (req, res) => {
   res.status(201).json(record);
 });
 
-router.put('/:id', async (req, res) => {
+router.put('/:id', rejectUnscopedLegacyRecord, async (req, res) => {
   const records = await readSales();
   const index = records.findIndex((item) => item.id === req.params.id);
 
@@ -185,7 +186,7 @@ router.put('/:id', async (req, res) => {
   res.json(updated);
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', rejectUnscopedLegacyRecord, async (req, res) => {
   const records = await readSales();
   const next = records.filter((item) => item.id !== req.params.id);
 

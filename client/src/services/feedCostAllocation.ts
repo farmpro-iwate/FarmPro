@@ -230,3 +230,23 @@ export function allocateByWeight<T extends { weight: number }>(
     };
   });
 }
+
+/** Explicitly approved proportional change of an existing allocation.
+ * Observed actual intake is never rewritten. */
+export function redistributeLinkedAllocation(previous:FeedCostingSnapshot,next:FeedCostingSnapshot):FeedCostingSnapshot{
+  const total=previous.allocations.reduce((n,a)=>n+a.allocatedQuantity,0);
+  if(previous.actualIntake||!Number.isFinite(total)||total<=0||next.usedQuantity<=0||
+      !previous.allocations.every(a=>Number.isFinite(a.allocatedQuantity)&&a.allocatedQuantity>=0))
+    throw new Error('LINKED_ALLOCATION_ADJUSTMENT_INVALID');
+  let assigned=0,cost=0;
+  const allocations=previous.allocations.map((a,index)=>{
+    const last=index===previous.allocations.length-1;
+    const ratio=a.allocatedQuantity/total;
+    const allocatedQuantity=last?Math.round((next.usedQuantity-assigned)*1000)/1000:Math.round(next.usedQuantity*ratio*1000)/1000;
+    const allocatedCost=last?next.usedCost-cost:next.usedCost*ratio;
+    if(allocatedQuantity<0||allocatedCost<-0.000001)throw new Error('LINKED_ALLOCATION_ADJUSTMENT_INVALID');
+    assigned+=allocatedQuantity;cost+=allocatedCost;
+    return {...a,allocatedQuantity,allocatedCost:Math.max(0,allocatedCost)};
+  });
+  return {...previous,...next,targetType:previous.targetType,allocationMethod:previous.allocationMethod,allocations};
+}

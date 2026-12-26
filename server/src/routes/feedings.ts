@@ -1,3 +1,6 @@
+import { getFeedingPairSnapshot, syncFeedingPair } from '../feedingPairSync';
+import { recordRevisionErrorStatus } from '../recordRevisionGuard';
+import { rejectUnscopedLegacyRecord } from './rejectUnscopedLegacyRecord';
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -71,8 +74,23 @@ function normalizeInput(body: Partial<FeedingInput>): FeedingInput {
   };
 }
 
+feedingsRouter.get('/linked-sync', async (_req, res) => {
+  try { res.json(await getFeedingPairSnapshot()); }
+  catch { res.status(503).json({ message: '給与・在庫の同期内容を確認できません。' }); }
+});
+feedingsRouter.post('/linked-sync', async (req, res) => {
+  try { res.json(await syncFeedingPair(req.body)); }
+  catch (error) {
+    const status = error instanceof Error && error.message === 'INVALID_FEEDING_PAIR' ? 400 :
+      recordRevisionErrorStatus(error) === 409 ? 409 : 503;
+    res.status(status).json({ message: status === 409 ? '給与・在庫が別の端末で変更されています。最新の記録を確認してください。' :
+      '給与・在庫の同期結果を確認できません。' });
+  }
+});
+
 feedingsRouter.get('/record-sync', async (_req, res) => {
-  res.json(await listSyncedFeedings());
+  try { res.json(await listSyncedFeedings()); }
+  catch { res.status(503).json({ message: '飼料給与記録の同期内容を確認できません。' }); }
 });
 
 feedingsRouter.put('/record-sync/:id', async (req, res) => {
@@ -83,8 +101,9 @@ feedingsRouter.put('/record-sync/:id', async (req, res) => {
   }
 
   try {
-    res.json(await syncFeeding(id, { ...req.body, id }));
-  } catch {
+    res.json(await syncFeeding(id, { ...req.body, id }, { ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match') }));
+  } catch (error) {
+    if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '飼料給与記録の同期に失敗しました' });
   }
 });
@@ -98,18 +117,19 @@ feedingsRouter.delete('/record-sync/:id', async (req, res) => {
 
   try {
     const deletedAt = new Date().toISOString();
-    res.json(await syncFeeding(id, { id, deletedAt }));
-  } catch {
+    res.json(await syncFeeding(id, { id, deletedAt }, { ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match') }));
+  } catch (error) {
+    if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '飼料給与記録の削除同期に失敗しました' });
   }
 });
 
-feedingsRouter.get('/', (_req, res) => {
+feedingsRouter.get('/', rejectUnscopedLegacyRecord, (_req, res) => {
   const records = readFeedings();
   res.json(records);
 });
 
-feedingsRouter.get('/:id', (req, res) => {
+feedingsRouter.get('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readFeedings();
   const record = records.find((item) => item.id === req.params.id);
 
@@ -121,7 +141,7 @@ feedingsRouter.get('/:id', (req, res) => {
   res.json(record);
 });
 
-feedingsRouter.post('/', (req, res) => {
+feedingsRouter.post('/', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readFeedings();
   const now = new Date().toISOString();
 
@@ -138,7 +158,7 @@ feedingsRouter.post('/', (req, res) => {
   res.status(201).json(record);
 });
 
-feedingsRouter.put('/:id', (req, res) => {
+feedingsRouter.put('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readFeedings();
   const index = records.findIndex((item) => item.id === req.params.id);
 
@@ -161,7 +181,7 @@ feedingsRouter.put('/:id', (req, res) => {
   res.json(updated);
 });
 
-feedingsRouter.delete('/:id', (req, res) => {
+feedingsRouter.delete('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readFeedings();
   const next = records.filter((item) => item.id !== req.params.id);
 

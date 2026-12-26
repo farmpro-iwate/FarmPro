@@ -1,0 +1,211 @@
+export type FeedAllocationTargetType =
+  | 'farm'
+  | 'calfGroup'
+  | 'growingCattleGroup'
+  | 'breedingCattleGroup'
+  | 'individual';
+
+export type FeedAllocationMethod =
+  | 'none'
+  | 'equal'
+  | 'calfAgeWeighted'
+  | 'individual'
+  | 'manual';
+
+export type FeedAllocationAnimalType = 'calf' | 'cattle';
+
+export type CalfAgeWeightSettings = {
+  age0To30: number;
+  age31To60: number;
+  age61To90: number;
+  age91Plus: number;
+};
+
+export const defaultCalfAgeWeightSettings: CalfAgeWeightSettings = {
+  age0To30: 1,
+  age31To60: 2,
+  age61To90: 3,
+  age91Plus: 4,
+};
+
+export type FeedCostAllocationItem = {
+  animalType: FeedAllocationAnimalType;
+  animalId: string;
+  earTag: string;
+  animalName: string;
+  ageDays?: number;
+  weight: number;
+  allocatedQuantity: number;
+  allocatedCost: number;
+};
+
+export type FeedActualIntakeItem = {
+  animalType: FeedAllocationAnimalType;
+  animalId: string;
+  earTag: string;
+  animalName: string;
+  actualQuantity: number;
+  actualCost: number;
+};
+
+export type FeedActualIntakeSnapshot = {
+  costUnit: string;
+  averageUnitCost: number;
+  totalQuantity: number;
+  totalCost: number;
+  items: FeedActualIntakeItem[];
+  recordedAt: string;
+};
+
+export type FeedCostingSnapshot = {
+  targetType: FeedAllocationTargetType;
+  allocationMethod: FeedAllocationMethod;
+  costUnit: string;
+  averageUnitCost: number;
+  usedQuantity: number;
+  usedCost: number;
+  allocations: FeedCostAllocationItem[];
+  ageWeightSettings?: CalfAgeWeightSettings;
+  actualIntake?: FeedActualIntakeSnapshot;
+  calculatedAt: string;
+};
+
+export type FeedCostSourceRecord = {
+  transactionDate: string;
+  feedName: string;
+  transactionType: string;
+  quantity: string;
+  unit: string;
+  bagWeightKg: string;
+  totalWeightKg: string;
+  unitPrice: string;
+  totalPrice: string;
+  taxExcludedPrice?: string;
+  createdAt?: string;
+  costing?: FeedCostingSnapshot;
+};
+
+export type FeedAverageCost = {
+  costUnit: string;
+  quantityOnHand: number;
+  inventoryValue: number;
+  averageUnitCost: number;
+};
+
+function numberValue(value: unknown) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function feedCostQuantity(record: Pick<FeedCostSourceRecord, 'quantity' | 'unit' | 'bagWeightKg' | 'totalWeightKg'>) {
+  if (record.unit === '袋') {
+    const totalWeight = numberValue(record.totalWeightKg);
+    if (totalWeight > 0) {
+      return { quantity: totalWeight, costUnit: 'kg' };
+    }
+
+    const bags = numberValue(record.quantity);
+    const bagWeight = numberValue(record.bagWeightKg);
+    return { quantity: bags * bagWeight, costUnit: 'kg' };
+  }
+
+  return {
+    quantity: numberValue(record.quantity),
+    costUnit: record.unit || 'その他',
+  };
+}
+
+function recordPurchaseValue(record: FeedCostSourceRecord, normalizedQuantity: number) {
+  const taxExcludedPrice = numberValue(record.taxExcludedPrice);
+  if (taxExcludedPrice > 0) return taxExcludedPrice;
+
+  const totalPrice = numberValue(record.totalPrice);
+  if (totalPrice > 0) return totalPrice;
+
+  const unitPrice = numberValue(record.unitPrice);
+  return unitPrice > 0 && normalizedQuantity > 0
+    ? unitPrice * normalizedQuantity
+    : 0;
+}
+
+function compareRecords(a: FeedCostSourceRecord, b: FeedCostSourceRecord) {
+  const dateCompare = String(a.transactionDate || '').localeCompare(String(b.transactionDate || ''));
+  if (dateCompare !== 0) return dateCompare;
+  return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+}
+
+export function calculateMovingAverageCost(
+  rows: FeedCostSourceRecord[],
+  feedName: string,
+  costUnit: string,
+  asOfDate?: string,
+): FeedAverageCost {
+  let quantityOnHand = 0;
+  let inventoryValue = 0;
+
+  const targetName = feedName.trim();
+  const targetRows = rows
+    .filter((row) => row.feedName.trim() === targetName)
+    .filter((row) => !asOfDate || !row.transactionDate || row.transactionDate <= asOfDate)
+    .sort(compareRecords);
+
+  for (const row of targetRows) {
+    const normalized = feedCostQuantity(row);
+    if (normalized.costUnit !== costUnit || normalized.quantity <= 0) continue;
+
+    if (row.transactionType === '入庫') {
+      const purchaseValue = recordPurchaseValue(row, normalized.quantity);
+      quantityOnHand += normalized.quantity;
+      inventoryValue += purchaseValue;
+      continue;
+    }
+
+    if (row.transactionType === '出庫') {
+      const averageUnitCost = quantityOnHand > 0 ? inventoryValue / quantityOnHand : 0;
+      const usedQuantity = Math.min(normalized.quantity, Math.max(quantityOnHand, 0));
+      const usedCost = row.costing?.usedCost && row.costing.usedCost > 0
+        ? row.costing.usedCost
+        : usedQuantity * averageUnitCost;
+
+      quantityOnHand = Math.max(0, quantityOnHand - usedQuantity);
+      inventoryValue = Math.max(0, inventoryValue - usedCost);
+      continue;
+    }
+
+    if (row.transactionType === '調整') {
+      const averageUnitCost = quantityOnHand > 0 ? inventoryValue / quantityOnHand : 0;
+      quantityOnHand += normalized.quantity;
+      inventoryValue += normalized.quantity * averageUnitCost;
+    }
+  }
+
+  const averageUnitCost = quantityOnHand > 0 ? inventoryValue / quantityOnHand : 0;
+
+  return {
+    costUnit,
+    quantityOnHand,
+    inventoryValue,
+    averageUnitCost,
+  };
+}
+
+
+/** Explicitly approved proportional change of an existing allocation.
+ * Observed actual intake is never rewritten. */
+export function redistributeLinkedAllocation(previous:FeedCostingSnapshot,next:FeedCostingSnapshot):FeedCostingSnapshot{
+  const total=previous.allocations.reduce((n,a)=>n+a.allocatedQuantity,0);
+  if(previous.actualIntake||!Number.isFinite(total)||total<=0||next.usedQuantity<=0||
+      !previous.allocations.every(a=>Number.isFinite(a.allocatedQuantity)&&a.allocatedQuantity>=0))
+    throw new Error('LINKED_ALLOCATION_ADJUSTMENT_INVALID');
+  let assigned=0,cost=0;
+  const allocations=previous.allocations.map((a,index)=>{
+    const last=index===previous.allocations.length-1;
+    const ratio=a.allocatedQuantity/total;
+    const allocatedQuantity=last?Math.round((next.usedQuantity-assigned)*1000)/1000:Math.round(next.usedQuantity*ratio*1000)/1000;
+    const allocatedCost=last?next.usedCost-cost:next.usedCost*ratio;
+    if(allocatedQuantity<0||allocatedCost<-0.000001)throw new Error('LINKED_ALLOCATION_ADJUSTMENT_INVALID');
+    assigned+=allocatedQuantity;cost+=allocatedCost;
+    return {...a,allocatedQuantity,allocatedCost:Math.max(0,allocatedCost)};
+  });
+  return {...previous,...next,targetType:previous.targetType,allocationMethod:previous.allocationMethod,allocations};
+}

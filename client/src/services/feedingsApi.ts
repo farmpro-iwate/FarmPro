@@ -8,7 +8,8 @@ import { openFarmProDatabase } from '../storage/db';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { getAuthToken } from './authClient';
-import { calculateMovingAverageCost, feedCostQuantity, type FeedCostingSnapshot } from './feedCostAllocation';
+import { linkedFeedingEnabled, linkedFeedingOwner, isLinkedFreeDelete, LINKED_FREE_DELETE_PREFIX, assertLinkedFeedingOwner, linkedFeedingRetryOrigin, sendLinkedFeedingCommit, applyLinkedFeedingCommit, receiveLinkedFeedings, type LinkedFeedingRequest, type LinkedFreeDelete } from './linkedFeedingCommit';
+import { calculateMovingAverageCost, feedCostQuantity, redistributeLinkedAllocation, type FeedCostingSnapshot } from './feedCostAllocation';
 import { syncLinkedFeedInventoryDeletion, syncLinkedFeedInventoryRecord } from './feedInventoryApi';
 
 export type FeedingUnit =
@@ -47,6 +48,9 @@ type SyncedFeedingRecord = FeedingRecord & {
   cloudUpdatedAt?: string;
   cloudSyncPending?: boolean;
   deletedAt?: string;
+  pairOperation?: string;
+  pairPending?: LinkedFeedingRequest;
+  pairRetryOrigin?: string;
 };
 
 type CloudFeedingRecord = Omit<Partial<SyncedFeedingRecord>, 'id'> & {
@@ -71,6 +75,8 @@ type LinkedFeedInventoryRecord = {
   syncRecordId?: string;
   cloudUpdatedAt?: string;
   cloudSyncPending?: boolean;
+  pairOperation?: string;
+  pairFeedingId?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -160,12 +166,19 @@ async function findLinkedInventoryRecords(
   return all.filter((record) => record.memo?.includes(marker));
 }
 
+export class LinkedFeedingAllocationConfirmationRequired extends Error {
+  constructor(readonly original:string){super('個体別原価が登録済みです。給与量の変更に合わせて原価配賦を変更する確認が必要です。');}
+}
 async function saveLocalFeedingWithInventory(
   record: SyncedFeedingRecord,
   preserveTimestamps = false,
   syncLinkedInventory = true,
+  allocationConfirmation?: string,
 ): Promise<SyncedFeedingRecord> {
+  const paired = syncLinkedInventory && linkedFeedingEnabled() && shouldUseCloudSync() && Boolean(getAuthToken());
+  const owner = paired ? linkedFeedingOwner() : undefined;
   const database = await openFarmProDatabase();
+  if (owner && database.name !== owner.dbName) throw new Error('農場の保存先が変更されています。');
   const transaction = database.transaction(
     ['feedings', 'feedInventory'],
     'readwrite',
@@ -234,7 +247,7 @@ async function saveLocalFeedingWithInventory(
     Math.max(0, movingAverage.quantityOnHand),
   );
   const usedCost = usedQuantity * movingAverage.averageUnitCost;
-  const costing: FeedCostingSnapshot = {
+  let costing: FeedCostingSnapshot = {
     targetType: 'farm',
     allocationMethod: 'none',
     costUnit: quantityInfo.costUnit,
@@ -245,6 +258,21 @@ async function saveLocalFeedingWithInventory(
     calculatedAt: now,
   };
 
+  if ((paired || (linkedFeedingEnabled() && existingFeeding?.pairOperation)) && existingInventory?.costing && (existingInventory.costing.allocations?.length || existingInventory.costing.actualIntake)) {
+    const old=existingInventory.costing;
+    const changed=old.costUnit!==costing.costUnit || Math.abs(old.usedQuantity-costing.usedQuantity)>0.000001 ||
+        Math.abs(old.usedCost-costing.usedCost)>0.000001 || Math.abs(old.averageUnitCost-costing.averageUnitCost)>0.000001 ||
+        existingInventory.quantity!==savedFeeding.amount;
+    if(existingInventory.feedName!==savedFeeding.feedName || existingInventory.unit!==savedFeeding.unit ||
+       existingInventory.transactionDate!==savedFeeding.feedingDate || (changed && (old.actualIntake || existingInventory.quantity===savedFeeding.amount))){
+      transaction.abort();throw new Error('個体別原価が登録済みです。飼料・日付・実際の給与記録を変更する前に原価配賦を確認してください。');
+    }
+    if(changed){
+      const original=JSON.stringify(existingInventory);
+      if(allocationConfirmation!==original){transaction.abort();throw new LinkedFeedingAllocationConfirmationRequired(original);}
+      try {costing=redistributeLinkedAllocation(old,costing);} catch {transaction.abort();throw new Error('原価配賦を再計算できません。既存の記録を保持しました。');}
+    }else Object.assign(costing,old);
+  }
   const inventoryId = existingInventory?.id ?? deterministicInventoryId;
   const inventoryRecord: LinkedFeedInventoryRecord = {
     id: inventoryId,
@@ -270,6 +298,38 @@ async function saveLocalFeedingWithInventory(
     updatedAt: now,
   };
 
+  if (paired) {
+    // Do not replace an unconfirmed operation with a different payload.
+    if (existingFeeding?.pairPending || linkedInventoryRecords.length > 1) {
+      transaction.abort();
+      throw new Error('給与・在庫に未確認の同期があります。給与一覧で確認してください。');
+    }
+    const id = savedFeeding.syncRecordId || `feeding:${savedFeeding.id}`;
+    assertLinkedFeedingOwner(owner!);
+    const origin=linkedFeedingRetryOrigin(owner!,true);
+    if(!origin){transaction.abort();throw new Error('端末の保存状態を確認してください。');}
+    const { pairPending: _pending, pairRetryOrigin: _origin, ...business } = savedFeeding;
+    savedFeeding.pairRetryOrigin=origin;
+    savedFeeding.pairPending = {
+      operationId: crypto.randomUUID(), operation: 'save',
+      feeding: { ...business, id },
+      inventory: { id: inventoryRecord.syncRecordId! },
+      feedingRevision: existingFeeding?.cloudUpdatedAt ?? null,
+      inventoryRevision: existingInventory?.cloudUpdatedAt ?? null,
+      ...(allocationConfirmation?{allocationAdjustment:'preserve-ratio' as const}:{}),
+      expectedCost: { usedQuantity, usedCost, costUnit: quantityInfo.costUnit, averageUnitCost: movingAverage.averageUnitCost },
+    };
+    inventoryRecord.pairOperation = savedFeeding.pairPending.operationId;
+    inventoryRecord.pairFeedingId = id;
+  } else if (syncLinkedInventory && !shouldUseCloudSync()) {
+    // Free edits must never be uploaded by retrying an older paid intent.
+    delete savedFeeding.pairPending;
+    delete savedFeeding.pairRetryOrigin;
+    if(existingFeeding?.pairOperation){
+      inventoryRecord.pairOperation=existingFeeding.pairOperation;
+      inventoryRecord.pairFeedingId=existingFeeding.syncRecordId||'feeding:'+savedFeeding.id;
+    }
+  }
   feedingStore.put(savedFeeding);
   inventoryStore.put(inventoryRecord);
 
@@ -279,13 +339,26 @@ async function saveLocalFeedingWithInventory(
 
   await waitForLinkedTransaction(transaction);
 
-  if (syncLinkedInventory) {
+  if (paired && owner && savedFeeding.pairPending) {
+    try {
+      const result = await sendLinkedFeedingCommit(owner, savedFeeding.pairPending);
+      await applyLinkedFeedingCommit(owner, savedFeeding.pairPending, result,
+        { feeding: savedFeeding.id, inventory: inventoryRecord.id },
+        { feeding: savedFeeding, inventory: inventoryRecord });
+      const confirmed={...savedFeeding,...result.feeding,id:savedFeeding.id,syncRecordId:result.feeding.id,cloudSyncPending:false};
+      delete confirmed.pairPending;delete confirmed.pairRetryOrigin;
+      return confirmed;
+    } catch (error) {
+      console.warn('給与・在庫は端末に連動保存済みです。クラウド確認待ちです。', error);
+    }
+  } else if (syncLinkedInventory) {
     try {
       await syncLinkedFeedInventoryRecord(inventoryRecord.id);
     } catch (error) {
       console.warn('飼料給与に連動した在庫出庫のクラウド同期をスキップしました。', error);
     }
   }
+
 
   return savedFeeding;
 }
@@ -296,7 +369,7 @@ async function deleteLocalFeedingWithInventory(
 ): Promise<void> {
   const database = await openFarmProDatabase();
   const transaction = database.transaction(
-    ['feedings', 'feedInventory'],
+    ['feedings', 'feedInventory','metadata'],
     'readwrite',
   );
   const feedingStore = transaction.objectStore('feedings');
@@ -306,6 +379,25 @@ async function deleteLocalFeedingWithInventory(
     id,
   );
 
+  const current = await waitForLinkedRequest(feedingStore.get(id)) as SyncedFeedingRecord|undefined;
+  if(syncLinkedInventory && linkedFeedingEnabled() && !shouldUseCloudSync() && current &&
+     (current.pairOperation || current.pairPending)){
+    if(linkedInventoryRecords.length!==1){transaction.abort();throw new Error('削除対象の給与と在庫が一致しません。');}
+    const feedingSyncId=current.syncRecordId||'feeding:'+id;
+    const item=linkedInventoryRecords[0];
+    const inventorySyncId=item.syncRecordId||'feed-inventory:'+item.id;
+    const now=new Date().toISOString();
+    let retryOrigin:string|undefined;
+    if(getAuthToken()){
+      const owner=linkedFeedingOwner();assertLinkedFeedingOwner(owner);
+      if(database.name!==owner.dbName){transaction.abort();throw new Error('農場の保存先が変更されています。');}
+      retryOrigin=linkedFeedingRetryOrigin(owner,true);
+    }
+    const request:LinkedFeedingRequest|undefined=retryOrigin && !current.pairPending && !current.cloudSyncPending && !item.cloudSyncPending && current.cloudUpdatedAt && item.cloudUpdatedAt && current.pairOperation===item.pairOperation ? {
+      operationId:crypto.randomUUID(),operation:'delete',feeding:{id:feedingSyncId},inventory:{id:inventorySyncId},feedingRevision:current.cloudUpdatedAt,inventoryRevision:item.cloudUpdatedAt
+    }:undefined;
+    transaction.objectStore('metadata').put({id:LINKED_FREE_DELETE_PREFIX+feedingSyncId,feedingSyncId,inventorySyncId,cloudSyncDeletePending:true,createdAt:now,updatedAt:now,feedName:current.feedName,feedingDate:current.feedingDate,amount:current.amount,unit:current.unit,request,retryOrigin});
+  }
   feedingStore.delete(id);
   for (const inventoryRecord of linkedInventoryRecords) {
     inventoryStore.delete(inventoryRecord.id);
@@ -428,6 +520,24 @@ function normalizeCloudFeeding(
   };
 }
 
+async function retryPendingPairs() {
+  if (!linkedFeedingEnabled() || !shouldUseCloudSync() || !getAuthToken()) return;
+  const owner = linkedFeedingOwner();
+  const records = await getAllRecords<SyncedFeedingRecord>('feedings');
+  const inventory = await getAllRecords<LinkedFeedInventoryRecord>('feedInventory');
+  for (const feeding of records) {
+    const pending = feeding.pairPending;
+    if (!pending || !feeding.pairRetryOrigin || feeding.pairRetryOrigin!==linkedFeedingRetryOrigin(owner)) continue;
+    const linked = inventory.filter(row => row.syncRecordId === pending.inventory.id);
+    if (linked.length !== 1 || (pending.operation !== 'delete' && linked[0].pairOperation !== pending.operationId)) continue;
+    try {
+      const result = await sendLinkedFeedingCommit(owner, pending);
+      await applyLinkedFeedingCommit(owner, pending, result, { feeding: feeding.id, inventory: linked[0].id },
+        { feeding, inventory: linked[0] });
+    } catch (error) { console.warn('給与・在庫の同期確認待ちです。', error); }
+  }
+}
+
 async function pullFeedingChangesFromCloud() {
   if (!shouldUseCloudSync()) return 0;
 
@@ -442,6 +552,7 @@ async function pullFeedingChangesFromCloud() {
 
   const cloudRecords = await response.json() as CloudFeedingRecord[];
   const localRecords = await getAllRecords<SyncedFeedingRecord>('feedings');
+  const deletedIds=linkedFeedingEnabled()?new Set((await getAllRecords('metadata')).filter(isLinkedFreeDelete).map(row=>row.feedingSyncId)):new Set<string>();
   const localBySyncId = new Map<string, SyncedFeedingRecord>();
 
   for (const item of localRecords) {
@@ -452,7 +563,7 @@ async function pullFeedingChangesFromCloud() {
 
   for (const cloud of cloudRecords) {
     const syncId = String(cloud.id || '').trim();
-    if (!syncId) continue;
+    if (!syncId || deletedIds.has(syncId) || (linkedFeedingEnabled() && cloud.pairOperation)) continue;
 
     const local = localBySyncId.get(syncId);
 
@@ -510,8 +621,31 @@ export function recordToInput(record: FeedingRecord): FeedingInput {
   };
 }
 
+export async function getLinkedFeedingFreeDeletes():Promise<LinkedFreeDelete[]>{
+  return linkedFeedingEnabled() ? (await getAllRecords('metadata')).filter(isLinkedFreeDelete):[];
+}
+export async function hasLinkedFeedingFreeDeletes():Promise<boolean>{
+  return (await getLinkedFeedingFreeDeletes()).length>0;
+}
+export function canResolveLinkedFeedingFreeDeletes(){return linkedFeedingEnabled()&&shouldUseCloudSync()&&Boolean(getAuthToken());}
+export async function resolveLinkedFeedingFreeDelete(marker:LinkedFreeDelete,action:'delete'|'restore'){
+  if(!canResolveLinkedFeedingFreeDeletes())throw new Error('クラウド同期の利用状態を確認してください。');
+  const owner=linkedFeedingOwner();
+  const current=(await getLinkedFeedingFreeDeletes()).find(row=>row.id===marker.id);
+  if(!current||JSON.stringify(current)!==JSON.stringify(marker))throw new Error('削除確認の状態が変わりました。再確認してください。');
+  assertLinkedFeedingOwner(owner);
+  if(action==='restore'){await receiveLinkedFeedings(owner,current);return;}
+  const request=current.request;
+  if(!request||current.retryOrigin!==linkedFeedingRetryOrigin(owner)||request.operation!=='delete'||request.feeding.id!==current.feedingSyncId||request.inventory.id!==current.inventorySyncId||!request.feedingRevision||!request.inventoryRevision)throw new Error('元のクラウド記録を確認できません。クラウド記録を戻してから確認してください。');
+  await sendLinkedFeedingCommit(owner,request);
+  await receiveLinkedFeedings(owner);
+  if((await getLinkedFeedingFreeDeletes()).some(row=>row.id===marker.id))throw new Error('クラウドでの削除結果を確認できません。');
+}
+
 export async function getFeedingsList(): Promise<FeedingRecord[]> {
   try {
+    await retryPendingPairs();
+    if (linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken()) await receiveLinkedFeedings(linkedFeedingOwner());
     await pullFeedingChangesFromCloud();
   } catch (error) {
     console.warn('飼料給与記録のクラウド取り込みをスキップしました。', error);
@@ -546,7 +680,7 @@ export async function createFeeding(
     updatedAt: now,
   });
 
-  await syncFeedingAfterLocalSave(saved);
+  if (!(linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken())) await syncFeedingAfterLocalSave(saved);
   return saved;
   });
 }
@@ -554,6 +688,7 @@ export async function createFeeding(
 export async function updateFeeding(
   id: string,
   input: FeedingInput,
+  allocationConfirmation?:string,
 ): Promise<FeedingRecord> {
   return observeUsageSave(async () => {
   const existing = await getRecordById<SyncedFeedingRecord>('feedings', id);
@@ -570,9 +705,9 @@ export async function updateFeeding(
     // Keep Free edits protected from receive after returning to a paid plan.
     cloudSyncPending: shouldUseCloudSync() || Boolean(existing.cloudUpdatedAt) || existing.cloudSyncPending === true,
     updatedAt: new Date().toISOString(),
-  });
+  },false,true,allocationConfirmation);
 
-  await syncFeedingAfterLocalSave(saved);
+  if (!(linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken())) await syncFeedingAfterLocalSave(saved);
   return saved;
   });
 }
@@ -580,6 +715,38 @@ export async function updateFeeding(
 export async function deleteFeeding(id: string): Promise<void> {
   const existing = await getRecordById<SyncedFeedingRecord>('feedings', id);
   const syncRecordId = existing?.syncRecordId || `feeding:${id}`;
+
+  if (linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken()) {
+    if (!existing) return;
+    const owner = linkedFeedingOwner();
+    const db = await openFarmProDatabase();
+    if (db.name !== owner.dbName) throw new Error('農場の保存先が変更されています。');
+    const tx = db.transaction(['feedings','feedInventory'],'readwrite');
+    const f = tx.objectStore('feedings'), i = tx.objectStore('feedInventory');
+    const current = await waitForLinkedRequest(f.get(id)) as SyncedFeedingRecord | undefined;
+    const linked = await findLinkedInventoryRecords(i,id);
+    if (!current || linked.length !== 1 || (current.pairPending && current.pairPending.operation !== 'delete')) {
+      tx.abort(); throw new Error('給与・在庫の同期状況を確認してから削除してください。');
+    }
+    const row = linked[0];
+    if (!current.cloudUpdatedAt && !row.cloudUpdatedAt && !current.pairPending) {
+      f.delete(id); i.delete(row.id); await waitForLinkedTransaction(tx); return;
+    }
+    const request: LinkedFeedingRequest = current.pairPending || {
+      operationId:crypto.randomUUID(), operation:'delete', feeding:{id:syncRecordId},
+      inventory:{id:row.syncRecordId || `feed-inventory:${row.id}`},
+      feedingRevision:current.cloudUpdatedAt ?? null, inventoryRevision:row.cloudUpdatedAt ?? null,
+    };
+    const origin=linkedFeedingRetryOrigin(owner,true);
+    if(!origin || (current.pairPending && current.pairRetryOrigin!==origin)){tx.abort();throw new Error('別の端末の未確認記録です。');}
+    const saved = {...current, pairPending:request, pairRetryOrigin:origin, cloudSyncPending:true};
+    const savedInventory = {...row, cloudSyncPending:true};
+    f.put(saved); i.put(savedInventory);
+    await waitForLinkedTransaction(tx);
+    const result = await sendLinkedFeedingCommit(owner,request);
+    await applyLinkedFeedingCommit(owner,request,result,{feeding:id,inventory:row.id},{feeding:saved,inventory:savedInventory});
+    return;
+  }
 
   await deleteLocalFeedingWithInventory(id);
 

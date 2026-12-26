@@ -1,3 +1,5 @@
+import { recordRevisionErrorStatus } from '../recordRevisionGuard';
+import { rejectUnscopedLegacyRecord } from './rejectUnscopedLegacyRecord';
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -99,8 +101,9 @@ feedingGuideRouter.put('/record-sync/:id', async (req, res) => {
   }
 
   try {
-    res.json(await syncFeedingGuide(id, { ...req.body, id }));
-  } catch {
+    res.json(await syncFeedingGuide(id, { ...req.body, id }, { ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match') }));
+  } catch (error) {
+    if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '飼料給与目安の同期に失敗しました' });
   }
 });
@@ -116,18 +119,19 @@ feedingGuideRouter.delete('/record-sync/:id', async (req, res) => {
     res.json(await syncFeedingGuide(id, {
       id,
       deletedAt: new Date().toISOString(),
-    }));
-  } catch {
+    }, { ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match') }));
+  } catch (error) {
+    if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '飼料給与目安の削除同期に失敗しました' });
   }
 });
 
-feedingGuideRouter.get('/', (_req, res) => {
+feedingGuideRouter.get('/', rejectUnscopedLegacyRecord, (_req, res) => {
   const records = sortByAgeDays(readRecords());
   res.json(records);
 });
 
-feedingGuideRouter.get('/nearest/:ageDays', (req, res) => {
+feedingGuideRouter.get('/nearest/:ageDays', rejectUnscopedLegacyRecord, (req, res) => {
   const ageDays = numberValue(req.params.ageDays);
   const records = readRecords();
 
@@ -145,7 +149,7 @@ feedingGuideRouter.get('/nearest/:ageDays', (req, res) => {
   res.json(nearest);
 });
 
-feedingGuideRouter.get('/:id', (req, res) => {
+feedingGuideRouter.get('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const record = records.find((item) => item.id === req.params.id);
 
@@ -157,7 +161,7 @@ feedingGuideRouter.get('/:id', (req, res) => {
   res.json(record);
 });
 
-feedingGuideRouter.post('/', (req, res) => {
+feedingGuideRouter.post('/', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const now = new Date().toISOString();
 
@@ -174,7 +178,7 @@ feedingGuideRouter.post('/', (req, res) => {
   res.status(201).json(record);
 });
 
-feedingGuideRouter.put('/:id', (req, res) => {
+feedingGuideRouter.put('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const index = records.findIndex((item) => item.id === req.params.id);
 
@@ -197,7 +201,7 @@ feedingGuideRouter.put('/:id', (req, res) => {
   res.json(updated);
 });
 
-feedingGuideRouter.delete('/:id', (req, res) => {
+feedingGuideRouter.delete('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const next = records.filter((item) => item.id !== req.params.id);
 
