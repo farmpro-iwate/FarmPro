@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   listSyncedFeedInventory,
+  commitInventoryStocktake,
   syncFeedInventory,
 } from '../feedInventorySyncStore';
 
@@ -116,6 +117,11 @@ feedInventoryRouter.delete('/record-sync/:id', async (req, res) => {
     if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '飼料在庫記録の削除同期に失敗しました' });
   }
+});
+
+feedInventoryRouter.post('/stocktake-commit', async (req, res) => {
+  try { res.json(await commitInventoryStocktake(req.body)); }
+  catch (error) { res.status(recordRevisionErrorStatus(error)).json({message:'棚卸を確定できません。同期と帳簿在庫を確認してください。'}); }
 });
 
 feedInventoryRouter.get('/', rejectUnscopedLegacyRecord, (_req, res) => {

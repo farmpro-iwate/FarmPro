@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FeedInventoryRecord } from '../services/feedInventoryApi';
-import { summarizeMonth, type FeedOption } from './FeedInventoryStocktakePage';
+import { summarizeMonth, classifyStocktakeDifference, type FeedOption } from './FeedInventoryStocktakePage';
 
 function row(partial: Partial<FeedInventoryRecord>): FeedInventoryRecord {
   return {
@@ -102,5 +102,21 @@ describe('飼料在庫 月末棚卸', () => {
     expect(summary?.opening).toBe(200);
     expect(summary?.inbound).toBe(100);
     expect(summary?.stocktakeUsage).toBe(120);
+  });
+});
+
+describe('棚卸の差異分類', () => {
+  it('空欄の実在庫は未確認、0は実測値として扱う', () => {
+    const rows=[row({transactionDate:'2026-09-01',quantity:'10'})];
+    expect(summarizeMonth(rows,option,'2026-09','')).toBeNull();
+    expect(summarizeMonth(rows,option,'2026-09','0')?.stocktakeUsage).toBe(10);
+  });
+  it('未記録使用量を自動で埋めず、残りを在庫差異として区別する', () => {
+    expect(classifyStocktakeDifference(10,'')).toBeNull();
+    expect(classifyStocktakeDifference(10,'6')).toEqual({usage:6,variance:4});
+    expect(classifyStocktakeDifference(10,'10')).toEqual({usage:10,variance:0});
+    expect(classifyStocktakeDifference(-3,'0')).toEqual({usage:0,variance:-3});
+    expect(classifyStocktakeDifference(10,'11')).toBeNull();
+    expect(classifyStocktakeDifference(10,'-1')).toBeNull();
   });
 });

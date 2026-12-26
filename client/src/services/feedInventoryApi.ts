@@ -176,6 +176,7 @@ async function syncFeedInventoryRecordToCloud(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...(record.id.startsWith('qr-') && !record.cloudUpdatedAt ? {'If-None-Match':'*'} : {}),
       },
       body: JSON.stringify({ ...record, id: syncRecordId, syncRecordId }),
     },
@@ -677,6 +678,7 @@ export async function getFeedInventory(
 export async function createFeedInventory(
   input: FeedInventoryInput,
   expectedOwner?: { farmId: string; userId: string },
+  operationId?: string,
 ): Promise<FeedInventoryRecord> {
   return observeUsageSave(async () => {
   let requireOwner: (() => void) | undefined;
@@ -692,22 +694,74 @@ export async function createFeedInventory(
     requireOwner();
   }
   const now = new Date().toISOString();
-  const id = createLocalRecordId();
-
-  const saved = await saveRecord<SyncedFeedInventoryRecord>('feedInventory', {
-    id,
-    ...input,
-    syncRecordId: `feed-inventory:${id}`,
-    cloudSyncPending: shouldUseCloudSync(),
-    createdAt: now,
-    updatedAt: now,
-  });
+  const id = operationId ? 'qr-' + operationId : createLocalRecordId();
+  const initial: SyncedFeedInventoryRecord = {
+    id, ...input, syncRecordId: `feed-inventory:${id}`,
+    cloudSyncPending: shouldUseCloudSync(), createdAt:now, updatedAt:now,
+  };
+  let saved: SyncedFeedInventoryRecord;
+  if (operationId) {
+    if (!expectedOwner || !/^[a-f0-9]{32}$/.test(operationId)) throw new Error('QR登録情報が不正です。');
+    const database=await openFarmProDatabase();
+    requireOwner?.();
+    saved=await new Promise<SyncedFeedInventoryRecord>((resolve,reject)=>{
+      const transaction=database.transaction('feedInventory','readwrite'), store=transaction.objectStore('feedInventory');
+      let failure:unknown, result=initial;
+      transaction.oncomplete=()=>resolve(result);
+      transaction.onabort=()=>reject(failure ?? transaction.error);
+      const req=store.getAll() as IDBRequest<SyncedFeedInventoryRecord[]>;
+      req.onsuccess=()=>{
+        try {
+          requireOwner?.();
+          const receipt=req.result.find(r=>r.id===id);
+          if (receipt) {
+            if (receipt.deletedAt || receipt.feedName!==input.feedName || receipt.quantity!==input.quantity ||
+                receipt.unit!==input.unit || receipt.transactionType!==input.transactionType || receipt.transactionDate!==input.transactionDate)
+              throw new Error('このQR登録は既に処理されています。在庫一覧で確認してください。');
+            result=receipt;return;
+          }
+          if(req.result.some(r=>r.cloudSyncPending && r.id.startsWith('qr-')))
+            throw new Error('同期未確認のQR登録があります。既存記録の同期を確認してから登録してください。');
+          store.add(initial);
+        } catch(err){failure=err;transaction.abort();}
+      };
+    });
+    if(!saved.cloudSyncPending) return saved;
+  } else {
+    saved=await saveRecord<SyncedFeedInventoryRecord>('feedInventory',initial);
+  }
 
   // An account change after the local save must leave this record pending in
   // its original farm instead of sending or acknowledging it for another one.
   await syncFeedInventoryAfterLocalSave(saved, requireOwner);
   return saved;
   });
+}
+
+/** Confirm an existing receipt without creating another inventory row. */
+export async function confirmQrInventorySync(id: string, requireOwner: () => void) {
+  requireOwner();
+  let record = await getRecordById<SyncedFeedInventoryRecord>('feedInventory', id);
+  requireOwner();
+  if (!record || record.deletedAt || !shouldUseCloudSync()) throw new Error('QR登録の保存先を確認できません。');
+  if (record.cloudSyncPending) {
+    // Receive first: a previous request may have committed before the response was lost.
+    await pullFeedInventoryChangesFromCloud();
+    requireOwner();
+    record = await getRecordById<SyncedFeedInventoryRecord>('feedInventory', id);
+    requireOwner();
+    if (!record || record.deletedAt) throw new Error('QR登録の同期先を確認できません。');
+    if (record.cloudSyncPending) await syncFeedInventoryAfterLocalSave(record, requireOwner);
+  }
+  requireOwner();
+  const receipt = await getRecordById<SyncedFeedInventoryRecord>('feedInventory', id);
+  requireOwner();
+  if (!receipt || receipt.deletedAt || receipt.cloudSyncPending || !receipt.cloudUpdatedAt)
+    throw new Error('端末に保存済みです。再登録せず、「同期を再確認」を押してください。');
+}
+
+export async function listPendingQrInventory() {
+  return (await getAllRecords<SyncedFeedInventoryRecord>('feedInventory')).filter(r=>r.id.startsWith('qr-') && r.cloudSyncPending && !r.deletedAt);
 }
 
 export async function updateFeedInventory(
@@ -792,4 +846,57 @@ export async function deleteFeedInventory(
       error,
     );
   }
+}
+
+export function stocktakeLedgerVersion(rows: FeedInventoryRecord[], feedName: string, monthEnd: string) {
+  return (rows as SyncedFeedInventoryRecord[]).filter(r=>!r.deletedAt && r.feedName.trim()===feedName && r.transactionDate<=monthEnd)
+    .map(r=>({id:r.syncRecordId || 'feed-inventory:'+r.id, revision:r.cloudUpdatedAt || r.updatedAt})).sort((a,b)=>a.id.localeCompare(b.id));
+}
+
+export function prepareStocktakeCommit(inputs: FeedInventoryInput[], rows: FeedInventoryRecord[], feedName:string, monthEnd:string, unit:string, actual:number) {
+  const operationId = Array.from(crypto.getRandomValues(new Uint8Array(16)), v=>v.toString(16).padStart(2,'0')).join('');
+  if ((rows as SyncedFeedInventoryRecord[]).some(r=>r.cloudSyncPending)) throw new Error('同期未確認の在庫記録があります。棚卸を確定できません。');
+  const now = new Date().toISOString();
+  return {operationId,feedName,monthEnd,unit,actual,expected:stocktakeLedgerVersion(rows,feedName,monthEnd),
+    rows:inputs.map(input=>({...input,id:'feed-inventory:stocktake-'+operationId+'-'+input.costing?.targetType,createdAt:now,updatedAt:now}))};
+}
+
+export async function commitStocktake(batch: ReturnType<typeof prepareStocktakeCommit>, requireOwner:()=>void) {
+  requireOwner();
+  if (shouldUseCloudSync()) {
+    const token = getAuthToken();
+    if (!token) throw new Error('ログインを確認してください。');
+    const response = await fetch('/api/feed-inventory/stocktake-commit',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(batch)});
+    requireOwner();
+    if (!response.ok) throw new Error(await readSyncError(response));
+    await pullFeedInventoryChangesFromCloud();
+    requireOwner();
+    const local = await getAllRecords<SyncedFeedInventoryRecord>('feedInventory');
+    requireOwner();
+    if (!batch.rows.every(r=>local.some(l=>l.syncRecordId===r.id && !l.cloudSyncPending && l.cloudUpdatedAt)))
+      throw new Error('棚卸の保存結果を確認できません。同じ確定処理を再試行してください。');
+    return;
+  }
+  // Free uses one IndexedDB transaction, never a per-group save loop.
+  const database = await openFarmProDatabase();
+  requireOwner();
+  await new Promise<void>((resolve,reject)=>{
+    const transaction=database.transaction('feedInventory','readwrite'), store=transaction.objectStore('feedInventory');
+    let failure: unknown;
+    transaction.oncomplete=()=>resolve();
+    transaction.onabort=()=>reject(failure ?? transaction.error ?? new Error('棚卸を保存できません。'));
+    const req=store.getAll() as IDBRequest<SyncedFeedInventoryRecord[]>;
+    req.onsuccess=()=>{
+      try {
+        requireOwner();
+        const saved=batch.rows.map(r=>({...r,id:r.id.slice('feed-inventory:'.length),syncRecordId:r.id,cloudSyncPending:false}));
+        const existing=saved.filter(r=>req.result.some(l=>l.id===r.id));
+        if (existing.length===saved.length && existing.every(r=>req.result.some(l=>l.id===r.id && l.updatedAt===r.updatedAt))) return;
+        if (existing.length || JSON.stringify(stocktakeLedgerVersion(req.result,batch.feedName,batch.monthEnd))!==JSON.stringify(batch.expected))
+          throw new Error('帳簿在庫が変更されました。確認し直してください。');
+        for(const row of saved) store.add(row);
+      } catch(err){failure=err;transaction.abort();}
+    };
+  });
+  requireOwner();
 }
