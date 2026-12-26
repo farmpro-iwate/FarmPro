@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { clearStore,getAllRecords,saveRecordPreservingTimestamps } from '../storage/repository';
 import { createFeeding,updateFeeding,deleteFeeding,getFeedingsList,emptyFeedingInput,hasLinkedFeedingFreeDeletes,getLinkedFeedingFreeDeletes,resolveLinkedFeedingFreeDelete,LinkedFeedingAllocationConfirmationRequired } from './feedingsApi';
-import { getFeedInventoryList,updateFeedInventoryCosting,getAnimalFeedCostTotal } from './feedInventoryApi';
+import { getFeedInventoryList,updateFeedInventoryCosting,getAnimalFeedCostTotal,deleteFeedInventory,updateFeedInventory,recordToInput as inventoryInput } from './feedInventoryApi';
 import { type LinkedFeedingRequest } from './linkedFeedingCommit';
 const c=vi.hoisted(()=>({plan:'standard'}));
 vi.mock('../plans/current-plan',()=>({getCurrentFarmProPlanId:()=>c.plan}));
@@ -164,4 +164,43 @@ it('does not publish a confirmed individual cost while the purchase revision is 
  const warned=vi.fn();await getFeedInventoryList(warned);expect(warned).toHaveBeenCalledWith(expect.stringContaining('確認待ち'));
  await expect(getAnimalFeedCostTotal('calf','fixture-calf')).rejects.toThrow('確認待ち');
  expect(requests).toHaveLength(1);
+});
+
+it('stop mode protects existing pair from independent inventory edit and deletion, existing feeding still updates as a pair',async()=>{
+ const row=await createFeeding(input);const out=(await getFeedInventoryList()).find(r=>r.transactionType==='出庫')!;
+ vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','false');
+ await expect(deleteFeedInventory(out.id)).rejects.toThrow();
+ await expect(updateFeedInventory(out.id,{...inventoryInput(out),quantity:'9'})).rejects.toThrow();
+ expect((await getAllRecords('feedInventory')).find(r=>r.id===out.id)?.quantity).toBe('3');
+ await updateFeeding(row.id,{...input,amount:'4'});expect(requests.at(-1)?.operation).toBe('save');
+ expect((await getAllRecords('feedInventory')).find(r=>r.id===out.id)?.quantity).toBe('4');
+ await deleteFeeding(row.id);expect(requests.at(-1)?.operation).toBe('delete');
+ expect(await getAllRecords('feedings')).toHaveLength(0);expect(await getAllRecords('feedInventory')).toHaveLength(1);
+});
+it('stop mode receives both linked records on a fresh device, including inventory first',async()=>{
+ await createFeeding(input);vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','false');
+ await clearStore('feedings');await clearStore('feedInventory');await getFeedInventoryList();
+ expect((await getAllRecords('feedings'))[0]).toMatchObject({amount:'3',cloudSyncPending:false});
+ expect((await getAllRecords('feedInventory'))[0]).toMatchObject({quantity:'3',costing:{usedCost:300}});
+ await clearStore('feedings');await clearStore('feedInventory');await getFeedingsList();
+ expect((await getAllRecords('feedings'))[0]).toMatchObject({amount:'3'});expect((await getAllRecords('feedInventory'))[0]).toMatchObject({quantity:'3'});
+});
+it('stop mode retries an acknowledgement-lost pair and preserves Free deletion confirmation',async()=>{
+ lost=true;const row=await createFeeding(input);vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','false');
+ await getFeedingsList();expect(requests[1]).toEqual(requests[0]);
+ c.plan='free';await deleteFeeding(row.id);expect(await hasLinkedFeedingFreeDeletes()).toBe(true);
+ c.plan='standard';await getFeedingsList();expect(await getFeedingsList()).toHaveLength(0);
+ const marker=(await getLinkedFeedingFreeDeletes())[0];await resolveLinkedFeedingFreeDelete(marker,'restore');
+ expect(await hasLinkedFeedingFreeDeletes()).toBe(false);expect(await getFeedingsList()).toMatchObject([{amount:'3'}]);
+});
+
+it('stop mode reprices and allocates existing pairs without independent writes',async()=>{
+ await createFeeding(input);const row=(await getFeedInventoryList()).find(r=>r.transactionType==='出庫')!;
+ vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','false');
+ const costing={...row.costing!,targetType:'individual' as const,allocationMethod:'individual' as const,allocations:[{animalType:'calf' as const,animalId:'fixture-calf',earTag:'9999',animalName:'架空牛',weight:1,allocatedQuantity:3,allocatedCost:300}]};
+ await updateFeedInventoryCosting(row.id,costing);expect(requests.at(-1)?.operation).toBe('allocate');
+ const stock=(await getAllRecords('feedInventory')).find(r=>r.id==='stock')!;
+ await saveRecordPreservingTimestamps('feedInventory',{...stock,totalPrice:'1650',taxExcludedPrice:'1500',cloudUpdatedAt:at,cloudSyncPending:false});
+ const corrected=(await getFeedInventoryList()).find(r=>r.id===row.id)!;
+ expect(requests.at(-1)?.operation).toBe('reprice');expect(corrected.costing?.usedCost).toBe(450);expect(corrected.costing?.allocations[0].allocatedCost).toBe(450);
 });

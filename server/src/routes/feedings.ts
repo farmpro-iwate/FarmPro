@@ -81,6 +81,9 @@ feedingsRouter.get('/linked-sync', async (_req, res) => {
 feedingsRouter.post('/linked-sync', async (req, res) => {
   try { res.json(await syncFeedingPair(req.body)); }
   catch (error) {
+    if (error instanceof Error && error.message === 'LINKED_FEEDING_CREATION_DISABLED') {
+      res.status(403).json({ message: '新規の給与連動は停止中です。保存済み記録は維持されます。' }); return;
+    }
     const status = error instanceof Error && error.message === 'INVALID_FEEDING_PAIR' ? 400 :
       recordRevisionErrorStatus(error) === 409 ? 409 : 503;
     res.status(status).json({ message: status === 409 ? '給与・在庫が別の端末で変更されています。最新の記録を確認してください。' :

@@ -8,7 +8,7 @@ import { openFarmProDatabase } from '../storage/db';
 import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { getAuthToken } from './authClient';
-import { linkedFeedingEnabled, linkedFeedingOwner, isLinkedFreeDelete, LINKED_FREE_DELETE_PREFIX, assertLinkedFeedingOwner, linkedFeedingRetryOrigin, sendLinkedFeedingCommit, applyLinkedFeedingCommit, receiveLinkedFeedings, type LinkedFeedingRequest, type LinkedFreeDelete } from './linkedFeedingCommit';
+import { linkedFeedingEnabled, isManagedLinkedFeeding, linkedFeedingOwner, isLinkedFreeDelete, LINKED_FREE_DELETE_PREFIX, assertLinkedFeedingOwner, linkedFeedingRetryOrigin, sendLinkedFeedingCommit, applyLinkedFeedingCommit, receiveLinkedFeedings, type LinkedFeedingRequest, type LinkedFreeDelete } from './linkedFeedingCommit';
 import { calculateMovingAverageCost, feedCostQuantity, redistributeLinkedAllocation, type FeedCostingSnapshot } from './feedCostAllocation';
 import { syncLinkedFeedInventoryDeletion, syncLinkedFeedInventoryRecord } from './feedInventoryApi';
 
@@ -175,10 +175,9 @@ async function saveLocalFeedingWithInventory(
   syncLinkedInventory = true,
   allocationConfirmation?: string,
 ): Promise<SyncedFeedingRecord> {
-  const paired = syncLinkedInventory && linkedFeedingEnabled() && shouldUseCloudSync() && Boolean(getAuthToken());
-  const owner = paired ? linkedFeedingOwner() : undefined;
+  const tokenAtStart = getAuthToken();
+  const originalOwner = syncLinkedInventory && linkedFeedingEnabled() && shouldUseCloudSync() && tokenAtStart ? linkedFeedingOwner() : undefined;
   const database = await openFarmProDatabase();
-  if (owner && database.name !== owner.dbName) throw new Error('農場の保存先が変更されています。');
   const transaction = database.transaction(
     ['feedings', 'feedInventory'],
     'readwrite',
@@ -206,6 +205,14 @@ async function saveLocalFeedingWithInventory(
     item.memo?.includes(inventoryLinkMarker(savedFeeding.id)),
   );
   const existingInventory = linkedInventoryRecords[0];
+  const managed = isManagedLinkedFeeding(existingFeeding) || linkedInventoryRecords.some(isManagedLinkedFeeding);
+  const paired = syncLinkedInventory && (linkedFeedingEnabled() || managed) && shouldUseCloudSync() && Boolean(getAuthToken());
+  const owner = paired ? (originalOwner ?? linkedFeedingOwner()) : undefined;
+  if (paired && getAuthToken() !== tokenAtStart) { transaction.abort(); throw new Error('ログイン情報が変わりました。'); }
+  if (owner && database.name !== owner.dbName) { transaction.abort(); throw new Error('農場の保存先が変更されています。'); }
+  if (managed && (!syncLinkedInventory || (shouldUseCloudSync() && !paired) || (!paired && existingFeeding?.pairPending))) {
+    transaction.abort(); throw new Error('連動済みの給与・在庫を確認してから変更してください。');
+  }
   const deterministicInventoryId = `feeding-inventory:${savedFeeding.id}`;
 
   const latestBagWeight = [...allInventoryRecords]
@@ -258,7 +265,7 @@ async function saveLocalFeedingWithInventory(
     calculatedAt: now,
   };
 
-  if ((paired || (linkedFeedingEnabled() && existingFeeding?.pairOperation)) && existingInventory?.costing && (existingInventory.costing.allocations?.length || existingInventory.costing.actualIntake)) {
+  if ((paired || managed) && existingInventory?.costing && (existingInventory.costing.allocations?.length || existingInventory.costing.actualIntake)) {
     const old=existingInventory.costing;
     const changed=old.costUnit!==costing.costUnit || Math.abs(old.usedQuantity-costing.usedQuantity)>0.000001 ||
         Math.abs(old.usedCost-costing.usedCost)>0.000001 || Math.abs(old.averageUnitCost-costing.averageUnitCost)>0.000001 ||
@@ -380,7 +387,11 @@ async function deleteLocalFeedingWithInventory(
   );
 
   const current = await waitForLinkedRequest(feedingStore.get(id)) as SyncedFeedingRecord|undefined;
-  if(syncLinkedInventory && linkedFeedingEnabled() && !shouldUseCloudSync() && current &&
+  const managed = isManagedLinkedFeeding(current) || linkedInventoryRecords.some(isManagedLinkedFeeding);
+  if (managed && (!syncLinkedInventory || shouldUseCloudSync() || !current || !isManagedLinkedFeeding(current))) {
+    transaction.abort(); throw new Error('連動済みの給与・在庫の確認が必要です。');
+  }
+  if(syncLinkedInventory && !shouldUseCloudSync() && current &&
      (current.pairOperation || current.pairPending)){
     if(linkedInventoryRecords.length!==1){transaction.abort();throw new Error('削除対象の給与と在庫が一致しません。');}
     const feedingSyncId=current.syncRecordId||'feeding:'+id;
@@ -442,7 +453,7 @@ async function readSyncError(response: Response) {
 async function syncFeedingRecordToCloud(
   record: SyncedFeedingRecord,
 ): Promise<CloudFeedingRecord | null> {
-  if (!shouldUseCloudSync()) return null;
+  if (isManagedLinkedFeeding(record) || !shouldUseCloudSync()) return null;
 
   const token = getAuthToken();
   if (!token) return null;
@@ -521,9 +532,10 @@ function normalizeCloudFeeding(
 }
 
 async function retryPendingPairs() {
-  if (!linkedFeedingEnabled() || !shouldUseCloudSync() || !getAuthToken()) return;
-  const owner = linkedFeedingOwner();
+  if (!shouldUseCloudSync() || !getAuthToken()) return;
   const records = await getAllRecords<SyncedFeedingRecord>('feedings');
+  if (!records.some(row=>row.pairPending)) return;
+  const owner = linkedFeedingOwner();
   const inventory = await getAllRecords<LinkedFeedInventoryRecord>('feedInventory');
   for (const feeding of records) {
     const pending = feeding.pairPending;
@@ -552,7 +564,8 @@ async function pullFeedingChangesFromCloud() {
 
   const cloudRecords = await response.json() as CloudFeedingRecord[];
   const localRecords = await getAllRecords<SyncedFeedingRecord>('feedings');
-  const deletedIds=linkedFeedingEnabled()?new Set((await getAllRecords('metadata')).filter(isLinkedFreeDelete).map(row=>row.feedingSyncId)):new Set<string>();
+  if (!linkedFeedingEnabled() && cloudRecords.some(isManagedLinkedFeeding)) await receiveLinkedFeedings(linkedFeedingOwner());
+  const deletedIds=new Set((await getAllRecords('metadata')).filter(isLinkedFreeDelete).map(row=>row.feedingSyncId));
   const localBySyncId = new Map<string, SyncedFeedingRecord>();
 
   for (const item of localRecords) {
@@ -563,9 +576,10 @@ async function pullFeedingChangesFromCloud() {
 
   for (const cloud of cloudRecords) {
     const syncId = String(cloud.id || '').trim();
-    if (!syncId || deletedIds.has(syncId) || (linkedFeedingEnabled() && cloud.pairOperation)) continue;
+    if (!syncId || deletedIds.has(syncId) || isManagedLinkedFeeding(cloud)) continue;
 
     const local = localBySyncId.get(syncId);
+    if (isManagedLinkedFeeding(local)) continue;
 
     if (cloud.deletedAt) {
       if (!local) continue;
@@ -622,12 +636,12 @@ export function recordToInput(record: FeedingRecord): FeedingInput {
 }
 
 export async function getLinkedFeedingFreeDeletes():Promise<LinkedFreeDelete[]>{
-  return linkedFeedingEnabled() ? (await getAllRecords('metadata')).filter(isLinkedFreeDelete):[];
+  return (await getAllRecords('metadata')).filter(isLinkedFreeDelete);
 }
 export async function hasLinkedFeedingFreeDeletes():Promise<boolean>{
   return (await getLinkedFeedingFreeDeletes()).length>0;
 }
-export function canResolveLinkedFeedingFreeDeletes(){return linkedFeedingEnabled()&&shouldUseCloudSync()&&Boolean(getAuthToken());}
+export function canResolveLinkedFeedingFreeDeletes(){return shouldUseCloudSync()&&Boolean(getAuthToken());}
 export async function resolveLinkedFeedingFreeDelete(marker:LinkedFreeDelete,action:'delete'|'restore'){
   if(!canResolveLinkedFeedingFreeDeletes())throw new Error('クラウド同期の利用状態を確認してください。');
   const owner=linkedFeedingOwner();
@@ -680,7 +694,7 @@ export async function createFeeding(
     updatedAt: now,
   });
 
-  if (!(linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken())) await syncFeedingAfterLocalSave(saved);
+  if (!isManagedLinkedFeeding(saved) && !(linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken())) await syncFeedingAfterLocalSave(saved);
   return saved;
   });
 }
@@ -707,7 +721,7 @@ export async function updateFeeding(
     updatedAt: new Date().toISOString(),
   },false,true,allocationConfirmation);
 
-  if (!(linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken())) await syncFeedingAfterLocalSave(saved);
+  if (!isManagedLinkedFeeding(saved) && !(linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken())) await syncFeedingAfterLocalSave(saved);
   return saved;
   });
 }
@@ -716,7 +730,7 @@ export async function deleteFeeding(id: string): Promise<void> {
   const existing = await getRecordById<SyncedFeedingRecord>('feedings', id);
   const syncRecordId = existing?.syncRecordId || `feeding:${id}`;
 
-  if (linkedFeedingEnabled() && shouldUseCloudSync() && getAuthToken()) {
+  if ((linkedFeedingEnabled() || isManagedLinkedFeeding(existing)) && shouldUseCloudSync() && getAuthToken()) {
     if (!existing) return;
     const owner = linkedFeedingOwner();
     const db = await openFarmProDatabase();
@@ -748,6 +762,7 @@ export async function deleteFeeding(id: string): Promise<void> {
     return;
   }
 
+  if (isManagedLinkedFeeding(existing) && shouldUseCloudSync()) throw new Error('ログイン情報を確認してから削除してください。');
   await deleteLocalFeedingWithInventory(id);
 
   try {

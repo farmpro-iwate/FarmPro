@@ -10,7 +10,7 @@ import {
 } from './feedCostAllocation';
 import { getFeedAllocationTargets, type FeedAllocationTargetAnimal } from './feedAllocationTargets';
 import { getFeedInventoryList, type FeedInventoryInput } from './feedInventoryApi';
-import { linkedFeedingEnabled } from './linkedFeedingCommit';
+import { linkedFeedingEnabled, isManagedLinkedFeeding } from './linkedFeedingCommit';
 
 function allocationMethodForTarget(targetType: FeedAllocationTargetType): FeedAllocationMethod {
   if (targetType === 'farm') return 'none';
@@ -41,7 +41,7 @@ export async function buildFeedCostingSnapshot(
 
   let incomplete='';
   const rows = await getFeedInventoryList(message=>{incomplete=message;});
-  if(linkedFeedingEnabled()&&incomplete)throw new Error(incomplete);
+  if((linkedFeedingEnabled()||rows.some(isManagedLinkedFeeding))&&incomplete)throw new Error(incomplete);
   const movingAverage = calculateMovingAverageCost(
     rows,
     input.feedName,

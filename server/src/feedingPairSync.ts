@@ -107,6 +107,10 @@ export async function syncFeedingPair(input: PairInput) {
           oldF.pairDigest === digest && oldI.pairDigest === digest) return { feeding: oldF, inventory: oldI };
       conflict();
     }
+    // Admission is authoritative on the server, including old tabs. Exact
+    // committed retries and maintenance of existing complete pairs still work.
+    const alreadyManaged = Boolean(oldF?.pairOperation && oldF.pairOperation === oldI?.pairOperation && oldI?.pairFeedingId === feedingId);
+    if (process.env.FARMPRO_LINKED_FEEDING_CREATION !== 'true' && !alreadyManaged) throw new Error('LINKED_FEEDING_CREATION_DISABLED');
     checkRevision(oldF,input.feedingRevision);
     checkRevision(oldI,input.inventoryRevision);
     const isLink = (row: SyncedFeedInventoryRecord) => row.pairFeedingId !== undefined
