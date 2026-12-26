@@ -1,4 +1,4 @@
-import { linkedFeedingEnabled, type LinkedFreeDelete } from '../services/linkedFeedingCommit';
+import { type LinkedFreeDelete } from '../services/linkedFeedingCommit';
 import { sortChronologically } from '../utils/search';
 import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -76,7 +76,7 @@ export function FeedingList() {
   async function loadFeedings() {
     setLoading(true);
     setError('');
-    try { setRows(await getFeedingsList()); if(linkedFeedingEnabled())setFreeDeletes(await getLinkedFeedingFreeDeletes()); }
+    try { setRows(await getFeedingsList()); setFreeDeletes(await getLinkedFeedingFreeDeletes()); }
     catch (err) { setError(err instanceof Error ? err.message : '飼料給与記録を取得できませんでした。'); }
     finally { setLoading(false); }
   }
@@ -176,7 +176,7 @@ export function FeedingList() {
           <Stack direction={{xs:'column',sm:'row'}} spacing={0.5}>{marker.request&&<Button color="error" size="small" disabled={resolving} onClick={()=>handleFreeDelete(marker,'delete')}>クラウドも削除</Button>}<Button size="small" disabled={resolving} onClick={()=>handleFreeDelete(marker,'restore')}>クラウド記録を戻す</Button></Stack>
         </Stack>)}
       </Alert>}
-      {linkedFeedingEnabled() && rows.some(row => Boolean((row as FeedingRecord & {pairPending?:unknown}).pairPending)) && <Alert severity="warning">給与・在庫のクラウド同期確認待ちの記録があります。端末間の一致を確認するまでは重複登録しないでください。</Alert>}
+      {rows.some(row => Boolean((row as FeedingRecord & {pairPending?:unknown}).pairPending)) && <Alert severity="warning">給与・在庫のクラウド同期確認待ちの記録があります。端末間の一致を確認するまでは重複登録しないでください。</Alert>}
       {!loading && !error && filteredRows.length === 0 && (
         <Box
           className="no-print"

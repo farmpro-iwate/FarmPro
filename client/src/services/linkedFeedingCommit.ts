@@ -25,7 +25,14 @@ type PairResult = { feeding: LocalRow; inventory: LocalRow };
 type LocalPair = { feeding: LocalRow | undefined; inventory: LocalRow | undefined };
 type Owner = { token: string; userId: string; farmId: string; dbName: string; plan: string };
 
+// The feature switch controls admission of NEW pairs only. Existing pair
+// metadata is a durable integrity boundary, regardless of switch state.
 export function linkedFeedingEnabled() { return import.meta.env.VITE_FARMPRO_LINKED_FEEDING === 'true'; }
+export function isManagedLinkedFeeding(row: unknown): boolean {
+  if (!row || typeof row !== 'object') return false;
+  const r = row as Record<string, unknown>;
+  return Boolean(r.pairOperation || r.pairPending || r.pairFeedingId);
+}
 
 export function linkedFeedingOwner(): Owner {
   const user = getStoredAuthUser(), token = getAuthToken();

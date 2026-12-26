@@ -29,7 +29,7 @@ const commit=(body:unknown,session=0)=>json('feedings/linked-sync','POST',body,s
 const stock=async(session=0)=>json('feed-inventory/record-sync/stock','PUT',{id:'stock',transactionDate:'2026-12-25',feedName:'fixture-feed',transactionType:'入庫',quantity:'10',unit:'kg',totalPrice:'1000',createdAt:at,updatedAt:at},session);
 before(async()=>{
  root=await fs.mkdtemp(path.join(os.tmpdir(),'farmpro-pair-http-'));
- Object.assign(process.env,{FARMPRO_DATA_DIR:root,FARMPRO_AUTH_SECRET:'fixture-pair-only',NODE_ENV:'test'});
+ Object.assign(process.env,{FARMPRO_DATA_DIR:root,FARMPRO_AUTH_SECRET:'fixture-pair-only',NODE_ENV:'test',FARMPRO_LINKED_FEEDING_CREATION:'true'});
  const users:FarmProUser[]=['same-farm','same-farm','other-farm'].map((farmId,i)=>({id:'fixture-'+i,farmId,plan:'standard',farmName:'Fixture',name:'Fixture',email:'fixture-'+i+'@example.invalid',role:'owner',active:true,...createPasswordHash('fixture-only')}));
  tokens=users.map(user=>createToken(user as AuthUser));await fs.writeFile(path.join(root,'users.json'),JSON.stringify(users));
  const app=express();app.use(express.json());app.use('/api',requireAuth);
@@ -38,7 +38,7 @@ before(async()=>{
 });
 after(async()=>{
  server?.closeAllConnections();if(server)await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
- for(const key of ['FARMPRO_DATA_DIR','FARMPRO_AUTH_SECRET','NODE_ENV']){if(prior[key]===undefined)delete process.env[key];else process.env[key]=prior[key];}
+ for(const key of ['FARMPRO_DATA_DIR','FARMPRO_AUTH_SECRET','NODE_ENV','FARMPRO_LINKED_FEEDING_CREATION']){if(prior[key]===undefined)delete process.env[key];else process.env[key]=prior[key];}
  if(root)await fs.rm(root,{recursive:true,force:true});
 });
 test('linked create, edit and delete preserve stock and actual cost, retry and farm separation',async()=>{
@@ -159,4 +159,20 @@ test('purchase correction reprices a linked allocation without changing physical
  assert.deepEqual(await commit(correction,1),c);
  const rows=(await snapshot(1)).inventory.filter((r:any)=>r.feedName==='fixture-repricing'&&!r.deletedAt);
  assert.equal(rows.reduce((n:number,r:any)=>n+(r.transactionType==='入庫'?1:-1)*Number(r.quantity),0),7);
+});
+
+test('stopping new pairs rejects stale-client admission, preserves retry and existing maintenance',async()=>{
+ const create=pair('stop-existing','2','stop-create');const a=await commit(create);
+ const previous=process.env.FARMPRO_LINKED_FEEDING_CREATION;delete process.env.FARMPRO_LINKED_FEEDING_CREATION;
+ try {
+   const before=await snapshot();
+   assert.equal((await req('feedings/linked-sync','POST',pair('stop-new','1','stop-new'))).status,403);
+   assert.deepEqual(await snapshot(),before);
+   assert.deepEqual(await commit(create,1),a);
+   assert.equal((await req('feed-inventory/record-sync/'+encodeURIComponent(a.inventory.id),'DELETE')).status,409);
+   const b=await commit(pair('stop-existing','3','stop-edit',a));
+   assert.equal(b.inventory.quantity,'3');
+   const d=await commit(pair('stop-existing','3','stop-delete',b,'delete'));
+   assert.equal(d.feeding.deletedAt,d.inventory.deletedAt);
+ } finally {if(previous===undefined)delete process.env.FARMPRO_LINKED_FEEDING_CREATION;else process.env.FARMPRO_LINKED_FEEDING_CREATION=previous;}
 });
