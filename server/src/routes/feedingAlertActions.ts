@@ -1,3 +1,4 @@
+import { rejectUnscopedLegacyRecord } from './rejectUnscopedLegacyRecord';
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -69,7 +70,7 @@ function normalizeBody(body: any) {
   };
 }
 
-feedingAlertActionsRouter.get('/', (_req, res) => {
+feedingAlertActionsRouter.get('/', rejectUnscopedLegacyRecord, (_req, res) => {
   const items = readItems();
   const sorted = [...items].sort((a, b) => {
     const dateCompare = String(b.actionDate || '').localeCompare(String(a.actionDate || ''));
@@ -80,7 +81,7 @@ feedingAlertActionsRouter.get('/', (_req, res) => {
   res.json(sorted);
 });
 
-feedingAlertActionsRouter.get('/:id', (req, res) => {
+feedingAlertActionsRouter.get('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const items = readItems();
   const item = items.find((row) => row.id === req.params.id);
 
@@ -92,7 +93,7 @@ feedingAlertActionsRouter.get('/:id', (req, res) => {
   res.json(item);
 });
 
-feedingAlertActionsRouter.post('/', (req, res) => {
+feedingAlertActionsRouter.post('/', rejectUnscopedLegacyRecord, (req, res) => {
   const items = readItems();
   const now = new Date().toISOString();
   const body = normalizeBody(req.body || {});
@@ -125,7 +126,7 @@ feedingAlertActionsRouter.post('/', (req, res) => {
   res.status(201).json(item);
 });
 
-feedingAlertActionsRouter.put('/:id', (req, res) => {
+feedingAlertActionsRouter.put('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const items = readItems();
   const index = items.findIndex((row) => row.id === req.params.id);
 
@@ -166,7 +167,7 @@ feedingAlertActionsRouter.put('/:id', (req, res) => {
   res.json(updated);
 });
 
-feedingAlertActionsRouter.delete('/:id', (req, res) => {
+feedingAlertActionsRouter.delete('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const items = readItems();
   const exists = items.some((row) => row.id === req.params.id);
 

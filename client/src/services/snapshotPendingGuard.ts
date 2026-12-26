@@ -5,6 +5,7 @@ import type { FarmProBackup } from '../storage/backup';
 export function hasPendingSnapshotWrites(stores: FarmProBackup['stores']): boolean {
   for (const [name, rows] of Object.entries(stores)) {
     for (const row of rows) {
+      if (name === 'feedings' && row.pairPending) return true;
       if (Object.entries(row).some(([field, value]) =>
         /Sync(?:FreeEdit|Delete)?Pending$/.test(field) && value === true)) return true;
       if (name === 'metadata' && String(row.id).startsWith('supply-linked-sync:')) return true;

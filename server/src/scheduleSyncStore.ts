@@ -1,3 +1,4 @@
+import { guardRecordMutation, storedRecordRevision, nextRecordRevision, type RecordRevisionConditions } from './recordRevisionGuard';
 import { isPendingSchedule, scheduleAction, type HistoricalScheduleEvidence } from './shared/scheduleCompletion';
 import { currentFarmId } from './farmContext';
 import { readJson, writeJson } from './jsonStore';
@@ -62,7 +63,7 @@ function normalizeRecord(
 export async function listSyncedSchedules() {
   const records = await readJson<SyncedScheduleRecord[]>(fileName, []);
   return records
-    .map((record) => ({ ...normalizeRecord(record, record), cloudUpdatedAt: record.cloudUpdatedAt }))
+    .map((record) => ({ ...normalizeRecord(record, record), cloudUpdatedAt: storedRecordRevision(record) }))
     .sort((a, b) =>
       String(b.cloudUpdatedAt ?? '').localeCompare(String(a.cloudUpdatedAt ?? '')),
     );
@@ -77,7 +78,7 @@ async function withScheduleLock<T>(work: () => Promise<T>): Promise<T> {
   try { return await next; } finally { if (locks.get(key)===next) locks.delete(key); }
 }
 
-export async function syncSchedule(id: string, input: SyncedScheduleRecord) {
+export async function syncSchedule(id: string, input: SyncedScheduleRecord, conditions: RecordRevisionConditions = {}) {
   if (!id.trim()) throw new Error('INVALID_SCHEDULE_ID');
 
   return withScheduleLock(async()=>{
@@ -87,6 +88,9 @@ export async function syncSchedule(id: string, input: SyncedScheduleRecord) {
   const synced = normalizeRecord({ ...input, id }, existing);
   if (existing && ['title','scheduleType','targetNumber','targetAnimalUid','targetAnimalSyncId','targetAnimalKind','targetBirthday','dueDate','note'].some(k=>(synced as Record<string,unknown>)[k] !== (existing as Record<string,unknown>)[k])) synced.historicalEvidence=null;
 
+  const unchanged = guardRecordMutation(existing, { ...synced, deletedAt: input.deletedAt }, conditions);
+  if (unchanged) return { ...unchanged, cloudUpdatedAt: storedRecordRevision(unchanged) };
+  synced.cloudUpdatedAt = nextRecordRevision(existing);
   if (index >= 0) records[index] = synced;
   else records.push(synced);
 

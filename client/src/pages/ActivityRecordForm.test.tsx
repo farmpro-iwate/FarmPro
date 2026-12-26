@@ -83,17 +83,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('ActivityRecordForm', () => {
-  it('新規の個体記録では死亡牛を選ばず、選択後に死亡登録された場合も追加を止める', async () => {
+  it.each([0, 1800])('新規の個体記録では死亡牛を選ばず、選択後に死亡登録された場合も追加を止める（台帳応答 %i ms）', async (delayMs) => {
     const dead = { ...cattle, lifecycle: { version: 1, death: { date: '2020-01-01' } } };
     const view = show('/activities/new?type=animal&animalKind=cattle&animalId=101');
-    await screen.findByDisplayValue(/記録の試験母牛/);
-    fixture.cattle.mockResolvedValue([dead]);
+    await screen.findByDisplayValue(/記録の試験母牛/, {}, { timeout: 5000 });
+    fixture.cattle.mockImplementation(async () => {
+      if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+      return [dead];
+    });
     fillAnimal(); submit();
-    await screen.findByText(/死亡が登録された牛には/);
+    await screen.findByText(/死亡が登録された牛には/, {}, { timeout: 5000 });
     expect(fixture.create).not.toHaveBeenCalled();
     view.unmount();
     show('/activities/new?type=animal&animalKind=cattle&animalId=101');
-    await screen.findByText(/対象の牛が見つかりません/);
+    await screen.findByText(/対象の牛が見つかりません/, {}, { timeout: 5000 });
     expect(screen.queryByDisplayValue(/記録の試験母牛/)).not.toBeInTheDocument();
     expect(fixture.create).not.toHaveBeenCalled();
   });

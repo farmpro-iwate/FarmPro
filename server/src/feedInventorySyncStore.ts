@@ -1,3 +1,4 @@
+import { guardRecordMutation, storedRecordRevision, nextRecordRevision, type RecordRevisionConditions } from './recordRevisionGuard';
 import { readJson, writeJson } from './jsonStore';
 import { currentFarmId } from './farmContext';
 import { withFarmRequest } from './farmRequestGate';
@@ -17,13 +18,21 @@ export type SyncedFeedInventoryRecord = {
   updatedAt?: string;
   cloudUpdatedAt?: string;
   deletedAt?: string;
+  bagWeightKg?: string;
+  totalWeightKg?: string;
+  taxExcludedPrice?: string;
+  costing?: FeedCostingSnapshot;
+  pairFeedingId?: string;
+  pairOperation?: string;
+  pairDigest?: string;
 };
 
-const fileName = 'feed-inventory-sync.json';
+import { inventoryFile as fileName, recoverFeedingPair } from './feedingPairJournal';
+import type { FeedCostingSnapshot } from './feedingPairCost';
 const validRevision = (...values: (string | undefined)[]) =>
   values.find(value => Boolean(value) && Number.isFinite(Date.parse(value!))) ?? '1970-01-01T00:00:00.000Z';
 
-function normalizeRecord(
+export function normalizeInventoryRecord(
   input: SyncedFeedInventoryRecord,
   existing?: SyncedFeedInventoryRecord,
 ): SyncedFeedInventoryRecord {
@@ -50,9 +59,10 @@ function normalizeRecord(
 
 export async function listSyncedFeedInventory() {
   return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    await recoverFeedingPair();
     const records = await readJson<SyncedFeedInventoryRecord[]>(fileName, []);
     return records
-      .map((record) => normalizeRecord(record, record))
+      .map((record) => normalizeInventoryRecord(record, record))
       .sort((a, b) =>
         String(b.cloudUpdatedAt ?? '').localeCompare(String(a.cloudUpdatedAt ?? '')),
       );
@@ -62,24 +72,27 @@ export async function listSyncedFeedInventory() {
 export async function syncFeedInventory(
   id: string,
   input: SyncedFeedInventoryRecord,
+  conditions: RecordRevisionConditions = {},
 ) {
   if (!id.trim()) throw new Error('INVALID_FEED_INVENTORY_ID');
 
   // A PUT and a DELETE must not both read the same old array and lose one
   // another's changes. Serialize the read-modify-write within the farm.
   return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    await recoverFeedingPair();
     const records = await readJson<SyncedFeedInventoryRecord[]>(fileName, []);
     const index = records.findIndex((record) => String(record.id) === id);
     const existing = index >= 0 ? records[index] : undefined;
-    const previousRevision = existing ? Date.parse(validRevision(existing.cloudUpdatedAt,
-      existing.deletedAt, existing.updatedAt, existing.createdAt)) : 0;
-    const now = new Date(Math.max(Date.now(), previousRevision + 1)).toISOString();
-    const synced = normalizeRecord({ ...input, id,
+    if (existing?.pairOperation || input.pairOperation || input.pairDigest || input.pairFeedingId) throw new Error('RECORD_REVISION_CONFLICT');
+    const now = nextRecordRevision(existing);
+    const synced = normalizeInventoryRecord({ ...input, id,
       createdAt: input.createdAt ?? existing?.createdAt ?? now,
       updatedAt: input.updatedAt ?? existing?.updatedAt ?? now,
       cloudUpdatedAt: now,
     }, existing);
 
+    const unchanged = guardRecordMutation(existing, { ...synced, deletedAt: input.deletedAt }, conditions);
+    if (unchanged) return { ...unchanged, cloudUpdatedAt: storedRecordRevision(unchanged) };
     if (index >= 0) records[index] = synced;
     else records.push(synced);
 

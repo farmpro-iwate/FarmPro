@@ -19,7 +19,7 @@ import {
   feedingUnitOptions,
   getFeeding,
   recordToInput,
-  updateFeeding
+  updateFeeding, LinkedFeedingAllocationConfirmationRequired
 } from '../services/feedingsApi';
 
 function numberValue(valueText: string) {
@@ -128,7 +128,12 @@ export function FeedingEditForm() {
     setSaving(true);
 
     try {
-      await updateFeeding(id, submitData);
+      try {await updateFeeding(id, submitData);}
+      catch(err){
+        if(!(err instanceof LinkedFeedingAllocationConfirmationRequired))throw err;
+        if(!window.confirm('個体別給与量を現在の配賦割合に合わせて再計算します。よろしいですか？'))return;
+        await updateFeeding(id,submitData,err.original);
+      }
       navigate('/feedings');
     } catch (err) {
       setError(err instanceof Error ? err.message : '飼料給与記録を更新できませんでした。');

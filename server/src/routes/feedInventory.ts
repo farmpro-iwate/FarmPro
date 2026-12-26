@@ -1,3 +1,5 @@
+import { recordRevisionErrorStatus } from '../recordRevisionGuard';
+import { rejectUnscopedLegacyRecord } from './rejectUnscopedLegacyRecord';
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -79,7 +81,8 @@ function normalizeInput(body: Partial<FeedInventoryInput>): FeedInventoryInput {
 }
 
 feedInventoryRouter.get('/record-sync', async (_req, res) => {
-  res.json(await listSyncedFeedInventory());
+  try { res.json(await listSyncedFeedInventory()); }
+  catch { res.status(503).json({ message: '飼料在庫記録の同期内容を確認できません。' }); }
 });
 
 feedInventoryRouter.put('/record-sync/:id', async (req, res) => {
@@ -90,8 +93,9 @@ feedInventoryRouter.put('/record-sync/:id', async (req, res) => {
   }
 
   try {
-    res.json(await syncFeedInventory(id, { ...req.body, id }));
-  } catch {
+    res.json(await syncFeedInventory(id, { ...req.body, id }, { ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match') }));
+  } catch (error) {
+    if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '飼料在庫記録の同期に失敗しました' });
   }
 });
@@ -107,18 +111,19 @@ feedInventoryRouter.delete('/record-sync/:id', async (req, res) => {
     res.json(await syncFeedInventory(id, {
       id,
       deletedAt: new Date().toISOString(),
-    }));
-  } catch {
+    }, { ifMatch: req.get('If-Match'), ifNoneMatch: req.get('If-None-Match') }));
+  } catch (error) {
+    if (recordRevisionErrorStatus(error) === 409) { res.status(409).json({ message: '記録が別の端末で変更または削除されています。最新の内容を確認してください。' }); return; }
     res.status(400).json({ message: '飼料在庫記録の削除同期に失敗しました' });
   }
 });
 
-feedInventoryRouter.get('/', (_req, res) => {
+feedInventoryRouter.get('/', rejectUnscopedLegacyRecord, (_req, res) => {
   const records = readRecords();
   res.json(records);
 });
 
-feedInventoryRouter.get('/:id', (req, res) => {
+feedInventoryRouter.get('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const record = records.find((item) => item.id === req.params.id);
 
@@ -130,7 +135,7 @@ feedInventoryRouter.get('/:id', (req, res) => {
   res.json(record);
 });
 
-feedInventoryRouter.post('/', (req, res) => {
+feedInventoryRouter.post('/', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const now = new Date().toISOString();
 
@@ -147,7 +152,7 @@ feedInventoryRouter.post('/', (req, res) => {
   res.status(201).json(record);
 });
 
-feedInventoryRouter.put('/:id', (req, res) => {
+feedInventoryRouter.put('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const index = records.findIndex((item) => item.id === req.params.id);
 
@@ -170,7 +175,7 @@ feedInventoryRouter.put('/:id', (req, res) => {
   res.json(updated);
 });
 
-feedInventoryRouter.delete('/:id', (req, res) => {
+feedInventoryRouter.delete('/:id', rejectUnscopedLegacyRecord, (req, res) => {
   const records = readRecords();
   const next = records.filter((item) => item.id !== req.params.id);
 

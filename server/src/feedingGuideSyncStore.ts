@@ -1,4 +1,7 @@
+import { guardRecordMutation, storedRecordRevision, nextRecordRevision, type RecordRevisionConditions } from './recordRevisionGuard';
 import { readJson, writeJson } from './jsonStore';
+import { currentFarmId } from './farmContext';
+import { withFarmRequest } from './farmRequestGate';
 
 export type SyncedFeedingGuideRecord = {
   id: string;
@@ -25,8 +28,6 @@ function normalizeRecord(
   input: SyncedFeedingGuideRecord,
   existing?: SyncedFeedingGuideRecord,
 ): SyncedFeedingGuideRecord {
-  const now = new Date().toISOString();
-
   return {
     ...existing,
     ...input,
@@ -42,10 +43,10 @@ function normalizeRecord(
     roughageAmount: input.roughageAmount ?? existing?.roughageAmount ?? '',
     otherAmount: input.otherAmount ?? existing?.otherAmount ?? '',
     memo: input.memo ?? existing?.memo ?? '',
-    createdAt: input.createdAt ?? existing?.createdAt ?? now,
-    updatedAt: input.updatedAt ?? existing?.updatedAt ?? now,
+    createdAt: input.createdAt ?? existing?.createdAt ?? '',
+    updatedAt: input.updatedAt ?? existing?.updatedAt ?? '',
     deletedAt: input.deletedAt ?? existing?.deletedAt,
-    cloudUpdatedAt: now,
+    cloudUpdatedAt: storedRecordRevision(existing ?? input),
   };
 }
 
@@ -61,17 +62,24 @@ export async function listSyncedFeedingGuide() {
 export async function syncFeedingGuide(
   id: string,
   input: SyncedFeedingGuideRecord,
+  conditions: RecordRevisionConditions = {},
 ) {
   if (!id.trim()) throw new Error('INVALID_FEEDING_GUIDE_ID');
 
-  const records = await readJson<SyncedFeedingGuideRecord[]>(fileName, []);
-  const index = records.findIndex((record) => String(record.id) === id);
-  const existing = index >= 0 ? records[index] : undefined;
-  const synced = normalizeRecord({ ...input, id }, existing);
+  return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
+    const records = await readJson<SyncedFeedingGuideRecord[]>(fileName, []);
+    const index = records.findIndex((record) => String(record.id) === id);
+    const existing = index >= 0 ? records[index] : undefined;
+    const now = new Date().toISOString();
+    const synced = normalizeRecord({ ...input, id, createdAt: input.createdAt ?? existing?.createdAt ?? now, updatedAt: input.updatedAt ?? existing?.updatedAt ?? now }, existing);
 
-  if (index >= 0) records[index] = synced;
-  else records.push(synced);
+    const unchanged = guardRecordMutation(existing, { ...synced, deletedAt: input.deletedAt }, conditions);
+    if (unchanged) return { ...unchanged, cloudUpdatedAt: storedRecordRevision(unchanged) };
+    synced.cloudUpdatedAt = nextRecordRevision(existing);
+    if (index >= 0) records[index] = synced;
+    else records.push(synced);
 
-  await writeJson(fileName, records);
-  return synced;
+    await writeJson(fileName, records);
+    return synced;
+  });
 }
