@@ -300,7 +300,9 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     await phone.getByLabel(/単価（税込）/).fill('100');
     await phone.getByRole('checkbox',{name:'経費にも登録する'}).uncheck();
     await phone.getByRole('button',{name:'入庫のみ登録',exact:true}).click();
-    await phone.waitForURL(origin+'/feed-inventory',{timeout:30000});
+    await phone.waitForURL(origin+'/qr-management/scan',{timeout:30000});
+    await phone.getByRole('heading',{name:'QR管理・読み取り',exact:true}).waitFor({state:'visible'});
+    await phone.getByRole('button',{name:'同じ飼料をもう一度読み取る',exact:true}).waitFor({state:'visible'});
     const inbound=(await waitStock(sandbox,1))[0];
     assert.equal(inbound.feedName,feedName);assert.equal(inbound.transactionType,'入庫');assert.equal(String(inbound.quantity),'10');
     await navigate(phone,url);
@@ -309,7 +311,9 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     assert.ok(await phone.getByLabel('飼料名',{exact:true}).isDisabled());
     await phone.getByLabel(/数量/).fill('2');
     await phone.getByRole('button',{name:'使用を記録',exact:true}).click();
-    await phone.waitForURL(origin+'/feed-inventory',{timeout:30000});
+    await phone.waitForURL(origin+'/qr-management/scan',{timeout:30000});
+    await phone.getByRole('heading',{name:'QR管理・読み取り',exact:true}).waitFor({state:'visible'});
+    await phone.getByRole('button',{name:'同じ飼料をもう一度読み取る',exact:true}).waitFor({state:'visible'});
     const outbound=(await waitStock(sandbox,2)).find(r=>r.transactionType==='出庫');
     assert.equal(outbound?.feedName,feedName);assert.equal(String(outbound?.quantity),'2');
     await navigate(phone,url);
@@ -317,7 +321,7 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     await phone.getByRole('button',{name:'入庫する',exact:true}).click();
     await phone.getByRole('button',{name:'一覧へ戻る',exact:true}).click();
     assert.equal(stocks(sandbox).length,2,'cancel does not write inventory');
-    console.log('FEED_QR_BROWSER: stable issuance, signed-out mobile link, scoped master, stock 10→8kg, real inbound/outbound sync and cancel PASS');
+    console.log('FEED_QR_BROWSER: stable issuance, signed-out mobile link, scoped master, stock 10→8kg, real inbound/outbound sync, automatic next QR and cancel PASS');
 
     await verifyBatchPrint({pc,phone,android,account,origin,sandbox,token,navigate});
 
