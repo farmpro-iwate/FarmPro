@@ -453,7 +453,6 @@ export function FeedInventoryList() {
           <Button variant="outlined" onClick={() => setSearchOpen((v) => !v)}>{searchOpen ? '検索を閉じる' : hasFilter ? '検索・絞り込み中' : '検索・絞り込み'}</Button>
           <Button variant="outlined" onClick={() => downloadFeedInventoryCsv(filteredRows)} disabled={filteredRows.length === 0}>CSV出力</Button>
           <Button component="a" href="#purchase-history" variant="outlined">購入履歴・経費確認</Button>
-          <Button component={RouterLink} to="/feed-inventory/stocktake" variant="outlined">月末棚卸</Button>
           <Button component={RouterLink} to="/feed-inventory/new?source=feed-document" variant="outlined" sx={{ minHeight: 44 }}>納品書・請求書から入力</Button>
           <Button component={RouterLink} to="/feed-inventory/new" variant="contained">新規登録</Button>
         </Stack>
@@ -473,7 +472,7 @@ export function FeedInventoryList() {
         </Stack></CardContent></Card>
       )}
 
-      <Alert severity="info">各飼料カードから入庫・出庫・修正・棚卸ができます。全飼料の月末確認は「月末棚卸」から進められます。「納品書・請求書から入力」で、写真・PDFから1品目ずつ確認して入庫できます。</Alert>
+      <Alert severity="info">各飼料カードから入庫・出庫・修正・棚卸ができます。「納品書・請求書から入力」で、写真・PDFから1品目ずつ確認して入庫できます。</Alert>
       {receiveError && <Alert severity="warning" action={<Button color="inherit" disabled={loading} onClick={() => void loadInventory()}>再確認</Button>}>{receiveError}</Alert>}
       {success && <Alert severity="success">{success}</Alert>}
 
