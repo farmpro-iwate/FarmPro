@@ -27,13 +27,29 @@ type SendOptions = {
   deliveryDate?: string;
   binding?: string;
   /** Inject only from isolated tests, never from an HTTP request. */
-  transport?: (subscription: SavedSubscription, payload: string) => Promise<unknown>;
+  transport?: (subscription: SavedSubscription, payload: string, ttl: number) => Promise<unknown>;
 };
 
 const subscriptionsFile = 'push-subscriptions.json';
 const vapidFile = 'push-vapid-keys.json';
 const attemptsFile = 'push-daily-attempts.json';
-type Attempts = { date: string; keys: string[] };
+type DeliveryOutcome = 'reserved' | 'provider_accepted' | 'expired_subscription' | 'rate_limited' | 'provider_rejected' | 'unknown';
+type Attempts = { date: string; keys: string[]; outcomes?: Record<string, { status: DeliveryOutcome; at: string }> };
+
+// Daily alerts must remain deliverable throughout the JST day, but never
+// surface yesterday's alert. The test notification keeps its existing TTL.
+export function dailyPushExpiry(date: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('PUSH_DATE_INVALID');
+  const start = Date.parse(date + 'T00:00:00+09:00');
+  if (!Number.isFinite(start)) throw new Error('PUSH_DATE_INVALID');
+  return start + 86400000;
+}
+export function dailyPushTTL(date: string, now = Date.now()): number {
+  return Math.max(0, Math.min(86400, Math.floor((dailyPushExpiry(date) - now) / 1000)));
+}
+function setOutcome(state: Attempts, key: string, status: DeliveryOutcome) {
+  state.outcomes = { ...state.outcomes, [key]: { status, at: new Date().toISOString() } };
+}
 
 function getAuthContext(res: any): Account {
   const user = res.locals.authUser;
@@ -155,15 +171,21 @@ async function reserveCurrentSubscription(item: SavedSubscription, date?: string
     const key = attemptKey(item);
     if (state.keys.includes(key)) return false;
     state.keys.push(key);
+    setOutcome(state, key, 'reserved');
     await fs.mkdir(root, { recursive: true });
     await atomicWrite(root, attemptsFile, state);
     return true;
   });
 }
-async function releaseRateLimitedAttempt(item: SavedSubscription, date: string) {
+async function recordDailyOutcome(item: SavedSubscription, date: string, status: DeliveryOutcome) {
   await lifecycleLock(async root => {
     const state = await readAttempts(root, date);
-    state.keys = state.keys.filter(key => key !== attemptKey(item));
+    const key = attemptKey(item);
+    if (!state.keys.includes(key)) return;
+    setOutcome(state, key, status);
+    // An explicit 429 is the only safe same-day retry. Keep its outcome
+    // atomic with releasing the reservation.
+    if (status === 'rate_limited') state.keys = state.keys.filter(k => k !== key);
     await atomicWrite(root, attemptsFile, state);
   });
 }
@@ -180,34 +202,45 @@ export async function sendPushToFarm(farmId: string, input: PushPayload, options
   const targets = await eligibleSubscriptions(farmId, options);
   if (targets.length === 0) return { sent: 0, missing: true, pending: false, failed: 0 };
   if (!options.transport) await configureWebPush();
-  const transport = options.transport || ((item, payload) => webpush.sendNotification({
+  const transport = options.transport || ((item, payload, ttl) => webpush.sendNotification({
     endpoint: item.endpoint, keys: item.keys,
-  }, payload, { TTL: 3600, timeout: 15000 }));
+  }, payload, { TTL: ttl, timeout: 15000 }));
   let sent = 0, failed = 0, pending = false;
   for (const item of targets) {
+    if (options.deliveryDate && dailyPushTTL(options.deliveryDate) === 0) break;
     if (!await reserveCurrentSubscription(item, options.deliveryDate)) continue;
+    const ttl = options.deliveryDate ? dailyPushTTL(options.deliveryDate) : 3600;
+    let outcome: DeliveryOutcome = 'unknown';
+    if (ttl === 0) continue; // Day ended while reserving; do not dispatch yesterday's alert.
     try {
       const payload = JSON.stringify({
         title: input.title, body: input.body,
         url: input.url || '/alerts', tag: input.tag || 'farmpro-alert-summary',
         deliveryBinding: deliveryBinding(item),
+        ...(options.deliveryDate ? { expiresAt: dailyPushExpiry(options.deliveryDate) } : {}),
       });
-      await transport(item, payload);
+      await transport(item, payload, ttl);
       sent += 1;
+      outcome = 'provider_accepted';
     } catch (error: any) {
       const status = error?.statusCode;
       if (status === 404 || status === 410) {
+        outcome = 'expired_subscription';
         await removeExpiredSubscription(item);
       } else {
         failed += 1;
         // 429 means the push service explicitly rejected the request.
         // Do not retry timeouts/unknown responses: they may have delivered.
         if (status === 429 && options.deliveryDate) {
-          await releaseRateLimitedAttempt(item, options.deliveryDate);
+          outcome = 'rate_limited';
           pending = true;
+        } else if (Number.isInteger(status) && status >= 400 && status < 500) {
+          outcome = 'provider_rejected';
         }
         console.warn('FarmPro push: device delivery failed', Number.isInteger(status) ? status : 'unknown');
       }
+    } finally {
+      if (options.deliveryDate) await recordDailyOutcome(item, options.deliveryDate, outcome);
     }
   }
   return { sent, missing: false, pending, failed };

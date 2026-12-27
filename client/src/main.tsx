@@ -8,7 +8,6 @@ import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { initializeFarmProStorage } from './storage/initialize';
 import { refreshAuthUser } from './services/authClient';
 import { syncAccountToFarmSettings } from './services/settingsApi';
-import { getDeviceNotificationStatus, registerServerPushSubscription } from './services/deviceNotifications';
 import './print.css';
 import './responsiveTables.css';
 
@@ -164,15 +163,6 @@ async function registerServiceWorker() {
   }
 }
 
-async function ensureServerPushSubscription() {
-  if (getDeviceNotificationStatus() !== 'granted') return;
-  try {
-    await registerServerPushSubscription();
-  } catch (error) {
-    console.warn('サーバープッシュ通知の端末登録をスキップしました。', error);
-  }
-}
-
 async function startApp() {
   renderStatus(
     'FarmProを起動しています',
@@ -184,8 +174,10 @@ async function startApp() {
     const authUser = await refreshAuthUser();
     if (authUser) await syncAccountToFarmSettings(authUser);
     renderApp();
-    const serviceWorkerRegistered = await registerServiceWorker();
-    if (authUser && serviceWorkerRegistered) void ensureServerPushSubscription();
+    // An existing browser subscription survives startup. Do not rotate its
+    // binding (queued notifications may still use it), or re-enable a device
+    // that was explicitly stopped. New/invalid registrations are opt-in in Settings.
+    await registerServiceWorker();
   } catch (error) {
     console.error('IndexedDBの初期化に失敗しました。', error);
 
