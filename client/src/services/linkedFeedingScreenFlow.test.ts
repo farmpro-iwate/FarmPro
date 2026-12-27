@@ -226,3 +226,95 @@ it('Free recovery requires a corrected historical purchase and an unchanged revi
  expect(out).toMatchObject({quantity:'12',costing:{usedQuantity:12,usedCost:1200}});
  expect(out.costing.valuationIssue).toBeUndefined();expect(requests).toHaveLength(0);
 });
+
+it('Free historical receipt correction automatically resolves only the uncertain amount',async()=>{
+ c.plan='free';
+ await createFeeding({...input,amount:'12'});
+ const original=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ await updateFeedInventory(original.id,{...inventoryInput(original),quantity:'20',totalPrice:'2200',unitPrice:'100',taxExcludedPrice:'2000'});
+ const rows=await getAllRecords<any>('feedInventory');
+ const out=rows.find(r=>r.transactionType==='出庫');
+ expect(out).toMatchObject({quantity:'12',costing:{usedQuantity:12,usedCost:1200,averageUnitCost:100}});
+ expect(out.costing.valuationIssue).toBeUndefined();
+ expect(rows).toHaveLength(2);expect(requests).toHaveLength(0);
+ expect(await getAllRecords('feedings')).toHaveLength(1);
+});
+it('Free memo-only or still insufficient correction leaves the amount unconfirmed',async()=>{
+ c.plan='free';await createFeeding({...input,amount:'12'});
+ const original=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ await updateFeedInventory(original.id,{...inventoryInput(original),memo:'note'});
+ await updateFeedInventory(original.id,{...inventoryInput(original),quantity:'11',totalPrice:'1100'});
+ const out=(await getAllRecords<any>('feedInventory')).find(r=>r.transactionType==='出庫');
+ expect(out.costing.valuationIssue).toBe('stock-shortage');expect(out.quantity).toBe('12');
+ expect(requests).toHaveLength(0);
+});
+it('cloud receipt without acknowledgement does not send a valuation recovery',async()=>{
+ await createFeeding({...input,amount:'12'});
+ const original=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ const fetchMock=vi.mocked(fetch),originalFetch=fetchMock.getMockImplementation()!;
+ const recovery=vi.fn();
+ fetchMock.mockImplementation(async(url,init)=>{
+   if(String(url).includes('/record-sync/feed-inventory%3Astock')&&init?.method==='PUT')return new Response(null,{status:503});
+   if(String(url).includes('/valuation-recovery')){recovery();return new Response(null,{status:500});}
+   return originalFetch(url,init);
+ });
+ await updateFeedInventory(original.id,{...inventoryInput(original),quantity:'20',totalPrice:'2000'});
+ const rows=await getAllRecords<any>('feedInventory');
+ expect(rows.find(r=>r.id==='stock')).toMatchObject({quantity:'20',cloudSyncPending:true});
+ expect(rows.find(r=>r.transactionType==='出庫').costing.valuationIssue).toBe('stock-shortage');
+ expect(recovery).not.toHaveBeenCalled();
+});
+
+it('acknowledged historical receipt correction resolves a cloud pair once and without new outflow',async()=>{
+ await createFeeding({...input,amount:'12'});
+ const original=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ const fetchMock=vi.mocked(fetch),originalFetch=fetchMock.getMockImplementation()!;
+ const recovery=vi.fn();let receipt:any;
+ fetchMock.mockImplementation(async(url,init)=>{
+   if(String(url).includes('/record-sync/feed-inventory%3Astock')&&init?.method==='PUT'){
+     receipt={...JSON.parse(String(init.body)),cloudUpdatedAt:'2026-12-26T00:01:00.000Z',cloudSyncPending:false};
+     return Response.json(receipt);
+   }
+   if(String(url)==='/api/feed-inventory/record-sync'&&receipt)return Response.json([receipt,pair.inventory]);
+   if(String(url).includes('/valuation-recovery')){
+     const body=JSON.parse(String(init?.body));recovery(body);
+     const rev='2026-12-26T00:02:00.000Z',operation='fixture-recovery';
+     const {valuationIssue,...costing}=pair.inventory.costing;
+     pair={feeding:{...pair.feeding,cloudUpdatedAt:rev,pairOperation:operation},
+       inventory:{...pair.inventory,cloudUpdatedAt:rev,pairOperation:operation,
+         unitPrice:'100',totalPrice:'1200',costing:{...costing,usedCost:1200,averageUnitCost:100}}};
+     return Response.json({ok:true});
+   }
+   return originalFetch(url,init);
+ });
+ await updateFeedInventory(original.id,{...inventoryInput(original),quantity:'20',totalPrice:'2000'});
+ expect(recovery).toHaveBeenCalledTimes(1);
+ expect(recovery.mock.calls[0][0].changes).toMatchObject([{usedCost:1200,averageUnitCost:100}]);
+ const rows=await getAllRecords<any>('feedInventory');
+ expect(rows).toHaveLength(2);expect(rows.find(r=>r.transactionType==='出庫').costing).toMatchObject({usedCost:1200,usedQuantity:12});
+ expect(rows.find(r=>r.transactionType==='出庫').costing.valuationIssue).toBeUndefined();
+ expect(requests).toHaveLength(1);
+});
+
+it('concurrent cloud ledger change after receipt acknowledgement leaves automatic recovery paused',async()=>{
+ await createFeeding({...input,amount:'12'});
+ const original=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ const fetchMock=vi.mocked(fetch),originalFetch=fetchMock.getMockImplementation()!;
+ let receipt:any;const recovery=vi.fn();
+ fetchMock.mockImplementation(async(url,init)=>{
+   if(String(url).includes('/record-sync/feed-inventory%3Astock')&&init?.method==='PUT'){
+     receipt={...JSON.parse(String(init.body)),cloudUpdatedAt:'2026-12-26T00:01:00.000Z',cloudSyncPending:false};
+     return Response.json(receipt);
+   }
+   if(String(url)==='/api/feed-inventory/record-sync'&&receipt)
+     return Response.json([receipt,pair.inventory,{...receipt,id:'feed-inventory:concurrent',syncRecordId:'feed-inventory:concurrent',quantity:'1',totalPrice:'100'}]);
+   if(String(url).includes('/valuation-recovery')){recovery();return new Response(null,{status:500});}
+   return originalFetch(url,init);
+ });
+ await updateFeedInventory(original.id,{...inventoryInput(original),quantity:'20',totalPrice:'2000'});
+ expect(recovery).not.toHaveBeenCalled();
+ const rows=await getAllRecords<any>('feedInventory');
+ expect(rows.find(r=>r.id==='stock')).toMatchObject({quantity:'20',cloudSyncPending:false});
+ expect(rows.find(r=>r.transactionType==='出庫').costing.valuationIssue).toBe('stock-shortage');
+ expect(rows).toHaveLength(3);
+});

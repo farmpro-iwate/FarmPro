@@ -365,3 +365,40 @@ export function planFeedValuationRecovery(rows:RecoveryRow[],name:string,unit:st
   if(inspectFeedInventoryValuation(working,name,unit).issue)throw new Error('VALUATION_REVIEW_REQUIRED');
   return changes;
 }
+
+/** Automatic recovery is narrower than a reviewed recovery. Never change a
+ * previously confirmed amount, unlock a different unit, or infer a zero price. */
+export function planAutomaticFeedValuationRecovery(rows:RecoveryRow[],name:string,unit:string):RecoveryChange[] {
+  const ordered=rows.filter(r=>!r.deletedAt&&r.feedName.trim()===name.trim())
+    .sort((a,b)=>compareRecords(a,b)||String(a.syncRecordId||a.id).localeCompare(String(b.syncRecordId||b.id)));
+  const changes=planFeedValuationRecovery(ordered,name,unit);
+  if(!changes.length)return changes;
+  const working:RecoveryRow[]=[];
+  const chronology=new Set<string>();
+  const reject=()=>{throw new Error('VALUATION_REVIEW_REQUIRED');};
+  for(const row of ordered){
+    const q=feedCostQuantity(row);
+    const orderKey=JSON.stringify([q.costUnit,row.transactionDate,row.createdAt??'']);
+    if(chronology.has(orderKey))reject();
+    chronology.add(orderKey);
+    if(!row.transactionDate||!Number.isFinite(q.quantity)||q.quantity===0||
+       !['入庫','出庫','調整'].includes(row.transactionType)||
+       (row.transactionType!=='調整'&&q.quantity<0))reject();
+    if(row.transactionType==='入庫'&&recordPurchaseValue(row,q.quantity)<=0)reject();
+    if(row.transactionType==='出庫'){
+      const cost=changes.find(c=>c.id===row.id)?.costing??row.costing;
+      const basis=outboundValuationBasis(working,name,q.costUnit,row.transactionDate,q.quantity);
+      if(!cost||cost.valuationIssue||(cost.targetType==='calfGroup'&&cost.allocationMethod==='manual')||basis.valuationIssue||basis.averageUnitCost<=0||
+        cost.costUnit!==q.costUnit||!Number.isFinite(cost.usedQuantity)||
+        !Number.isFinite(cost.averageUnitCost)||!Number.isFinite(cost.usedCost)||
+        Math.abs(cost.usedQuantity-q.quantity)>0.000001||
+        Math.abs(cost.averageUnitCost-basis.averageUnitCost)>0.000001||
+        Math.abs(cost.usedCost-basis.usedCost)>0.000001)reject();
+      working.push({...row,costing:cost});
+    }else working.push(row);
+  }
+  for(const other of new Set(ordered.map(r=>feedCostQuantity(r).costUnit))){
+    if(inspectFeedInventoryValuation(working,name,other).issue)reject();
+  }
+  return changes;
+}
