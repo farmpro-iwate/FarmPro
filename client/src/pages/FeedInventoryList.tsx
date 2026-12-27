@@ -1,5 +1,4 @@
 import { weightInventoryByFeed, rollInventoryByFeed, countInventoryByFeed } from '../utils/feedInventorySummary';
-import { useFeedQrAccess } from '../services/useFeedQrAccess';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import {
@@ -183,7 +182,6 @@ function inferredAgeDays(item: FeedCostAllocationItem) {
 }
 
 export function FeedInventoryList() {
-  const feedQr = useFeedQrAccess();
   const { hash } = useLocation();
   const purchaseHistoryRef = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<FeedInventoryRecord[]>([]);
@@ -434,14 +432,17 @@ export function FeedInventoryList() {
 
   function cardActions(card: InventoryCardSelection) {
     const disabled = loading || Boolean(error) || !card.feedName.trim() || card.feedName === '名称未登録';
-    return <Stack direction="row" spacing={1}>
+    const stocktakeParams = new URLSearchParams({ source: 'inventory-card', feedName: card.feedName, unit: card.unit });
+    return <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' }, gap: 1 }}>
       <Button component={RouterLink} to={cardRegistrationPath(card, '入庫')} disabled={disabled}
         aria-label={`${card.feedName}（${card.unit}）の入庫`} variant="outlined" fullWidth sx={{ minHeight: 44 }}>入庫</Button>
       <Button component={RouterLink} to={cardRegistrationPath(card, '出庫')} disabled={disabled}
         aria-label={`${card.feedName}（${card.unit}）の出庫`} variant="outlined" fullWidth sx={{ minHeight: 44 }}>出庫</Button>
       <Button disabled={disabled} aria-label={`${card.feedName}（${card.unit}）の修正`} variant="outlined" fullWidth
         onClick={() => setCorrectionCard(card)} sx={{ minHeight: 44 }}>修正</Button>
-    </Stack>;
+      <Button component={RouterLink} to={`/feed-inventory/stocktake?${stocktakeParams.toString()}`} disabled={disabled || Boolean(receiveError)}
+        aria-label={`${card.feedName}（${card.unit}）の棚卸`} variant="outlined" fullWidth sx={{ minHeight: 44 }}>棚卸</Button>
+    </Box>;
   }
 
   return (
@@ -454,8 +455,6 @@ export function FeedInventoryList() {
           <Button component="a" href="#purchase-history" variant="outlined">購入履歴・経費確認</Button>
           <Button component={RouterLink} to="/feed-inventory/stocktake" variant="outlined">月末棚卸</Button>
           <Button component={RouterLink} to="/feed-inventory/new?source=feed-document" variant="outlined" sx={{ minHeight: 44 }}>納品書・請求書から入力</Button>
-          {feedQr.available && <Button component={RouterLink} to="/qr-management/scan" state={{feedOnly:true}} variant="outlined">飼料QRを読み取る</Button>}
-          {feedQr.available && feedQr.owner && <Button component={RouterLink} to="/feed-inventory/qr-labels" variant="outlined">飼料QR発行・印刷</Button>}
           <Button component={RouterLink} to="/feed-inventory/new" variant="contained">新規登録</Button>
         </Stack>
       </Stack>
@@ -474,7 +473,7 @@ export function FeedInventoryList() {
         </Stack></CardContent></Card>
       )}
 
-      <Alert severity="info">個別管理は「飼料を使用」、月末の在庫確認は「月末棚卸」から記録できます。「納品書・請求書から入力」で、写真・PDFから1品目ずつ確認して入庫できます。</Alert>
+      <Alert severity="info">各飼料カードから入庫・出庫・修正・棚卸ができます。全飼料の月末確認は「月末棚卸」から進められます。「納品書・請求書から入力」で、写真・PDFから1品目ずつ確認して入庫できます。</Alert>
       {receiveError && <Alert severity="warning" action={<Button color="inherit" disabled={loading} onClick={() => void loadInventory()}>再確認</Button>}>{receiveError}</Alert>}
       {success && <Alert severity="success">{success}</Alert>}
 
