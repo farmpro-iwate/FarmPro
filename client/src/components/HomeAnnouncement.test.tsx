@@ -15,7 +15,7 @@ describe('HomeAnnouncement', () => {
     expect(announcement.getByText('設定画面の「利用状況の集計」で詳細を確認でき、同意・取消は任意です。同意しなくても機能・料金・利用条件は変わりません。')).toBeVisible();
     expect(announcement.getByRole('heading', { name: '飼料在庫管理が使いやすくなりました' })).toBeVisible();
     expect(announcement.getByText('在庫状況の各カードから入庫・出庫・記録の修正・棚卸ができます。QRの発行や読み取りは不要です。')).toBeVisible();
-    expect(announcement.getByText('月末棚卸は引き続き利用できます。これまでの飼料記録と発行済みQRは保持されます。')).toBeVisible();
+    expect(announcement.getByText('月末棚卸も各飼料カードから行えます。これまでの飼料記録と発行済みQRは保持されます。')).toBeVisible();
     expect(announcement.getByRole('heading', { name: 'QR管理を開始しました' })).toBeVisible();
     expect(announcement.getByText('牛房のQRをスマホで読み取ると、牛房の一覧から牛を選んでカルテを開けます。')).toBeVisible();
     expect(announcement.getByText('Standard・Pro向けの有料オプション')).toBeVisible();
