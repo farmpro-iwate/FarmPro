@@ -90,6 +90,15 @@ it('在庫カードの入出庫は選択した飼料・単位を既存フォー�
   const link = await screen.findByRole('link',{name:'試験飼料 & A（kg）の入庫'});
   const query = new URL(link.getAttribute('href')!, 'https://example.invalid').searchParams;
   expect(Object.fromEntries(query)).toEqual({source:'inventory-card',feedName:'試験飼料 & A',unit:'kg',bagWeightKg:'20'});
+  for (const unit of ['kg','ロール','個']) {
+    const stocktake = screen.getByRole('link',{name:`試験飼料 & A（${unit}）の棚卸`});
+    const target = new URL(stocktake.getAttribute('href')!, 'https://example.invalid');
+    expect(target.pathname).toBe('/feed-inventory/stocktake');
+    expect(Object.fromEntries(target.searchParams)).toEqual({source:'inventory-card',feedName:'試験飼料 & A',unit});
+  }
+  expect(screen.getByRole('link',{name:'月末棚卸'})).toHaveAttribute('href','/feed-inventory/stocktake');
+  expect(screen.queryByText('飼料QRを読み取る')).not.toBeInTheDocument();
+  expect(screen.queryByText('飼料QR発行・印刷')).not.toBeInTheDocument();
   const outbound = screen.getByRole('link',{name:'試験飼料 & A（ロール）の出庫'});
   expect(new URL(outbound.getAttribute('href')!, 'https://example.invalid').searchParams.get('mode')).toBe('use');
   await user.click(screen.getByRole('button',{name:'試験飼料 & A（kg）の修正'}));
