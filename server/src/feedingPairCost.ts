@@ -151,7 +151,8 @@ export function calculateMovingAverageCost(
 
   for (const row of targetRows) {
     const normalized = feedCostQuantity(row);
-    if (normalized.costUnit !== costUnit || normalized.quantity <= 0) continue;
+    if (normalized.costUnit !== costUnit || normalized.quantity === 0 ||
+        (normalized.quantity < 0 && row.transactionType !== '調整')) continue;
 
     if (row.transactionType === '入庫') {
       const purchaseValue = recordPurchaseValue(row, normalized.quantity);
@@ -174,8 +175,11 @@ export function calculateMovingAverageCost(
 
     if (row.transactionType === '調整') {
       const averageUnitCost = quantityOnHand > 0 ? inventoryValue / quantityOnHand : 0;
-      quantityOnHand += normalized.quantity;
-      inventoryValue += normalized.quantity * averageUnitCost;
+      // Signed stock adjustments change valuation at the current average.
+      // As with an outbound record, never create a negative valued balance.
+      const adjustment = Math.max(normalized.quantity, -Math.max(quantityOnHand, 0));
+      quantityOnHand = Math.max(0, quantityOnHand + adjustment);
+      inventoryValue = quantityOnHand === 0 ? 0 : Math.max(0, inventoryValue + adjustment * averageUnitCost);
     }
   }
 
@@ -209,3 +213,4 @@ export function redistributeLinkedAllocation(previous:FeedCostingSnapshot,next:F
   });
   return {...previous,...next,targetType:previous.targetType,allocationMethod:previous.allocationMethod,allocations};
 }
+
