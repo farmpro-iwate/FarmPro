@@ -50,3 +50,9 @@ test('service worker does not display farm notifications when opt-in is absent o
   await activation;
   assert.deepEqual(deleted, ['old-cache']);
 });
+
+test('App startup never renews or re-enables a notification subscription implicitly', () => {
+  const source = fs.readFileSync(new URL('../../client/src/main.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /registerServerPushSubscription|ensureServerPushSubscription|requestDeviceNotificationPermission/);
+  assert.match(source, /await registerServiceWorker\(\)/);
+});
