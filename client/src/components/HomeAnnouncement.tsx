@@ -31,7 +31,7 @@ export function HomeAnnouncement() {
           在庫状況の各カードから入庫・出庫・記録の修正・棚卸ができます。QRの発行や読み取りは不要です。
         </Typography>
         <Typography variant="body2" fontWeight={700} sx={{ color: '#34485f' }}>
-          月末棚卸は引き続き利用できます。これまでの飼料記録と発行済みQRは保持されます。
+          月末棚卸も各飼料カードから行えます。これまでの飼料記録と発行済みQRは保持されます。
         </Typography>
         <Typography component="h3" variant="subtitle1" fontWeight={700} sx={{ color: '#1565c0', lineHeight: 1.45, pt: 1 }}>QR管理を開始しました</Typography>
         <Typography sx={{ color: '#20334b', lineHeight: 1.6 }}>
