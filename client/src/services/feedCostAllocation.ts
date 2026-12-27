@@ -82,6 +82,7 @@ export type FeedCostSourceRecord = {
   totalPrice: string;
   taxExcludedPrice?: string;
   createdAt?: string;
+  deletedAt?: string;
   costing?: FeedCostingSnapshot;
 };
 
@@ -134,14 +135,16 @@ function compareRecords(a: FeedCostSourceRecord, b: FeedCostSourceRecord) {
   return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
 }
 
-export function calculateMovingAverageCost(
+function replayMovingAverageCost(
   rows: FeedCostSourceRecord[],
   feedName: string,
   costUnit: string,
   asOfDate?: string,
-): FeedAverageCost {
+) {
   let quantityOnHand = 0;
   let inventoryValue = 0;
+  let ledgerQuantity = 0;
+  let issue: FeedValuationIssue | null = null;
 
   const targetName = feedName.trim();
   const targetRows = rows
@@ -153,6 +156,11 @@ export function calculateMovingAverageCost(
     const normalized = feedCostQuantity(row);
     if (normalized.costUnit !== costUnit || normalized.quantity === 0 ||
         (normalized.quantity < 0 && row.transactionType !== '調整')) continue;
+
+    if (row.transactionType === '入庫' || row.transactionType === '調整' || row.transactionType === '出庫') {
+      ledgerQuantity += row.transactionType === '出庫' ? -normalized.quantity : normalized.quantity;
+      if (ledgerQuantity < -0.000001) issue = 'stock-shortage';
+    }
 
     if (row.transactionType === '入庫') {
       const purchaseValue = recordPurchaseValue(row, normalized.quantity);
@@ -168,8 +176,15 @@ export function calculateMovingAverageCost(
         ? row.costing.usedCost
         : usedQuantity * averageUnitCost;
 
+      // Do not treat a historical saved cost as a justification to invent
+      // residual value, or silently absorb an unexplained valuation deficit.
+      const remainingValue = inventoryValue - usedCost;
       quantityOnHand = Math.max(0, quantityOnHand - usedQuantity);
-      inventoryValue = Math.max(0, inventoryValue - usedCost);
+      if (!issue && (remainingValue < -0.5 ||
+          (quantityOnHand <= 0.000001 && Math.abs(remainingValue) > 0.5))) {
+        issue = 'cost-balance';
+      }
+      inventoryValue = Math.max(0, remainingValue);
       continue;
     }
 
@@ -185,12 +200,53 @@ export function calculateMovingAverageCost(
 
   const averageUnitCost = quantityOnHand > 0 ? inventoryValue / quantityOnHand : 0;
 
+  return { cost: { costUnit, quantityOnHand, inventoryValue, averageUnitCost }, ledgerQuantity, issue };
+}
+
+/** Retains the legacy result for existing recorded cost workflows. */
+export function calculateMovingAverageCost(
+  rows: FeedCostSourceRecord[], feedName: string, costUnit: string, asOfDate?: string,
+): FeedAverageCost {
+  return replayMovingAverageCost(rows, feedName, costUnit, asOfDate).cost;
+}
+
+export type FeedValuationIssue = 'stock-shortage' | 'cost-balance';
+
+/**
+ * Read-only valuation status: the signed ledger is never clamped.
+ * Once a historical shortfall or unexplained value imbalance is found,
+ * later purchases alone cannot certify the missing historical valuation.
+ */
+export function inspectFeedInventoryValuation(
+  rows: FeedCostSourceRecord[], feedName: string, costUnit: string, asOfDate?: string,
+) {
+  const { cost, ledgerQuantity, issue } = replayMovingAverageCost(
+    rows.filter(row => !row.deletedAt), feedName, costUnit, asOfDate,
+  );
   return {
     costUnit,
-    quantityOnHand,
-    inventoryValue,
-    averageUnitCost,
+    quantityOnHand: Math.abs(ledgerQuantity) <= 0.000001 ? 0 : ledgerQuantity,
+    inventoryValue: issue ? null : cost.inventoryValue,
+    averageUnitCost: issue ? null : cost.averageUnitCost,
+    issue,
   };
+}
+
+/** The conservative scope of automatic-cost suspension is one feed name. */
+export function feedInventoryUncertainNames(rows: FeedCostSourceRecord[]): Set<string> {
+  const groups = new Map<string, { name: string; unit: string; rows: FeedCostSourceRecord[] }>();
+  for (const row of rows) {
+    if (row.deletedAt || typeof row.feedName !== 'string') continue;
+    const name = row.feedName.trim();
+    const unit = feedCostQuantity(row).costUnit;
+    const key = JSON.stringify([name, unit]);
+    let group = groups.get(key);
+    if (!group) { group = { name, unit, rows: [] }; groups.set(key, group); }
+    group.rows.push(row);
+  }
+  return new Set([...groups.values()].filter(group =>
+    inspectFeedInventoryValuation(group.rows, group.name, group.unit).issue !== null,
+  ).map(group => group.name));
 }
 
 export function calfAgeWeight(ageDays: number, settings: CalfAgeWeightSettings = defaultCalfAgeWeightSettings) {

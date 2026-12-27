@@ -38,7 +38,7 @@ import {
 } from '../services/feedInventoryApi';
 import {
   allocateByWeight,
-  calculateMovingAverageCost,
+  inspectFeedInventoryValuation,
   calfAgeWeight,
   defaultCalfAgeWeightSettings,
   type CalfAgeWeightSettings,
@@ -98,15 +98,17 @@ function roundedAllocationDraft(
 }
 
 function inventoryCost(rows: FeedInventoryRecord[], feedName: string, costUnit: string) {
-  return calculateMovingAverageCost(rows, feedName, costUnit, '9999-12-31');
+  return inspectFeedInventoryValuation(rows, feedName, costUnit, '9999-12-31');
 }
 
-function averageCostLabel(amount: number, unit: string) {
+function averageCostLabel(amount: number | null, unit: string) {
+  if (amount === null) return '未確定';
   if (!Number.isFinite(amount) || amount <= 0) return '-';
   return `${Math.round(amount).toLocaleString('ja-JP')}円/${unit}`;
 }
 
-function inventoryValueLabel(amount: number) {
+function inventoryValueLabel(amount: number | null) {
+  if (amount === null) return '未確定';
   if (!Number.isFinite(amount) || amount <= 0) return '-';
   return `${Math.round(amount).toLocaleString('ja-JP')}円`;
 }
@@ -499,6 +501,9 @@ export function FeedInventoryList() {
                 : null;
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label="kg換算" size="small" variant="outlined" /></Stack>
+                {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
+                  ? '在庫不足の履歴があります。原価は未確定です。'
+                  : '在庫数量と原価残高の整合を確認してください。原価は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}>
                     <Typography variant="caption" color="text.secondary">現在在庫</Typography>
@@ -519,6 +524,9 @@ export function FeedInventoryList() {
               const cost = inventoryCost(rows, status.feedName, 'ロール');
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label="ロール" size="small" variant="outlined" /></Stack>
+                {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
+                  ? '在庫不足の履歴があります。原価は未確定です。'
+                  : '在庫数量と原価残高の整合を確認してください。原価は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">現在在庫</Typography><Typography fontWeight={900}>{status.quantity.toLocaleString('ja-JP')}ロール</Typography></Grid>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
@@ -532,6 +540,9 @@ export function FeedInventoryList() {
               const cost = inventoryCost(rows, status.feedName, status.unit);
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label={status.unit} size="small" variant="outlined" /></Stack>
+                {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
+                  ? '在庫不足の履歴があります。原価は未確定です。'
+                  : '在庫数量と原価残高の整合を確認してください。原価は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">現在在庫</Typography><Typography fontWeight={900}>{status.quantity.toLocaleString('ja-JP')}{status.unit}</Typography></Grid>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>

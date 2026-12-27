@@ -127,3 +127,20 @@ describe('feed stock receipt', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+it('keeps both shortage records and stored costs unchanged on repeated list reads', async () => {
+  const costing = { targetType:'farm', allocationMethod:'none', costUnit:'kg', averageUnitCost:90,
+    usedQuantity:7, usedCost:630, allocations:[], calculatedAt:before } as const;
+  const records = [
+    row('purchase', { transactionType:'入庫', quantity:'10', transactionDate:'2026-01-01', taxExcludedPrice:'1000', totalPrice:'1000' }),
+    row('out-a', { quantity:'7', transactionDate:'2026-01-02', costing:{...costing,allocations:[]} }),
+    row('out-b', { quantity:'7', transactionDate:'2026-01-02', costing:{...costing,allocations:[]} }),
+    row('restock', { transactionType:'入庫', quantity:'10', transactionDate:'2026-01-03', taxExcludedPrice:'1200', totalPrice:'1200' }),
+  ];
+  for(const record of records) await save(record);
+  const original=await read();
+  await getFeedInventoryList();
+  await getFeedInventoryList();
+  expect(await read()).toEqual(original);
+  expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
+});

@@ -17,6 +17,7 @@ import {
   allocateByWeight,
   calculateMovingAverageCost,
   feedCostQuantity,
+  feedInventoryUncertainNames,
   type FeedCostingSnapshot,
 } from './feedCostAllocation';
 
@@ -416,8 +417,10 @@ function normalizeLegacyManualCosting(costing?: FeedCostingSnapshot) {
 async function normalizeLegacyManualCostingRecords() {
   const records = await getAllRecords<SyncedFeedInventoryRecord>('feedInventory');
   const normalized: SyncedFeedInventoryRecord[] = [];
+  const uncertain = feedInventoryUncertainNames(records);
 
   for (const record of records) {
+    if (uncertain.has(String(record.feedName || '').trim())) { normalized.push(record); continue; }
     // A paid read must not turn an unconfirmed Free edit into an upload.
     if ((isManagedLinkedFeeding(record)) || (shouldUseCloudSync() && record.cloudSyncPending === true)) {
       normalized.push(record);
@@ -488,10 +491,12 @@ async function reconcileTaxAdjustedOutboundCosts(records: SyncedFeedInventoryRec
   const working: SyncedFeedInventoryRecord[] = [];
   const changed = new Map<string, SyncedFeedInventoryRecord>();
   const blocked = new Set<string>();
+  const uncertain = feedInventoryUncertainNames(records);
   const block=(name:string)=>{blocked.add(name);};
 
   for (const record of ordered) {
     const name=record.feedName.trim();
+    if(uncertain.has(name)){working.push(record);continue;}
     if(protect&&blocked.has(name)){working.push(record);continue;}
     if(protect&&shouldUseCloudSync()&&record.cloudSyncPending){block(name);working.push(record);continue;}
     if (
@@ -661,6 +666,8 @@ export async function getFeedInventory(
   }
 
   if ((isManagedLinkedFeeding(record)) || (shouldUseCloudSync() && record.cloudSyncPending === true)) return record;
+  // An incomplete valuation is not permission to rewrite historical allocations.
+  if (feedInventoryUncertainNames(await getAllRecords<SyncedFeedInventoryRecord>('feedInventory')).has(String(record.feedName || '').trim())) return record;
   const costing = normalizeLegacyManualCosting(record.costing);
   if (costing === record.costing) return record;
 

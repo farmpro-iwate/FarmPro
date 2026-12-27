@@ -96,3 +96,28 @@ test('QR create-only retry never replaces changed or deleted records', async () 
     await assert.rejects(syncFeedInventory(id,input,{ifNoneMatch:'*'}),/RECORD_ALREADY_DELETED/);
   });
 });
+
+test('simultaneous independent outbound records preserve their original quantities and expose uncertainty after restock', async () => {
+  const {inspectFeedInventoryValuation} = await import('./feedingPairCost');
+  await runWithFarm('valuation-shortage-concurrent-fixture', async () => {
+    const input=(id:string,transactionType:string,quantity:string,transactionDate:string,totalPrice='')=>({
+      id,feedName:'試験飼料',transactionType,quantity,transactionDate,unit:'kg',bagWeightKg:'',totalWeightKg:'',totalPrice,
+    });
+    await syncFeedInventory('in',input('in','入庫','10','2026-12-01','1000'),{ifNoneMatch:'*'});
+    await Promise.all([
+      syncFeedInventory('out-a',input('out-a','出庫','7','2026-12-02'),{ifNoneMatch:'*'}),
+      syncFeedInventory('out-b',input('out-b','出庫','7','2026-12-02'),{ifNoneMatch:'*'}),
+    ]);
+    await syncFeedInventory('restock',input('restock','入庫','10','2026-12-03','1200'),{ifNoneMatch:'*'});
+    const rows=await listSyncedFeedInventory();
+    const originals=await readJson<SyncedFeedInventoryRecord[]>('feed-inventory-sync.json',[]);
+    assert.equal(rows.length,4);
+    const valuation=inspectFeedInventoryValuation(rows.map(r=>({
+      ...r, feedName:r.feedName||'', transactionDate:r.transactionDate||'', transactionType:r.transactionType||'',
+      quantity:r.quantity||'', unit:r.unit||'', bagWeightKg:r.bagWeightKg||'',totalWeightKg:r.totalWeightKg||'',
+      unitPrice:r.unitPrice||'',totalPrice:r.totalPrice||'',
+    })),'試験飼料','kg');
+    assert.deepEqual(valuation,{costUnit:'kg',quantityOnHand:6,inventoryValue:null,averageUnitCost:null,issue:'stock-shortage'});
+    assert.deepEqual(await readJson<SyncedFeedInventoryRecord[]>('feed-inventory-sync.json',[]),originals);
+  });
+});

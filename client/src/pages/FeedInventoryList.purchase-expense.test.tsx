@@ -111,3 +111,20 @@ it('在庫カードの入出庫は選択した飼料・単位を既存フォー�
   expect(create).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
 });
+
+it('shows signed stock and uncertain instead of misleading cost after an inventory shortage, without hiding movements', async () => {
+  const base={...inventoryApi.emptyFeedInventoryInput,feedName:'残高確認飼料',createdAt:'2026-11-01T00:00:00Z',updatedAt:'2026-11-01T00:00:00Z'};
+  const rows = [
+    {...base,id:'in',transactionDate:'2026-11-01',quantity:'10',totalPrice:'1000'},
+    {...base,id:'out-a',transactionDate:'2026-11-02',transactionType:'出庫',quantity:'7'},
+    {...base,id:'out-b',transactionDate:'2026-11-02',transactionType:'出庫',quantity:'7'},
+    {...base,id:'restock',transactionDate:'2026-11-03',quantity:'10',totalPrice:'1200'},
+  ];
+  vi.mocked(inventoryApi.getFeedInventoryList).mockResolvedValue(rows);
+  render(<MemoryRouter><FeedInventoryList /></MemoryRouter>);
+  expect(await screen.findByText('在庫不足の履歴があります。原価は未確定です。')).toBeInTheDocument();
+  expect(screen.getByText('6kg')).toBeInTheDocument();
+  expect(screen.getAllByText('未確定')).toHaveLength(2);
+  // Both desktop table and responsive mobile record cards remain rendered.
+  expect(screen.getAllByRole('button',{name:'その他の操作'})).toHaveLength(rows.length * 2);
+});
