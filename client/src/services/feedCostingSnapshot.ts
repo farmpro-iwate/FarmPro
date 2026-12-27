@@ -1,6 +1,6 @@
 import {
   allocateByWeight,
-  inspectFeedInventoryValuation,
+  outboundValuationBasis,
   defaultCalfAgeWeightSettings,
   feedCostQuantity,
   type FeedAllocationMethod,
@@ -42,19 +42,11 @@ export async function buildFeedCostingSnapshot(
   let incomplete='';
   const rows = await getFeedInventoryList(message=>{incomplete=message;});
   if((linkedFeedingEnabled()||rows.some(isManagedLinkedFeeding))&&incomplete)throw new Error(incomplete);
-  const movingAverage = inspectFeedInventoryValuation(
-    rows,
-    input.feedName,
-    normalizedUsage.costUnit,
-    input.transactionDate,
-  );
-
-  // Keep the full physical movement. A missing valuation is not a zero-yen cost.
-  const usedQuantity = normalizedUsage.quantity;
-  const valuationIssue = incomplete ? 'sync-unconfirmed' as const
-    : movingAverage.issue ?? (usedQuantity > movingAverage.quantityOnHand + 0.000001 ? 'stock-shortage' as const : undefined);
-  const averageUnitCost = valuationIssue ? 0 : movingAverage.averageUnitCost ?? 0;
-  const usedCost = usedQuantity * averageUnitCost;
+  const basis=outboundValuationBasis(rows,input.feedName,normalizedUsage.costUnit,input.transactionDate,normalizedUsage.quantity);
+  const usedQuantity=basis.usedQuantity;
+  const valuationIssue=incomplete ? 'sync-unconfirmed' as const : basis.valuationIssue;
+  const averageUnitCost=valuationIssue ? 0 : basis.averageUnitCost;
+  const usedCost=usedQuantity*averageUnitCost;
   const allocationMethod = allocationMethodForTarget(targetType);
 
   let allocations: FeedCostAllocationItem[] = [];
@@ -84,7 +76,7 @@ export async function buildFeedCostingSnapshot(
   return {
     targetType,
     allocationMethod,
-    costUnit: movingAverage.costUnit,
+    costUnit: basis.costUnit,
     averageUnitCost,
     usedQuantity,
     usedCost,

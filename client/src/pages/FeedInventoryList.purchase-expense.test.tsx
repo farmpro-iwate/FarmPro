@@ -128,3 +128,20 @@ it('shows signed stock and uncertain instead of misleading cost after an invento
   // Both desktop table and responsive mobile record cards remain rendered.
   expect(screen.getAllByRole('button',{name:'その他の操作'})).toHaveLength(rows.length * 2);
 });
+
+it('shows exact reviewed recovery amount and never commits before explicit confirmation',async()=>{
+ const user=userEvent.setup();
+ const base={...inventoryApi.emptyFeedInventoryInput,feedName:'復旧試験',createdAt:'2026-11-01T00:00:00Z',updatedAt:'2026-11-01T00:00:00Z'};
+ const out={...base,id:'out',transactionDate:'2026-11-02',transactionType:'出庫',quantity:'12',costing:{
+  targetType:'farm' as const,allocationMethod:'none' as const,costUnit:'kg',usedQuantity:12,usedCost:0,averageUnitCost:0,valuationIssue:'stock-shortage' as const,allocations:[],calculatedAt:'2026-11-02'}};
+ const rows=[{...base,id:'in',transactionDate:'2026-11-01',quantity:'20',totalPrice:'2000'},out];
+ vi.mocked(inventoryApi.getFeedInventoryList).mockResolvedValue(rows);
+ const preview=vi.spyOn(inventoryApi,'previewFeedValuationRecovery').mockResolvedValue({feedName:'復旧試験',unit:'kg',expected:[],changes:[{id:'out',usedCost:1200,averageUnitCost:100}],localRows:rows,dbName:'fixture',plan:'free',identity:'fixture'});
+ const commit=vi.spyOn(inventoryApi,'confirmFeedValuationRecovery').mockResolvedValue(undefined);
+ render(<MemoryRouter><FeedInventoryList/></MemoryRouter>);
+ await user.click(await screen.findByRole('button',{name:'原価再確定を確認'}));
+ expect(await screen.findByText('2026-11-02 出庫 12kg：1,200円')).toBeInTheDocument();
+ expect(preview).toHaveBeenCalledTimes(1);expect(commit).not.toHaveBeenCalled();
+ await user.click(screen.getByRole('button',{name:'原価を再確定'}));
+ expect(commit).toHaveBeenCalledTimes(1);
+});

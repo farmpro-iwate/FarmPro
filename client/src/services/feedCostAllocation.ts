@@ -314,3 +314,54 @@ export function redistributeLinkedAllocation(previous:FeedCostingSnapshot,next:F
   return {...previous,...next,targetType:previous.targetType,allocationMethod:previous.allocationMethod,allocations};
 }
 
+
+/** All actual outbound quantity is retained; an uncertain monetary basis is never confirmed as zero. */
+export function outboundValuationBasis(rows: FeedCostSourceRecord[], feedName: string, costUnit: string, date: string, quantity: number) {
+  const status=inspectFeedInventoryValuation(rows,feedName,costUnit,date);
+  const valuationIssue=status.issue ?? (quantity > status.quantityOnHand + 0.000001 ? 'stock-shortage' as const : undefined);
+  const averageUnitCost=valuationIssue ? 0 : status.averageUnitCost ?? 0;
+  return {costUnit,usedQuantity:quantity,averageUnitCost,usedCost:quantity*averageUnitCost,
+    ...(valuationIssue ? {valuationIssue} : {})};
+}
+
+type RecoveryRow = FeedCostSourceRecord & {id:string; syncRecordId?:string};
+export type RecoveryChange = {id:string;costing:FeedCostingSnapshot};
+/** Preview only. A restock after the missing movement cannot certify its historical price.
+ * Only explicitly uncertain snapshots are changed; historical confirmed values stay fixed. */
+export function planFeedValuationRecovery(rows:RecoveryRow[],name:string,unit:string):RecoveryChange[] {
+  const sorted=rows.filter(r=>!r.deletedAt && r.feedName.trim()===name.trim() && feedCostQuantity(r).costUnit===unit)
+    .sort((a,b)=>compareRecords(a,b)||String(a.syncRecordId||a.id).localeCompare(String(b.syncRecordId||b.id)));
+  const seen=new Set<string>(), working:RecoveryRow[]=[], changes:RecoveryChange[]=[];
+  for(const row of sorted){
+    if(seen.has(row.id)||!row.transactionDate)throw new Error('VALUATION_REVIEW_REQUIRED');
+    seen.add(row.id);
+    const old=row.costing;
+    const quantity=feedCostQuantity(row).quantity;
+    // A blank receipt price is not evidence of a free purchase.
+    if(row.transactionType==='入庫'&&quantity>0&&![row.taxExcludedPrice,row.totalPrice,row.unitPrice]
+      .some(v=>typeof v==='string'&&v.trim()!==''&&Number.isFinite(Number(v))&&Number(v)>=0))
+      throw new Error('VALUATION_REVIEW_REQUIRED');
+    if(row.transactionType==='調整'&&quantity>0){
+      const before=inspectFeedInventoryValuation(working,name,unit,row.transactionDate);
+      if(before.issue||before.averageUnitCost===null||before.averageUnitCost<=0)throw new Error('VALUATION_REVIEW_REQUIRED');
+    }
+    if(row.transactionType==='出庫' && old?.valuationIssue){
+      const q=feedCostQuantity(row).quantity;
+      const basis=outboundValuationBasis(working,name,unit,row.transactionDate,q);
+      if(basis.valuationIssue||!Number.isFinite(q)||q<=0||basis.averageUnitCost<=0||
+        old.costUnit!==unit||Math.abs(old.usedQuantity-q)>0.001||
+        !Array.isArray(old.allocations)||old.actualIntake||
+        old.allocations.some(a=>!Number.isFinite(a.allocatedQuantity)||a.allocatedQuantity<0)||
+        (old.targetType==='farm' ? old.allocations.length!==0 :
+          !old.allocations.length||Math.abs(old.allocations.reduce((sum,a)=>sum+a.allocatedQuantity,0)-q)>0.001))
+        throw new Error('VALUATION_REVIEW_REQUIRED');
+      const {valuationIssue:_issue,...confirmed}=old;
+      const costing={...confirmed,...basis,
+        allocations:old.allocations.map(a=>({...a,allocatedCost:a.allocatedQuantity*basis.averageUnitCost}))};
+      changes.push({id:row.id,costing});
+      working.push({...row,costing,unitPrice:String(basis.averageUnitCost),totalPrice:String(basis.usedCost)});
+    }else working.push(row);
+  }
+  if(inspectFeedInventoryValuation(working,name,unit).issue)throw new Error('VALUATION_REVIEW_REQUIRED');
+  return changes;
+}

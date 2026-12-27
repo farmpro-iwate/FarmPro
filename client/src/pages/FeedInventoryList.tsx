@@ -34,7 +34,8 @@ import {
   feedInventoryTransactionTypeOptions,
   feedInventoryUnitOptions,
   getFeedInventoryList,
-  updateFeedInventoryCosting
+  updateFeedInventoryCosting,
+  previewFeedValuationRecovery, confirmFeedValuationRecovery
 } from '../services/feedInventoryApi';
 import {
   allocateByWeight,
@@ -212,6 +213,10 @@ export function FeedInventoryList() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [recoveryPreview,setRecoveryPreview]=useState<Awaited<ReturnType<typeof previewFeedValuationRecovery>>|null>(null);
+  const [recoveryBusy,setRecoveryBusy]=useState(false);
+  const recoveryBusyRef=useRef(false);
+  const [recoveryError,setRecoveryError]=useState('');
   const [correctionCard, setCorrectionCard] = useState<InventoryCardSelection | null>(null);
 
   async function loadInventory() {
@@ -245,7 +250,7 @@ export function FeedInventoryList() {
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === 'hidden' || loadingRequest.current ||
-          allocationRow || expenseRecord || deletingId || mobileMenuAnchor || correctionCard) return;
+          allocationRow || expenseRecord || deletingId || mobileMenuAnchor || correctionCard || recoveryPreview || recoveryBusyRef.current) return;
       void loadInventory();
     };
     window.addEventListener('focus', refresh);
@@ -256,7 +261,7 @@ export function FeedInventoryList() {
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [allocationRow, expenseRecord, deletingId, mobileMenuAnchor, correctionCard]);
+  }, [allocationRow, expenseRecord, deletingId, mobileMenuAnchor, correctionCard, recoveryPreview]);
 
   useEffect(() => {
     if (!loading && hash === '#purchase-history') {
@@ -437,6 +442,20 @@ export function FeedInventoryList() {
   ).sort((a, b) => String(b.transactionDate || '').localeCompare(String(a.transactionDate || '')) ||
     String(b.createdAt || '').localeCompare(String(a.createdAt || ''))) : [], [rows, correctionCard]);
 
+  async function reviewValuation(card:InventoryCardSelection){
+    if(recoveryBusyRef.current)return;
+    recoveryBusyRef.current=true;setRecoveryBusy(true);setRecoveryError('');setError('');setSuccess('');
+    try{setRecoveryPreview(await previewFeedValuationRecovery(card.feedName,card.unit));}
+    catch{setRecoveryError('原価を再確定できません。過去の不足・入庫原価・個体別給与量・同期を確認してください。');}
+    finally{recoveryBusyRef.current=false;setRecoveryBusy(false);}
+  }
+  async function applyValuation(){
+    if(!recoveryPreview||recoveryBusyRef.current)return;
+    recoveryBusyRef.current=true;setRecoveryBusy(true);setRecoveryError('');
+    try{await confirmFeedValuationRecovery(recoveryPreview);setRecoveryPreview(null);await loadInventory();setSuccess('確認した出庫原価を再確定しました。');}
+    catch(err){setRecoveryPreview(null);setRecoveryError(err instanceof Error?err.message:'原価の再確定を確認できません。');}
+    finally{recoveryBusyRef.current=false;setRecoveryBusy(false);}
+  }
   function cardActions(card: InventoryCardSelection) {
     const disabled = loading || Boolean(error) || !card.feedName.trim() || card.feedName === '名称未登録';
     const stocktakeParams = new URLSearchParams({ source: 'inventory-card', feedName: card.feedName, unit: card.unit });
@@ -449,6 +468,9 @@ export function FeedInventoryList() {
         onClick={() => setCorrectionCard(card)} sx={{ minHeight: 44 }}>修正</Button>
       <Button component={RouterLink} to={`/feed-inventory/stocktake?${stocktakeParams.toString()}`} disabled={disabled || Boolean(receiveError)}
         aria-label={`${card.feedName}（${card.unit}）の棚卸`} variant="outlined" fullWidth sx={{ minHeight: 44 }}>棚卸</Button>
+      {rows.some(r=>r.feedName.trim()===card.feedName.trim()&&r.costing?.valuationIssue&&r.costing.costUnit===card.unit) &&
+        <Button disabled={disabled||Boolean(receiveError)||recoveryBusy} onClick={()=>void reviewValuation(card)}
+          variant="outlined" sx={{gridColumn:'1 / -1',minHeight:44}}>原価再確定を確認</Button>}
     </Box>;
   }
 
@@ -623,6 +645,21 @@ export function FeedInventoryList() {
         </TableBody></Table></TableContainer></CardContent></Card>
       </>}
 
+      {recoveryError && <Alert severity="warning">{recoveryError}</Alert>}
+      <Dialog open={Boolean(recoveryPreview)} onClose={()=>{if(!recoveryBusy)setRecoveryPreview(null);}} fullWidth maxWidth="sm">
+        <DialogTitle>未確定原価の再確認</DialogTitle>
+        <DialogContent>
+          <Alert severity="info">入出庫数量・既存の確定原価は変更しません。過去の不足を解消できた出庫の原価だけを再確定します。</Alert>
+          {recoveryPreview?.changes.map(change=>{
+            const row=recoveryPreview.localRows.find(r=>r.id===change.id||r.syncRecordId===change.id||'feed-inventory:'+r.id===change.id);
+            return <Box key={change.id} sx={{py:1}}>
+            <Typography>{row ? row.transactionDate+' 出庫 '+inventoryQuantity(row) : '対象出庫'}：{change.usedCost.toLocaleString('ja-JP',{maximumFractionDigits:2})}円</Typography>
+            <Typography color="text.secondary" variant="body2">平均原価 {change.averageUnitCost.toLocaleString('ja-JP',{maximumFractionDigits:2})}円/{recoveryPreview.unit}</Typography>
+          </Box>;})}
+        </DialogContent>
+        <DialogActions><Button disabled={recoveryBusy} onClick={()=>setRecoveryPreview(null)}>キャンセル</Button>
+          <Button disabled={recoveryBusy} variant="contained" onClick={()=>void applyValuation()}>原価を再確定</Button></DialogActions>
+      </Dialog>
       <Dialog open={Boolean(correctionCard)} onClose={() => setCorrectionCard(null)} fullWidth maxWidth="sm">
         <DialogTitle>{correctionCard?.feedName}の記録を修正（{correctionCard?.unit === 'kg' ? 'kg・袋' : correctionCard?.unit}）</DialogTitle>
         <DialogContent dividers>

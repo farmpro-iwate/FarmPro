@@ -204,3 +204,25 @@ it('stop mode reprices and allocates existing pairs without independent writes',
  const corrected=(await getFeedInventoryList()).find(r=>r.id===row.id)!;
  expect(requests.at(-1)?.operation).toBe('reprice');expect(corrected.costing?.usedCost).toBe(450);expect(corrected.costing?.allocations[0].allocatedCost).toBe(450);
 });
+it('linked feeding shortage keeps the full actual quantity and an explicit uncertain cost',async()=>{
+ await createFeeding({...input,amount:'12'});
+ expect(requests[0].expectedCost).toMatchObject({usedQuantity:12,usedCost:0,averageUnitCost:0,valuationIssue:'stock-shortage'});
+ expect((await getAllRecords('feedInventory')).find((r:any)=>r.transactionType==='出庫')).toMatchObject({quantity:'12',costing:{usedQuantity:12,valuationIssue:'stock-shortage'},cloudSyncPending:false});
+});
+it('Free recovery requires a corrected historical purchase and an unchanged reviewed ledger',async()=>{
+ c.plan='free';
+ await createFeeding({...input,amount:'12'});
+ const {previewFeedValuationRecovery,confirmFeedValuationRecovery}=await import('./feedInventoryApi');
+ await expect(previewFeedValuationRecovery('架空飼料','kg')).rejects.toThrow('VALUATION_REVIEW_REQUIRED');
+ const rows=await getAllRecords<any>('feedInventory'),opening=rows.find(r=>r.id==='stock');
+ await saveRecordPreservingTimestamps('feedInventory',{...opening,quantity:'20',totalPrice:'2000'});
+ const preview=await previewFeedValuationRecovery('架空飼料','kg');
+ expect(preview.changes[0].usedCost).toBe(1200);
+ await saveRecordPreservingTimestamps('feedInventory',{...opening,quantity:'30',totalPrice:'3000'});
+ await expect(confirmFeedValuationRecovery(preview)).rejects.toThrow('帳簿が変更');
+ const next=await previewFeedValuationRecovery('架空飼料','kg');
+ await confirmFeedValuationRecovery(next);
+ const out=(await getAllRecords<any>('feedInventory')).find(r=>r.transactionType==='出庫');
+ expect(out).toMatchObject({quantity:'12',costing:{usedQuantity:12,usedCost:1200}});
+ expect(out.costing.valuationIssue).toBeUndefined();expect(requests).toHaveLength(0);
+});

@@ -12,12 +12,13 @@ import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import type { FarmTaxRate } from '../types/settings';
 import { getAuthToken, getStoredAuthUser } from './authClient';
-import { linkedFeedingEnabled, isManagedLinkedFeeding, linkedFeedingOwner, receiveLinkedFeedings, isLinkedFreeDelete, allocateLinkedFeeding, repriceLinkedFeeding } from './linkedFeedingCommit';
+import { linkedFeedingEnabled, isManagedLinkedFeeding, linkedFeedingOwner, assertLinkedFeedingOwner, receiveLinkedFeedings, isLinkedFreeDelete, allocateLinkedFeeding, repriceLinkedFeeding } from './linkedFeedingCommit';
 import {
   allocateByWeight,
   calculateMovingAverageCost,
   feedCostQuantity,
   feedInventoryUncertainNames,
+  planFeedValuationRecovery,
   type FeedCostingSnapshot,
 } from './feedCostAllocation';
 
@@ -917,4 +918,67 @@ export async function commitStocktake(batch: ReturnType<typeof prepareStocktakeC
     };
   });
   requireOwner();
+}
+
+type ValuationRecoveryPreview = {
+  feedName:string;unit:string;expected:Array<{id:string;revision:string}>;
+  changes:Array<{id:string;usedCost:number;averageUnitCost:number}>;
+  localRows:SyncedFeedInventoryRecord[];owner?:ReturnType<typeof linkedFeedingOwner>;dbName:string;plan:string;identity:string;
+};
+function recoveryRows(rows:FeedInventoryRecord[],name:string) {
+  return (rows as SyncedFeedInventoryRecord[]).filter(r=>!r.deletedAt&&r.feedName.trim()===name.trim());
+}
+function reviewRecovery(rows:SyncedFeedInventoryRecord[],name:string,unit:string,cloud:boolean){
+  if(rows.some(r=>r.cloudSyncPending||(cloud&&!r.cloudUpdatedAt)||(!cloud&&(r.cloudUpdatedAt||isManagedLinkedFeeding(r)))))
+    throw new Error('同期未確認の記録があります。原価を再確定できません。');
+  const plan=planFeedValuationRecovery(rows,name,unit);
+  return plan.map(({id,costing})=>({id:cloud?(rows.find(r=>r.id===id)?.syncRecordId||'feed-inventory:'+id):id,
+    usedCost:costing.usedCost,averageUnitCost:costing.averageUnitCost}));
+}
+function recoveryIdentity(){const u=getStoredAuthUser();return JSON.stringify([u?.farmId??'',u?.id??'']);}
+export async function previewFeedValuationRecovery(feedName:string,unit:string):Promise<ValuationRecoveryPreview>{
+  const cloud=shouldUseCloudSync(),owner=cloud?linkedFeedingOwner():undefined;
+  const identity=recoveryIdentity(),db=await openFarmProDatabase(),plan=getCurrentFarmProPlanId();let warning='';
+  const rows=recoveryRows(await getFeedInventoryList(m=>warning=m),feedName);
+  if(owner)assertLinkedFeedingOwner(owner);
+  if(warning || identity!==recoveryIdentity() || db.name!==(await openFarmProDatabase()).name || plan!==getCurrentFarmProPlanId())throw new Error(warning||'農場または保存先が変わりました。');
+  const changes=reviewRecovery(rows,feedName,unit,cloud);
+  if(!changes.length)throw new Error('再確定できる未確定原価がありません。過去の入出庫と原価を確認してください。');
+  return {feedName,unit,expected:stocktakeLedgerVersion(rows,feedName,'9999-12-31'),changes,localRows:rows,owner,dbName:db.name,plan,identity};
+}
+export async function confirmFeedValuationRecovery(preview:ValuationRecoveryPreview){
+  const {owner,feedName,unit,expected,changes}=preview;
+  const requireOwner=()=>{if(owner)assertLinkedFeedingOwner(owner);if(preview.plan!==getCurrentFarmProPlanId()||preview.identity!==recoveryIdentity())throw new Error('利用プランが変更されました。');};
+  requireOwner();
+  const db=await openFarmProDatabase();requireOwner();
+  if(db.name!==preview.dbName)throw new Error('農場が変更されました。');
+  if(owner){
+    let warning='';
+    const fresh=recoveryRows(await getFeedInventoryList(m=>warning=m),feedName);requireOwner();
+    if(warning||JSON.stringify(stocktakeLedgerVersion(fresh,feedName,'9999-12-31'))!==JSON.stringify(expected)||
+      JSON.stringify(reviewRecovery(fresh,feedName,unit,true))!==JSON.stringify(changes))throw new Error('帳簿が変更されました。再確認してください。');
+    const response=await fetch('/api/feed-inventory/valuation-recovery',{method:'POST',
+      headers:{Authorization:'Bearer '+owner.token,'Content-Type':'application/json'},body:JSON.stringify({feedName,unit,expected,changes})});
+    requireOwner();if(!response.ok)throw new Error(await readSyncError(response));
+    let incomplete='';const received=await getFeedInventoryList(m=>incomplete=m);requireOwner();
+    if(incomplete||!changes.every(c=>received.some(row=>(row as SyncedFeedInventoryRecord).syncRecordId===c.id&&
+      !row.costing?.valuationIssue&&row.costing?.usedCost===c.usedCost)))throw new Error('再確定結果を確認できません。在庫を再表示して確認してください。');
+    return;
+  }
+  // Free: read and write the reviewed ledger in the same IndexedDB transaction.
+  await new Promise<void>((resolve,reject)=>{
+    const tx=db.transaction('feedInventory','readwrite'),store=tx.objectStore('feedInventory'),req=store.getAll();
+    let failure:unknown;tx.oncomplete=()=>resolve();tx.onabort=()=>reject(failure??tx.error);
+    req.onsuccess=()=>{try{
+      requireOwner();const fresh=recoveryRows(req.result,feedName);
+      if(JSON.stringify(fresh)!==JSON.stringify(preview.localRows)||
+        JSON.stringify(reviewRecovery(fresh,feedName,unit,false))!==JSON.stringify(changes))throw new Error('帳簿が変更されました。再確認してください。');
+      const now=new Date().toISOString();
+      for(const change of planFeedValuationRecovery(fresh,feedName,unit)){
+        const row=fresh.find(r=>r.id===change.id)!;
+        store.put({...row,costing:{...change.costing,calculatedAt:now},unitPrice:String(change.costing.averageUnitCost),
+          totalPrice:String(change.costing.usedCost),updatedAt:now});
+      }
+    }catch(error){failure=error;tx.abort();}};
+  });
 }

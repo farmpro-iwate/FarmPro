@@ -6,7 +6,7 @@ import { normalizeFeedingRecord, type SyncedFeedingRecord } from './feedingSyncS
 import { normalizeInventoryRecord, type SyncedFeedInventoryRecord } from './feedInventorySyncStore';
 import { commitFeedingPair, recoverFeedingPair, feedingFile, inventoryFile } from './feedingPairJournal';
 import { storedRecordRevision, nextRecordRevision } from './recordRevisionGuard';
-import { calculateMovingAverageCost, feedCostQuantity, redistributeLinkedAllocation, type FeedCostSourceRecord, type FeedCostingSnapshot } from './feedingPairCost';
+import { inspectFeedInventoryValuation, outboundValuationBasis, feedCostQuantity, redistributeLinkedAllocation, type FeedCostSourceRecord, type FeedCostingSnapshot } from './feedingPairCost';
 
 type PairInput = {
   operationId: string;
@@ -17,7 +17,7 @@ type PairInput = {
   inventoryRevision: string | null;
   costing?: FeedCostingSnapshot;
   allocationAdjustment?: 'preserve-ratio';
-  expectedCost?: { usedQuantity:number; usedCost:number; costUnit:string; averageUnitCost:number };
+  expectedCost?: Pick<FeedCostingSnapshot,'usedQuantity'|'usedCost'|'costUnit'|'averageUnitCost'|'valuationIssue'>;
 };
 const conflict = () => { throw new Error('RECORD_REVISION_CONFLICT'); };
 const invalid = () => { throw new Error('INVALID_FEEDING_PAIR'); };
@@ -36,7 +36,7 @@ function costRow(row: SyncedFeedInventoryRecord): FeedCostSourceRecord {
 const finiteNonnegative = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 const close = (a: number,b: number,tolerance=0.000001) => Math.abs(a-b)<=tolerance;
 function sameCostBasis(a: FeedCostingSnapshot,b: FeedCostingSnapshot) {
-  return a.costUnit===b.costUnit && close(a.usedQuantity,b.usedQuantity) &&
+  return a.valuationIssue===b.valuationIssue && a.costUnit===b.costUnit && close(a.usedQuantity,b.usedQuantity) &&
     close(a.usedCost,b.usedCost) && close(a.averageUnitCost,b.averageUnitCost);
 }
 function chronologicalInventory(a:SyncedFeedInventoryRecord,b:SyncedFeedInventoryRecord){
@@ -132,7 +132,8 @@ export async function syncFeedingPair(input: PairInput) {
       const original=oldI.costing!;
       const prior=inventory.filter(row=>!row.deletedAt && chronologicalInventory(row,oldI)<0)
         .sort(chronologicalInventory).map(costRow);
-      const average=calculateMovingAverageCost(prior,oldI.feedName||'',original.costUnit,oldI.transactionDate);
+      const average=inspectFeedInventoryValuation(prior,oldI.feedName||'',original.costUnit,oldI.transactionDate);
+      if(original.valuationIssue||average.issue||average.averageUnitCost===null||original.usedQuantity>average.quantityOnHand+0.000001)throw new Error('RECORD_REVISION_CONFLICT');
       const expected=input.expectedCost!;
       const repriced=repriceCosting(original,average.averageUnitCost,now);
       if(![expected.usedQuantity,expected.usedCost,expected.averageUnitCost].every(finiteNonnegative) ||
@@ -162,19 +163,21 @@ export async function syncFeedingPair(input: PairInput) {
       const bagWeightKg = f.unit==='袋' ? (oldI?.bagWeightKg || latest?.bagWeightKg || '') : '';
       const totalWeightKg = f.unit==='袋' && Number(bagWeightKg)>0 ? String(Number(f.amount)*Number(bagWeightKg)) : '';
       const normalized = feedCostQuantity({quantity:f.amount!,unit:f.unit!,bagWeightKg,totalWeightKg});
-      const average = calculateMovingAverageCost(stock,f.feedName!,normalized.costUnit,f.feedingDate);
-      const usedQuantity=Math.min(Math.max(0,normalized.quantity),Math.max(0,average.quantityOnHand));
-      const usedCost=usedQuantity*average.averageUnitCost;
+      if(normalized.quantity<=0)invalid();
+      const basis=outboundValuationBasis(stock,f.feedName!,normalized.costUnit,f.feedingDate!,normalized.quantity);
+      if(oldI?.costing?.valuationIssue && !basis.valuationIssue){
+        Object.assign(basis,{valuationIssue:oldI.costing.valuationIssue,averageUnitCost:0,usedCost:0});
+      }
+      const {usedQuantity,usedCost,averageUnitCost}=basis;
       // A local-only purchase or another terminal's stock change must not silently
       // replace the actual cost the operator just recorded.
-      if (input.expectedCost && (input.expectedCost.costUnit !== normalized.costUnit ||
+      if (input.expectedCost && (input.expectedCost.costUnit !== normalized.costUnit || input.expectedCost.valuationIssue!==basis.valuationIssue ||
           !Number.isFinite(input.expectedCost.usedQuantity) || !Number.isFinite(input.expectedCost.usedCost) ||
           !Number.isFinite(input.expectedCost.averageUnitCost) ||
           Math.abs(input.expectedCost.usedQuantity-usedQuantity)>0.000001 ||
           Math.abs(input.expectedCost.usedCost-usedCost)>0.000001 ||
-          Math.abs(input.expectedCost.averageUnitCost-average.averageUnitCost)>0.000001)) conflict();
-      let cost:FeedCostingSnapshot={targetType:'farm',allocationMethod:'none',costUnit:normalized.costUnit,
-          averageUnitCost:average.averageUnitCost,usedQuantity,usedCost,allocations:[],calculatedAt:now};
+          Math.abs(input.expectedCost.averageUnitCost-averageUnitCost)>0.000001)) conflict();
+      let cost:FeedCostingSnapshot={targetType:'farm',allocationMethod:'none',...basis,allocations:[],calculatedAt:now};
       // A description-only edit must never reset individual allocations.
       const previousCost=oldI?.costing;
       if(previousCost && (previousCost.allocations?.length || previousCost.actualIntake)) {
@@ -187,7 +190,7 @@ export async function syncFeedingPair(input: PairInput) {
       const memo=['飼料給与連動',marker,'対象:'+(f.target||''),...(f.purpose?['目的:'+f.purpose]:[]),...(f.memo?['メモ:'+f.memo]:[])].join(' ');
       nextI=normalizeInventoryRecord({id:inventoryId, ...common,pairFeedingId:feedingId,transactionDate:f.feedingDate,
         feedName:f.feedName,transactionType:'出庫',quantity:f.amount,unit:f.unit,bagWeightKg,totalWeightKg,
-        unitPrice:average.averageUnitCost>0?String(average.averageUnitCost):'',totalPrice:usedCost>0?String(usedCost):'',
+        unitPrice:averageUnitCost>0?String(averageUnitCost):'',totalPrice:usedCost>0?String(usedCost):'',
         supplier:'',memo, costing:cost,
         createdAt:oldI?.createdAt || now, updatedAt:now,cloudUpdatedAt:nextRecordRevision(oldI)},oldI);
     }

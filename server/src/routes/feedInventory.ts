@@ -6,6 +6,7 @@ import path from 'path';
 import {
   listSyncedFeedInventory,
   commitInventoryStocktake,
+  commitFeedValuationRecovery,
   syncFeedInventory,
 } from '../feedInventorySyncStore';
 
@@ -122,6 +123,11 @@ feedInventoryRouter.delete('/record-sync/:id', async (req, res) => {
 feedInventoryRouter.post('/stocktake-commit', async (req, res) => {
   try { res.json(await commitInventoryStocktake(req.body)); }
   catch (error) { res.status(recordRevisionErrorStatus(error)).json({message:'棚卸を確定できません。同期と帳簿在庫を確認してください。'}); }
+});
+
+feedInventoryRouter.post('/valuation-recovery', async (req,res)=>{
+  try { res.json(await commitFeedValuationRecovery(req.body)); }
+  catch(error) { res.status(recordRevisionErrorStatus(error)).json({message:'原価を再確定できません。入出庫・同期・個体別配賦の根拠を確認してください。'}); }
 });
 
 feedInventoryRouter.get('/', rejectUnscopedLegacyRecord, (_req, res) => {
