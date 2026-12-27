@@ -26,9 +26,9 @@ test('service worker does not display farm notifications when opt-in is absent o
       delete: async (key: string) => { deleted.push(key); },
     },
   });
-  async function push(deliveryBinding = binding) {
+  async function push(deliveryBinding = binding, expiresAt?: number) {
     let work: Promise<unknown> | undefined;
-    events.get('push')!({ data: { json: () => ({ title: 'FarmPro アラート 2件', deliveryBinding }) }, waitUntil: (p: Promise<unknown>) => { work = p; } });
+    events.get('push')!({ data: { json: () => ({ title: 'FarmPro アラート 2件', deliveryBinding, expiresAt }) }, waitUntil: (p: Promise<unknown>) => { work = p; } });
     await work;
   }
   await push();
@@ -39,8 +39,12 @@ test('service worker does not display farm notifications when opt-in is absent o
   storedBinding = binding;
   await push('b'.repeat(64)); // queued message from another registration
   assert.deepEqual(displayed, []);
-  await push();
-  assert.deepEqual(displayed, ['FarmPro アラート 2件']);
+  await push(binding, Date.now() - 1000);
+  await push(binding, NaN);
+  assert.deepEqual(displayed, []);
+  await push(binding, Date.now() + 60000);
+  await push(); // legacy/test without expiration still follows the binding
+  assert.deepEqual(displayed, ['FarmPro アラート 2件', 'FarmPro アラート 2件']);
   let activation: Promise<unknown> | undefined;
   events.get('activate')!({ waitUntil: (p: Promise<unknown>) => { activation = p; } });
   await activation;
