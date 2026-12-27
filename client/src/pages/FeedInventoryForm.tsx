@@ -553,7 +553,7 @@ export function FeedInventoryForm() {
 
       <Alert severity="info">
         {useMode
-          ? '使用先と数量を選んで記録します。単価と金額は在庫原価から自動計算します。'
+          ? '使用先と数量を選んで記録します。単価と使用金額は在庫から自動計算します。'
           : openedForDocument ? '写真・PDFから読み取り、品目ごとに確認して入庫します。'
           : '飼料の入庫・出庫・調整を記録します。購入時の支払いも、この画面で経費に登録できます。'}
       </Alert>
@@ -703,7 +703,7 @@ export function FeedInventoryForm() {
                       fullWidth
                       disabled={stockFieldsDisabled || Boolean(documentOwner)}
                       helperText={form.sourceType === 'homegrown'
-                        ? '自家製牧草など。生産原価を在庫原価として登録します。'
+                        ? '自家製牧草など。生産費を在庫金額の計算に使います。'
                         : '購入した飼料として登録します。'}
                     >
                       <MenuItem value="purchased">購入</MenuItem>
@@ -763,32 +763,32 @@ export function FeedInventoryForm() {
                     <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
                       <TextField
                         label={isHomegrownInbound
-                          ? (form.unit === 'ロール' ? '1ロール生産原価' : '1単位生産原価')
+                          ? (form.unit === 'ロール' ? '1ロール当たりの生産費' : '1単位当たりの生産費')
                           : form.transactionType === '入庫' ? '単価（税込）' : '単価'}
                         placeholder="例：80"
                         value={form.unitPrice}
                         onChange={(e) => updateField('unitPrice', e.target.value)}
                         fullWidth
                         disabled={form.transactionType === '出庫'}
-                        helperText={form.transactionType === '出庫' ? '在庫の移動平均原価から自動計算します' : ''}
+                        helperText={form.transactionType === '出庫' ? '在庫の平均単価から自動計算します' : ''}
                       />
                     </Grid>
 
                     <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
                       <TextField
-                        label={isHomegrownInbound ? '生産原価合計' : form.transactionType === '入庫' ? '金額（税込）' : '金額'}
+                        label={isHomegrownInbound ? '生産費合計' : form.transactionType === '入庫' ? '金額（税込）' : '金額'}
                         placeholder="例：40000"
                         value={displayedTotalPrice}
                         onChange={(e) => updateField('totalPrice', e.target.value)}
                         fullWidth
                         disabled={form.transactionType === '出庫'}
                         helperText={form.transactionType === '出庫'
-                          ? '出庫量 × 移動平均原価で自動計算します'
+                          ? '出庫量 × 平均単価で自動計算します'
                           : calculatedTotalPrice
                             ? (isHomegrownInbound
-                              ? '数量 × 生産原価で自動計算。必要な場合は修正できます'
+                              ? '数量 × 1単位当たりの生産費で自動計算。必要な場合は修正できます'
                               : '数量 × 単価で自動計算。必要な場合は修正できます')
-                            : (isHomegrownInbound ? '数量 × 生産原価' : '数量 × 単価')}
+                            : (isHomegrownInbound ? '数量 × 1単位当たりの生産費' : '数量 × 単価')}
                       />
                     </Grid>
 
@@ -818,7 +818,7 @@ export function FeedInventoryForm() {
                             value={taxBreakdown.taxExcludedPrice}
                             fullWidth
                             InputProps={{ readOnly: true }}
-                            helperText="在庫原価に使用します"
+                            helperText="在庫金額の計算に使用します"
                           />
                         </Grid>
                         <Grid item xs={12} md={4}>
@@ -834,7 +834,7 @@ export function FeedInventoryForm() {
                     {isHomegrownInbound && (
                       <Grid item xs={12}>
                         <Alert severity="info">
-                          自家製飼料は消費税を計算しません。入力した生産原価をそのまま在庫原価に使います。
+                          自家製飼料は消費税を計算しません。入力した生産費をそのまま在庫金額の計算に使います。
                         </Alert>
                       </Grid>
                     )}
