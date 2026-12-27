@@ -96,7 +96,8 @@ it('在庫カードの入出庫は選択した飼料・単位を既存フォー�
     expect(target.pathname).toBe('/feed-inventory/stocktake');
     expect(Object.fromEntries(target.searchParams)).toEqual({source:'inventory-card',feedName:'試験飼料 & A',unit});
   }
-  expect(screen.getByRole('link',{name:'月末棚卸'})).toHaveAttribute('href','/feed-inventory/stocktake');
+  expect(screen.queryByRole('link',{name:'月末棚卸'})).not.toBeInTheDocument();
+  expect(screen.queryByText('全飼料の月末確認は「月末棚卸」から進められます。',{exact:false})).not.toBeInTheDocument();
   expect(screen.queryByText('飼料QRを読み取る')).not.toBeInTheDocument();
   expect(screen.queryByText('飼料QR発行・印刷')).not.toBeInTheDocument();
   const outbound = screen.getByRole('link',{name:'試験飼料 & A（ロール）の出庫'});
