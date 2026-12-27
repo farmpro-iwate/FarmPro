@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link as RouterLink } from 'react-router-dom';
+import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -179,7 +179,15 @@ export function classifyStocktakeDifference(difference: number, usage: string) {
 }
 
 export function FeedInventoryStocktakePage() {
+  const [searchParams] = useSearchParams();
+  const cardRequested = searchParams.get('source') === 'inventory-card';
+  const cardFeedName = searchParams.get('feedName')?.trim() || '';
+  const cardUnit = searchParams.get('unit') || '';
+  const cardKey = cardFeedName && ['kg','ロール','束','個'].includes(cardUnit)
+    ? `${cardFeedName}\u0000${cardUnit}` : '';
+  // Keep the old QR workflow available only for explicit legacy support links.
   const qrAccess=useFeedQrAccess();
+  const legacyQr = !cardRequested && searchParams.get('legacyQr') === '1' && qrAccess.available;
   const [qrMode,setQrMode]=useState(false);
   const [qrSelection,setQrSelection]=useState<FeedQrSelection|null>(null);
   const [previousToken,setPreviousToken]=useState<string>();
@@ -199,7 +207,7 @@ export function FeedInventoryStocktakePage() {
   }
   const [rows, setRows] = useState<FeedInventoryRecord[]>([]);
   const [month, setMonth] = useState(previousMonthValue());
-  const [feedKey, setFeedKey] = useState('');
+  const [feedKey, setFeedKey] = useState(() => cardRequested ? cardKey : '');
   const [physicalInventory, setPhysicalInventory] = useState('');
   const [groupQuantities, setGroupQuantities] = useState<Record<GroupTarget, string>>({
     calfGroup: '',
@@ -231,7 +239,7 @@ export function FeedInventoryStocktakePage() {
   }, []);
 
   const options = useMemo(() => makeFeedOptions(rows), [rows]);
-  const selected = options.find((item) => item.key === feedKey);
+  const selected = options.find((item) => item.key === (cardRequested ? cardKey : feedKey));
   const summary = useMemo(
     () => summarizeMonth(rows, selected, month, physicalInventory),
     [rows, selected, month, physicalInventory],
@@ -248,7 +256,7 @@ export function FeedInventoryStocktakePage() {
   const validGroups=groupOptions.every(g=>groupQuantities[g.value].trim()==='' || (Number.isFinite(Number(groupQuantities[g.value])) && Number(groupQuantities[g.value])>=0));
   const ledger=useMemo(()=>summarizeMonth(rows,selected,month,'0'),[rows,selected,month]);
   const locked=saving || retryBatch || reading;
-  const availableOptions=qrSelection ? options.filter(o=>o.feedName===qrSelection.feed.name) : options;
+  const availableOptions=cardRequested ? options.filter(o=>o.key===cardKey) : qrSelection ? options.filter(o=>o.feedName===qrSelection.feed.name) : options;
   function resetEntry() {
     setPhysicalInventory(''); setUsage('');
     setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});
@@ -283,7 +291,7 @@ export function FeedInventoryStocktakePage() {
 
   async function confirmStocktake() {
     if (savingRef.current || readingRef.current) return;
-    if (!selected || !summary || !monthEnd || receiveError) {
+    if (!selected || (cardRequested && selected.key !== cardKey) || !summary || !monthEnd || receiveError) {
       setError('棚卸する月・飼料・月末実在庫を入力してください。');
       return;
     }
@@ -380,7 +388,7 @@ export function FeedInventoryStocktakePage() {
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="h5" fontWeight={800}>飼料在庫 月末棚卸</Typography>
-          <Typography variant="body2" color="text.secondary">牛群管理の未記録使用量を月末在庫から確定します。</Typography>
+          <Typography variant="body2" color="text.secondary">{cardRequested ? '選択した飼料の棚卸月と月末実在庫を確認してください。' : '牛群管理の未記録使用量を月末在庫から確定します。'}</Typography>
         </Box>
         <Button component={RouterLink} to="/feed-inventory" variant="outlined">在庫管理へ戻る</Button>
       </Stack>
@@ -390,8 +398,9 @@ export function FeedInventoryStocktakePage() {
       </Alert>
 
       {receiveError && <Alert severity="warning">{receiveError}</Alert>}
-      {qrAccess.available && <Button disabled={locked} variant="outlined" onClick={()=>{setQrMode(v=>!v);setQrSelection(null);setFeedKey('');resetEntry();}}>{qrMode?'手動選択に戻る':'QRで棚卸する'}</Button>}
-      {qrMode && qrAccess.available && !qrSelection && <QrCameraCapture disabled={locked||loading} feedOnly autoStart previousToken={previousToken} onScan={scanStocktake}/>}
+      {cardRequested && !loading && !options.some(o=>o.key===cardKey) && <Alert severity="warning">選択した飼料・単位の帳簿記録を確認できません。在庫管理へ戻って再確認してください。</Alert>}
+      {legacyQr && <Button disabled={locked} variant="outlined" onClick={()=>{setQrMode(v=>!v);setQrSelection(null);setFeedKey('');resetEntry();}}>{qrMode?'手動選択に戻る':'QRで棚卸する'}</Button>}
+      {qrMode && legacyQr && !qrSelection && <QrCameraCapture disabled={locked||loading} feedOnly autoStart previousToken={previousToken} onScan={scanStocktake}/>}
       {qrSelection && <Alert severity="success">QR照合済み：{qrSelection.feed.name}</Alert>}
       <Typography variant="body2">今回確認済み：{confirmed.length} / {options.length}品目・単位（未確認は変更しません）</Typography>
       {error && <Alert severity="error">{error}</Alert>}
@@ -417,7 +426,7 @@ export function FeedInventoryStocktakePage() {
               />
             </Grid>
             <Grid item xs={12} sm={4}>
-              <TextField
+              {cardRequested ? <TextField label="飼料" value={selected ? `${selected.feedName}（${selected.costUnit}）` : ''} disabled fullWidth /> : <TextField
                 select
                 label="飼料"
                 value={feedKey}
@@ -435,7 +444,7 @@ export function FeedInventoryStocktakePage() {
                 {availableOptions.map((item) => (
                   <MenuItem key={item.key} value={item.key}>{item.feedName}（{item.costUnit}）</MenuItem>
                 ))}
-              </TextField>
+              </TextField>}
             </Grid>
             <Grid item xs={12} sm={4}>
               <TextField
