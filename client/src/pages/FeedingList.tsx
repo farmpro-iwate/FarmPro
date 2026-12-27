@@ -35,7 +35,12 @@ function value(v: unknown) {
 }
 function rawValue(v: unknown) { return v === null || v === undefined ? '' : String(v); }
 function numberValue(valueText: string) { const n = Number(valueText); return Number.isNaN(n) ? 0 : n; }
-function yen(valueText: string) { const n = Number(valueText); return Number.isNaN(n) || valueText === '' ? '-' : `${n.toLocaleString('ja-JP')}円`; }
+function enteredPrice(valueText: string): number | null {
+  if (typeof valueText !== 'string' || !valueText.trim()) return null;
+  const n = Number(valueText);
+  return Number.isFinite(n) ? n : null;
+}
+function yen(valueText: string) { const n = enteredPrice(valueText); return n === null ? '未入力' : `${n.toLocaleString('ja-JP')}円`; }
 function amountWithUnit(amount: string, unit: string) { if (!amount) return '-'; const n = Number(amount); return Number.isNaN(n) ? `${amount}${unit || ''}` : `${n.toLocaleString('ja-JP')}${unit || ''}`; }
 function purposeColor(purpose: string) { if (purpose === '分娩前') return 'warning'; if (purpose === '子牛育成') return 'info'; if (purpose === '増体') return 'success'; if (purpose === '繁殖') return 'secondary'; return 'default'; }
 function isDateInRange(dateText: string, startDate: string, endDate: string) { if (!dateText) return false; if (startDate && dateText < startDate) return false; if (endDate && dateText > endDate) return false; return true; }
@@ -117,7 +122,13 @@ export function FeedingList() {
   }, [rows, keyword, purposeFilter, unitFilter, startDate, endDate]);
 
   const totalAmount = useMemo(() => filteredRows.reduce((sum, row) => sum + numberValue(row.amount), 0), [filteredRows]);
-  const totalPrice = useMemo(() => filteredRows.reduce((sum, row) => sum + numberValue(row.totalPrice), 0), [filteredRows]);
+  // These are user-entered reference amounts, not the inventory ledger's actual use amounts.
+  const reference = useMemo(() => filteredRows.reduce((summary, row) => {
+    const n = enteredPrice(row.totalPrice);
+    if (n !== null) { summary.total += n; summary.count += 1; }
+    return summary;
+  }, { total: 0, count: 0 }), [filteredRows]);
+  const referenceLabel = reference.count ? `入力済み ${reference.total.toLocaleString('ja-JP')}円（${reference.count}/${filteredRows.length}件）` : '未入力';
   const hasRows = rows.length > 0;
 
   return (
@@ -131,7 +142,7 @@ export function FeedingList() {
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>
           <Typography variant="h5" fontWeight={900}>飼料給与管理</Typography>
           <Typography variant="body2" color="text.secondary">
-            いつ・どの牛（群）に・何を・どれだけ給与したかを記録します。
+            給与の記録を確認できます。参考金額は手入力した金額で、在庫の使用金額とは別です。
           </Typography>
         </Box>
 
@@ -142,7 +153,7 @@ export function FeedingList() {
             </Button>
           )}
           {hasRows && <Button size="small" variant="outlined" onClick={() => window.print()}>印刷</Button>}
-          {hasRows && <Button size="small" variant="outlined" onClick={() => downloadFeedingsCsv(filteredRows)}>CSV</Button>}
+          {hasRows && <Button size="small" variant="outlined" onClick={() => downloadFeedingsCsv(filteredRows)} aria-label="給与CSV（入力金額）">CSV</Button>}
           <Button size="small" component={RouterLink} to="/feedings/new" variant="contained" sx={{ px: 2.25, fontWeight: 800 }}>新規登録</Button>
         </Stack>
       </Stack>
@@ -151,7 +162,7 @@ export function FeedingList() {
         <Chip size="small" variant="outlined" label={`全件 ${rows.length}件`} />
         {hasFilter && <Chip size="small" color="primary" variant="outlined" label={`表示 ${filteredRows.length}件`} />}
         {hasRows && <Chip size="small" variant="outlined" label={`給与量 ${totalAmount.toLocaleString('ja-JP')}`} />}
-        {hasRows && <Chip size="small" variant="outlined" label={`金額 ${totalPrice.toLocaleString('ja-JP')}円`} />}
+        {hasRows && <Chip size="small" variant="outlined" label={`参考金額：${referenceLabel}`} />}
       </Stack>
 
       {searchOpen && <Card className="no-print" variant="outlined"><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}>
@@ -166,7 +177,7 @@ export function FeedingList() {
         </Grid>
       </Stack></CardContent></Card>}
 
-      <Stack spacing={0.5} className="print-only"><Typography variant="h5" fontWeight={800}>飼料給与台帳</Typography><Typography>印刷日時：{printedAtText()}</Typography><Typography>表示件数：{filteredRows.length}件 / 給与量合計：{totalAmount.toLocaleString('ja-JP')} / 金額合計：{totalPrice.toLocaleString('ja-JP')}円</Typography></Stack>
+      <Stack spacing={0.5} className="print-only"><Typography variant="h5" fontWeight={800}>飼料給与台帳</Typography><Typography>印刷日時：{printedAtText()}</Typography><Typography>表示件数：{filteredRows.length}件 / 給与量合計：{totalAmount.toLocaleString('ja-JP')} / 参考金額：{referenceLabel}</Typography></Stack>
       {success && <Alert severity="success" className="no-print">{success}</Alert>}
       {loading && <Typography>読み込み中...</Typography>}
       {error && <Alert severity="error">{error}</Alert>}
@@ -201,12 +212,12 @@ export function FeedingList() {
         <Stack spacing={1.5} sx={{ display: { xs: 'flex', md: 'none' } }} className="no-print">
           {filteredRows.map((row) => <Card key={row.id}><CardContent><Stack spacing={1.25}>
             <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}><Box><Typography fontWeight={800}>{value(row.feedName)}</Typography><Typography color="text.secondary">{value(row.feedingDate)}</Typography></Box><Chip size="small" color={purposeColor(row.purpose) as any} label={value(row.purpose)} /></Stack>
-            <Divider /><Typography><b>対象：</b>{value(row.target)}</Typography><Typography><b>給与量：</b>{amountWithUnit(row.amount, row.unit)}</Typography><Typography><b>単価：</b>{yen(row.unitPrice)}</Typography><Typography><b>金額：</b>{yen(row.totalPrice)}</Typography>{row.memo && <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>メモ：</b>{row.memo}</Typography>}
+            <Divider /><Typography><b>対象：</b>{value(row.target)}</Typography><Typography><b>給与量：</b>{amountWithUnit(row.amount, row.unit)}</Typography><Typography><b>参考単価：</b>{yen(row.unitPrice)}</Typography><Typography><b>参考金額：</b>{yen(row.totalPrice)}</Typography>{row.memo && <Typography sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><b>メモ：</b>{row.memo}</Typography>}
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}><Button component={RouterLink} to={`/feedings/${row.id}/edit`} variant="contained" fullWidth>編集</Button><Button variant="outlined" color="error" onClick={() => handleDelete(row)} disabled={deletingId === row.id} fullWidth>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack>
           </Stack></CardContent></Card>)}
         </Stack>
 
-        <Card className="print-card" sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}><CardContent><Table size="small" className="print-table"><TableHead><TableRow><TableCell className="no-print">操作</TableCell><TableCell>給与日</TableCell><TableCell>対象</TableCell><TableCell>飼料名</TableCell><TableCell>給与量</TableCell><TableCell>単価</TableCell><TableCell>金額</TableCell><TableCell>給与目的</TableCell><TableCell>メモ</TableCell></TableRow></TableHead><TableBody>
+        <Card className="print-card" sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}><CardContent><Table size="small" className="print-table"><TableHead><TableRow><TableCell className="no-print">操作</TableCell><TableCell>給与日</TableCell><TableCell>対象</TableCell><TableCell>飼料名</TableCell><TableCell>給与量</TableCell><TableCell>参考単価</TableCell><TableCell>参考金額</TableCell><TableCell>給与目的</TableCell><TableCell>メモ</TableCell></TableRow></TableHead><TableBody>
           {filteredRows.map((row) => <TableRow key={row.id}><TableCell className="no-print"><Stack direction="row" spacing={1}><Button component={RouterLink} to={`/feedings/${row.id}/edit`} variant="outlined" size="small">編集</Button><Button variant="outlined" color="error" size="small" onClick={() => handleDelete(row)} disabled={deletingId === row.id}>{deletingId === row.id ? '削除中' : '削除'}</Button></Stack></TableCell><TableCell>{value(row.feedingDate)}</TableCell><TableCell>{value(row.target)}</TableCell><TableCell>{value(row.feedName)}</TableCell><TableCell>{amountWithUnit(row.amount, row.unit)}</TableCell><TableCell>{yen(row.unitPrice)}</TableCell><TableCell>{yen(row.totalPrice)}</TableCell><TableCell><Chip size="small" color={purposeColor(row.purpose) as any} label={value(row.purpose)} /></TableCell><TableCell sx={{ maxWidth: 260, whiteSpace: 'normal !important', wordBreak: 'break-word' }}>{value(row.memo)}</TableCell></TableRow>)}
         </TableBody></Table></CardContent></Card>
       </>}
