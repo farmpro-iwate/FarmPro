@@ -446,8 +446,8 @@ export function FeedInventoryForm() {
         }
         const costing = await buildFeedCostingSnapshot(submitData, allocationTarget, individualTarget);
         submitData.costing = costing;
-        submitData.unitPrice = String(costing.averageUnitCost);
-        submitData.totalPrice = String(costing.usedCost);
+        submitData.unitPrice = costing.valuationIssue ? '' : String(costing.averageUnitCost);
+        submitData.totalPrice = costing.valuationIssue ? '' : String(costing.usedCost);
       }
 
       requireDocumentOwner();

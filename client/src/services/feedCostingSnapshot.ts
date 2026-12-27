@@ -1,6 +1,6 @@
 import {
   allocateByWeight,
-  calculateMovingAverageCost,
+  inspectFeedInventoryValuation,
   defaultCalfAgeWeightSettings,
   feedCostQuantity,
   type FeedAllocationMethod,
@@ -42,19 +42,18 @@ export async function buildFeedCostingSnapshot(
   let incomplete='';
   const rows = await getFeedInventoryList(message=>{incomplete=message;});
   if((linkedFeedingEnabled()||rows.some(isManagedLinkedFeeding))&&incomplete)throw new Error(incomplete);
-  const movingAverage = calculateMovingAverageCost(
+  const movingAverage = inspectFeedInventoryValuation(
     rows,
     input.feedName,
     normalizedUsage.costUnit,
     input.transactionDate,
   );
 
-  // FarmPro allows outbound records even when stock is zero or insufficient.
-  // When a moving-average cost is available, apply it to the full outbound quantity.
-  // If no cost can be calculated, keep the outbound record with zero cost so field work
-  // is not blocked; a later stock correction can be handled separately.
+  // Keep the full physical movement. A missing valuation is not a zero-yen cost.
   const usedQuantity = normalizedUsage.quantity;
-  const averageUnitCost = movingAverage.averageUnitCost > 0 ? movingAverage.averageUnitCost : 0;
+  const valuationIssue = incomplete ? 'sync-unconfirmed' as const
+    : movingAverage.issue ?? (usedQuantity > movingAverage.quantityOnHand + 0.000001 ? 'stock-shortage' as const : undefined);
+  const averageUnitCost = valuationIssue ? 0 : movingAverage.averageUnitCost ?? 0;
   const usedCost = usedQuantity * averageUnitCost;
   const allocationMethod = allocationMethodForTarget(targetType);
 
@@ -89,6 +88,7 @@ export async function buildFeedCostingSnapshot(
     averageUnitCost,
     usedQuantity,
     usedCost,
+    ...(valuationIssue ? { valuationIssue } : {}),
     allocations,
     ageWeightSettings: targetType === 'calfGroup' ? { ...defaultCalfAgeWeightSettings } : undefined,
     calculatedAt: new Date().toISOString(),

@@ -121,3 +121,18 @@ test('simultaneous independent outbound records preserve their original quantiti
     assert.deepEqual(await readJson<SyncedFeedInventoryRecord[]>('feed-inventory-sync.json',[]),originals);
   });
 });
+
+test('uncertain outbound valuation round-trips without zero-yen confirmation or deleting its movement', async () => {
+  await runWithFarm('uncertain-outbound-fixture', async()=>{
+    const costing={targetType:'farm',allocationMethod:'none',costUnit:'kg',usedQuantity:7,averageUnitCost:0,usedCost:0,
+      valuationIssue:'stock-shortage',allocations:[],calculatedAt:'2026-12-02T00:00:00Z'} as const;
+    const record:SyncedFeedInventoryRecord={id:'uncertain',feedName:'試験飼料',transactionType:'出庫',quantity:'7',unit:'kg',unitPrice:'',totalPrice:'',costing:{...costing,allocations:[]}};
+    const saved=await syncFeedInventory(record.id,record);
+    const received=(await listSyncedFeedInventory())[0];
+    assert.equal(received.quantity,'7');
+    assert.equal(received.unitPrice,'');
+    assert.equal(received.totalPrice,'');
+    assert.deepEqual(received.costing,saved.costing);
+    assert.equal(received.costing?.valuationIssue,'stock-shortage');
+  });
+});

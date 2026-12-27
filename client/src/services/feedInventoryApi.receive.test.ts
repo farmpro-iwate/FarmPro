@@ -144,3 +144,15 @@ it('keeps both shortage records and stored costs unchanged on repeated list read
   expect(await read()).toEqual(original);
   expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
 });
+
+it('preserves the explicit uncertain valuation received from another device', async () => {
+  const remote=row('feed-inventory:uncertain',{unitPrice:'',totalPrice:'',costing:{
+    targetType:'farm',allocationMethod:'none',costUnit:'kg',usedQuantity:20,averageUnitCost:0,usedCost:0,
+    valuationIssue:'stock-shortage',allocations:[],calculatedAt:later
+  }});
+  vi.mocked(fetch).mockImplementation(async()=>Response.json([remote]));
+  await getFeedInventoryList();
+  await getFeedInventoryList();
+  expect(await read()).toEqual([expect.objectContaining({unitPrice:'',totalPrice:'',costing:remote.costing})]);
+  expect(vi.mocked(fetch).mock.calls.every(([,init])=>!init?.method)).toBe(true);
+});

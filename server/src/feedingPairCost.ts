@@ -64,6 +64,8 @@ export type FeedCostingSnapshot = {
   averageUnitCost: number;
   usedQuantity: number;
   usedCost: number;
+  /** Numeric fields are compatibility placeholders when valuationIssue is present. */
+  valuationIssue?: FeedValuationIssue;
   allocations: FeedCostAllocationItem[];
   ageWeightSettings?: CalfAgeWeightSettings;
   actualIntake?: FeedActualIntakeSnapshot;
@@ -170,6 +172,7 @@ function replayMovingAverageCost(
     }
 
     if (row.transactionType === '出庫') {
+      if (!issue && row.costing?.valuationIssue) issue = row.costing.valuationIssue;
       const averageUnitCost = quantityOnHand > 0 ? inventoryValue / quantityOnHand : 0;
       const usedQuantity = Math.min(normalized.quantity, Math.max(quantityOnHand, 0));
       const usedCost = row.costing?.usedCost && row.costing.usedCost > 0
@@ -210,7 +213,7 @@ export function calculateMovingAverageCost(
   return replayMovingAverageCost(rows, feedName, costUnit, asOfDate).cost;
 }
 
-export type FeedValuationIssue = 'stock-shortage' | 'cost-balance';
+export type FeedValuationIssue = 'stock-shortage' | 'cost-balance' | 'sync-unconfirmed';
 
 /**
  * Read-only valuation status: the signed ledger is never clamped.

@@ -124,7 +124,7 @@ it('shows signed stock and uncertain instead of misleading cost after an invento
   render(<MemoryRouter><FeedInventoryList /></MemoryRouter>);
   expect(await screen.findByText('在庫不足の履歴があります。原価は未確定です。')).toBeInTheDocument();
   expect(screen.getByText('6kg')).toBeInTheDocument();
-  expect(screen.getAllByText('未確定')).toHaveLength(2);
+  expect(screen.getAllByText('未確定')).toHaveLength(10);
   // Both desktop table and responsive mobile record cards remain rendered.
   expect(screen.getAllByRole('button',{name:'その他の操作'})).toHaveLength(rows.length * 2);
 });

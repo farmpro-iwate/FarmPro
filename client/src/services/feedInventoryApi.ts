@@ -1,5 +1,5 @@
 import {observeUsageSave} from './usageAnalyticsTracking';
-import { sumPortableFeedCosts, type FeedIdentityAnimal } from './feedAllocationIdentity';
+import { FeedCostUnconfirmedError, sumPortableFeedCosts, type FeedIdentityAnimal } from './feedAllocationIdentity';
 ﻿import {
   deleteRecord,
   getAllRecords,
@@ -389,6 +389,7 @@ async function pullFeedInventoryChangesFromCloud() {
 function normalizeLegacyManualCosting(costing?: FeedCostingSnapshot) {
   if (
     !costing ||
+    costing.valuationIssue ||
     costing.allocationMethod !== 'manual' ||
     costing.targetType !== 'calfGroup' ||
     costing.allocations.length === 0
@@ -630,11 +631,18 @@ export async function getAnimalFeedCostTotal(
     const synced = row as SyncedFeedInventoryRecord;
     return Boolean(synced.cloudUpdatedAt || synced.cloudSyncPending);
   });
+  // Also detect stale concurrent snapshots after receipt, without rewriting
+  // any historical cost. Hold the affected feed's aggregate conservatively.
+  const uncertain = feedInventoryUncertainNames(records);
+  const costRecords = records.filter(record => !(record as SyncedFeedInventoryRecord).deletedAt).map(record =>
+    record.transactionType === '出庫' && record.costing && uncertain.has(String(record.feedName || '').trim())
+      ? { ...record, costing: { ...record.costing, valuationIssue: record.costing.valuationIssue ?? 'cost-balance' as const } }
+      : record);
   if (portable) {
     const animals = await getAllRecords<FeedIdentityAnimal>(animalType === 'calf' ? 'calves' : 'cattle');
-    return sumPortableFeedCosts(records, animals, animalType, targetId, expectedEarTag);
+    return sumPortableFeedCosts(costRecords, animals, animalType, targetId, expectedEarTag);
   }
-  return records.reduce((total, record) => {
+  return costRecords.reduce((total, record) => {
     if (record.transactionType !== '出庫' || !record.costing) return total;
 
     const allocatedCost = record.costing.allocations.reduce((sum, item) => {
@@ -645,6 +653,7 @@ export async function getAnimalFeedCostTotal(
         return sum;
       }
 
+      if (record.costing?.valuationIssue) throw new FeedCostUnconfirmedError();
       const cost = Number(item.allocatedCost);
       return sum + (Number.isFinite(cost) ? cost : 0);
     }, 0);
@@ -703,7 +712,7 @@ export async function createFeedInventory(
   const now = new Date().toISOString();
   const id = operationId ? 'qr-' + operationId : createLocalRecordId();
   const initial: SyncedFeedInventoryRecord = {
-    id, ...input, syncRecordId: `feed-inventory:${id}`,
+    id, ...input, ...(input.transactionType === '出庫' && input.costing?.valuationIssue ? { unitPrice: '', totalPrice: '' } : {}), syncRecordId: `feed-inventory:${id}`,
     cloudSyncPending: shouldUseCloudSync(), createdAt:now, updatedAt:now,
   };
   let saved: SyncedFeedInventoryRecord;
@@ -789,6 +798,8 @@ export async function updateFeedInventory(
   const saved = await saveRecord<SyncedFeedInventoryRecord>('feedInventory', {
     ...existing,
     ...input,
+    ...(existing.costing?.valuationIssue && input.transactionType === '出庫'
+      ? { unitPrice: '', totalPrice: '', costing: { ...existing.costing, ...input.costing, valuationIssue: existing.costing.valuationIssue } } : {}),
     id,
     syncRecordId: existing.syncRecordId || `feed-inventory:${id}`,
     // Keep Free edits protected from receive after returning to a paid plan.
@@ -821,7 +832,7 @@ export async function updateFeedInventoryCosting(
   }
   const saved = await saveRecord<SyncedFeedInventoryRecord>('feedInventory', {
     ...existing,
-    costing,
+    costing: existing.costing?.valuationIssue ? { ...costing, valuationIssue: existing.costing.valuationIssue } : costing,
     id,
     syncRecordId: existing.syncRecordId || `feed-inventory:${id}`,
     cloudSyncPending: shouldUseCloudSync() || Boolean(existing.cloudUpdatedAt) || existing.cloudSyncPending === true,
@@ -865,7 +876,7 @@ export function prepareStocktakeCommit(inputs: FeedInventoryInput[], rows: FeedI
   if ((rows as SyncedFeedInventoryRecord[]).some(r=>r.cloudSyncPending)) throw new Error('同期未確認の在庫記録があります。棚卸を確定できません。');
   const now = new Date().toISOString();
   return {operationId,feedName,monthEnd,unit,actual,expected:stocktakeLedgerVersion(rows,feedName,monthEnd),
-    rows:inputs.map(input=>({...input,id:'feed-inventory:stocktake-'+operationId+'-'+input.costing?.targetType,createdAt:now,updatedAt:now}))};
+    rows:inputs.map(input=>({...input,...(input.costing?.valuationIssue ? {unitPrice:'',totalPrice:''}:{}),id:'feed-inventory:stocktake-'+operationId+'-'+input.costing?.targetType,createdAt:now,updatedAt:now}))};
 }
 
 export async function commitStocktake(batch: ReturnType<typeof prepareStocktakeCommit>, requireOwner:()=>void) {

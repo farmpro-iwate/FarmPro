@@ -43,3 +43,8 @@ test('tombstones, unrelated feeds, units and future records do not contaminate a
 test('confirmed zero quantity and zero valuation remain distinct from uncertain',()=>{
   assert.deepEqual(inspect([opening,stock('02','出庫',10)]),{costUnit:'kg',quantityOnHand:0,inventoryValue:0,averageUnitCost:0,issue:null});
 });
+
+test('explicit uncertainty remains visible even with positive stock',()=>{
+  const rows=[opening,stock('02','出庫',3,0,{costing:{usedCost:0,valuationIssue:'sync-unconfirmed'} as FeedCostSourceRecord['costing']})];
+  assert.deepEqual(inspect(rows),{costUnit:'kg',quantityOnHand:7,inventoryValue:null,averageUnitCost:null,issue:'sync-unconfirmed'});
+});
