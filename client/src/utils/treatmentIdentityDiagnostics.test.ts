@@ -23,6 +23,16 @@ describe('投薬記録の個体未照合理由（読み取り専用）', () => {
     expect(explainTreatmentIdentity({ ...med, targetIdentificationNumber: '9999999999' }, ledger)).toContain('個体識別番号');
     expect(explainTreatmentIdentity({ ...med, targetBirthday: '2024-01-01' }, ledger)).toContain('生年月日');
   });
+  it('古い個体参照IDを番号の一致だけで紐付けず、原因を明示する', () => {
+    const record = { ...med, targetCattleId: 'old-device-cattle-id' };
+    const unchanged = structuredClone(record);
+    expect(explainTreatmentIdentity(record, ledger)).toContain('個体参照ID');
+    expect(record).toEqual(unchanged);
+  });
+  it('番号以外の診断が正常な場合は古い参照IDと決めつけない', () => {
+    expect(explainTreatmentIdentity({ ...med, targetCattleId: String(cow.id) }, ledger))
+      .toContain('一意に一致');
+  });
   it('仮番号や削除保留は安易に個体を特定しない', () => {
     expect(explainTreatmentIdentity({ ...med, targetNumber: '仮-1111' }, ledger)).toContain('仮番号');
     expect(explainTreatmentIdentity({ ...med, deletedAt: '2026-12-15' }, ledger)).toContain('削除済み');
