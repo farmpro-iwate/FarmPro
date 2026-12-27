@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 
 // Separate acceptance branch only. Never run on production, or import live credentials.
 const origin='https://farmpro-feed-stocktake-test-20261227.onrender.com';
-const root='/tmp/farmpro-feed-stocktake-device-20261227';
+const root='/tmp/farmpro-feed-cost-device-20261227';
 if(process.env.FARMPRO_FEED_STOCKTAKE_DEVICE_ACCEPTANCE!=='true' ||
  process.env.RENDER_EXTERNAL_URL!==origin || process.env.FARMPRO_ALLOWED_ORIGIN!==origin ||
  process.env.FARMPRO_DATA_DIR!==root || process.env.RENDER_GIT_BRANCH!=='test/feed-stocktake-device-isolated-20261227' ||
@@ -19,7 +19,8 @@ const {runWithFarm}=await import('./farmContext');
 const {syncMasterRecord,listSyncedMasterRecords}=await import('./masterRecordSyncStore');
 const {syncFeedInventory,listSyncedFeedInventory}=await import('./feedInventorySyncStore');
 const {syncCattleRecord,listSyncedCattleRecords}=await import('./cattleRecordSyncStore');
-const fixture={farmId:'farm-feed-stocktake-device-test',farmName:'飼料棚卸実機試験農場（架空）',name:'試験利用者',email:'feed-stocktake-test@example.invalid',role:'owner' as const,plan:'standard' as const};
+const {calculateMovingAverageCost}=await import('./feedingPairCost');
+const fixture={farmId:'farm-feed-cost-device-test',farmName:'在庫原価実機試験農場（架空）',name:'試験利用者',email:'feed-cost-test@example.invalid',role:'owner' as const,plan:'standard' as const};
 let users:unknown;
 try {users=JSON.parse(await fs.readFile(path.join(root,'users.json'),'utf8'));}
 catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT') throw e;}
@@ -32,9 +33,29 @@ if(!ready){
   const masters=await listSyncedMasterRecords();
   const inventory=await listSyncedFeedInventory();
   const cattle=await listSyncedCattleRecords();
-  for(const [i,name,amount] of [[1,'試験用配合飼料',100],[2,'試験用乾草',80],[3,'未確認試験飼料',40]] as const){
-   if(!masters.some(r=>r.id==='fixture-feed-'+i)) await syncMasterRecord('fixture-feed-'+i,{id:'fixture-feed-'+i,category:'feed',name,active:true,createdAt:now,updatedAt:now,cloudUpdatedAt:now},{createOnly:true});
-   if(!inventory.some(r=>r.id==='feed-inventory:fixture-opening-'+i)) await syncFeedInventory('feed-inventory:fixture-opening-'+i,{id:'feed-inventory:fixture-opening-'+i,feedName:name,transactionDate:'2026-11-01',transactionType:'入庫',unit:'kg',quantity:String(amount),unitPrice:'50',totalPrice:String(amount*50),taxExcludedPrice:String(amount*50),createdAt:now,updatedAt:now});
+  const fixtures=[
+   {name:'原価試験・配合飼料',rows:[
+    {date:'2026-12-01',kind:'入庫',amount:'100',unit:'kg',bag:'',price:'10000'},
+    {date:'2026-12-02',kind:'調整',amount:'-20',unit:'kg',bag:'',price:''},
+    {date:'2026-12-03',kind:'入庫',amount:'20',unit:'kg',bag:'',price:'4000'}
+   ],expected:[100,12000,120]},
+   {name:'原価試験・袋換算',rows:[
+    {date:'2026-12-01',kind:'入庫',amount:'100',unit:'kg',bag:'',price:'10000'},
+    {date:'2026-12-02',kind:'調整',amount:'-1',unit:'袋',bag:'20',price:''},
+    {date:'2026-12-03',kind:'入庫',amount:'20',unit:'kg',bag:'',price:'4000'},
+    {date:'2026-12-04',kind:'出庫',amount:'10',unit:'kg',bag:'',price:''}
+   ],expected:[90,10800,120]}
+  ];
+  for(const [i,f] of fixtures.entries()){
+   const masterId='fixture-feed-cost-'+i;
+   if(!masters.some(r=>r.id===masterId)) await syncMasterRecord(masterId,{id:masterId,category:'feed',name:f.name,active:true,createdAt:now,updatedAt:now,cloudUpdatedAt:now},{createOnly:true});
+   const source=f.rows.map(r=>({feedName:f.name,transactionDate:r.date,transactionType:r.kind,quantity:r.amount,unit:r.unit,bagWeightKg:r.bag,totalWeightKg:'',unitPrice:'',totalPrice:r.price,taxExcludedPrice:r.price,createdAt:now,updatedAt:now}));
+   const cost=calculateMovingAverageCost(source,f.name,'kg');
+   if(JSON.stringify([cost.quantityOnHand,cost.inventoryValue,cost.averageUnitCost])!==JSON.stringify(f.expected)) throw new Error('FEED_COST_FIXTURE_EXPECTATION_MISMATCH');
+   for(const [j,r] of source.entries()){
+    const id='feed-inventory:fixture-cost-'+i+'-'+j;
+    if(!inventory.some(existing=>existing.id===id)) await syncFeedInventory(id,{id,...r},{ifNoneMatch:'*'});
+   }
   }
   if(!cattle.some(r=>r.id==='ear:9901')) await syncCattleRecord('ear:9901',{id:'ear:9901',earTag:'9901',name:'架空繁殖牛',birthday:'2021-01-01',stage:'繁殖牛',sex:'雌',animalUid:crypto.randomUUID()},{ifNoneMatch:'*'});
   if(!cattle.some(r=>r.id==='ear:9902')) await syncCattleRecord('ear:9902',{id:'ear:9902',earTag:'9902',name:'架空育成牛',birthday:'2025-01-01',stage:'育成牛',sex:'雌',animalUid:crypto.randomUUID()},{ifNoneMatch:'*'});
