@@ -3,8 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 // Acceptance-only entrypoint. Never use this branch as a production release.
-const origin = 'https://farmpro-daily-push-test-20261227.onrender.com';
-const root = '/tmp/farmpro-daily-push-20261227';
+const origin = 'https://farmpro-push-device-test-20261221.onrender.com';
+const root = '/tmp/farmpro-push-device-20261221';
 if (process.env.RENDER_EXTERNAL_URL !== origin ||
     process.env.FARMPRO_ALLOWED_ORIGIN !== origin ||
     process.env.FARMPRO_DATA_DIR !== root ||
