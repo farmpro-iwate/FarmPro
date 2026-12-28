@@ -20,3 +20,17 @@ it('does not certify based on a purchase with no documented price',()=>{
  const rows=[{...opening,quantity:'20',totalPrice:''},out];
  expect(()=>planFeedValuationRecovery(rows,'試験','kg')).toThrow('VALUATION_REVIEW_REQUIRED');
 });
+
+it('automatic recovery refuses to change a previously confirmed historical amount',async()=>{
+ const {planAutomaticFeedValuationRecovery}=await import('./feedCostAllocation');
+ const prior={...row('prior','01','出庫',2),createdAt:'2026-12-01T01:00:00Z',
+  costing:{...cost,valuationIssue:undefined,usedQuantity:2,usedCost:200,averageUnitCost:100}};
+ expect(()=>planAutomaticFeedValuationRecovery([{...opening,createdAt:'2026-12-01T00:00:00Z',quantity:'20',totalPrice:'2200'},prior,out],'試験','kg')).toThrow('VALUATION_REVIEW_REQUIRED');
+});
+it('automatic recovery rejects unknown/free receipt value and unrelated unresolved units',async()=>{
+ const {planAutomaticFeedValuationRecovery}=await import('./feedCostAllocation');
+ const corrected={...opening,quantity:'20',totalPrice:'2000'};
+ expect(planAutomaticFeedValuationRecovery([corrected,out],'試験','kg')[0].costing.usedCost).toBe(1200);
+ expect(()=>planAutomaticFeedValuationRecovery([corrected,out,{...row('zero','03','入庫',1,0),unit:'ロール'}],'試験','kg')).toThrow('VALUATION_REVIEW_REQUIRED');
+ expect(()=>planAutomaticFeedValuationRecovery([corrected,out,{...out,id:'other',unit:'ロール'}],'試験','kg')).toThrow('VALUATION_REVIEW_REQUIRED');
+});

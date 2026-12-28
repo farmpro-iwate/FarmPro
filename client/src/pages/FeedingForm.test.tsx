@@ -15,9 +15,10 @@ vi.mock('../components/FeedSearchField', () => ({
 describe('FeedingForm', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','false');
   });
 
-  afterEach(() => cleanup());
+  afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
   it('必須項目不足では登録しない', async () => {
     const createFeeding = vi.spyOn(feedingsApi, 'createFeeding').mockResolvedValue({ id: 'f1' } as any);
@@ -118,6 +119,7 @@ describe('FeedingForm', () => {
 describe('FeedingEditForm', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','false');
     vi.spyOn(feedingsApi, 'getFeeding').mockResolvedValue({
       id: 'f1',
       feedingDate: '2026-09-01',
@@ -134,7 +136,7 @@ describe('FeedingEditForm', () => {
     } as any);
   });
 
-  afterEach(() => cleanup());
+  afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
   it('既存記録を読み込み、給与量を編集して金額を再計算し保存できる', async () => {
     const updateFeeding = vi.spyOn(feedingsApi, 'updateFeeding').mockResolvedValue({ id: 'f1' } as any);
@@ -170,5 +172,45 @@ describe('FeedingEditForm', () => {
     }));
 
     expect(await screen.findByText('飼料給与一覧へ戻った')).toBeInTheDocument();
+  });
+});
+
+describe('給与連動用の簡素な入力', () => {
+  beforeEach(() => { vi.restoreAllMocks(); vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','true'); });
+  afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+  it('金額を入力しなくても数量を保存し、参考金額を勝手に作らない', async () => {
+    const create=vi.spyOn(feedingsApi,'createFeeding').mockResolvedValue({id:'f1'} as any);
+    const user=userEvent.setup();
+    render(<MemoryRouter><FeedingForm/></MemoryRouter>);
+    expect(screen.queryByLabelText('参考金額（任意）')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText(/給与日/),'2026-12-27');
+    await user.type(screen.getByLabelText(/対象/),'母牛群');
+    await user.type(screen.getByLabelText('飼料名'),'試験飼料');
+    await user.type(screen.getByLabelText(/給与量/),'12');
+    await user.click(screen.getByRole('button',{name:'登録'}));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({amount:'12',unitPrice:'',totalPrice:''}));
+  });
+  it('必要な参考金額は従来通り手入力できる', async ()=>{
+    const user=userEvent.setup();
+    render(<MemoryRouter><FeedingForm/></MemoryRouter>);
+    await user.click(screen.getByRole('button',{name:'参考金額を入力する（任意）'}));
+    await user.type(screen.getByLabelText('参考単価（任意）'),'100');
+    await user.type(screen.getByLabelText(/給与量/),'12');
+    await user.click(screen.getByRole('button',{name:'計算した金額を入力する'}));
+    expect(screen.getByLabelText('参考金額（任意）')).toHaveValue('1200');
+  });
+  it('連動スイッチが無効でも既存連動の手入力金額は表示して保存する',async()=>{
+    vi.stubEnv('VITE_FARMPRO_LINKED_FEEDING','false');
+    vi.spyOn(feedingsApi,'getFeeding').mockResolvedValue({
+      id:'f1',feedingDate:'2026-12-01',target:'母牛群',feedName:'飼料',amount:'12',unit:'kg',
+      unitPrice:'80',totalPrice:'960',purpose:'維持',memo:'',pairOperation:'old-pair',
+      createdAt:'2026-12-01',updatedAt:'2026-12-01',
+    } as any);
+    const update=vi.spyOn(feedingsApi,'updateFeeding').mockResolvedValue({id:'f1'} as any);
+    const user=userEvent.setup();
+    render(<MemoryRouter initialEntries={['/feedings/f1/edit']}><Routes><Route path="/feedings/:id/edit" element={<FeedingEditForm/>}/></Routes></MemoryRouter>);
+    expect(await screen.findByLabelText('参考金額（任意）')).toHaveValue('960');
+    await user.click(screen.getByRole('button',{name:'更新'}));
+    expect(update).toHaveBeenCalledWith('f1',expect.objectContaining({unitPrice:'80',totalPrice:'960'}));
   });
 });

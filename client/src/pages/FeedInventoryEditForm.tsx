@@ -338,7 +338,7 @@ export function FeedInventoryEditForm() {
                 <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
                   <TextField
                     label={isHomegrownInbound
-                      ? (form.unit === 'ロール' ? '1ロール生産原価' : '1単位生産原価')
+                      ? (form.unit === 'ロール' ? '1ロール当たりの生産費' : '1単位当たりの生産費')
                       : form.transactionType === '入庫' ? '単価（税込）' : '単価'}
                     value={form.unitPrice}
                     onChange={(e) => updateField('unitPrice', e.target.value)}
@@ -348,7 +348,7 @@ export function FeedInventoryEditForm() {
 
                 <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
                   <TextField
-                    label={isHomegrownInbound ? '生産原価合計' : form.transactionType === '入庫' ? '金額（税込）' : '金額'}
+                    label={isHomegrownInbound ? '生産費合計' : form.transactionType === '入庫' ? '金額（税込）' : '金額'}
                     value={effectiveTotalPrice}
                     onChange={(e) => {
                       setTotalPriceEdited(true);
@@ -357,9 +357,9 @@ export function FeedInventoryEditForm() {
                     fullWidth
                     helperText={calculatedTotalPrice
                       ? (isHomegrownInbound
-                        ? '数量 × 生産原価で自動計算。必要な場合は修正できます'
+                        ? '数量 × 1単位当たりの生産費で自動計算。必要な場合は修正できます'
                         : '数量 × 単価で自動計算。必要な場合は修正できます')
-                      : (isHomegrownInbound ? '数量 × 生産原価' : '数量 × 単価')}
+                      : (isHomegrownInbound ? '数量 × 1単位当たりの生産費' : '数量 × 単価')}
                   />
                 </Grid>
 
@@ -385,7 +385,7 @@ export function FeedInventoryEditForm() {
                         value={calculatedTax.taxExcludedPrice}
                         fullWidth
                         InputProps={{ readOnly: true }}
-                        helperText="在庫原価に使用します"
+                        helperText="在庫金額の計算に使用します"
                       />
                     </Grid>
                     <Grid item xs={12} md={4}>
@@ -402,7 +402,7 @@ export function FeedInventoryEditForm() {
                 {isHomegrownInbound && (
                   <Grid item xs={12}>
                     <Alert severity="info">
-                      自家製飼料は消費税を計算せず、入力した生産原価をそのまま在庫原価に使います。
+                      自家製飼料は消費税を計算せず、入力した生産費をそのまま在庫金額の計算に使います。
                     </Alert>
                   </Grid>
                 )}

@@ -122,7 +122,7 @@ it('shows signed stock and uncertain instead of misleading cost after an invento
   ];
   vi.mocked(inventoryApi.getFeedInventoryList).mockResolvedValue(rows);
   render(<MemoryRouter><FeedInventoryList /></MemoryRouter>);
-  expect(await screen.findByText('在庫不足の履歴があります。原価は未確定です。')).toBeInTheDocument();
+  expect(await screen.findByText('過去に在庫が不足しています。入庫日・数量を確認してください。金額は未確定です。')).toBeInTheDocument();
   expect(screen.getByText('6kg')).toBeInTheDocument();
   expect(screen.getAllByText('未確定')).toHaveLength(10);
   // Both desktop table and responsive mobile record cards remain rendered.
@@ -139,9 +139,27 @@ it('shows exact reviewed recovery amount and never commits before explicit confi
  const preview=vi.spyOn(inventoryApi,'previewFeedValuationRecovery').mockResolvedValue({feedName:'復旧試験',unit:'kg',expected:[],changes:[{id:'out',usedCost:1200,averageUnitCost:100}],localRows:rows,dbName:'fixture',plan:'free',identity:'fixture'});
  const commit=vi.spyOn(inventoryApi,'confirmFeedValuationRecovery').mockResolvedValue(undefined);
  render(<MemoryRouter><FeedInventoryList/></MemoryRouter>);
- await user.click(await screen.findByRole('button',{name:'原価再確定を確認'}));
+ await user.click(await screen.findByRole('button',{name:'使用金額を確認'}));
  expect(await screen.findByText('2026-11-02 出庫 12kg：1,200円')).toBeInTheDocument();
  expect(preview).toHaveBeenCalledTimes(1);expect(commit).not.toHaveBeenCalled();
- await user.click(screen.getByRole('button',{name:'原価を再確定'}));
+ await user.click(screen.getByRole('button',{name:'金額を確定'}));
  expect(commit).toHaveBeenCalledTimes(1);
+});
+
+it('shows farmer-facing amounts for weight, roll and count stock without changing the tax-exclusive values', async () => {
+  const base={...inventoryApi.emptyFeedInventoryInput,transactionDate:'2026-11-01',quantity:'10',
+    totalPrice:'1100',taxExcludedPrice:'1000',createdAt:'2026-11-01T00:00:00Z',updatedAt:'2026-11-01T00:00:00Z'};
+  vi.mocked(inventoryApi.getFeedInventoryList).mockResolvedValue([
+    {...base,id:'kg',feedName:'購入飼料kg',unit:'kg'},
+    {...base,id:'roll',feedName:'牧草ロール',unit:'ロール',sourceType:'homegrown'},
+    {...base,id:'count',feedName:'購入飼料個',unit:'個'},
+  ]);
+  render(<MemoryRouter><FeedInventoryList /></MemoryRouter>);
+  expect(await screen.findAllByText('平均単価（税抜）')).toHaveLength(3);
+  expect(screen.getAllByText('在庫金額（税抜）')).toHaveLength(3);
+  expect(screen.getByText('100円/kg')).toBeInTheDocument();
+  expect(screen.getByText('100円/ロール')).toBeInTheDocument();
+  expect(screen.getByText('100円/個')).toBeInTheDocument();
+  expect(screen.getAllByText('1,000円')).toHaveLength(3);
+  expect(screen.queryByRole('button',{name:'使用金額を確認'})).not.toBeInTheDocument();
 });

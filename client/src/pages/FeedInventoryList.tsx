@@ -446,14 +446,14 @@ export function FeedInventoryList() {
     if(recoveryBusyRef.current)return;
     recoveryBusyRef.current=true;setRecoveryBusy(true);setRecoveryError('');setError('');setSuccess('');
     try{setRecoveryPreview(await previewFeedValuationRecovery(card.feedName,card.unit));}
-    catch{setRecoveryError('原価を再確定できません。過去の不足・入庫原価・個体別給与量・同期を確認してください。');}
+    catch{setRecoveryError('使用金額をまだ計算できません。過去の入庫日・数量・金額と同期を確認してください。');}
     finally{recoveryBusyRef.current=false;setRecoveryBusy(false);}
   }
   async function applyValuation(){
     if(!recoveryPreview||recoveryBusyRef.current)return;
     recoveryBusyRef.current=true;setRecoveryBusy(true);setRecoveryError('');
-    try{await confirmFeedValuationRecovery(recoveryPreview);setRecoveryPreview(null);await loadInventory();setSuccess('確認した出庫原価を再確定しました。');}
-    catch(err){setRecoveryPreview(null);setRecoveryError(err instanceof Error?err.message:'原価の再確定を確認できません。');}
+    try{await confirmFeedValuationRecovery(recoveryPreview);setRecoveryPreview(null);await loadInventory();setSuccess('確認した使用金額を更新しました。');}
+    catch(err){setRecoveryPreview(null);setRecoveryError(err instanceof Error?err.message:'使用金額の更新を確認できません。');}
     finally{recoveryBusyRef.current=false;setRecoveryBusy(false);}
   }
   function cardActions(card: InventoryCardSelection) {
@@ -470,7 +470,7 @@ export function FeedInventoryList() {
         aria-label={`${card.feedName}（${card.unit}）の棚卸`} variant="outlined" fullWidth sx={{ minHeight: 44 }}>棚卸</Button>
       {rows.some(r=>r.feedName.trim()===card.feedName.trim()&&r.costing?.valuationIssue&&r.costing.costUnit===card.unit) &&
         <Button disabled={disabled||Boolean(receiveError)||recoveryBusy} onClick={()=>void reviewValuation(card)}
-          variant="outlined" sx={{gridColumn:'1 / -1',minHeight:44}}>原価再確定を確認</Button>}
+          variant="outlined" sx={{gridColumn:'1 / -1',minHeight:44}}>使用金額を確認</Button>}
     </Box>;
   }
 
@@ -529,8 +529,8 @@ export function FeedInventoryList() {
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label="kg換算" size="small" variant="outlined" /></Stack>
                 {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
-                  ? '在庫不足の履歴があります。原価は未確定です。'
-                  : cost.issue === 'sync-unconfirmed' ? '同期未確認の記録があります。原価は未確定です。' : '在庫数量と原価残高の整合を確認してください。原価は未確定です。'}</Alert>}
+                  ? '過去に在庫が不足しています。入庫日・数量を確認してください。金額は未確定です。'
+                  : cost.issue === 'sync-unconfirmed' ? '同期を確認できていません。同期後に金額を確認してください。' : '入庫数量と金額の記録を確認してください。金額は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}>
                     <Typography variant="caption" color="text.secondary">現在在庫</Typography>
@@ -541,8 +541,8 @@ export function FeedInventoryList() {
                       </Typography>
                     )}
                   </Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均単価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫金額（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
                 {cardActions({ ...status, unit: 'kg' })}
               </Stack></CardContent></Card></Grid>;
@@ -552,12 +552,12 @@ export function FeedInventoryList() {
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label="ロール" size="small" variant="outlined" /></Stack>
                 {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
-                  ? '在庫不足の履歴があります。原価は未確定です。'
-                  : cost.issue === 'sync-unconfirmed' ? '同期未確認の記録があります。原価は未確定です。' : '在庫数量と原価残高の整合を確認してください。原価は未確定です。'}</Alert>}
+                  ? '過去に在庫が不足しています。入庫日・数量を確認してください。金額は未確定です。'
+                  : cost.issue === 'sync-unconfirmed' ? '同期を確認できていません。同期後に金額を確認してください。' : '入庫数量と金額の記録を確認してください。金額は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">現在在庫</Typography><Typography fontWeight={900}>{status.quantity.toLocaleString('ja-JP')}ロール</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均単価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫金額（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
                 
                 {cardActions({ ...status, unit: 'ロール' })}
@@ -568,12 +568,12 @@ export function FeedInventoryList() {
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label={status.unit} size="small" variant="outlined" /></Stack>
                 {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
-                  ? '在庫不足の履歴があります。原価は未確定です。'
-                  : cost.issue === 'sync-unconfirmed' ? '同期未確認の記録があります。原価は未確定です。' : '在庫数量と原価残高の整合を確認してください。原価は未確定です。'}</Alert>}
+                  ? '過去に在庫が不足しています。入庫日・数量を確認してください。金額は未確定です。'
+                  : cost.issue === 'sync-unconfirmed' ? '同期を確認できていません。同期後に金額を確認してください。' : '入庫数量と金額の記録を確認してください。金額は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">現在在庫</Typography><Typography fontWeight={900}>{status.quantity.toLocaleString('ja-JP')}{status.unit}</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均単価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫金額（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
                 
                 {cardActions(status)}
@@ -647,18 +647,18 @@ export function FeedInventoryList() {
 
       {recoveryError && <Alert severity="warning">{recoveryError}</Alert>}
       <Dialog open={Boolean(recoveryPreview)} onClose={()=>{if(!recoveryBusy)setRecoveryPreview(null);}} fullWidth maxWidth="sm">
-        <DialogTitle>未確定原価の再確認</DialogTitle>
+        <DialogTitle>未確定の使用金額</DialogTitle>
         <DialogContent>
-          <Alert severity="info">入出庫数量・既存の確定原価は変更しません。過去の不足を解消できた出庫の原価だけを再確定します。</Alert>
+          <Alert severity="info">入出庫数量と確定済みの金額は変えません。入庫記録を確認できた出庫の金額だけを更新します。</Alert>
           {recoveryPreview?.changes.map(change=>{
             const row=recoveryPreview.localRows.find(r=>r.id===change.id||r.syncRecordId===change.id||'feed-inventory:'+r.id===change.id);
             return <Box key={change.id} sx={{py:1}}>
             <Typography>{row ? row.transactionDate+' 出庫 '+inventoryQuantity(row) : '対象出庫'}：{change.usedCost.toLocaleString('ja-JP',{maximumFractionDigits:2})}円</Typography>
-            <Typography color="text.secondary" variant="body2">平均原価 {change.averageUnitCost.toLocaleString('ja-JP',{maximumFractionDigits:2})}円/{recoveryPreview.unit}</Typography>
+            <Typography color="text.secondary" variant="body2">平均単価 {change.averageUnitCost.toLocaleString('ja-JP',{maximumFractionDigits:2})}円/{recoveryPreview.unit}</Typography>
           </Box>;})}
         </DialogContent>
         <DialogActions><Button disabled={recoveryBusy} onClick={()=>setRecoveryPreview(null)}>キャンセル</Button>
-          <Button disabled={recoveryBusy} variant="contained" onClick={()=>void applyValuation()}>原価を再確定</Button></DialogActions>
+          <Button disabled={recoveryBusy} variant="contained" onClick={()=>void applyValuation()}>金額を確定</Button></DialogActions>
       </Dialog>
       <Dialog open={Boolean(correctionCard)} onClose={() => setCorrectionCard(null)} fullWidth maxWidth="sm">
         <DialogTitle>{correctionCard?.feedName}の記録を修正（{correctionCard?.unit === 'kg' ? 'kg・袋' : correctionCard?.unit}）</DialogTitle>
@@ -717,7 +717,7 @@ export function FeedInventoryList() {
                   <Grid container spacing={1} alignItems="center">
                     <Grid item xs={12} sm={4}><Typography fontWeight={800}>{item.animalName || '名称未登録'}</Typography><Typography variant="body2" color="text.secondary">耳標 {item.earTag || '-'}{item.animalType === 'calf' ? ` ／ ${ageDays}日齢` : ''}</Typography></Grid>
                     <Grid item xs={7} sm={4}><TextField label="給与量" value={raw} onChange={(e) => { setAllocationDraft((current) => ({ ...current, [item.animalId]: e.target.value })); setAllocationError(''); }} type="number" size="small" fullWidth inputProps={{ min: 0, step: 'any' }} InputProps={{ endAdornment: <Typography color="text.secondary">{allocationRow.costing?.costUnit}</Typography> }} /></Grid>
-                    <Grid item xs={5} sm={4}><Typography variant="body2" color="text.secondary">給与原価</Typography><Typography fontWeight={800}>{outboundCostUncertain(allocationRow, uncertain) ? '未確定' : Math.round(cost).toLocaleString('ja-JP') + '円'}</Typography></Grid>
+                    <Grid item xs={5} sm={4}><Typography variant="body2" color="text.secondary">給与飼料費</Typography><Typography fontWeight={800}>{outboundCostUncertain(allocationRow, uncertain) ? '未確定' : Math.round(cost).toLocaleString('ja-JP') + '円'}</Typography></Grid>
                   </Grid>
                 </Box>;
               })}
