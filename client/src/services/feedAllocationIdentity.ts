@@ -11,7 +11,8 @@ type Allocation = { animalType: 'calf' | 'cattle'; animalId: string; earTag: str
 type FeedRow = {
   transactionType: string;
   transactionDate: string;
-  costing?: { allocations: readonly Allocation[] };
+  costing?: { allocations: readonly Allocation[]; valuationIssue?: string };
+  deletedAt?: string;
 };
 const text = (v: unknown) => String(v ?? '').trim();
 const date = (v: unknown) => text(v).slice(0, 10);
@@ -23,6 +24,13 @@ export class FeedIdentityUnconfirmedError extends Error {
   constructor() {
     super('飼料費の個体照合が未確定です。耳標・名号・出庫記録を確認してください。確定原価は変更しません。');
     this.name = 'FeedIdentityUnconfirmedError';
+  }
+}
+export class FeedCostUnconfirmedError extends FeedIdentityUnconfirmedError {
+  constructor() {
+    super();
+    this.name = 'FeedCostUnconfirmedError';
+    this.message = '飼料原価が未確定です。在庫・入出庫記録を確認してください。確定原価は変更しません。';
   }
 }
 const error = () => new FeedIdentityUnconfirmedError();
@@ -37,13 +45,13 @@ export function sumPortableFeedCosts(
   if (text(expectedTag) && !tags(target).includes(text(expectedTag))) throw error();
   let total = 0;
   for (const record of records) {
-    if (record.transactionType !== '出庫' || !record.costing) continue;
+    if (record.deletedAt || record.transactionType !== '出庫' || !record.costing) continue;
     let matchedTarget = false;
     for (const item of record.costing.allocations) {
       if (item.animalType !== kind) continue;
       const cost = Number(item.allocatedCost);
       if (!Number.isFinite(cost)) throw error();
-      if (cost === 0) continue;
+      if (cost === 0 && !record.costing.valuationIssue) continue;
       const tag = text(item.earTag);
       const name = text(item.animalName);
       const candidates = animals.filter(row => tag && tags(row).includes(tag));
@@ -60,6 +68,7 @@ export function sumPortableFeedCosts(
         if (candidate === target) {
           if (matchedTarget) throw error();
           matchedTarget = true;
+          if (record.costing.valuationIssue) throw new FeedCostUnconfirmedError();
           total += cost;
         }
         continue;

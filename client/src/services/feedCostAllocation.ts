@@ -64,6 +64,8 @@ export type FeedCostingSnapshot = {
   averageUnitCost: number;
   usedQuantity: number;
   usedCost: number;
+  /** Numeric fields are compatibility placeholders when valuationIssue is present. */
+  valuationIssue?: FeedValuationIssue;
   allocations: FeedCostAllocationItem[];
   ageWeightSettings?: CalfAgeWeightSettings;
   actualIntake?: FeedActualIntakeSnapshot;
@@ -82,6 +84,7 @@ export type FeedCostSourceRecord = {
   totalPrice: string;
   taxExcludedPrice?: string;
   createdAt?: string;
+  deletedAt?: string;
   costing?: FeedCostingSnapshot;
 };
 
@@ -134,14 +137,16 @@ function compareRecords(a: FeedCostSourceRecord, b: FeedCostSourceRecord) {
   return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
 }
 
-export function calculateMovingAverageCost(
+function replayMovingAverageCost(
   rows: FeedCostSourceRecord[],
   feedName: string,
   costUnit: string,
   asOfDate?: string,
-): FeedAverageCost {
+) {
   let quantityOnHand = 0;
   let inventoryValue = 0;
+  let ledgerQuantity = 0;
+  let issue: FeedValuationIssue | null = null;
 
   const targetName = feedName.trim();
   const targetRows = rows
@@ -154,7 +159,16 @@ export function calculateMovingAverageCost(
     if (normalized.costUnit !== costUnit || normalized.quantity === 0 ||
         (normalized.quantity < 0 && row.transactionType !== '調整')) continue;
 
+    if (row.transactionType === '入庫' || row.transactionType === '調整' || row.transactionType === '出庫') {
+      ledgerQuantity += row.transactionType === '出庫' ? -normalized.quantity : normalized.quantity;
+      if (ledgerQuantity < -0.000001) issue = 'stock-shortage';
+    }
+
     if (row.transactionType === '入庫') {
+      // Quantity is a fact even when the purchase price is unknown. A blank
+      // price is not a free purchase, and must not dilute the moving average.
+      if(!issue && ![row.taxExcludedPrice,row.totalPrice,row.unitPrice].some(v=>
+        typeof v==='string' && v.trim()!=='' && Number.isFinite(Number(v)) && Number(v)>=0))issue='cost-balance';
       const purchaseValue = recordPurchaseValue(row, normalized.quantity);
       quantityOnHand += normalized.quantity;
       inventoryValue += purchaseValue;
@@ -162,14 +176,22 @@ export function calculateMovingAverageCost(
     }
 
     if (row.transactionType === '出庫') {
+      if (!issue && row.costing?.valuationIssue) issue = row.costing.valuationIssue;
       const averageUnitCost = quantityOnHand > 0 ? inventoryValue / quantityOnHand : 0;
       const usedQuantity = Math.min(normalized.quantity, Math.max(quantityOnHand, 0));
       const usedCost = row.costing?.usedCost && row.costing.usedCost > 0
         ? row.costing.usedCost
         : usedQuantity * averageUnitCost;
 
+      // Do not treat a historical saved cost as a justification to invent
+      // residual value, or silently absorb an unexplained valuation deficit.
+      const remainingValue = inventoryValue - usedCost;
       quantityOnHand = Math.max(0, quantityOnHand - usedQuantity);
-      inventoryValue = Math.max(0, inventoryValue - usedCost);
+      if (!issue && (remainingValue < -0.5 ||
+          (quantityOnHand <= 0.000001 && Math.abs(remainingValue) > 0.5))) {
+        issue = 'cost-balance';
+      }
+      inventoryValue = Math.max(0, remainingValue);
       continue;
     }
 
@@ -185,12 +207,53 @@ export function calculateMovingAverageCost(
 
   const averageUnitCost = quantityOnHand > 0 ? inventoryValue / quantityOnHand : 0;
 
+  return { cost: { costUnit, quantityOnHand, inventoryValue, averageUnitCost }, ledgerQuantity, issue };
+}
+
+/** Retains the legacy result for existing recorded cost workflows. */
+export function calculateMovingAverageCost(
+  rows: FeedCostSourceRecord[], feedName: string, costUnit: string, asOfDate?: string,
+): FeedAverageCost {
+  return replayMovingAverageCost(rows, feedName, costUnit, asOfDate).cost;
+}
+
+export type FeedValuationIssue = 'stock-shortage' | 'cost-balance' | 'sync-unconfirmed';
+
+/**
+ * Read-only valuation status: the signed ledger is never clamped.
+ * Once a historical shortfall or unexplained value imbalance is found,
+ * later purchases alone cannot certify the missing historical valuation.
+ */
+export function inspectFeedInventoryValuation(
+  rows: FeedCostSourceRecord[], feedName: string, costUnit: string, asOfDate?: string,
+) {
+  const { cost, ledgerQuantity, issue } = replayMovingAverageCost(
+    rows.filter(row => !row.deletedAt), feedName, costUnit, asOfDate,
+  );
   return {
     costUnit,
-    quantityOnHand,
-    inventoryValue,
-    averageUnitCost,
+    quantityOnHand: Math.abs(ledgerQuantity) <= 0.000001 ? 0 : ledgerQuantity,
+    inventoryValue: issue ? null : cost.inventoryValue,
+    averageUnitCost: issue ? null : cost.averageUnitCost,
+    issue,
   };
+}
+
+/** The conservative scope of automatic-cost suspension is one feed name. */
+export function feedInventoryUncertainNames(rows: FeedCostSourceRecord[]): Set<string> {
+  const groups = new Map<string, { name: string; unit: string; rows: FeedCostSourceRecord[] }>();
+  for (const row of rows) {
+    if (row.deletedAt || typeof row.feedName !== 'string') continue;
+    const name = row.feedName.trim();
+    const unit = feedCostQuantity(row).costUnit;
+    const key = JSON.stringify([name, unit]);
+    let group = groups.get(key);
+    if (!group) { group = { name, unit, rows: [] }; groups.set(key, group); }
+    group.rows.push(row);
+  }
+  return new Set([...groups.values()].filter(group =>
+    inspectFeedInventoryValuation(group.rows, group.name, group.unit).issue !== null,
+  ).map(group => group.name));
 }
 
 export function calfAgeWeight(ageDays: number, settings: CalfAgeWeightSettings = defaultCalfAgeWeightSettings) {
@@ -255,3 +318,91 @@ export function redistributeLinkedAllocation(previous:FeedCostingSnapshot,next:F
   return {...previous,...next,targetType:previous.targetType,allocationMethod:previous.allocationMethod,allocations};
 }
 
+
+/** All actual outbound quantity is retained; an uncertain monetary basis is never confirmed as zero. */
+export function outboundValuationBasis(rows: FeedCostSourceRecord[], feedName: string, costUnit: string, date: string, quantity: number) {
+  const status=inspectFeedInventoryValuation(rows,feedName,costUnit,date);
+  const valuationIssue=status.issue ?? (quantity > status.quantityOnHand + 0.000001 ? 'stock-shortage' as const : undefined);
+  const averageUnitCost=valuationIssue ? 0 : status.averageUnitCost ?? 0;
+  return {costUnit,usedQuantity:quantity,averageUnitCost,usedCost:quantity*averageUnitCost,
+    ...(valuationIssue ? {valuationIssue} : {})};
+}
+
+type RecoveryRow = FeedCostSourceRecord & {id:string; syncRecordId?:string};
+export type RecoveryChange = {id:string;costing:FeedCostingSnapshot};
+/** Preview only. A restock after the missing movement cannot certify its historical price.
+ * Only explicitly uncertain snapshots are changed; historical confirmed values stay fixed. */
+export function planFeedValuationRecovery(rows:RecoveryRow[],name:string,unit:string):RecoveryChange[] {
+  const sorted=rows.filter(r=>!r.deletedAt && r.feedName.trim()===name.trim() && feedCostQuantity(r).costUnit===unit)
+    .sort((a,b)=>compareRecords(a,b)||String(a.syncRecordId||a.id).localeCompare(String(b.syncRecordId||b.id)));
+  const seen=new Set<string>(), working:RecoveryRow[]=[], changes:RecoveryChange[]=[];
+  for(const row of sorted){
+    if(seen.has(row.id)||!row.transactionDate)throw new Error('VALUATION_REVIEW_REQUIRED');
+    seen.add(row.id);
+    const old=row.costing;
+    const quantity=feedCostQuantity(row).quantity;
+    // A blank receipt price is not evidence of a free purchase.
+    if(row.transactionType==='入庫'&&quantity>0&&![row.taxExcludedPrice,row.totalPrice,row.unitPrice]
+      .some(v=>typeof v==='string'&&v.trim()!==''&&Number.isFinite(Number(v))&&Number(v)>=0))
+      throw new Error('VALUATION_REVIEW_REQUIRED');
+    if(row.transactionType==='調整'&&quantity>0){
+      const before=inspectFeedInventoryValuation(working,name,unit,row.transactionDate);
+      if(before.issue||before.averageUnitCost===null||before.averageUnitCost<=0)throw new Error('VALUATION_REVIEW_REQUIRED');
+    }
+    if(row.transactionType==='出庫' && old?.valuationIssue){
+      const q=feedCostQuantity(row).quantity;
+      const basis=outboundValuationBasis(working,name,unit,row.transactionDate,q);
+      if(basis.valuationIssue||!Number.isFinite(q)||q<=0||basis.averageUnitCost<=0||
+        old.costUnit!==unit||Math.abs(old.usedQuantity-q)>0.001||
+        !Array.isArray(old.allocations)||old.actualIntake||
+        old.allocations.some(a=>!Number.isFinite(a.allocatedQuantity)||a.allocatedQuantity<0)||
+        (old.targetType==='farm' ? old.allocations.length!==0 :
+          !old.allocations.length||Math.abs(old.allocations.reduce((sum,a)=>sum+a.allocatedQuantity,0)-q)>0.001))
+        throw new Error('VALUATION_REVIEW_REQUIRED');
+      const {valuationIssue:_issue,...confirmed}=old;
+      const costing={...confirmed,...basis,
+        allocations:old.allocations.map(a=>({...a,allocatedCost:a.allocatedQuantity*basis.averageUnitCost}))};
+      changes.push({id:row.id,costing});
+      working.push({...row,costing,unitPrice:String(basis.averageUnitCost),totalPrice:String(basis.usedCost)});
+    }else working.push(row);
+  }
+  if(inspectFeedInventoryValuation(working,name,unit).issue)throw new Error('VALUATION_REVIEW_REQUIRED');
+  return changes;
+}
+
+/** Automatic recovery is narrower than a reviewed recovery. Never change a
+ * previously confirmed amount, unlock a different unit, or infer a zero price. */
+export function planAutomaticFeedValuationRecovery(rows:RecoveryRow[],name:string,unit:string):RecoveryChange[] {
+  const ordered=rows.filter(r=>!r.deletedAt&&r.feedName.trim()===name.trim())
+    .sort((a,b)=>compareRecords(a,b)||String(a.syncRecordId||a.id).localeCompare(String(b.syncRecordId||b.id)));
+  const changes=planFeedValuationRecovery(ordered,name,unit);
+  if(!changes.length)return changes;
+  const working:RecoveryRow[]=[];
+  const chronology=new Set<string>();
+  const reject=()=>{throw new Error('VALUATION_REVIEW_REQUIRED');};
+  for(const row of ordered){
+    const q=feedCostQuantity(row);
+    const orderKey=JSON.stringify([q.costUnit,row.transactionDate,row.createdAt??'']);
+    if(chronology.has(orderKey))reject();
+    chronology.add(orderKey);
+    if(!row.transactionDate||!Number.isFinite(q.quantity)||q.quantity===0||
+       !['入庫','出庫','調整'].includes(row.transactionType)||
+       (row.transactionType!=='調整'&&q.quantity<0))reject();
+    if(row.transactionType==='入庫'&&recordPurchaseValue(row,q.quantity)<=0)reject();
+    if(row.transactionType==='出庫'){
+      const cost=changes.find(c=>c.id===row.id)?.costing??row.costing;
+      const basis=outboundValuationBasis(working,name,q.costUnit,row.transactionDate,q.quantity);
+      if(!cost||cost.valuationIssue||(cost.targetType==='calfGroup'&&cost.allocationMethod==='manual')||basis.valuationIssue||basis.averageUnitCost<=0||
+        cost.costUnit!==q.costUnit||!Number.isFinite(cost.usedQuantity)||
+        !Number.isFinite(cost.averageUnitCost)||!Number.isFinite(cost.usedCost)||
+        Math.abs(cost.usedQuantity-q.quantity)>0.000001||
+        Math.abs(cost.averageUnitCost-basis.averageUnitCost)>0.000001||
+        Math.abs(cost.usedCost-basis.usedCost)>0.000001)reject();
+      working.push({...row,costing:cost});
+    }else working.push(row);
+  }
+  for(const other of new Set(ordered.map(r=>feedCostQuantity(r).costUnit))){
+    if(inspectFeedInventoryValuation(working,name,other).issue)reject();
+  }
+  return changes;
+}

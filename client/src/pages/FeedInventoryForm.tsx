@@ -146,6 +146,8 @@ export function FeedInventoryForm() {
   const [allocationTarget, setAllocationTarget] = useState<FeedAllocationTargetType>('farm');
   const [individualOptions, setIndividualOptions] = useState<Array<FeedAllocationTargetAnimal & { key: string; label: string }>>([]);
   const [selectedIndividualKey, setSelectedIndividualKey] = useState('');
+  const [showUnitPrice, setShowUnitPrice] = useState(false);
+  const [totalPriceEdited, setTotalPriceEdited] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -179,6 +181,7 @@ export function FeedInventoryForm() {
     setDocumentSelection({ ...selection, candidate });
     setDocumentInput(checked.input);
     setForm({ ...emptyFeedInventoryInput, ...checked.input });
+    setTotalPriceEdited(Boolean(checked.input.totalPrice));
     if (!sameDocument) setCompletedLines({});
     savedPurchaseRef.current = null;
     setSavedDocumentRecordId('');
@@ -279,10 +282,11 @@ export function FeedInventoryForm() {
     return String(Math.round(quantity * unitPrice));
   }, [form.quantity, form.unitPrice]);
 
-  const displayedTotalPrice = form.totalPrice || calculatedTotalPrice;
+  const displayedTotalPrice = totalPriceEdited ? form.totalPrice : form.totalPrice || calculatedTotalPrice;
   const isHomegrownInbound = form.transactionType === '入庫' && form.sourceType === 'homegrown';
   const isPurchasedInbound = !useMode && form.transactionType === '入庫' && !isHomegrownInbound;
   const stockFieldsDisabled = saving || Boolean(savedPurchaseRecord);
+  const savePurchaseExpense = isPurchasedInbound && expenseEnabled && displayedTotalPrice.trim()!=='';
 
   const taxBreakdown = useMemo(() => {
     if (documentInput && form.transactionType === '入庫' && form.sourceType === 'purchased' &&
@@ -293,8 +297,8 @@ export function FeedInventoryForm() {
     if (isHomegrownInbound) {
       const productionCost = numberValue(displayedTotalPrice);
       return {
-        taxExcludedPrice: productionCost > 0 ? String(Math.round(productionCost)) : '',
-        taxAmount: productionCost > 0 ? '0' : '',
+        taxExcludedPrice: displayedTotalPrice.trim() && Number.isFinite(Number(displayedTotalPrice)) && productionCost >= 0 ? String(Math.round(productionCost)) : '',
+        taxAmount: displayedTotalPrice.trim() && Number.isFinite(Number(displayedTotalPrice)) && productionCost >= 0 ? '0' : '',
       };
     }
     if (form.transactionType !== '入庫') {
@@ -302,7 +306,7 @@ export function FeedInventoryForm() {
     }
 
     const grossPrice = numberValue(displayedTotalPrice);
-    if (documentOwner && displayedTotalPrice.trim() && grossPrice === 0 && form.taxRate) {
+    if (displayedTotalPrice.trim() && grossPrice === 0 && (!documentOwner || form.taxRate)) {
       return { taxExcludedPrice: '0', taxAmount: '0' };
     }
     if (grossPrice <= 0) {
@@ -369,11 +373,11 @@ export function FeedInventoryForm() {
       setError('1袋の重量をkgで入力してください。例：20');
       return;
     }
-    if (form.unitPrice && Number.isNaN(Number(form.unitPrice))) {
+    if (form.unitPrice.trim() && (!Number.isFinite(Number(form.unitPrice)) || (form.transactionType==='入庫'&&Number(form.unitPrice)<0))) {
       setError('単価は数字で入力してください。例：80');
       return;
     }
-    if (form.totalPrice && Number.isNaN(Number(form.totalPrice))) {
+    if (displayedTotalPrice.trim() && (!Number.isFinite(Number(displayedTotalPrice)) || (form.transactionType==='入庫'&&Number(displayedTotalPrice)<0))) {
       setError('金額は数字で入力してください。例：40000');
       return;
     }
@@ -389,6 +393,8 @@ export function FeedInventoryForm() {
       taxAmount: form.transactionType === '入庫' ? taxBreakdown.taxAmount : '',
       ...(cardRequested && form.unit !== '袋' ? { bagWeightKg: '' } : {}),
       totalWeightKg: form.unit === '袋' ? calculatedTotalWeightKg : '',
+      // A cleared or explicitly zero total must not fall back to an old positive unit price.
+      unitPrice: form.transactionType === '入庫' && totalPriceEdited && (!displayedTotalPrice.trim() || Number(displayedTotalPrice)===0) ? '' : form.unitPrice,
       totalPrice: displayedTotalPrice
     };
 
@@ -406,7 +412,7 @@ export function FeedInventoryForm() {
         assertFeedQrSession(qrDraft.session);
         if (!savedPurchaseRef.current) await revalidateFeedQr(qrDraft);
       }
-      const saveExpense = isPurchasedInbound && expenseEnabled;
+      const saveExpense = savePurchaseExpense;
       if (saveExpense) assertExpenseSyncContext(paymentOwner);
       if (documentOwner && !savedPurchaseRef.current) {
         const inputErrors = validateFeedDocumentInput(submitData);
@@ -446,8 +452,8 @@ export function FeedInventoryForm() {
         }
         const costing = await buildFeedCostingSnapshot(submitData, allocationTarget, individualTarget);
         submitData.costing = costing;
-        submitData.unitPrice = String(costing.averageUnitCost);
-        submitData.totalPrice = String(costing.usedCost);
+        submitData.unitPrice = costing.valuationIssue ? '' : String(costing.averageUnitCost);
+        submitData.totalPrice = costing.valuationIssue ? '' : String(costing.usedCost);
       }
 
       requireDocumentOwner();
@@ -553,7 +559,7 @@ export function FeedInventoryForm() {
 
       <Alert severity="info">
         {useMode
-          ? '使用先と数量を選んで記録します。単価と金額は在庫原価から自動計算します。'
+          ? '使用先と数量を選んで記録します。単価と使用金額は在庫から自動計算します。'
           : openedForDocument ? '写真・PDFから読み取り、品目ごとに確認して入庫します。'
           : '飼料の入庫・出庫・調整を記録します。購入時の支払いも、この画面で経費に登録できます。'}
       </Alert>
@@ -610,7 +616,7 @@ export function FeedInventoryForm() {
                   />
                 </Grid>
 
-                {!useMode && (
+                {!useMode && !cardRequested && !qrDraft && !documentOwner && (
                   <Grid item xs={12} md={4}>
                     <TextField
                       select
@@ -652,8 +658,8 @@ export function FeedInventoryForm() {
                       onChange={(e) => setAllocationTarget(e.target.value as FeedAllocationTargetType)}
                       fullWidth
                       helperText={allocationTarget === 'individual'
-                        ? '選んだ1頭に、この出庫原価を100%紐付けます。'
-                        : '群を選ぶと、その日の対象牛を自動取得して原価を按分します。'}
+                        ? '選んだ牛に使用量を記録します。'
+                        : allocationTarget === 'farm' ? '農場全体の使用として記録します。' : '選んだ牛群に使用量を自動で分けます。'}
                     >
                       {allocationTargetOptions.map((item) => (
                         <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>
@@ -703,7 +709,7 @@ export function FeedInventoryForm() {
                       fullWidth
                       disabled={stockFieldsDisabled || Boolean(documentOwner)}
                       helperText={form.sourceType === 'homegrown'
-                        ? '自家製牧草など。生産原価を在庫原価として登録します。'
+                        ? '自家製牧草など。生産費を在庫金額の計算に使います。'
                         : '購入した飼料として登録します。'}
                     >
                       <MenuItem value="purchased">購入</MenuItem>
@@ -712,7 +718,7 @@ export function FeedInventoryForm() {
                   </Grid>
                 )}
 
-                {!useMode && (!isHomegrownInbound || form.transactionType !== '入庫') && (
+                {!useMode && form.transactionType === '入庫' && !isHomegrownInbound && (
                   <Grid item xs={12} md={6}>
                     {savedPurchaseRecord ? <TextField label="仕入先" value={form.supplier} disabled fullWidth /> : <PartnerSearchField
                       label="仕入先"
@@ -758,39 +764,46 @@ export function FeedInventoryForm() {
                   </>
                 )}
 
-                {!useMode && (
+                {!useMode && form.transactionType !== '出庫' && (
                   <>
                     <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
                       <TextField
+                        label={isHomegrownInbound ? '生産費合計' : form.transactionType === '入庫' ? '金額（税込）' : '金額'}
+                        placeholder="例：40000"
+                        value={displayedTotalPrice}
+                        onChange={(e) => {
+                          setTotalPriceEdited(true);
+                          updateField('totalPrice', e.target.value);
+                        }}
+                        fullWidth
+                        helperText={form.transactionType==='入庫'
+                          ? '合計金額を入力。分からなければ空欄にしてください。'
+                          : '必要な場合のみ入力'}
+                      />
+                      {form.transactionType==='入庫' && !documentOwner && <Button type="button" size="small"
+                        disabled={stockFieldsDisabled} aria-expanded={showUnitPrice} onClick={()=>setShowUnitPrice(v=>!v)}>
+                        {showUnitPrice?'単価入力を閉じる':'単価から計算する（任意）'}
+                      </Button>}
+                    </Grid>
+
+                    {(showUnitPrice || Boolean(documentOwner) || form.transactionType !== '入庫') && <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
+                      <TextField
                         label={isHomegrownInbound
-                          ? (form.unit === 'ロール' ? '1ロール生産原価' : '1単位生産原価')
+                          ? (form.unit === 'ロール' ? '1ロール当たりの生産費' : '1単位当たりの生産費')
                           : form.transactionType === '入庫' ? '単価（税込）' : '単価'}
                         placeholder="例：80"
                         value={form.unitPrice}
-                        onChange={(e) => updateField('unitPrice', e.target.value)}
+                        onChange={(e) => {
+                          if(!documentOwner && form.transactionType==='入庫'){
+                            setTotalPriceEdited(false);
+                            updateField('totalPrice','');
+                          }
+                          updateField('unitPrice', e.target.value);
+                        }}
                         fullWidth
-                        disabled={form.transactionType === '出庫'}
-                        helperText={form.transactionType === '出庫' ? '在庫の移動平均原価から自動計算します' : ''}
+                        helperText={form.transactionType==='入庫'?'数量から合計金額を計算します。':''}
                       />
-                    </Grid>
-
-                    <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
-                      <TextField
-                        label={isHomegrownInbound ? '生産原価合計' : form.transactionType === '入庫' ? '金額（税込）' : '金額'}
-                        placeholder="例：40000"
-                        value={displayedTotalPrice}
-                        onChange={(e) => updateField('totalPrice', e.target.value)}
-                        fullWidth
-                        disabled={form.transactionType === '出庫'}
-                        helperText={form.transactionType === '出庫'
-                          ? '出庫量 × 移動平均原価で自動計算します'
-                          : calculatedTotalPrice
-                            ? (isHomegrownInbound
-                              ? '数量 × 生産原価で自動計算。必要な場合は修正できます'
-                              : '数量 × 単価で自動計算。必要な場合は修正できます')
-                            : (isHomegrownInbound ? '数量 × 生産原価' : '数量 × 単価')}
-                      />
-                    </Grid>
+                    </Grid>}
 
                     {form.transactionType === '入庫' && !isHomegrownInbound && (
                       <>
@@ -812,16 +825,20 @@ export function FeedInventoryForm() {
                             ))}
                           </TextField>
                         </Grid>
-                        <Grid item xs={12} md={4}>
+                        <Grid item xs={12} md={8}>
+                          <details open={documentOwner ? true : undefined}>
+                            <summary style={{cursor:'pointer'}}>税の内訳{taxBreakdown.taxExcludedPrice ? '：税抜 '+Number(taxBreakdown.taxExcludedPrice).toLocaleString('ja-JP')+'円' : ''}</summary>
+                            <Grid container spacing={1} sx={{mt:0.5}}>
+                        <Grid item xs={12} md={6}>
                           <TextField
                             label="税抜金額"
                             value={taxBreakdown.taxExcludedPrice}
                             fullWidth
                             InputProps={{ readOnly: true }}
-                            helperText="在庫原価に使用します"
+                            
                           />
                         </Grid>
-                        <Grid item xs={12} md={4}>
+                        <Grid item xs={12} md={6}>
                           <TextField
                             label="消費税額"
                             value={taxBreakdown.taxAmount}
@@ -829,12 +846,15 @@ export function FeedInventoryForm() {
                             InputProps={{ readOnly: true }}
                           />
                         </Grid>
+                            </Grid>
+                          </details>
+                        </Grid>
                       </>
                     )}
                     {isHomegrownInbound && (
                       <Grid item xs={12}>
                         <Alert severity="info">
-                          自家製飼料は消費税を計算しません。入力した生産原価をそのまま在庫原価に使います。
+                          自家製飼料は消費税を計算しません。入力した生産費をそのまま在庫金額の計算に使います。
                         </Alert>
                       </Grid>
                     )}
@@ -855,6 +875,7 @@ export function FeedInventoryForm() {
               </Grid>
               </fieldset>
 
+              {isPurchasedInbound && !displayedTotalPrice.trim() && <Typography variant="body2" color="text.secondary">金額が未入力のため入庫数量のみ保存します。購入金額は後から修正できます。</Typography>}
               {isPurchasedInbound && <FeedPurchasePaymentFields
                 enabled={expenseEnabled}
                 onEnabledChange={enabled => { setExpenseEnabled(enabled); resetExpenseReview(); }}
@@ -872,7 +893,7 @@ export function FeedInventoryForm() {
                   expenseReviewNeedsRefresh.current = true;
                 }}
               />}
-              {isPurchasedInbound && expenseEnabled && <Stack spacing={0.5}>
+              {savePurchaseExpense && <Stack spacing={0.5}>
                 <Button type="button" onClick={refreshExpenseReview} disabled={saving}
                   sx={{ minHeight: 44, alignSelf: 'flex-start' }}>
                   {expensePending ? '登録済みの経費を読み直す' : '登録済みの経費を確認'}
@@ -885,7 +906,7 @@ export function FeedInventoryForm() {
                 <Button type="submit" variant="contained" disabled={saving}
                   sx={{ minHeight: 44 }}>
                   {saving ? '登録中...' : expensePending ? '経費の登録を再試行' : qrDraft && savedPurchaseRecord ? '同期を再確認' : useMode ? '使用を記録'
-                    : isPurchasedInbound && expenseEnabled ? '入庫と経費を登録'
+                    : savePurchaseExpense ? '入庫と経費を登録'
                     : documentOwner ? '入庫を登録' : isPurchasedInbound ? '入庫のみ登録' : '登録'}
                 </Button>
                 <Button type="button" variant="outlined" onClick={expensePending ? deferExpense : () => {if(qrDraft)clearFeedQrDraft(draftId);navigate('/feed-inventory');}}

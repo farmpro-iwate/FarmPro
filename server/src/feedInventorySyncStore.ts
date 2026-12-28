@@ -152,3 +152,49 @@ export async function commitInventoryStocktake(input: {
     return saved;
   });
 }
+
+/** All-or-none, explicitly reviewed recovery. The entire feed ledger revision
+ * set must match; paired records receive a new pair revision in the redo journal. */
+export async function commitFeedValuationRecovery(input:{
+  feedName:string; unit:string; expected:Array<{id:string;revision:string}>;
+  changes:Array<{id:string;usedCost:number;averageUnitCost:number}>;
+}) {
+  if(!input || typeof input.feedName!=='string'||!input.feedName.trim()||typeof input.unit!=='string'||
+    !Array.isArray(input.expected)||!Array.isArray(input.changes)||!input.changes.length)throw new Error('INVALID_VALUATION_RECOVERY');
+  return withFarmRequest(currentFarmId() || 'farm-demo',async()=>{
+    await recoverFeedingPair();
+    const records=await readJson<SyncedFeedInventoryRecord[]>(fileName,[]);
+    const relevant=records.filter(r=>!r.deletedAt&&r.feedName?.trim()===input.feedName.trim());
+    const revisionKey=(r:{id:string;revision:string})=>JSON.stringify([r.id,r.revision]);
+    if(JSON.stringify(relevant.map(r=>revisionKey({id:r.id,revision:storedRecordRevision(r)})).sort())!==
+       JSON.stringify(input.expected.map(revisionKey).sort()))throw new Error('RECORD_REVISION_CONFLICT');
+    const {planFeedValuationRecovery}=await import('./feedingPairCost');
+    const plan=planFeedValuationRecovery(relevant.map(r=>({...r,feedName:r.feedName??'',transactionDate:r.transactionDate??'',
+      transactionType:r.transactionType??'',quantity:r.quantity??'',unit:r.unit??'',bagWeightKg:r.bagWeightKg??'',
+      totalWeightKg:r.totalWeightKg??'',unitPrice:r.unitPrice??'',totalPrice:r.totalPrice??''})),input.feedName,input.unit);
+    const summarize=(changes:typeof plan)=>changes.map(({id,costing})=>({id,usedCost:costing.usedCost,averageUnitCost:costing.averageUnitCost}));
+    if(JSON.stringify(summarize(plan))!==JSON.stringify(input.changes))throw new Error('RECORD_REVISION_CONFLICT');
+    const {commitFeedingPair,feedingFile}=await import('./feedingPairJournal');
+    const {randomUUID,createHash}=await import('node:crypto');
+    const feedings=await readJson<import('./feedingSyncStore').SyncedFeedingRecord[]>(feedingFile,[]);
+    const now=new Date().toISOString(), changed:SyncedFeedInventoryRecord[]=[];
+    for(const {id,costing} of plan){
+      const idx=records.findIndex(r=>r.id===id), old=records[idx];
+      if(!old)throw new Error('RECORD_REVISION_CONFLICT');
+      let saved={...old,costing:{...costing,calculatedAt:now},unitPrice:String(costing.averageUnitCost),
+        totalPrice:String(costing.usedCost),updatedAt:now,cloudUpdatedAt:nextRecordRevision(old)};
+      if(old.pairOperation||old.pairFeedingId||old.pairDigest){
+        const matches=feedings.filter(f=>f.id===old.pairFeedingId&&!f.deletedAt&&f.pairOperation===old.pairOperation&&
+          f.amount===old.quantity&&f.unit===old.unit&&f.feedName===old.feedName&&f.feedingDate===old.transactionDate);
+        if(matches.length!==1||!old.pairOperation||!old.pairFeedingId||records.filter(r=>!r.deletedAt&&r.pairFeedingId===old.pairFeedingId).length!==1)throw new Error('RECORD_REVISION_CONFLICT');
+        const f=matches[0],pairOperation='valuation-recovery-'+randomUUID();
+        const pairDigest=createHash('sha256').update(JSON.stringify({pairOperation,id,costing})).digest('hex');
+        saved={...saved,pairOperation,pairDigest};
+        feedings[feedings.indexOf(f)]={...f,pairOperation,pairDigest,cloudUpdatedAt:nextRecordRevision(f)};
+      }
+      records[idx]=saved;changed.push(saved);
+    }
+    await commitFeedingPair({feedings,inventory:records});
+    return changed;
+  });
+}

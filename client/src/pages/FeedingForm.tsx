@@ -12,6 +12,7 @@ import {
   Typography
 } from '@mui/material';
 import { FeedSearchField } from '../components/FeedSearchField';
+import { linkedFeedingEnabled } from '../services/linkedFeedingCommit';
 import { useAiRecordFormDraft } from '../ai/useAiRecordFormDraft';
 import { getAiRecordFormValues } from '../ai/recordFormDraft';
 import { AiRecordDraftNotice } from '../components/AiRecordDraftNotice';
@@ -37,6 +38,9 @@ export function FeedingForm() {
   }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [showReference, setShowReference] = useState(false);
+  const simpleEntry = linkedFeedingEnabled();
+  const referenceVisible = !simpleEntry || showReference || Boolean(form.unitPrice || form.totalPrice);
 
   function updateField<K extends keyof FeedingInput>(key: K, value: FeedingInput[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -123,7 +127,7 @@ export function FeedingForm() {
       <AiRecordDraftNotice draft={aiDraft.draft} />
 
       <Alert severity="info">
-        給与日、対象、飼料名、給与量を中心に入力します。給与量・単価・金額は数字だけで入力してください。
+        {simpleEntry ? '給与日・対象・飼料・給与量を記録してください。在庫の使用金額は在庫記録から計算されます。' : '給与日、対象、飼料名、給与量を中心に入力します。給与量・単価・金額は数字だけで入力してください。'}
       </Alert>
 
       {error && <Alert severity="error">{error}</Alert>}
@@ -203,9 +207,17 @@ export function FeedingForm() {
                   />
                 </Grid>
 
+                {simpleEntry && !referenceVisible && (
+                  <Grid item xs={12}>
+                    <Button type="button" variant="text" onClick={() => setShowReference(true)}>参考金額を入力する（任意）</Button>
+                  </Grid>
+                )}
+                {referenceVisible && (
+                  <>
+                    {simpleEntry && <Grid item xs={12}><Typography variant="body2" color="text.secondary">参考金額は別途記録する見積りです。在庫から計算する使用金額とは別のものです。</Typography></Grid>}
                 <Grid item xs={12} md={4}>
                   <TextField
-                    label="単価"
+                    label={simpleEntry ? "参考単価（任意）" : "単価"}
                     placeholder="例：80"
                     value={form.unitPrice}
                     onChange={(e) => updateField('unitPrice', e.target.value)}
@@ -215,7 +227,7 @@ export function FeedingForm() {
 
                 <Grid item xs={12} md={4}>
                   <TextField
-                    label="金額"
+                    label={simpleEntry ? "参考金額（任意）" : "金額"}
                     placeholder="例：9600"
                     value={form.totalPrice}
                     onChange={(e) => updateField('totalPrice', e.target.value)}
@@ -230,6 +242,9 @@ export function FeedingForm() {
                       計算した金額を入力する
                     </Button>
                   </Grid>
+                )}
+
+                  </>
                 )}
 
                 <Grid item xs={12}>
