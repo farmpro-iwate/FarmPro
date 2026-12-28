@@ -97,7 +97,7 @@ if(!farmerReady){
   const masters=await listSyncedMasterRecords(),snapshot=await getFeedingPairSnapshot();
   if(masters.some(r=>r.id!==masterId&&r.name===name)||snapshot.inventory.some(r=>r.id!==id&&r.id!==outId&&r.feedName===name))
     throw new Error('FARMER_WORKFLOW_FIXTURE_COLLISION');
-  if(!masters.some(r=>r.id===masterId))await syncMasterRecord(masterId,{id:masterId,category:'feed',name,active:true,createdAt:now,updatedAt:now},{createOnly:true});
+  if(!masters.some(r=>r.id===masterId))await syncMasterRecord(masterId,{id:masterId,category:'feed',name,active:true,createdAt:now,updatedAt:now,cloudUpdatedAt:now},{createOnly:true});
   const receipt={id,feedName:name,transactionDate:'2026-12-01',transactionType:'入庫',quantity:'10',unit:'kg',bagWeightKg:'',totalWeightKg:'',unitPrice:'110',totalPrice:'1100',taxRate:'10',taxExcludedPrice:'1000',taxAmount:'100',sourceType:'purchased',supplier:'架空仕入先',memo:'実機試験・数量と購入金額を訂正',createdAt:now,updatedAt:now};
   if(!snapshot.inventory.some(r=>r.id===id))await syncFeedInventory(id,receipt,{ifNoneMatch:'*'});
   const existing=snapshot.inventory.find(r=>r.id===outId),existingF=snapshot.feedings.find(r=>r.id===feedingId);
