@@ -165,6 +165,10 @@ function replayMovingAverageCost(
     }
 
     if (row.transactionType === '入庫') {
+      // Quantity is a fact even when the purchase price is unknown. A blank
+      // price is not a free purchase, and must not dilute the moving average.
+      if(!issue && ![row.taxExcludedPrice,row.totalPrice,row.unitPrice].some(v=>
+        typeof v==='string' && v.trim()!=='' && Number.isFinite(Number(v)) && Number(v)>=0))issue='cost-balance';
       const purchaseValue = recordPurchaseValue(row, normalized.quantity);
       quantityOnHand += normalized.quantity;
       inventoryValue += purchaseValue;

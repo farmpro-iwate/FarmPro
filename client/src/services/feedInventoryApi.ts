@@ -711,6 +711,10 @@ export async function createFeedInventory(
     };
     requireOwner();
   }
+  // QR retries retain their existing idempotent path; this covers new ordinary receipts.
+  const automatic = operationId ? undefined : await prepareAutomaticReceiptRecovery(undefined,input);
+  const assertOwner = () => { requireOwner?.(); automatic?.requireOwner(); };
+  assertOwner();
   const now = new Date().toISOString();
   const id = operationId ? 'qr-' + operationId : createLocalRecordId();
   const initial: SyncedFeedInventoryRecord = {
@@ -721,7 +725,7 @@ export async function createFeedInventory(
   if (operationId) {
     if (!expectedOwner || !/^[a-f0-9]{32}$/.test(operationId)) throw new Error('QR登録情報が不正です。');
     const database=await openFarmProDatabase();
-    requireOwner?.();
+    assertOwner();
     saved=await new Promise<SyncedFeedInventoryRecord>((resolve,reject)=>{
       const transaction=database.transaction('feedInventory','readwrite'), store=transaction.objectStore('feedInventory');
       let failure:unknown, result=initial;
@@ -730,7 +734,7 @@ export async function createFeedInventory(
       const req=store.getAll() as IDBRequest<SyncedFeedInventoryRecord[]>;
       req.onsuccess=()=>{
         try {
-          requireOwner?.();
+          assertOwner();
           const receipt=req.result.find(r=>r.id===id);
           if (receipt) {
             if (receipt.deletedAt || receipt.feedName!==input.feedName || receipt.quantity!==input.quantity ||
@@ -751,7 +755,12 @@ export async function createFeedInventory(
 
   // An account change after the local save must leave this record pending in
   // its original farm instead of sending or acknowledging it for another one.
-  await syncFeedInventoryAfterLocalSave(saved, requireOwner);
+  await syncFeedInventoryAfterLocalSave(saved, assertOwner);
+  if(automatic){
+    try{await completeAutomaticReceiptRecovery(automatic,saved);}catch(error){
+      console.warn('使用金額の自動確認を保留しました。',error);
+    }
+  }
   return saved;
   });
 }
@@ -954,10 +963,10 @@ async function readRecoveryLedger(name:string,requireOwner:()=>void){
   requireOwner();return rows;
 }
 const receiptEvidence=['transactionDate','quantity','unit','bagWeightKg','totalWeightKg','unitPrice','totalPrice','taxExcludedPrice','taxAmount','taxRate','sourceType'] as const;
-async function prepareAutomaticReceiptRecovery(existing:SyncedFeedInventoryRecord,input:FeedInventoryInput){
-  if(existing.transactionType!=='入庫'||input.transactionType!=='入庫'||existing.feedName!==input.feedName||
+async function prepareAutomaticReceiptRecovery(existing:SyncedFeedInventoryRecord|undefined,input:FeedInventoryInput){
+  if(input.transactionType!=='入庫'||(existing&&(existing.transactionType!=='入庫'||existing.feedName!==input.feedName||
     feedCostQuantity(existing).costUnit!==feedCostQuantity(input).costUnit||
-    !receiptEvidence.some(k=>existing[k]!==input[k]))return;
+    !receiptEvidence.some(k=>existing[k]!==input[k]))))return;
   const identity=recoveryIdentity(),token=getAuthToken(),plan=getCurrentFarmProPlanId(),cloud=shouldUseCloudSync();
   const db=await openFarmProDatabase();
   const requireOwner=()=>{
@@ -965,14 +974,14 @@ async function prepareAutomaticReceiptRecovery(existing:SyncedFeedInventoryRecor
       throw new Error('農場またはログイン情報が変わりました。');
   };
   requireOwner();
-  const before=recoveryRows(await getAllRecords<SyncedFeedInventoryRecord>('feedInventory'),existing.feedName);
+  const before=recoveryRows(await getAllRecords<SyncedFeedInventoryRecord>('feedInventory'),input.feedName);
   requireOwner();
   const unit=feedCostQuantity(input).costUnit;
-  if(!before.some(r=>r.id===existing.id&&JSON.stringify(r)===JSON.stringify(existing)))return;
+  if(existing&&!before.some(r=>r.id===existing.id&&JSON.stringify(r)===JSON.stringify(existing)))return;
   const flagged=before.filter(r=>r.transactionType==='出庫'&&r.costing?.valuationIssue&&feedCostQuantity(r).costUnit===unit);
   if(!flagged.length||flagged.some(r=>input.transactionDate>=r.transactionDate))return;
   // Do not implicitly confirm an already recoverable ledger on an unrelated edit.
-  try{if(planFeedValuationRecovery(before,existing.feedName,unit).length)return;}catch{/* historical evidence was incomplete */}
+  try{if(planFeedValuationRecovery(before,input.feedName,unit).length)return;}catch{/* historical evidence was incomplete */}
   return {identity,token,plan,cloud,dbName:db.name,before,unit,requireOwner};
 }
 async function completeAutomaticReceiptRecovery(context:NonNullable<Awaited<ReturnType<typeof prepareAutomaticReceiptRecovery>>>,saved:SyncedFeedInventoryRecord){

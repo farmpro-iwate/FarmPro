@@ -158,3 +158,32 @@ describe('FeedInventoryEditForm', () => {
     expect(update).not.toHaveBeenCalled();
   });
 });
+
+describe('購入した合計金額を守る訂正',()=>{
+ afterEach(()=>{cleanup();vi.restoreAllMocks();});
+ it('納品書の合計が数量×単価と異なっても、メモだけの訂正で金額・税を変えない',async()=>{
+  vi.spyOn(inventoryApi,'getFeedInventory').mockResolvedValue({...baseRecord,totalPrice:'11001',taxExcludedPrice:'10001',taxAmount:'1000'} as any);
+  vi.spyOn(settingsApi,'getFarmSettings').mockResolvedValue({defaultTaxRate:'10'} as any);
+  const update=vi.spyOn(inventoryApi,'updateFeedInventory').mockResolvedValue({id:'fi1'} as any);
+  const user=userEvent.setup();
+  render(<MemoryRouter initialEntries={['/feed-inventory/fi1/edit']}><Routes><Route path="/feed-inventory/:id/edit" element={<FeedInventoryEditForm/>}/><Route path="/feed-inventory" element={<div/>}/></Routes></MemoryRouter>);
+  await screen.findByRole('heading',{name:'飼料在庫 編集'});
+  expect(screen.getByLabelText('金額（税込）')).toHaveValue('11001');
+  expect(screen.queryByLabelText('単価（税込）')).not.toBeInTheDocument();
+  await user.clear(screen.getByLabelText('メモ'));await user.type(screen.getByLabelText('メモ'),'備考のみ');
+  await user.click(screen.getByRole('button',{name:'更新'}));
+  expect(update).toHaveBeenCalledWith('fi1',expect.objectContaining({totalPrice:'11001',taxExcludedPrice:'10001',taxAmount:'1000',unitPrice:'1100',memo:'備考のみ'}));
+ });
+ it('金額を消したとき古い単価で補完せず、明示した0円と区別する',async()=>{
+  vi.spyOn(inventoryApi,'getFeedInventory').mockResolvedValue(baseRecord as any);
+  vi.spyOn(settingsApi,'getFarmSettings').mockResolvedValue({defaultTaxRate:'10'} as any);
+  const update=vi.spyOn(inventoryApi,'updateFeedInventory').mockResolvedValue({id:'fi1'} as any);
+  const user=userEvent.setup();
+  render(<MemoryRouter initialEntries={['/feed-inventory/fi1/edit']}><Routes><Route path="/feed-inventory/:id/edit" element={<FeedInventoryEditForm/>}/><Route path="/feed-inventory" element={<div/>}/></Routes></MemoryRouter>);
+  await screen.findByRole('heading',{name:'飼料在庫 編集'});
+  await user.clear(screen.getByLabelText('金額（税込）'));
+  expect(screen.getByLabelText('金額（税込）')).toHaveValue('');
+  await user.click(screen.getByRole('button',{name:'更新'}));
+  expect(update).toHaveBeenCalledWith('fi1',expect.objectContaining({unitPrice:'',totalPrice:'',taxExcludedPrice:'',taxAmount:''}));
+ });
+});

@@ -163,3 +163,19 @@ it('shows farmer-facing amounts for weight, roll and count stock without changin
   expect(screen.getAllByText('1,000円')).toHaveLength(3);
   expect(screen.queryByRole('button',{name:'使用金額を確認'})).not.toBeInTheDocument();
 });
+
+it('未入力の購入金額と明示0円を区別し、未解消の不足に金額確認ボタンを出さない',async()=>{
+ const base={...inventoryApi.emptyFeedInventoryInput,transactionDate:'2026-11-01',quantity:'10',
+  createdAt:'2026-11-01T00:00:00Z',updatedAt:'2026-11-01T00:00:00Z'};
+ vi.mocked(inventoryApi.getFeedInventoryList).mockResolvedValue([
+  {...base,id:'unknown',feedName:'金額不明',totalPrice:''},
+  {...base,id:'zero',feedName:'無料飼料',totalPrice:'0',taxExcludedPrice:'0'},
+  {...base,id:'short-in',feedName:'不足飼料',totalPrice:'1000'},
+  {...base,id:'short-out',feedName:'不足飼料',transactionDate:'2026-11-02',transactionType:'出庫',quantity:'12',
+    costing:{targetType:'farm',allocationMethod:'none',costUnit:'kg',usedQuantity:12,usedCost:0,averageUnitCost:0,valuationIssue:'stock-shortage',allocations:[],calculatedAt:'2026-11-02'}}
+ ]);
+ render(<MemoryRouter><FeedInventoryList/></MemoryRouter>);
+ expect(await screen.findByText('0円/kg')).toBeInTheDocument();
+ expect(screen.getAllByText('未確定').length).toBeGreaterThan(0);
+ expect(screen.queryByRole('button',{name:'使用金額を確認'})).not.toBeInTheDocument();
+});

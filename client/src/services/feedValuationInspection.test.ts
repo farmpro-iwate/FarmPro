@@ -47,3 +47,9 @@ test('explicit uncertainty remains visible even with positive stock',()=>{
   const rows=[opening,stock('02','出庫',3,0,{costing:{usedCost:0,valuationIssue:'sync-unconfirmed'} as FeedCostSourceRecord['costing']})];
   expect(inspect(rows)).toEqual({costUnit:'kg',quantityOnHand:7,inventoryValue:null,averageUnitCost:null,issue:'sync-unconfirmed'});
 });
+
+test('missing receipt price leaves quantity visible and monetary values unresolved; explicit zero is distinct',()=>{
+  const unknown=stock('02','入庫',10,0,{totalPrice:'',unitPrice:'',taxExcludedPrice:''});
+  expect(inspect([opening,unknown])).toEqual({costUnit:'kg',quantityOnHand:20,inventoryValue:null,averageUnitCost:null,issue:'cost-balance'});
+  expect(inspect([opening,{...unknown,totalPrice:'0'}])).toEqual({costUnit:'kg',quantityOnHand:20,inventoryValue:1000,averageUnitCost:50,issue:null});
+});

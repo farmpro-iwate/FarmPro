@@ -109,6 +109,34 @@ if(!farmerReady){
  });
  await fs.writeFile(farmerMarker,'ready');
 }
+// PR #1254: independent new-receipt scenarios; only synthetic data.
+const historicalMarker=path.join(root,'historical-receipt-v3-ready');
+const historicalReady=await fs.stat(historicalMarker).then(()=>true).catch(e=>{if(e.code==='ENOENT')return false;throw e;});
+if(!historicalReady){
+ process.env.FARMPRO_LINKED_FEEDING_CREATION='true';
+ const {syncFeedingPair,getFeedingPairSnapshot}=await import('./feedingPairSync');
+ await runWithFarm(fixture.farmId,async()=>{
+  const names=['追加入庫試験・過去の納品書','追加入庫試験・後日の納品書','追加入庫試験・価格不明'];
+  for(const [i,name] of names.entries()){
+   const now=new Date().toISOString(),key='fixture-historical-receipt-v3-'+i;
+   const id='feed-inventory:'+key,feedingId='feeding:'+key,outId='feed-inventory:feeding-inventory:'+key;
+   const masters=await listSyncedMasterRecords(),snapshot=await getFeedingPairSnapshot();
+   if(masters.some(r=>r.id!==key&&r.name===name)||snapshot.inventory.some(r=>r.id!==id&&r.id!==outId&&r.feedName===name))
+    throw new Error('HISTORICAL_RECEIPT_FIXTURE_COLLISION');
+   if(!masters.some(r=>r.id===key))await syncMasterRecord(key,{id:key,category:'feed',name,active:true,createdAt:now,updatedAt:now,cloudUpdatedAt:now},{createOnly:true});
+   const row={id,feedName:name,transactionDate:'2026-12-01',transactionType:'入庫',quantity:'10',unit:'kg',bagWeightKg:'',totalWeightKg:'',unitPrice:'100',totalPrice:'1000',taxRate:'0',taxExcludedPrice:'1000',taxAmount:'0',sourceType:'purchased',supplier:'架空仕入先',memo:'新規追加入庫試験',createdAt:now,updatedAt:now};
+   if(!snapshot.inventory.some(r=>r.id===id))await syncFeedInventory(id,row,{ifNoneMatch:'*'});
+   const existing=snapshot.inventory.find(r=>r.id===outId),existingF=snapshot.feedings.find(r=>r.id===feedingId);
+   if(Boolean(existing)!==Boolean(existingF))throw new Error('HISTORICAL_RECEIPT_FIXTURE_PAIR_MISMATCH');
+   if(!existing){
+    const pair=await syncFeedingPair({operation:'save',operationId:key+'-seed',feeding:{id:feedingId,feedingDate:'2026-12-02',feedName:name,amount:'12',unit:'kg',target:'架空牛群',purpose:'維持',createdAt:now,updatedAt:now},inventory:{id:outId},feedingRevision:null,inventoryRevision:null,expectedCost:{costUnit:'kg',usedQuantity:12,usedCost:0,averageUnitCost:0,valuationIssue:'stock-shortage'}});
+    if(pair.inventory.quantity!=='12'||pair.inventory.costing?.valuationIssue!=='stock-shortage')throw new Error('HISTORICAL_RECEIPT_FIXTURE_EXPECTATION_MISMATCH');
+   }
+  }
+ });
+ await fs.writeFile(historicalMarker,'ready');
+}
+console.log('HISTORICAL_RECEIPT_1254_FIXTURES_READY');
 if(!await authenticate(fixture.email,password))throw new Error('FEED_STOCKTAKE_FIXTURE_AUTH');
 process.env.FARMPRO_QR_PILOT_FARM_ID=fixture.farmId;
 process.env.FARMPRO_QR_PILOT_UNTIL=new Date(Date.now()+7*24*60*60*1000).toISOString();
