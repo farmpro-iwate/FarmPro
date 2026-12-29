@@ -248,12 +248,36 @@ export function clearAuthSession(): void {
   clearLocalAuthSession();
 }
 
-// Clear authentication immediately, but report whether notification
-// revocation was confirmed. Offline logout must still preserve local data.
+/** Capture the old token before local logout; never revoke a newer login. */
+async function stopLineBillingForLogout(token: string|null, user: AuthUser|null): Promise<boolean> {
+  if (!token || user?.loginMethod !== 'line' || user.role !== 'owner') return true;
+  try {
+    const availability = await fetch('/api/auth/line/billing/availability', {
+      cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(5000),
+    });
+    if (!availability.ok) return false;
+    const result = await availability.json() as {available?:boolean};
+    if (result.available === false) return true;
+    if (result.available !== true) return false;
+    const response = await fetch('/api/auth/line/billing/logout', {
+      method:'POST', cache:'no-store', credentials:'same-origin', keepalive:true,
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'{}',
+      signal:AbortSignal.timeout(5000),
+    });
+    // A revoked or expired token cannot continue this flow.
+    return response.status===401 || (response.ok && (await response.json()).revoked===true);
+  } catch { return false; }
+}
+
+// Clear authentication immediately, but report whether revocations were
+// confirmed. Offline logout still preserves local data.
 export async function logout(): Promise<boolean> {
-  const stopping = stopDevicePushSubscription(getAuthToken());
+  const token=getAuthToken();
+  const stopping = stopDevicePushSubscription(token);
+  const billing = stopLineBillingForLogout(token,getStoredAuthUser());
   clearLocalAuthSession();
-  return (await stopping).stopped;
+  const [push,billingStopped]=await Promise.all([stopping,billing]);
+  return push.stopped && billingStopped;
 }
 
 export function getAuthToken(): string | null {
@@ -327,4 +351,5 @@ export async function refreshAuthUserForSync(signal?: AbortSignal): Promise<Auth
   }
   return storeUser({ ...current, plan: result.user.plan });
 }
+
 

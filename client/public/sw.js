@@ -57,6 +57,10 @@ self.addEventListener('push', (event) => {
           typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding) ||
           payload.deliveryBinding !== binding) return;
     } catch { return; }
+    // Provider TTL is the primary expiry; also reject delayed daily alerts
+    // at display time. Legacy/test payloads do not contain expiresAt.
+    if (payload.expiresAt !== undefined &&
+        (!Number.isFinite(payload.expiresAt) || Date.now() >= payload.expiresAt)) return;
     await self.registration.showNotification(title, options);
   })());
 });

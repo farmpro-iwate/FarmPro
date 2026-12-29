@@ -19,6 +19,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { FarmProPlanId } from '../plans/policy';
+import {useLineBillingAvailability} from '../services/lineBillingAvailability';
 import { getAuthToken, getStoredAuthUser } from '../services/authClient';
 
 type PaidPlanId = Exclude<FarmProPlanId, 'free'>;
@@ -90,6 +91,7 @@ export function PaidPlanApplicationPage() {
   const [bankSubmitting, setBankSubmitting] = useState(false);
   const [bankMessage, setBankMessage] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
   const authUser = getStoredAuthUser();
+  const lineBillingPreview = useLineBillingAvailability(Boolean(authUser?.loginMethod === 'line' && authUser.role === 'owner' && authUser.active));
   const canUseLegacyBilling = Boolean(authUser && authUser.loginMethod !== 'line' && typeof authUser.email === 'string' && authUser.email.trim());
 
   useEffect(() => {
@@ -302,6 +304,9 @@ export function PaidPlanApplicationPage() {
                 {authUser && !canUseLegacyBilling && (
                   <Alert severity="info">LINE登録の有料プラン申込みは準備中です。現在はFreeをご利用ください。</Alert>
                 )}
+                {lineBillingPreview && (
+                  <Button component={RouterLink} to="/account/line-billing" variant="outlined" fullWidth>本人確認・請求先メール確認（試験）</Button>
+                )}
                 {isCard ? (
                   <Button component="a" href={canProceed ? cardPaymentUrl : undefined} target={canProceed ? '_blank' : undefined} rel={canProceed ? 'noopener noreferrer' : undefined} variant="contained" size="large" disabled={!canProceed} fullWidth>Stripeでカード払いへ進む</Button>
                 ) : (
@@ -323,3 +328,4 @@ export function PaidPlanApplicationPage() {
 }
 
 export default PaidPlanApplicationPage;
+

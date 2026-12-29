@@ -162,6 +162,29 @@ describe('飼料原価から販売利益・月別収支までの連動', () => {
     expect(monthly.totals.salesProductionCostNeedsReview).toBe(true);
   });
 
+  it('同時出庫で在庫不足になった場合は既存記録を保持し、新規販売原価・月別利益を確定しない', async () => {
+    const input = {transactionDate:'2026-09-10',feedName:'不足試験',transactionType:'出庫',quantity:'7',unit:'kg',bagWeightKg:'',totalWeightKg:'',unitPrice:'',totalPrice:'',supplier:'',memo:''};
+    stores.feedInventory.push({...input,id:'opening',transactionDate:'2026-09-01',transactionType:'入庫',quantity:'10',totalPrice:'1000'});
+    const target={animalType:'calf' as const,animalId:'calf-1',earTag:'1001',animalName:'試験牛',weight:1};
+    const first=await buildFeedCostingSnapshot(input,'individual',target);
+    const second=await buildFeedCostingSnapshot(input,'individual',target);
+    expect(first.usedCost).toBe(700);
+    expect(second.valuationIssue).toBeUndefined();
+    stores.feedInventory.push({...input,id:'first',costing:first},{...input,id:'second',costing:second});
+    stores.calves.push({id:'calf-1',calfNumber:'1001',name:'試験牛',birthday:'2026-01-01'});
+    const sale={id:'shortage-sale',targetType:'子牛',targetNumber:'1001',calfId:'calf-1',salePrice:'100000',saleDate:'2026-09-20',status:'販売済み'} as any;
+    stores.sales.push(sale);
+    vi.mocked(saveSaleCostFields).mockClear();
+    const before=JSON.stringify(stores);
+    await expect(getAnimalFeedCostTotal('calf','calf-1')).rejects.toThrow('飼料原価が未確定');
+    expect(await getOrCreateSaleCostSnapshot(sale)).toBeNull();
+    const monthly=await getMonthlyBalance();
+    expect(monthly.totals.salesProductionCostNeedsReview).toBe(true);
+    expect(monthly.totals.salesProfitNeedsReview).toBe(true);
+    expect(saveSaleCostFields).not.toHaveBeenCalled();
+    expect(JSON.stringify(stores)).toBe(before);
+  });
+
   it('旧確定原価があり内訳だけ未確認の場合も、原価を維持して販売価格訂正後の利益を更新する', async () => {
     stores.calves.push({ id: 1, calfNumber: '1001', name: 'テスト子牛', birthday: '2026-01-01' });
     stores.feedInventory.push({

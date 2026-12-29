@@ -297,7 +297,9 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     assert.equal(await phone.getByLabel('飼料名',{exact:true}).inputValue(),feedName);
     assert.ok(await phone.getByLabel('飼料名',{exact:true}).isDisabled());
     await phone.getByLabel(/数量/).fill('10');
-    await phone.getByLabel(/単価（税込）/).fill('100');
+    // The farmer-facing form starts with the receipt total; unit-price entry is optional.
+    assert.equal(await phone.getByLabel('単価（税込）',{exact:true}).count(),0);
+    await phone.getByLabel('金額（税込）',{exact:true}).fill('1000');
     await phone.getByRole('checkbox',{name:'経費にも登録する'}).uncheck();
     await phone.getByRole('button',{name:'入庫のみ登録',exact:true}).click();
     await phone.waitForURL(origin+'/qr-management/scan',{timeout:30000});
@@ -305,6 +307,7 @@ export async function runFeedQrBrowserSmoke({origin,sandbox,account,deniedAccoun
     await phone.getByRole('button',{name:'同じ飼料をもう一度読み取る',exact:true}).waitFor({state:'visible'});
     const inbound=(await waitStock(sandbox,1))[0];
     assert.equal(inbound.feedName,feedName);assert.equal(inbound.transactionType,'入庫');assert.equal(String(inbound.quantity),'10');
+    assert.equal(String(inbound.totalPrice),'1000','receipt total is synchronized unchanged');
     await navigate(phone,url);
     await phone.getByText('10kg',{exact:true}).waitFor({state:'visible'});
     await phone.getByRole('button',{name:'使用・出庫する',exact:true}).click();

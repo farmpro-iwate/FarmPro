@@ -4,8 +4,8 @@ import {useSearchParams} from 'react-router-dom';
 import {getStoredAuthUser} from '../services/authClient';
 import {startLineBillingVerification,sendLineBillingEmail,verifyLineBillingEmail} from '../services/lineBillingVerificationApi';
 
-// Unmounted until the dedicated callback, logout and isolated acceptance
-// are connected. This page does not start a subscription or collect payment.
+// Reachable only through the isolated preview availability gate.
+// This page does not start a subscription or collect payment.
 type Step='reauth'|'email'|'code'|'complete';
 export default function LineBillingVerificationPage(){
  const [params]=useSearchParams();

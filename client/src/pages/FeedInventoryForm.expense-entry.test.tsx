@@ -42,7 +42,7 @@ function fillPurchase() {
   fireEvent.change(screen.getByLabelText('飼料名'), { target: { value: '検証用配合飼料' } });
   fireEvent.change(screen.getByLabelText('仕入先'), { target: { value: '検証用飼料店' } });
   fireEvent.change(screen.getByLabelText(/数量/), { target: { value: '2' } });
-  fireEvent.change(screen.getByLabelText(/単価（税込）/), { target: { value: '1100' } });
+  fireEvent.change(screen.getByLabelText(/金額（税込）/), { target: { value: '2200' } });
   fireEvent.change(screen.getByLabelText('メモ'), { target: { value: '検証用メモ' } });
 }
 function deferred<T>() {
@@ -240,4 +240,15 @@ describe('飼料在庫の新規登録で支払いもまとめて登録する', (
       expect(screen.queryByText('支払い・経費')).not.toBeInTheDocument();
     }
   });
+});
+
+it('購入金額が不明でも数量だけ保存し、未入力をゼロ円の経費にしない',async()=>{
+ const user=userEvent.setup();mount();fillPurchase();
+ fireEvent.change(screen.getByLabelText('金額（税込）'),{target:{value:''}});
+ expect(screen.getByRole('checkbox',{name:'経費にも登録する'})).toBeChecked();
+ await user.click(screen.getByRole('button',{name:'入庫のみ登録'}));
+ await screen.findByText('飼料一覧に移動');
+ expect(inventoryApi.createFeedInventory).toHaveBeenCalledWith(expect.objectContaining({quantity:'2',unitPrice:'',totalPrice:'',taxExcludedPrice:''}));
+ expect(paymentApi.prepareFeedPurchaseExpense).not.toHaveBeenCalled();
+ expect(paymentApi.createFeedPurchaseExpense).not.toHaveBeenCalled();
 });

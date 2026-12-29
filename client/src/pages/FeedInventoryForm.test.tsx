@@ -46,7 +46,7 @@ describe('FeedInventoryForm', () => {
     render(<MemoryRouter initialEntries={['/feed-inventory/new?source=inventory-card&feedName=試験飼料&unit=kg&bagWeightKg=20']}><FeedInventoryForm /></MemoryRouter>);
     expect(screen.getByLabelText('飼料名')).toHaveValue('試験飼料');
     expect(screen.getByLabelText('飼料名')).toBeDisabled();
-    expect(screen.getByRole('combobox',{name:'区分'})).toHaveAttribute('aria-disabled','true');
+    expect(screen.queryByRole('combobox',{name:'区分'})).not.toBeInTheDocument();
     await user.click(screen.getByRole('combobox',{name:'単位'}));
     expect(screen.queryByRole('option',{name:'ロール'})).not.toBeInTheDocument();
     await user.click(screen.getByRole('option',{name:'袋'}));
@@ -116,6 +116,8 @@ describe('FeedInventoryForm', () => {
     await user.type(screen.getByLabelText(/入出庫日/), '2026-09-29');
     await user.type(screen.getByLabelText('飼料名'), '配合飼料');
     await user.type(screen.getByLabelText(/数量/), '10');
+    expect(screen.queryByLabelText(/単価（税込）/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button',{name:'単価から計算する（任意）'}));
     await user.type(screen.getByLabelText(/単価（税込）/), '1100');
 
     expect(screen.getByLabelText(/金額（税込）/)).toHaveValue('11000');

@@ -5,8 +5,8 @@ import {
 } from '../lineBillingVerification';
 import type { LineLoginConfig } from '../lineLoginOAuth';
 
-// Deliberately not mounted by app.ts. No production signup, payment or mail
-// configuration is consulted. The HTTP adapter is a separately testable boundary.
+// Mounted only by the dedicated isolated billing preview gate.
+// The adapter never starts a contract or payment.
 const ROUTE = '/api/auth/line/billing';
 const COOKIE = '__Secure-farmpro-line-billing';
 const COOKIE_OPTIONS = { secure: true, httpOnly: true, sameSite: 'lax' as const, path: ROUTE };

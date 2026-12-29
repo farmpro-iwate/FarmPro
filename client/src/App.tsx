@@ -21,6 +21,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { LogoutPage } from './pages/LogoutPage';
+import { LineBillingPreviewRoute } from './pages/LineBillingPreviewRoute';
 import { PaidPlanApplicationPage } from './pages/PaidPlanApplicationPage';
 import { OperatorQrBankTransfersPage } from './pages/OperatorQrBankTransfersPage';
 import { OperatorBankTransfersPage } from './pages/OperatorBankTransfersPage';
@@ -154,6 +155,7 @@ export default function App() {
       <Route path="/terms" element={<AppLayout><TermsPage /></AppLayout>} />
       <Route path="/privacy" element={<AppLayout><PrivacyPage /></AppLayout>} />
       <Route path="/commerce" element={<AppLayout><CommercePage /></AppLayout>} />
+      <Route path="/account/line-billing" element={<RequireRegistration><AppLayout><LineBillingPreviewRoute /></AppLayout></RequireRegistration>} />
       <Route path="/paid-plan" element={<RequireRegistration><AppLayout><PaidPlanApplicationPage /></AppLayout></RequireRegistration>} />
       <Route path="/operator/qr-bank-transfers" element={<RequireRegistration><AppLayout><OperatorQrBankTransfersPage /></AppLayout></RequireRegistration>} />
       <Route path="/operator/bank-transfers" element={<RequireRegistration><AppLayout><OperatorBankTransfersPage /></AppLayout></RequireRegistration>} />
@@ -271,6 +273,7 @@ export default function App() {
     </Routes>
   );
 }
+
 
 
 

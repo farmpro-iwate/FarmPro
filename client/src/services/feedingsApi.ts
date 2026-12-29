@@ -9,7 +9,7 @@ import { getCurrentFarmProPlanId } from '../plans/current-plan';
 import { getFarmProPlan } from '../plans/policy';
 import { getAuthToken } from './authClient';
 import { linkedFeedingEnabled, isManagedLinkedFeeding, linkedFeedingOwner, isLinkedFreeDelete, LINKED_FREE_DELETE_PREFIX, assertLinkedFeedingOwner, linkedFeedingRetryOrigin, sendLinkedFeedingCommit, applyLinkedFeedingCommit, receiveLinkedFeedings, type LinkedFeedingRequest, type LinkedFreeDelete } from './linkedFeedingCommit';
-import { calculateMovingAverageCost, feedCostQuantity, redistributeLinkedAllocation, type FeedCostingSnapshot } from './feedCostAllocation';
+import { outboundValuationBasis, feedCostQuantity, redistributeLinkedAllocation, type FeedCostingSnapshot } from './feedCostAllocation';
 import { syncLinkedFeedInventoryDeletion, syncLinkedFeedInventoryRecord } from './feedInventoryApi';
 
 export type FeedingUnit =
@@ -243,31 +243,24 @@ async function saveLocalFeedingWithInventory(
   const costRows = allInventoryRecords.filter(
     (item) => !linkedInventoryRecords.some((linked) => linked.id === item.id),
   );
-  const movingAverage = calculateMovingAverageCost(
-    costRows,
-    savedFeeding.feedName,
-    quantityInfo.costUnit,
-    savedFeeding.feedingDate,
-  );
-  const usedQuantity = Math.min(
-    Math.max(0, quantityInfo.quantity),
-    Math.max(0, movingAverage.quantityOnHand),
-  );
-  const usedCost = usedQuantity * movingAverage.averageUnitCost;
+  const basis = outboundValuationBasis(costRows,savedFeeding.feedName,quantityInfo.costUnit,savedFeeding.feedingDate,quantityInfo.quantity);
+  if(quantityInfo.quantity<=0){transaction.abort();throw new Error('給与量と袋重量を確認してください。');}
+  // Never clear an already stored uncertainty through a description-only edit.
+  if(existingInventory?.costing?.valuationIssue && !basis.valuationIssue){
+    Object.assign(basis,{valuationIssue:existingInventory.costing.valuationIssue,averageUnitCost:0,usedCost:0});
+  }
+  const {usedQuantity,usedCost,averageUnitCost}=basis;
   let costing: FeedCostingSnapshot = {
     targetType: 'farm',
     allocationMethod: 'none',
-    costUnit: quantityInfo.costUnit,
-    averageUnitCost: movingAverage.averageUnitCost,
-    usedQuantity,
-    usedCost,
+    ...basis,
     allocations: [],
     calculatedAt: now,
   };
 
   if ((paired || managed) && existingInventory?.costing && (existingInventory.costing.allocations?.length || existingInventory.costing.actualIntake)) {
     const old=existingInventory.costing;
-    const changed=old.costUnit!==costing.costUnit || Math.abs(old.usedQuantity-costing.usedQuantity)>0.000001 ||
+    const changed=old.valuationIssue!==costing.valuationIssue || old.costUnit!==costing.costUnit || Math.abs(old.usedQuantity-costing.usedQuantity)>0.000001 ||
         Math.abs(old.usedCost-costing.usedCost)>0.000001 || Math.abs(old.averageUnitCost-costing.averageUnitCost)>0.000001 ||
         existingInventory.quantity!==savedFeeding.amount;
     if(existingInventory.feedName!==savedFeeding.feedName || existingInventory.unit!==savedFeeding.unit ||
@@ -290,7 +283,7 @@ async function saveLocalFeedingWithInventory(
     unit: savedFeeding.unit,
     bagWeightKg,
     totalWeightKg,
-    unitPrice: movingAverage.averageUnitCost > 0 ? String(movingAverage.averageUnitCost) : '',
+    unitPrice: averageUnitCost > 0 ? String(averageUnitCost) : '',
     totalPrice: usedCost > 0 ? String(usedCost) : '',
     supplier: '',
     memo: inventoryMemo(savedFeeding),
@@ -324,7 +317,7 @@ async function saveLocalFeedingWithInventory(
       feedingRevision: existingFeeding?.cloudUpdatedAt ?? null,
       inventoryRevision: existingInventory?.cloudUpdatedAt ?? null,
       ...(allocationConfirmation?{allocationAdjustment:'preserve-ratio' as const}:{}),
-      expectedCost: { usedQuantity, usedCost, costUnit: quantityInfo.costUnit, averageUnitCost: movingAverage.averageUnitCost },
+      expectedCost: basis,
     };
     inventoryRecord.pairOperation = savedFeeding.pairPending.operationId;
     inventoryRecord.pairFeedingId = id;

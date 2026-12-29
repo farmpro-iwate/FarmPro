@@ -6,6 +6,9 @@ import { runQrLegacyPromotionRepair } from './qrLegacyPromotionRepair';
 import { stripePortalRouter } from './routes/stripePortal';
 import { qrCardTestWebhook, qrCardLiveWebhook } from './routes/qrCardTest';
 import { reconcileQrCardRenewals } from './qrStripeCardTest';
+import { readLineBillingPreviewConfig } from './lineBillingPreviewConfig';
+import { createLineBillingVerificationRouter } from './routes/lineBillingVerification';
+import { sendLineBillingVerificationEmail } from './emailSender';
 import { lineSessionRouter } from './routes/lineSession';
 import { linePreviewSignupRouter } from './routes/linePreviewSignup';
 import { linePreviewSignupPageRouter } from './routes/linePreviewSignupPage';
@@ -104,6 +107,19 @@ app.post('/api/stripe/qr-test-webhook', express.raw({type:'application/json',lim
 app.post('/api/stripe/qr-live-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardLiveWebhook);
 // Independent opt-in analytics endpoints; default disabled, not part of farm/sync writes.
 app.use('/api/usage-analytics', usageAnalyticsRouter);
+const billingPreview = readLineBillingPreviewConfig();
+app.get('/api/auth/line/billing/availability', (_req,res) => {
+  res.set('Cache-Control','no-store').json({available: Boolean(billingPreview)});
+});
+if (billingPreview) {
+  app.use('/api/auth/line/billing', createLineBillingVerificationRouter({
+    origin: billingPreview.origin, config: billingPreview.config,
+    sendCode: async (email,code) => {
+      if (email !== billingPreview.recipient) throw new Error('LINE_BILLING_TEST_RECIPIENT_REQUIRED');
+      await sendLineBillingVerificationEmail(email,code);
+    },
+  }));
+}
 app.use(express.json({ limit: '20mb' }));
 
 app.get('/api/health', (_req, res) => {
@@ -264,5 +280,6 @@ app.listen(port, () => {
   }, 5 * 60 * 1000);
   pushTimer.unref();
 });
+
 
 

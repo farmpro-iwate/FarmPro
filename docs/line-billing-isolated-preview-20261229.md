@@ -1,0 +1,7 @@
+# LINE billing isolated acceptance
+
+Production remains disabled. This change brings the draft branch forward to release commit a7852bcea0f11800c109ce44c1e0893784dc818c without altering the release ref.
+
+Only a dedicated free Render service named `farmpro-line-billing-test-*` can mount the verification adapter. Required settings (names only): `FARMPRO_LINE_BILLING_PREVIEW=true`, `FARMPRO_LINE_FULL_APP_PREVIEW=true`, exact `FARMPRO_ALLOWED_ORIGIN` and `RENDER_EXTERNAL_URL`, `FARMPRO_DATA_DIR=/tmp/farmpro-line-billing-preview`, `LINE_LOGIN_CALLBACK_URL` (ordinary sign-in callback) and `LINE_BILLING_CALLBACK_URL` (same-origin `/api/auth/line/billing/callback`), isolated LINE channel credentials, independent auth secret, mail credentials and `FARMPRO_LINE_BILLING_TEST_EMAIL` (one approved test recipient). Never reuse production data, payment keys or auth secrets; do not print secrets. Configure both callback URLs in the test LINE channel before real acceptance. Actual test email delivery and device/LINE acceptance still pending. Existing payment guards remain in place; server-authoritative verified payment linkage is not implemented and cannot be treated as approved for production.
+
+Coverage: configuration fails closed, client availability fails closed, explicit logout revokes captured LINE billing session while clearing local login immediately, email login remains unchanged, old payment guards still prevent payment by LINE users. Local: 3 config tests plus 15 client tests passed. Formal regression required on this merged draft head.

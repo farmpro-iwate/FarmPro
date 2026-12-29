@@ -19,7 +19,7 @@ export type LinkedFeedingRequest = {
   inventoryRevision: Revision;
   costing?: FeedCostingSnapshot;
   allocationAdjustment?: 'preserve-ratio';
-  expectedCost?: { usedQuantity:number; usedCost:number; costUnit:string; averageUnitCost:number };
+  expectedCost?: Pick<FeedCostingSnapshot,'usedQuantity'|'usedCost'|'costUnit'|'averageUnitCost'|'valuationIssue'>;
 };
 type PairResult = { feeding: LocalRow; inventory: LocalRow };
 type LocalPair = { feeding: LocalRow | undefined; inventory: LocalRow | undefined };
@@ -60,9 +60,9 @@ function validatePair(request: LinkedFeedingRequest, result: PairResult) {
       !result.feeding.cloudUpdatedAt || !Number.isFinite(Date.parse(result.feeding.cloudUpdatedAt)) ||
       !result.inventory.cloudUpdatedAt || !Number.isFinite(Date.parse(result.inventory.cloudUpdatedAt)))
     throw new Error('給与と在庫の同期結果を確認できません。');
-  if(request.operation==='reprice'){
+  if(request.operation==='reprice' || (request.operation==='save' && request.expectedCost)){
     const cost=result.inventory.costing as FeedCostingSnapshot|undefined,expected=request.expectedCost;
-    if(!cost||!expected||cost.costUnit!==expected.costUnit ||
+    if(!cost||!expected||cost.costUnit!==expected.costUnit || cost.valuationIssue!==expected.valuationIssue ||
       ![cost.usedQuantity,cost.usedCost,cost.averageUnitCost].every(Number.isFinite) ||
       Math.abs(cost.usedQuantity-expected.usedQuantity)>0.000001 ||
       Math.abs(cost.usedCost-expected.usedCost)>0.000001 ||
@@ -239,7 +239,7 @@ export async function allocateLinkedFeeding(owner:Owner, inventoryId:string, cos
       const feeding=rows[0];
       if(rows.length!==1||feeding.cloudSyncPending||feeding.pairPending||feeding.pairOperation!==inventory.pairOperation||!feeding.cloudUpdatedAt||!inventory.cloudUpdatedAt)throw new Error('給与・在庫の同期状況を確認してください。');
       const base=inventory.costing as FeedCostingSnapshot|undefined;
-      if(!base||['usedQuantity','usedCost','averageUnitCost','costUnit'].some(k=>base[k as keyof FeedCostingSnapshot]!==costing[k as keyof FeedCostingSnapshot]))throw new Error('元の出庫原価と一致しません。');
+      if(!base||['usedQuantity','usedCost','averageUnitCost','costUnit','valuationIssue'].some(k=>base[k as keyof FeedCostingSnapshot]!==costing[k as keyof FeedCostingSnapshot]))throw new Error('元の出庫原価と一致しません。');
       const origin=linkedFeedingRetryOrigin(owner,true);
       if(!origin)throw new Error('端末の保存状態を確認してください。');
       const request:LinkedFeedingRequest={operationId:crypto.randomUUID(),operation:'allocate',feeding:{id:String(inventory.pairFeedingId),amount:feeding.amount,unit:feeding.unit,feedName:feeding.feedName,feedingDate:feeding.feedingDate},inventory:{id:inventory.syncRecordId||'feed-inventory:'+inventory.id},feedingRevision:feeding.cloudUpdatedAt,inventoryRevision:inventory.cloudUpdatedAt,costing};
