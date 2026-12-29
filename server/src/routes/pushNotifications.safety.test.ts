@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import express from 'express';
 import type { Server } from 'node:http';
 import { runWithFarm } from '../farmContext';
-import { dailyPushExpiry, dailyPushTTL, getSubscribedFarmIds, pushNotificationsRouter, sendPushToFarm } from './pushNotifications';
+import { dailyPushExpiry, dailyPushTTL, getSubscribedFarmIds, pushNotificationsRouter, pushDeliveryReceiptRouter, sendPushToFarm } from './pushNotifications';
 import { collectFarmAlerts, jstPushDate, runAutomaticPushAlertCheck } from '../automaticPushAlerts';
 
 const previousRoot = process.env.FARMPRO_DATA_DIR;
@@ -48,6 +48,7 @@ let server: Server;
 let origin: string;
 before(async () => {
   const app = express();
+  app.use('/receipt', express.json({ limit: '1kb' }), pushDeliveryReceiptRouter);
   app.use(express.json());
   app.use('/push', (req, res, next) => {
     // Fixture authentication only. The router must independently check live
@@ -365,4 +366,44 @@ test('Daily receipts distinguish expired, rejected, rate limited and accepted; d
   assert(!raw.includes('fcm.googleapis.com'));
   assert(!raw.includes(standard.farmId));
   assert(!raw.includes(standard.id));
+});
+
+
+test('Automatic delivery has high priority, a one-use worker receipt, and a bounded diagnostic history', async () => {
+  const yesterday = jstPushDate(new Date(morning.getTime() - 86400000)).date;
+  const oldKey = 'b'.repeat(64);
+  await save('push-daily-attempts.json', { date: yesterday, keys: [oldKey], outcomes: {
+    [oldKey]: { status: 'provider_accepted', at: yesterday + 'T00:00:00Z', receiptHash: 'c'.repeat(64) },
+  } });
+  await saveSubscriptions([subscription(standard, 's')]);
+  let token = '';
+  const report = (t: string, status: string) => fetch(origin + '/receipt', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: t, status }),
+  });
+  await sendPushToFarm(standard.farmId, payload, { transport: async (_item, raw, _ttl, urgency) => {
+    assert.equal(JSON.parse(raw).receiptToken, undefined);
+    assert.equal(urgency, 'normal');
+  } });
+  await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport: async (_item, raw, _ttl, urgency) => {
+    assert.equal(urgency, 'high');
+    token = JSON.parse(raw).receiptToken;
+    assert.match(token, /^[a-f0-9]{64}$/);
+    assert.equal((await report(token, 'shown')).status, 204); // response may precede provider result
+  } });
+  const file = path.join(root, 'push-daily-attempts.json');
+  const original = await fs.readFile(file, 'utf8');
+  assert(!original.includes(token));
+  const state = JSON.parse(original);
+  const row = Object.values(state.outcomes)[0] as any;
+  assert.equal(row.status, 'provider_accepted');
+  assert.equal(row.worker.status, 'shown');
+  assert.equal(state.history[0].date, yesterday);
+  assert.equal(state.history[0].outcomes[oldKey].receiptHash, undefined);
+  assert.equal((await report(token, 'show_failed')).status, 204);
+  assert.equal((await report('a'.repeat(64), 'shown')).status, 204);
+  assert.equal((await report(token, 'arbitrary')).status, 400);
+  assert.equal(await fs.readFile(file, 'utf8'), original);
+  let deliveries = 0;
+  await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport: async () => { deliveries += 1; } });
+  assert.equal(deliveries, 0);
 });

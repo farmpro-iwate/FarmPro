@@ -47,21 +47,39 @@ self.addEventListener('push', (event) => {
   };
 
   event.waitUntil((async () => {
+    const report = async (status) => {
+      // The receipt contains no alert details, endpoint, account or farm ID.
+      if (typeof payload.receiptToken !== 'string' || !/^[a-f0-9]{64}$/.test(payload.receiptToken)) return;
+      try {
+        // Do not delay the visible notification; report only after the decision.
+        await fetch('/api/push-delivery-receipt', {
+          method: 'POST', credentials: 'omit',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: payload.receiptToken, status }),
+        });
+      } catch { /* An unreachable receipt endpoint must not break notifications. */ }
+    };
     // Offline logout/explicit stop disables the visible FarmPro message even
     // if the push provider has a queued delivery. Never show farm details
     // for missing, invalid or unreadable opt-in state.
     try {
       const control = await (await caches.open(PUSH_CONTROL_CACHE)).match(PUSH_CONTROL_PATH);
       const binding = control?.headers.get('X-FarmPro-Push-Binding');
-      if (control?.headers.get('X-FarmPro-Push') !== 'on' ||
-          typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding) ||
-          payload.deliveryBinding !== binding) return;
-    } catch { return; }
+      // Explicit stop and missing opt-in remain silent, including diagnostics.
+      if (control?.headers.get('X-FarmPro-Push') !== 'on') return;
+      if (typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding) ||
+          payload.deliveryBinding !== binding) { await report('binding_mismatch'); return; }
+    } catch { await report('control_unavailable'); return; }
     // Provider TTL is the primary expiry; also reject delayed daily alerts
     // at display time. Legacy/test payloads do not contain expiresAt.
     if (payload.expiresAt !== undefined &&
-        (!Number.isFinite(payload.expiresAt) || Date.now() >= payload.expiresAt)) return;
-    await self.registration.showNotification(title, options);
+        (!Number.isFinite(payload.expiresAt) || Date.now() >= payload.expiresAt)) { await report('expired'); return; }
+    try {
+      await self.registration.showNotification(title, options);
+    } catch {
+      await report('show_failed'); return;
+    }
+    await report('shown');
   })());
 });
 
@@ -123,4 +141,5 @@ self.addEventListener('fetch', (event) => {
     }),
   );
 });
+
 
