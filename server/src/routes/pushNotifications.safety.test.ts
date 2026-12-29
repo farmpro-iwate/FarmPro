@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import express from 'express';
 import type { Server } from 'node:http';
 import { runWithFarm } from '../farmContext';
-import { getSubscribedFarmIds, pushNotificationsRouter, sendPushToFarm } from './pushNotifications';
+import { dailyPushExpiry, dailyPushTTL, getSubscribedFarmIds, pushNotificationsRouter, sendPushToFarm } from './pushNotifications';
 import { collectFarmAlerts, jstPushDate, runAutomaticPushAlertCheck } from '../automaticPushAlerts';
 
 const previousRoot = process.env.FARMPRO_DATA_DIR;
@@ -151,6 +151,8 @@ test('Daily device reservation survives repeated and concurrent checks; retry on
   assert.equal(attempts.get(endpoint('uncertain')), 1);
   const state = JSON.parse(await fs.readFile(path.join(root, 'push-daily-attempts.json'), 'utf8'));
   assert.equal(state.keys.length, 3);
+  assert.deepEqual(Object.values(state.outcomes).map((x: any) => x.status).sort(), ['provider_accepted', 'provider_accepted', 'unknown']);
+  assert(Object.values(state.outcomes).every((x: any) => Number.isFinite(Date.parse(x.at))));
   assert(!JSON.stringify(state).includes('fcm.googleapis.com'));
 });
 
@@ -318,4 +320,49 @@ test('Legacy registrations remain intact and silent until a current-version per-
   assert.equal((await request(standard, '/unsubscribe', { endpoint: invalid.endpoint })).status, 200);
   assert.equal((await request(standard, '/unsubscribe', { endpoint: old.endpoint })).status, 200);
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')).subscriptions, [active]);
+});
+
+test('Daily notification TTL covers the remaining JST day; test notification keeps one hour', async () => {
+  assert.equal(dailyPushTTL('2026-12-27', Date.parse('2026-12-27T06:00:00+09:00')), 64800);
+  assert.equal(dailyPushTTL('2026-12-27', Date.parse('2026-12-27T06:03:40+09:00')), 64580);
+  assert.equal(dailyPushTTL('2026-12-27', Date.parse('2026-12-27T23:59:59+09:00')), 1);
+  assert.equal(dailyPushTTL('2026-12-27', Date.parse('2026-12-28T00:00:00+09:00')), 0);
+  await saveSubscriptions([subscription(standard, 's')]);
+  const observed: number[] = [];
+  await sendPushToFarm(standard.farmId, payload, { transport: async (_item, raw, ttl) => {
+    assert.equal(JSON.parse(raw).expiresAt, undefined);
+    observed.push(ttl);
+  } });
+  assert.deepEqual(observed, [3600]);
+  const before = dailyPushTTL(day);
+  if (before > 1) {
+    await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport: async (_item, raw, ttl) => {
+      assert.equal(JSON.parse(raw).expiresAt, dailyPushExpiry(day));
+      assert(ttl <= before && ttl >= before - 2);
+      observed.push(ttl);
+    } });
+    assert.equal(observed.length, 2);
+  }
+  await sendPushToFarm(standard.farmId, payload, {
+    deliveryDate: '2000-01-01', transport: async () => assert.fail('past day must never dispatch'),
+  });
+});
+
+test('Daily receipts distinguish expired, rejected, rate limited and accepted; do not contain raw endpoints', async () => {
+  await saveSubscriptions(['expired', 'rejected', 'rate', 'ok'].map(id => subscription(standard, id)));
+  const result = await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport: async item => {
+    if (item.endpoint === endpoint('expired')) throw { statusCode: 410 };
+    if (item.endpoint === endpoint('rejected')) throw { statusCode: 403 };
+    if (item.endpoint === endpoint('rate')) throw { statusCode: 429 };
+  } });
+  assert.equal(result.sent, 1);
+  assert.equal(result.pending, true);
+  const raw = await fs.readFile(path.join(root, 'push-daily-attempts.json'), 'utf8');
+  const state = JSON.parse(raw);
+  assert.equal(state.keys.length, 3);
+  assert.deepEqual(Object.values(state.outcomes).map((x: any) => x.status).sort(),
+    ['expired_subscription', 'provider_accepted', 'provider_rejected', 'rate_limited']);
+  assert(!raw.includes('fcm.googleapis.com'));
+  assert(!raw.includes(standard.farmId));
+  assert(!raw.includes(standard.id));
 });

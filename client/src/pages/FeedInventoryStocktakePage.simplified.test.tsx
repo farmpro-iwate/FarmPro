@@ -1,0 +1,30 @@
+import {cleanup,render,screen,waitFor} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {afterEach,expect,it,vi} from 'vitest';
+import {MemoryRouter} from 'react-router-dom';
+import {FeedInventoryStocktakePage} from './FeedInventoryStocktakePage';
+import * as inventory from '../services/feedInventoryApi';
+import * as costing from '../services/feedCostingSnapshot';
+
+vi.mock('../services/useFeedQrAccess',()=>({useFeedQrAccess:()=>({available:false})}));
+afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it('差を使用と明示し、単一牛群にまとめて入力できる。確認前には書き込まない',async()=>{
+ const row={id:'fixture',feedName:'架空飼料',transactionType:'入庫',transactionDate:'2020-01-01',quantity:'100',unit:'kg',unitPrice:'100',totalPrice:'10000',bagWeightKg:'',totalWeightKg:'',supplier:'',memo:'',createdAt:'2020-01-01',updatedAt:'2020-01-01'};
+ vi.spyOn(inventory,'getFeedInventoryList').mockResolvedValue([row]);
+ const commit=vi.spyOn(inventory,'commitStocktake').mockResolvedValue(undefined);
+ vi.spyOn(costing,'buildFeedCostingSnapshot').mockResolvedValue({targetType:'breedingCattleGroup',allocationMethod:'equal',costUnit:'kg',usedQuantity:20,averageUnitCost:100,usedCost:2000,allocations:[],calculatedAt:'2020-01-01'});
+ const user=userEvent.setup();
+ render(<MemoryRouter initialEntries={['/feed-inventory/stocktake?source=inventory-card&feedName=架空飼料&unit=kg']}><FeedInventoryStocktakePage/></MemoryRouter>);
+ const actual=await screen.findByRole('spinbutton',{name:'月末実在庫（kg）'});
+ await waitFor(()=>expect(actual).toBeEnabled());await user.type(actual,'80');
+ const save=screen.getByRole('button',{name:'棚卸を確定'});
+ expect(save).toBeDisabled();
+ await user.click(screen.getByRole('button',{name:/差のすべてを使った/}));
+ expect(save).toBeDisabled();
+ await user.click(screen.getByRole('button',{name:'すべて繁殖牛群'}));
+ expect(screen.getByRole('spinbutton',{name:'繁殖牛群（kg）'})).toHaveValue(20);
+ expect(save).toBeEnabled();expect(commit).not.toHaveBeenCalled();
+ await user.click(save);
+ await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1));
+ expect(commit.mock.calls[0][0]).toMatchObject({feedName:'架空飼料',actual:80,rows:[{quantity:'20',transactionType:'出庫',costing:{targetType:'breedingCattleGroup'}}]});
+});

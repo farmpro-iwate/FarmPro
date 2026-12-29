@@ -66,6 +66,22 @@ describe('飼料給与・経費の登録から一覧反映まで', () => {
     expect(screen.getAllByText(/960円/).length).toBeGreaterThan(0);
   });
 
+  it('給与一覧は未入力を0円にせず、入力した参考金額と明示的な0円を区別する', async () => {
+    const base={feedingDate:'2026-09-23',target:'繁殖牛群',feedName:'試験飼料',amount:'12',
+      unit:'kg',unitPrice:'',totalPrice:'',purpose:'繁殖',memo:''};
+    await createFeeding(base);
+    render(<MemoryRouter><FeedingList/></MemoryRouter>);
+    expect((await screen.findAllByText('参考金額：未入力')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('金額 0円')).not.toBeInTheDocument();
+    cleanup();
+    await createFeeding({...base,unitPrice:'0',totalPrice:'0'});
+    await createFeeding({...base,unitPrice:'80',totalPrice:'960'});
+    render(<MemoryRouter><FeedingList/></MemoryRouter>);
+    expect((await screen.findAllByText('参考金額：入力済み 960円（2/3件）')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('0円').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('未入力').length).toBeGreaterThan(0);
+  });
+
   it('保存した経費を経費管理の一覧と集計へ表示する', async () => {
     await createExpense({
       paymentDate: '2026-09-23',

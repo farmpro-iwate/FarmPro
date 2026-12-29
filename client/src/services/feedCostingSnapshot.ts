@@ -1,6 +1,6 @@
 import {
   allocateByWeight,
-  calculateMovingAverageCost,
+  outboundValuationBasis,
   defaultCalfAgeWeightSettings,
   feedCostQuantity,
   type FeedAllocationMethod,
@@ -42,20 +42,11 @@ export async function buildFeedCostingSnapshot(
   let incomplete='';
   const rows = await getFeedInventoryList(message=>{incomplete=message;});
   if((linkedFeedingEnabled()||rows.some(isManagedLinkedFeeding))&&incomplete)throw new Error(incomplete);
-  const movingAverage = calculateMovingAverageCost(
-    rows,
-    input.feedName,
-    normalizedUsage.costUnit,
-    input.transactionDate,
-  );
-
-  // FarmPro allows outbound records even when stock is zero or insufficient.
-  // When a moving-average cost is available, apply it to the full outbound quantity.
-  // If no cost can be calculated, keep the outbound record with zero cost so field work
-  // is not blocked; a later stock correction can be handled separately.
-  const usedQuantity = normalizedUsage.quantity;
-  const averageUnitCost = movingAverage.averageUnitCost > 0 ? movingAverage.averageUnitCost : 0;
-  const usedCost = usedQuantity * averageUnitCost;
+  const basis=outboundValuationBasis(rows,input.feedName,normalizedUsage.costUnit,input.transactionDate,normalizedUsage.quantity);
+  const usedQuantity=basis.usedQuantity;
+  const valuationIssue=incomplete ? 'sync-unconfirmed' as const : basis.valuationIssue;
+  const averageUnitCost=valuationIssue ? 0 : basis.averageUnitCost;
+  const usedCost=usedQuantity*averageUnitCost;
   const allocationMethod = allocationMethodForTarget(targetType);
 
   let allocations: FeedCostAllocationItem[] = [];
@@ -85,10 +76,11 @@ export async function buildFeedCostingSnapshot(
   return {
     targetType,
     allocationMethod,
-    costUnit: movingAverage.costUnit,
+    costUnit: basis.costUnit,
     averageUnitCost,
     usedQuantity,
     usedCost,
+    ...(valuationIssue ? { valuationIssue } : {}),
     allocations,
     ageWeightSettings: targetType === 'calfGroup' ? { ...defaultCalfAgeWeightSettings } : undefined,
     calculatedAt: new Date().toISOString(),
