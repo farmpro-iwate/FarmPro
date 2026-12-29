@@ -33,3 +33,7 @@ https://developers.line.biz/en/reference/line-login/#verify-id-token
 
 ## 12/29 — HTTP受付アダプター
 専用HTTPS callback、Secure/HttpOnly/SameSite=Lax cookie、同一OriginとBearerのPOST必須、no-store/no-referrer、入力スキーマと汎用エラー、専用注入メール送信、メール失敗時の請求先セッション失効、logout APIを実装。架空provider・mail adapterのHTTP 5試験合格。app.tsにはまだmountしない。実画面・クライアントログアウト連携、通常ログインの失効、実LINE専用callback設定、専用メール配信と決済は未接続。本番の既存停止ガードを維持する。
+
+
+## 12/29 — クライアント画面と通信部品
+LINE専用の本人確認・請求先メール画面（未ルーティング）と同一origin/BearerのAPI、callback先制限、セッション切替中の応答拒否、確認メール失敗表示、ログアウト用失効要求部品を追加。新規7試験合格。実際のアプリルートとlogoutへの接続、専用provider/mailの設定、決済拘束、隔離環境の一連実機試験が残る。本番公開しない。
