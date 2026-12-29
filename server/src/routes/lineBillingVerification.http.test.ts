@@ -6,7 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import { once } from 'node:events';
 import { createToken, type AuthUser } from '../authStore';
-import { createLineBillingVerificationRouter } from './lineBillingVerification';
+import { createLineBillingVerificationRouter, lineBillingCallbackDiagnostic } from './lineBillingVerification';
 const origin='https://line-isolated.example';
 const prefix='/api/auth/line/billing';
 const config={clientId:'fake-line',clientSecret:'fake-secret',redirectUri:origin+prefix+'/callback'};
@@ -119,3 +119,10 @@ test('payment HTTP endpoints require fresh confirmed browser and same session; n
  assert.equal((await call('/payment/test',{cookie:c.cookie,body:choice})).status,401);
  assert.deepEqual(JSON.parse(await fs.readFile(path.join(root,'users.json'),'utf8')),users);
 },true));
+
+test('callback diagnostics allow only fixed failure categories and redact arbitrary provider data',()=>{
+ assert.equal(lineBillingCallbackDiagnostic(new Error('LINE_REAUTHENTICATION_NOT_FRESH')),'LINE_REAUTHENTICATION_NOT_FRESH');
+ assert.equal(lineBillingCallbackDiagnostic(new Error('BILLING_CALLBACK_COOKIE_MISSING')),'BILLING_CALLBACK_COOKIE_MISSING');
+ for(const e of [new Error('provider response: private@example.test fake-code'),new Error('LINE_UNEXPECTED_SECRET'),{message:'LINE_TOKEN_EXCHANGE_FAILED'},null])
+   assert.equal(lineBillingCallbackDiagnostic(e),'UNCLASSIFIED');
+});
