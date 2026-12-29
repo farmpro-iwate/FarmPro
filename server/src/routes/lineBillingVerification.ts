@@ -40,6 +40,16 @@ function safeFailure(res: Response, cause: unknown) {
     return error(res,400,'入力内容または本人確認の状態を確認してください。');
   return error(res,503,'現在、確認処理を完了できません。時間をおいてお試しください。');
 }
+const BILLING_CALLBACK_DIAGNOSTICS = new Set([
+  'BILLING_CALLBACK_PROVIDER_ERROR','BILLING_CALLBACK_STATE_INVALID','BILLING_CALLBACK_CODE_INVALID','BILLING_CALLBACK_COOKIE_MISSING',
+  'BILLING_REAUTH_INVALID','BILLING_OWNER_UNAVAILABLE','LINE_TOKEN_EXCHANGE_FAILED','LINE_ID_TOKEN_MISSING',
+  'LINE_ID_TOKEN_INVALID','LINE_ID_TOKEN_CLAIMS_INVALID','LINE_REAUTHENTICATION_NOT_FRESH','LINE_INVALID_PKCE',
+  'BILLING_STORE_INVALID','WITHDRAWAL_STORAGE_UNAVAILABLE',
+]);
+export function lineBillingCallbackDiagnostic(cause: unknown): string {
+  const code=cause instanceof Error?cause.message:'';
+  return BILLING_CALLBACK_DIAGNOSTICS.has(code)?code:'UNCLASSIFIED';
+}
 type Options = {
   origin: string;
   config: LineLoginConfig;
@@ -76,11 +86,18 @@ export function createLineBillingVerificationRouter(options: Options) {
     const destination=options.origin+'/account/line-billing';
     const state=req.query.state,code=req.query.code,secret=cookie(req);
     try{
-      if(!hex(state)||typeof code!=='string'||!code||code.length>2048||!secret||req.query.error!==undefined)throw new Error();
+      if(req.query.error!==undefined)throw new Error('BILLING_CALLBACK_PROVIDER_ERROR');
+      if(!hex(state))throw new Error('BILLING_CALLBACK_STATE_INVALID');
+      if(typeof code!=='string'||!code||code.length>2048)throw new Error('BILLING_CALLBACK_CODE_INVALID');
+      if(!secret)throw new Error('BILLING_CALLBACK_COOKIE_MISSING');
       await completeLineBillingReauthentication(options.config,state,secret,code);
       res.cookie(COOKIE,secret,{...COOKIE_OPTIONS,maxAge:COOKIE_AGE});
       res.redirect(303,destination+'?reauth=ok');
-    }catch{
+    }catch(cause){
+      // Preview-only allowlisted diagnostics; never include provider responses, URLs,
+      // identifiers, cookies, authorization codes, tokens or arbitrary error messages.
+      if(process.env.FARMPRO_LINE_BILLING_PREVIEW==='true')
+        console.warn('LINE billing reauthentication failed',{code:lineBillingCallbackDiagnostic(cause)});
       res.clearCookie(COOKIE,COOKIE_OPTIONS);
       res.redirect(303,destination+'?reauth=failed');
     }
