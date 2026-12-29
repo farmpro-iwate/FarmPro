@@ -50,3 +50,27 @@ for (let i = 0; i < fixtures.length; i++) {
 }
 console.log('PUSH_DEVICE_SANDBOX_READY: 2 synthetic farms; no live billing credentials; expected schedules 1 and 2');
 await import('./app');
+
+// Acceptance-only observability. No endpoints, keys, tokens, identifiers, or
+// notification content enter Render logs. Report aggregate status on changes.
+let previousDiagnostic = '';
+const diagnosticTimer = setInterval(async () => {
+  try {
+    const data = JSON.parse(await fs.readFile(path.join(root, 'push-daily-attempts.json'), 'utf8'));
+    const providers: Record<string, number> = Object.create(null);
+    const workers: Record<string, number> = Object.create(null);
+    for (const row of Object.values(data.outcomes || {}) as Array<{ status?: string; worker?: {status?: string} }>) {
+      const provider = ['reserved','provider_accepted','expired_subscription','rate_limited','provider_rejected','unknown'].includes(row.status || '') ? row.status! : 'unknown';
+      const worker = ['shown','expired','binding_mismatch','control_unavailable','show_failed'].includes(row.worker?.status || '') ? row.worker!.status! : 'not_reported';
+      providers[provider] = (providers[provider] || 0) + 1;
+      workers[worker] = (workers[worker] || 0) + 1;
+    }
+    if (typeof data.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.date)) return;
+    const diagnostic = JSON.stringify({ date: data.date, providers, workers });
+    if (diagnostic !== previousDiagnostic) {
+      previousDiagnostic = diagnostic;
+      console.log('PUSH_DEVICE_DIAGNOSTIC:', diagnostic);
+    }
+  } catch { /* No daily attempt yet; never log raw file or error details. */ }
+}, 10000);
+diagnosticTimer.unref();

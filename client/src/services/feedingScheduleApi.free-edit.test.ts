@@ -279,10 +279,11 @@ describe('additional existing-record writers', () => {
   it.each(['single legacy costing', 'list legacy costing', 'tax cost reconciliation'] as const)(
     'does not clear existing Free receive protection during %s', async operation => {
       const fixture = serve(inventory);
-      if (operation === 'tax cost reconciliation') {
-        await createFeedInventory(withUnknown({ ...inventoryInput, transactionDate: '2026-10-30',
-          transactionType: '入庫', quantity: '10', totalPrice: '110', taxExcludedPrice: '100' }));
-      }
+      // Legacy normalization is a valid-cost workflow. Supply a real opening
+      // ledger instead of implicitly treating a negative balance as valid.
+      await createFeedInventory(withUnknown({ ...inventoryInput, transactionDate: '2026-10-30',
+        transactionType: '入庫', quantity: '10', totalPrice: '110',
+        taxExcludedPrice: operation === 'tax cost reconciliation' ? '100' : '' }));
       const { id } = await createFeedInventory(withUnknown({ ...inventoryInput,
         costing: costing(operation === 'tax cost reconciliation' ? 'individual' : 'manual') }));
       const saved = (await read(inventory, id))!;
@@ -308,10 +309,11 @@ describe.each(['single legacy costing', 'list legacy costing', 'tax cost reconci
   'paid reads with unconverted %s', operation => {
     async function original() {
       const fixture = serve(inventory);
-      if (operation === 'tax cost reconciliation') {
-        await createFeedInventory(withUnknown({ ...inventoryInput, transactionDate: '2026-10-30',
-          transactionType: '入庫', quantity: '10', totalPrice: '110', taxExcludedPrice: '100' }));
-      }
+      // Legacy normalization is a valid-cost workflow. Supply a real opening
+      // ledger instead of implicitly treating a negative balance as valid.
+      await createFeedInventory(withUnknown({ ...inventoryInput, transactionDate: '2026-10-30',
+        transactionType: '入庫', quantity: '10', totalPrice: '110',
+        taxExcludedPrice: operation === 'tax cost reconciliation' ? '100' : '' }));
       const { id } = await createFeedInventory(withUnknown({ ...inventoryInput,
         costing: costing(operation === 'tax cost reconciliation' ? 'individual' : 'manual') }));
       return { fixture, id: String(id), saved: (await read(inventory, id))! };
@@ -363,3 +365,26 @@ describe.each(['single legacy costing', 'list legacy costing', 'tax cost reconci
     });
   },
 );
+
+
+describe('legacy costing when the physical ledger is short', () => {
+  it.each(['free','standard'] as const)('preserves the original costing on both single and list reads (%s)', async plan => {
+    const fixture=serve(inventory);
+    const {id}=await createFeedInventory(withUnknown({...inventoryInput,costing:costing('manual')}));
+    const saved=(await read(inventory,id))!;
+    if(plan==='free'){
+      context.plan='free';vi.setSystemTime(new Date(freeTime));
+      await updateFeedInventory(String(id),{...inventoryInput,memo:'Free C'});
+    }
+    const before=JSON.stringify(await getAllRecords('feedInventory'));
+    const remote=JSON.stringify([...fixture.remote.values()]);
+    fixture.calls=[];vi.setSystemTime(new Date(freeTime));
+    const single=await getFeedInventory(String(id));
+    expect(single.costing).toEqual(saved.costing);
+    await getFeedInventoryList();
+    expect(JSON.stringify(await getAllRecords('feedInventory'))).toBe(before);
+    expect(JSON.stringify([...fixture.remote.values()])).toBe(remote);
+    expect(mutations(fixture)).toEqual([]);
+    expect((await read(inventory,id))!.cloudSyncPending).toBe(plan==='free');
+  });
+});

@@ -34,11 +34,14 @@ import {
   feedInventoryTransactionTypeOptions,
   feedInventoryUnitOptions,
   getFeedInventoryList,
-  updateFeedInventoryCosting
+  updateFeedInventoryCosting,
+  previewFeedValuationRecovery, confirmFeedValuationRecovery
 } from '../services/feedInventoryApi';
 import {
   allocateByWeight,
-  calculateMovingAverageCost,
+  inspectFeedInventoryValuation,
+  planFeedValuationRecovery,
+  feedInventoryUncertainNames,
   calfAgeWeight,
   defaultCalfAgeWeightSettings,
   type CalfAgeWeightSettings,
@@ -98,19 +101,24 @@ function roundedAllocationDraft(
 }
 
 function inventoryCost(rows: FeedInventoryRecord[], feedName: string, costUnit: string) {
-  return calculateMovingAverageCost(rows, feedName, costUnit, '9999-12-31');
+  return inspectFeedInventoryValuation(rows, feedName, costUnit, '9999-12-31');
 }
 
-function averageCostLabel(amount: number, unit: string) {
-  if (!Number.isFinite(amount) || amount <= 0) return '-';
+function averageCostLabel(amount: number | null, unit: string, quantityOnHand:number) {
+  if (amount === null) return '未確定';
+  if (!Number.isFinite(amount) || amount < 0 || quantityOnHand<=0) return '-';
   return `${Math.round(amount).toLocaleString('ja-JP')}円/${unit}`;
 }
 
-function inventoryValueLabel(amount: number) {
-  if (!Number.isFinite(amount) || amount <= 0) return '-';
+function inventoryValueLabel(amount: number | null) {
+  if (amount === null) return '未確定';
+  if (!Number.isFinite(amount) || amount < 0) return '-';
   return `${Math.round(amount).toLocaleString('ja-JP')}円`;
 }
 
+function outboundCostUncertain(row: FeedInventoryRecord, uncertain: Set<string>) {
+  return row.transactionType === '出庫' && (Boolean(row.costing?.valuationIssue) || uncertain.has(row.feedName.trim()));
+}
 function yen(valueText: string) {
   const n = Number(valueText);
   if (Number.isNaN(n) || valueText === '') return '-';
@@ -157,9 +165,9 @@ function todayText() {
   return `${y}${m}${d}`;
 }
 
-function downloadFeedInventoryCsv(rows: FeedInventoryRecord[]) {
+function downloadFeedInventoryCsv(rows: FeedInventoryRecord[], uncertain: Set<string>) {
   const headers = ['入出庫日', '飼料名', '区分', '数量', '単位', '1袋重量kg', '合計重量kg', '単価', '金額', '仕入先', 'メモ', '作成日時', '更新日時'];
-  const body = rows.map((row) => [row.transactionDate, row.feedName, row.transactionType, row.quantity, row.unit, row.bagWeightKg, row.totalWeightKg, row.unitPrice, row.totalPrice, row.supplier, row.memo, row.createdAt, row.updatedAt]);
+  const body = rows.map((row) => [row.transactionDate, row.feedName, row.transactionType, row.quantity, row.unit, row.bagWeightKg, row.totalWeightKg, outboundCostUncertain(row, uncertain) ? '未確定' : row.unitPrice, outboundCostUncertain(row, uncertain) ? '未確定' : row.totalPrice, row.supplier, row.memo, row.createdAt, row.updatedAt]);
   const lines = [headers.map(csvEscape).join(','), ...body.map((line) => line.map((item) => csvEscape(rawValue(item))).join(','))];
   const csv = '\ufeff' + lines.join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -206,6 +214,10 @@ export function FeedInventoryList() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [recoveryPreview,setRecoveryPreview]=useState<Awaited<ReturnType<typeof previewFeedValuationRecovery>>|null>(null);
+  const [recoveryBusy,setRecoveryBusy]=useState(false);
+  const recoveryBusyRef=useRef(false);
+  const [recoveryError,setRecoveryError]=useState('');
   const [correctionCard, setCorrectionCard] = useState<InventoryCardSelection | null>(null);
 
   async function loadInventory() {
@@ -239,7 +251,7 @@ export function FeedInventoryList() {
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === 'hidden' || loadingRequest.current ||
-          allocationRow || expenseRecord || deletingId || mobileMenuAnchor || correctionCard) return;
+          allocationRow || expenseRecord || deletingId || mobileMenuAnchor || correctionCard || recoveryPreview || recoveryBusyRef.current) return;
       void loadInventory();
     };
     window.addEventListener('focus', refresh);
@@ -250,7 +262,7 @@ export function FeedInventoryList() {
       window.removeEventListener('online', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [allocationRow, expenseRecord, deletingId, mobileMenuAnchor, correctionCard]);
+  }, [allocationRow, expenseRecord, deletingId, mobileMenuAnchor, correctionCard, recoveryPreview]);
 
   useEffect(() => {
     if (!loading && hash === '#purchase-history') {
@@ -400,6 +412,7 @@ export function FeedInventoryList() {
 
   function clearFilters() { setKeyword(''); setTransactionTypeFilter(''); setUnitFilter(''); setStartDate(''); setEndDate(''); }
   const hasFilter = Boolean(keyword || transactionTypeFilter || unitFilter || startDate || endDate);
+  const uncertain = useMemo(() => feedInventoryUncertainNames(rows), [rows]);
   const filteredRows = useMemo(() => {
     const q = keyword.trim().toLowerCase();
     return rows
@@ -430,6 +443,27 @@ export function FeedInventoryList() {
   ).sort((a, b) => String(b.transactionDate || '').localeCompare(String(a.transactionDate || '')) ||
     String(b.createdAt || '').localeCompare(String(a.createdAt || ''))) : [], [rows, correctionCard]);
 
+  async function reviewValuation(card:InventoryCardSelection){
+    if(recoveryBusyRef.current)return;
+    recoveryBusyRef.current=true;setRecoveryBusy(true);setRecoveryError('');setError('');setSuccess('');
+    try{setRecoveryPreview(await previewFeedValuationRecovery(card.feedName,card.unit));}
+    catch{setRecoveryError('使用金額をまだ計算できません。過去の入庫日・数量・金額と同期を確認してください。');}
+    finally{recoveryBusyRef.current=false;setRecoveryBusy(false);}
+  }
+  async function applyValuation(){
+    if(!recoveryPreview||recoveryBusyRef.current)return;
+    recoveryBusyRef.current=true;setRecoveryBusy(true);setRecoveryError('');
+    try{await confirmFeedValuationRecovery(recoveryPreview);setRecoveryPreview(null);await loadInventory();setSuccess('確認した使用金額を更新しました。');}
+    catch(err){setRecoveryPreview(null);setRecoveryError(err instanceof Error?err.message:'使用金額の更新を確認できません。');}
+    finally{recoveryBusyRef.current=false;setRecoveryBusy(false);}
+  }
+  // Only offer the exceptional confirmation when a calculation is actually
+  // possible from the displayed ledger. An unresolved shortage or missing
+  // receipt is an instruction to correct facts, not another button to press.
+  function canReviewAmount(card:InventoryCardSelection){
+    if(receiveError||!rows.some(r=>r.feedName.trim()===card.feedName.trim()&&r.costing?.valuationIssue&&r.costing.costUnit===card.unit))return false;
+    try{return planFeedValuationRecovery(rows,card.feedName,card.unit).length>0;}catch{return false;}
+  }
   function cardActions(card: InventoryCardSelection) {
     const disabled = loading || Boolean(error) || !card.feedName.trim() || card.feedName === '名称未登録';
     const stocktakeParams = new URLSearchParams({ source: 'inventory-card', feedName: card.feedName, unit: card.unit });
@@ -442,6 +476,9 @@ export function FeedInventoryList() {
         onClick={() => setCorrectionCard(card)} sx={{ minHeight: 44 }}>修正</Button>
       <Button component={RouterLink} to={`/feed-inventory/stocktake?${stocktakeParams.toString()}`} disabled={disabled || Boolean(receiveError)}
         aria-label={`${card.feedName}（${card.unit}）の棚卸`} variant="outlined" fullWidth sx={{ minHeight: 44 }}>棚卸</Button>
+      {canReviewAmount(card) &&
+        <Button disabled={disabled||Boolean(receiveError)||recoveryBusy} onClick={()=>void reviewValuation(card)}
+          variant="outlined" sx={{gridColumn:'1 / -1',minHeight:44}}>使用金額を確認</Button>}
     </Box>;
   }
 
@@ -450,29 +487,12 @@ export function FeedInventoryList() {
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
         <Typography variant="h5" fontWeight={800} sx={{ flexGrow: 1 }}>飼料在庫管理</Typography>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-          <Button variant="outlined" onClick={() => setSearchOpen((v) => !v)}>{searchOpen ? '検索を閉じる' : hasFilter ? '検索・絞り込み中' : '検索・絞り込み'}</Button>
-          <Button variant="outlined" onClick={() => downloadFeedInventoryCsv(filteredRows)} disabled={filteredRows.length === 0}>CSV出力</Button>
-          <Button component="a" href="#purchase-history" variant="outlined">購入履歴・経費確認</Button>
           <Button component={RouterLink} to="/feed-inventory/new?source=feed-document" variant="outlined" sx={{ minHeight: 44 }}>納品書・請求書から入力</Button>
-          <Button component={RouterLink} to="/feed-inventory/new" variant="contained">新規登録</Button>
+          <Button component={RouterLink} to="/feed-inventory/new" variant="contained">入出庫を記録</Button>
         </Stack>
       </Stack>
 
-      {searchOpen && (
-        <Card><CardContent sx={{ py: 1.5 }}><Stack spacing={1}>
-          <Typography fontWeight={700} color="text.secondary">検索・絞り込み</Typography>
-          <Grid container spacing={1}>
-            <Grid item xs={12} md={6}><TextField label="キーワード検索" placeholder="日付、飼料名、区分、仕入先、メモなど" value={keyword} onChange={(e) => setKeyword(e.target.value)} fullWidth size="small" /></Grid>
-            <Grid item xs={12} md={3}><TextField select label="区分" value={transactionTypeFilter} onChange={(e) => setTransactionTypeFilter(e.target.value)} fullWidth size="small"><MenuItem value="">すべて</MenuItem>{feedInventoryTransactionTypeOptions.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
-            <Grid item xs={12} md={3}><TextField select label="単位" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)} fullWidth size="small"><MenuItem value="">すべて</MenuItem>{feedInventoryUnitOptions.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
-            <Grid item xs={12} md={3}><TextField label="開始日" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} /></Grid>
-            <Grid item xs={12} md={3}><TextField label="終了日" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} /></Grid>
-            <Grid item xs={12} md={6}><Stack direction="row" spacing={1} alignItems="center" sx={{ height: '100%' }}><Button variant="outlined" onClick={clearFilters} disabled={!hasFilter} size="small">条件クリア</Button>{hasFilter && <Typography color="text.secondary">条件あり：{filteredRows.length}件表示中</Typography>}</Stack></Grid>
-          </Grid>
-        </Stack></CardContent></Card>
-      )}
-
-      <Alert severity="info">各飼料カードから入庫・出庫・修正・棚卸ができます。「納品書・請求書から入力」で、写真・PDFから1品目ずつ確認して入庫できます。</Alert>
+      <Button component="a" href="#purchase-history" sx={{alignSelf:"flex-start"}}>入出庫履歴・経費確認へ</Button>
       {receiveError && <Alert severity="warning" action={<Button color="inherit" disabled={loading} onClick={() => void loadInventory()}>再確認</Button>}>{receiveError}</Alert>}
       {success && <Alert severity="success">{success}</Alert>}
 
@@ -499,6 +519,9 @@ export function FeedInventoryList() {
                 : null;
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label="kg換算" size="small" variant="outlined" /></Stack>
+                {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
+                  ? '過去に在庫が不足しています。入庫日・数量を確認してください。金額は未確定です。'
+                  : cost.issue === 'sync-unconfirmed' ? '同期を確認できていません。同期後に金額を確認してください。' : '入庫数量と金額の記録を確認してください。金額は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}>
                     <Typography variant="caption" color="text.secondary">現在在庫</Typography>
@@ -509,8 +532,8 @@ export function FeedInventoryList() {
                       </Typography>
                     )}
                   </Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均単価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit,cost.quantityOnHand)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫金額（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
                 {cardActions({ ...status, unit: 'kg' })}
               </Stack></CardContent></Card></Grid>;
@@ -519,10 +542,13 @@ export function FeedInventoryList() {
               const cost = inventoryCost(rows, status.feedName, 'ロール');
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label="ロール" size="small" variant="outlined" /></Stack>
+                {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
+                  ? '過去に在庫が不足しています。入庫日・数量を確認してください。金額は未確定です。'
+                  : cost.issue === 'sync-unconfirmed' ? '同期を確認できていません。同期後に金額を確認してください。' : '入庫数量と金額の記録を確認してください。金額は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">現在在庫</Typography><Typography fontWeight={900}>{status.quantity.toLocaleString('ja-JP')}ロール</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均単価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit,cost.quantityOnHand)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫金額（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
                 
                 {cardActions({ ...status, unit: 'ロール' })}
@@ -532,10 +558,13 @@ export function FeedInventoryList() {
               const cost = inventoryCost(rows, status.feedName, status.unit);
               return <Grid item xs={12} sm={6} md={4} key={status.key}><Card variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
                 <Stack direction="row" alignItems="center"><Typography fontWeight={900} sx={{ flexGrow: 1 }}>{status.feedName}</Typography><Chip label={status.unit} size="small" variant="outlined" /></Stack>
+                {cost.issue && <Alert severity="warning" sx={{ py: 0 }}>{cost.issue === 'stock-shortage'
+                  ? '過去に在庫が不足しています。入庫日・数量を確認してください。金額は未確定です。'
+                  : cost.issue === 'sync-unconfirmed' ? '同期を確認できていません。同期後に金額を確認してください。' : '入庫数量と金額の記録を確認してください。金額は未確定です。'}</Alert>}
                 <Grid container spacing={1}>
                   <Grid item xs={4}><Typography variant="caption" color="text.secondary">現在在庫</Typography><Typography fontWeight={900}>{status.quantity.toLocaleString('ja-JP')}{status.unit}</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均原価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit)}</Typography></Grid>
-                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫原価（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">平均単価（税抜）</Typography><Typography fontWeight={700}>{averageCostLabel(cost.averageUnitCost, cost.costUnit,cost.quantityOnHand)}</Typography></Grid>
+                  <Grid item xs={4}><Typography variant="caption" color="text.secondary">在庫金額（税抜）</Typography><Typography fontWeight={800}>{inventoryValueLabel(cost.inventoryValue)}</Typography></Grid>
                 </Grid>
                 
                 {cardActions(status)}
@@ -548,13 +577,31 @@ export function FeedInventoryList() {
       <Stack id="purchase-history" ref={purchaseHistoryRef} direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ scrollMarginTop: 96 }}>
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="h6" fontWeight={800}>入出庫履歴</Typography>
-          <Typography variant="body2" color="text.secondary">購入入庫の「︙」から経費を確認・登録できます。修正・削除も「︙」から行えます。</Typography>
+          <Typography variant="body2" color="text.secondary">「︙」から記録の修正・削除・購入経費の確認ができます。</Typography>
         </Box>
         <Box sx={{ minWidth: 90 }}>
           <Typography color="text.secondary" variant="body2">表示件数</Typography>
           <Typography fontWeight={800}>{filteredRows.length}件{hasFilter ? `／全${rows.length}件` : ''}</Typography>
         </Box>
       </Stack>
+
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+          <Button variant="outlined" onClick={() => setSearchOpen((v) => !v)}>{searchOpen ? '検索を閉じる' : hasFilter ? '検索・絞り込み中' : '検索・絞り込み'}</Button>
+          <Button variant="outlined" onClick={() => downloadFeedInventoryCsv(filteredRows, uncertain)} disabled={filteredRows.length === 0}>CSV出力</Button>
+      </Stack>
+      {searchOpen && (
+        <Card><CardContent sx={{ py: 1.5 }}><Stack spacing={1}>
+          <Typography fontWeight={700} color="text.secondary">検索・絞り込み</Typography>
+          <Grid container spacing={1}>
+            <Grid item xs={12} md={6}><TextField label="キーワード検索" placeholder="日付、飼料名、区分、仕入先、メモなど" value={keyword} onChange={(e) => setKeyword(e.target.value)} fullWidth size="small" /></Grid>
+            <Grid item xs={12} md={3}><TextField select label="区分" value={transactionTypeFilter} onChange={(e) => setTransactionTypeFilter(e.target.value)} fullWidth size="small"><MenuItem value="">すべて</MenuItem>{feedInventoryTransactionTypeOptions.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
+            <Grid item xs={12} md={3}><TextField select label="単位" value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)} fullWidth size="small"><MenuItem value="">すべて</MenuItem>{feedInventoryUnitOptions.map((item) => <MenuItem key={item} value={item}>{item}</MenuItem>)}</TextField></Grid>
+            <Grid item xs={12} md={3}><TextField label="開始日" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} /></Grid>
+            <Grid item xs={12} md={3}><TextField label="終了日" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} fullWidth size="small" InputLabelProps={{ shrink: true }} /></Grid>
+            <Grid item xs={12} md={6}><Stack direction="row" spacing={1} alignItems="center" sx={{ height: '100%' }}><Button variant="outlined" onClick={clearFilters} disabled={!hasFilter} size="small">条件クリア</Button>{hasFilter && <Typography color="text.secondary">条件あり：{filteredRows.length}件表示中</Typography>}</Stack></Grid>
+          </Grid>
+        </Stack></CardContent></Card>
+      )}
 
       {loading && <Typography>読み込み中...</Typography>}
       {error && <Alert severity="error">{error}</Alert>}
@@ -564,7 +611,7 @@ export function FeedInventoryList() {
         <Stack spacing={1.25} sx={{ display: { xs: 'flex', md: 'none' } }}>
           {filteredRows.map((row) => <Card key={row.id} variant="outlined"><CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}><Stack spacing={1.25}>
             <Stack direction="row" spacing={1} alignItems="flex-start"><Box sx={{ flexGrow: 1 }}><Typography fontWeight={800}>{value(row.feedName)}</Typography><Typography variant="body2" color="text.secondary">{value(row.transactionDate)}</Typography></Box><Chip size="small" color={transactionColor(row.transactionType) as any} label={value(row.transactionType)} /><IconButton size="small" aria-label="その他の操作" onClick={(event) => openMobileMenu(event.currentTarget, row)}><MoreVertIcon /></IconButton></Stack>
-            <Grid container spacing={1}><Grid item xs={6}><Typography variant="caption" color="text.secondary">数量</Typography><Typography fontWeight={700}>{inventoryQuantity(row)}</Typography></Grid><Grid item xs={6}><Typography variant="caption" color="text.secondary">金額</Typography><Typography fontWeight={700}>{yen(row.totalPrice)}</Typography></Grid><Grid item xs={6}><Typography variant="caption" color="text.secondary">単価</Typography><Typography>{yen(row.unitPrice)}</Typography></Grid><Grid item xs={6}><Typography variant="caption" color="text.secondary">入庫元</Typography><Typography>{row.transactionType === '入庫' && row.sourceType === 'homegrown' ? '自家製' : value(row.supplier)}</Typography></Grid></Grid>
+            <Grid container spacing={1}><Grid item xs={6}><Typography variant="caption" color="text.secondary">数量</Typography><Typography fontWeight={700}>{inventoryQuantity(row)}</Typography></Grid><Grid item xs={6}><Typography variant="caption" color="text.secondary">{row.transactionType==='出庫'?'使用金額（税抜）':row.transactionType==='入庫'&&row.sourceType!=='homegrown'?'購入金額（税込）':'金額'}</Typography><Typography fontWeight={700}>{outboundCostUncertain(row, uncertain) ? '未確定' : yen(row.totalPrice)}</Typography></Grid><Grid item xs={6}><Typography variant="caption" color="text.secondary">単価</Typography><Typography>{outboundCostUncertain(row, uncertain) ? '未確定' : yen(row.unitPrice)}</Typography></Grid><Grid item xs={6}><Typography variant="caption" color="text.secondary">入庫元</Typography><Typography>{row.transactionType === '入庫' && row.sourceType === 'homegrown' ? '自家製' : value(row.supplier)}</Typography></Grid></Grid>
             {row.memo && <Box sx={{ pt: 1, borderTop: 1, borderColor: 'divider' }}><Typography variant="caption" color="text.secondary">メモ</Typography><Typography sx={{ whiteSpace: 'pre-wrap' }}>{row.memo}</Typography></Box>}
             {canManageIndividualQuantity(row) && <Button variant="outlined" fullWidth onClick={() => openAllocation(row)}>個体別内訳</Button>}
           </Stack></CardContent></Card>)}
@@ -592,8 +639,8 @@ export function FeedInventoryList() {
             <TableCell><Typography fontWeight={800}>{value(row.feedName)}</Typography></TableCell>
             <TableCell sx={{ whiteSpace: 'nowrap' }}><Chip size="small" color={transactionColor(row.transactionType) as any} label={value(row.transactionType)} /></TableCell>
             <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{inventoryQuantity(row)}</TableCell>
-            <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{yen(row.unitPrice)}</TableCell>
-            <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{yen(row.totalPrice)}</TableCell>
+            <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{outboundCostUncertain(row, uncertain) ? '未確定' : yen(row.unitPrice)}</TableCell>
+            <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{outboundCostUncertain(row, uncertain) ? '未確定' : yen(row.totalPrice)}</TableCell>
             <TableCell>{row.transactionType === '入庫' && row.sourceType === 'homegrown' ? '自家製' : value(row.supplier)}</TableCell>
             <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
               <Stack direction="row" spacing={0.5} justifyContent="flex-end" alignItems="center">
@@ -607,6 +654,21 @@ export function FeedInventoryList() {
         </TableBody></Table></TableContainer></CardContent></Card>
       </>}
 
+      {recoveryError && <Alert severity="warning">{recoveryError}</Alert>}
+      <Dialog open={Boolean(recoveryPreview)} onClose={()=>{if(!recoveryBusy)setRecoveryPreview(null);}} fullWidth maxWidth="sm">
+        <DialogTitle>未確定の使用金額</DialogTitle>
+        <DialogContent>
+          <Alert severity="info">入出庫数量と確定済みの金額は変えません。入庫記録を確認できた出庫の金額だけを更新します。</Alert>
+          {recoveryPreview?.changes.map(change=>{
+            const row=recoveryPreview.localRows.find(r=>r.id===change.id||r.syncRecordId===change.id||'feed-inventory:'+r.id===change.id);
+            return <Box key={change.id} sx={{py:1}}>
+            <Typography>{row ? row.transactionDate+' 出庫 '+inventoryQuantity(row) : '対象出庫'}：{change.usedCost.toLocaleString('ja-JP',{maximumFractionDigits:2})}円</Typography>
+            <Typography color="text.secondary" variant="body2">平均単価 {change.averageUnitCost.toLocaleString('ja-JP',{maximumFractionDigits:2})}円/{recoveryPreview.unit}</Typography>
+          </Box>;})}
+        </DialogContent>
+        <DialogActions><Button disabled={recoveryBusy} onClick={()=>setRecoveryPreview(null)}>キャンセル</Button>
+          <Button disabled={recoveryBusy} variant="contained" onClick={()=>void applyValuation()}>金額を確定</Button></DialogActions>
+      </Dialog>
       <Dialog open={Boolean(correctionCard)} onClose={() => setCorrectionCard(null)} fullWidth maxWidth="sm">
         <DialogTitle>{correctionCard?.feedName}の記録を修正（{correctionCard?.unit === 'kg' ? 'kg・袋' : correctionCard?.unit}）</DialogTitle>
         <DialogContent dividers>
@@ -664,7 +726,7 @@ export function FeedInventoryList() {
                   <Grid container spacing={1} alignItems="center">
                     <Grid item xs={12} sm={4}><Typography fontWeight={800}>{item.animalName || '名称未登録'}</Typography><Typography variant="body2" color="text.secondary">耳標 {item.earTag || '-'}{item.animalType === 'calf' ? ` ／ ${ageDays}日齢` : ''}</Typography></Grid>
                     <Grid item xs={7} sm={4}><TextField label="給与量" value={raw} onChange={(e) => { setAllocationDraft((current) => ({ ...current, [item.animalId]: e.target.value })); setAllocationError(''); }} type="number" size="small" fullWidth inputProps={{ min: 0, step: 'any' }} InputProps={{ endAdornment: <Typography color="text.secondary">{allocationRow.costing?.costUnit}</Typography> }} /></Grid>
-                    <Grid item xs={5} sm={4}><Typography variant="body2" color="text.secondary">給与原価</Typography><Typography fontWeight={800}>{Math.round(cost).toLocaleString('ja-JP')}円</Typography></Grid>
+                    <Grid item xs={5} sm={4}><Typography variant="body2" color="text.secondary">給与飼料費</Typography><Typography fontWeight={800}>{outboundCostUncertain(allocationRow, uncertain) ? '未確定' : Math.round(cost).toLocaleString('ja-JP') + '円'}</Typography></Grid>
                   </Grid>
                 </Box>;
               })}

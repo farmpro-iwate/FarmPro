@@ -48,7 +48,7 @@ function quantityField(unit: string) {
 
 function calculateTaxBreakdown(totalPriceText: string, taxRate?: FarmTaxRate) {
   const totalPrice = Number(totalPriceText);
-  if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
+  if (!totalPriceText.trim() || !Number.isFinite(totalPrice) || totalPrice < 0) {
     return { taxExcludedPrice: '', taxAmount: '' };
   }
 
@@ -74,6 +74,8 @@ export function FeedInventoryEditForm() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [totalPriceEdited, setTotalPriceEdited] = useState(false);
+  const [showUnitPrice, setShowUnitPrice] = useState(false);
+  const [originalReceipt, setOriginalReceipt] = useState<FeedInventoryInput|null>(null);
 
   function updateField<K extends keyof FeedInventoryInput>(key: K, value: FeedInventoryInput[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -93,15 +95,19 @@ export function FeedInventoryEditForm() {
     if (isHomegrownInbound) {
       const productionCost = Number(effectiveTotalPrice);
       return {
-        taxExcludedPrice: Number.isFinite(productionCost) && productionCost > 0 ? String(Math.round(productionCost)) : '',
-        taxAmount: Number.isFinite(productionCost) && productionCost > 0 ? '0' : '',
+        taxExcludedPrice: effectiveTotalPrice.trim() && Number.isFinite(productionCost) && productionCost >= 0 ? String(Math.round(productionCost)) : '',
+        taxAmount: effectiveTotalPrice.trim() && Number.isFinite(productionCost) && productionCost >= 0 ? '0' : '',
       };
     }
     if (form.transactionType !== '入庫') {
       return { taxExcludedPrice: '', taxAmount: '' };
     }
+    if(originalReceipt?.transactionType==='入庫' && originalReceipt.sourceType===form.sourceType &&
+      originalReceipt.totalPrice===effectiveTotalPrice && originalReceipt.taxRate===form.taxRate &&
+      originalReceipt.taxExcludedPrice?.trim() && originalReceipt.taxAmount?.trim())
+      return {taxExcludedPrice:originalReceipt.taxExcludedPrice,taxAmount:originalReceipt.taxAmount};
     return calculateTaxBreakdown(effectiveTotalPrice, form.taxRate || '10');
-  }, [form.transactionType, form.taxRate, effectiveTotalPrice, isHomegrownInbound]);
+  }, [form.transactionType, form.taxRate, form.sourceType, effectiveTotalPrice, isHomegrownInbound,originalReceipt]);
 
   const calculatedTotalWeightKg = useMemo(() => {
     if (form.unit !== '袋') return '';
@@ -134,7 +140,10 @@ export function FeedInventoryEditForm() {
           input.taxAmount = breakdown.taxAmount;
         }
         setForm(input);
-        setTotalPriceEdited(false);
+        setOriginalReceipt(input);
+        // A recorded invoice total is authoritative if it differs from quantity × unit price.
+        const fromUnit=Number(input.quantity)>0&&Number(input.unitPrice)>0?String(Math.round(Number(input.quantity)*Number(input.unitPrice))):'';
+        setTotalPriceEdited(input.transactionType==='入庫' && input.totalPrice.trim()!=='' && input.totalPrice!==fromUnit);
         setError('');
       } catch (err) {
         setError(err instanceof Error ? err.message : '飼料在庫記録を取得できませんでした。');
@@ -174,11 +183,11 @@ export function FeedInventoryEditForm() {
       setError('1袋の重量をkgで入力してください。例：20');
       return;
     }
-    if (form.unitPrice && Number.isNaN(Number(form.unitPrice))) {
+    if (form.unitPrice.trim() && (!Number.isFinite(Number(form.unitPrice)) || (form.transactionType==='入庫'&&Number(form.unitPrice)<0))) {
       setError('単価は数字で入力してください。例：80');
       return;
     }
-    if (effectiveTotalPrice && Number.isNaN(Number(effectiveTotalPrice))) {
+    if (effectiveTotalPrice.trim() && (!Number.isFinite(Number(effectiveTotalPrice)) || (form.transactionType==='入庫'&&Number(effectiveTotalPrice)<0))) {
       setError('金額は数字で入力してください。例：40000');
       return;
     }
@@ -193,6 +202,7 @@ export function FeedInventoryEditForm() {
       taxExcludedPrice: form.transactionType === '入庫' ? calculatedTax.taxExcludedPrice : '',
       taxAmount: form.transactionType === '入庫' ? calculatedTax.taxAmount : '',
       totalWeightKg: form.unit === '袋' ? calculatedTotalWeightKg : '',
+      unitPrice: form.transactionType==='入庫' && totalPriceEdited && (!effectiveTotalPrice.trim() || Number(effectiveTotalPrice)===0) && originalReceipt?.totalPrice!==effectiveTotalPrice ? '' : form.unitPrice,
       totalPrice: effectiveTotalPrice,
     };
 
@@ -337,31 +347,34 @@ export function FeedInventoryEditForm() {
 
                 <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
                   <TextField
-                    label={isHomegrownInbound
-                      ? (form.unit === 'ロール' ? '1ロール生産原価' : '1単位生産原価')
-                      : form.transactionType === '入庫' ? '単価（税込）' : '単価'}
-                    value={form.unitPrice}
-                    onChange={(e) => updateField('unitPrice', e.target.value)}
-                    fullWidth
-                  />
-                </Grid>
-
-                <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
-                  <TextField
-                    label={isHomegrownInbound ? '生産原価合計' : form.transactionType === '入庫' ? '金額（税込）' : '金額'}
+                    label={isHomegrownInbound ? '生産費合計' : form.transactionType === '入庫' ? '金額（税込）' : '金額'}
                     value={effectiveTotalPrice}
                     onChange={(e) => {
                       setTotalPriceEdited(true);
                       updateField('totalPrice', e.target.value);
                     }}
                     fullWidth
-                    helperText={calculatedTotalPrice
-                      ? (isHomegrownInbound
-                        ? '数量 × 生産原価で自動計算。必要な場合は修正できます'
-                        : '数量 × 単価で自動計算。必要な場合は修正できます')
-                      : (isHomegrownInbound ? '数量 × 生産原価' : '数量 × 単価')}
+                    helperText={form.transactionType==='入庫'?'購入した際の合計金額を確認してください。':''}
                   />
+                  {form.transactionType==='入庫' && <Button type="button" size="small" aria-expanded={showUnitPrice}
+                    onClick={()=>setShowUnitPrice(v=>!v)}>{showUnitPrice?'単価入力を閉じる':'単価から計算する（任意）'}</Button>}
                 </Grid>
+                {(showUnitPrice || form.transactionType!=='入庫') && <Grid item xs={12} md={form.unit === '袋' ? 6 : 4}>
+                  <TextField
+                    label={isHomegrownInbound
+                      ? (form.unit === 'ロール' ? '1ロール当たりの生産費' : '1単位当たりの生産費')
+                      : form.transactionType === '入庫' ? '単価（税込）' : '単価'}
+                    value={form.unitPrice}
+                    onChange={(e) => {
+                      if(form.transactionType==='入庫'){
+                        setTotalPriceEdited(false);
+                        updateField('totalPrice','');
+                      }
+                      updateField('unitPrice', e.target.value);
+                    }}
+                    fullWidth
+                  />
+                </Grid>}
 
                 {form.transactionType === '入庫' && !isHomegrownInbound && (
                   <>
@@ -379,16 +392,20 @@ export function FeedInventoryEditForm() {
                         ))}
                       </TextField>
                     </Grid>
-                    <Grid item xs={12} md={4}>
+                    <Grid item xs={12} md={8}>
+                      <details>
+                        <summary style={{cursor:'pointer'}}>税の内訳{calculatedTax.taxExcludedPrice ? '：税抜 '+Number(calculatedTax.taxExcludedPrice).toLocaleString('ja-JP')+'円' : ''}</summary>
+                        <Grid container spacing={1} sx={{mt:0.5}}>
+                    <Grid item xs={12} md={6}>
                       <TextField
                         label="税抜金額"
                         value={calculatedTax.taxExcludedPrice}
                         fullWidth
                         InputProps={{ readOnly: true }}
-                        helperText="在庫原価に使用します"
+                        
                       />
                     </Grid>
-                    <Grid item xs={12} md={4}>
+                    <Grid item xs={12} md={6}>
                       <TextField
                         label="消費税額"
                         value={calculatedTax.taxAmount}
@@ -396,13 +413,16 @@ export function FeedInventoryEditForm() {
                         InputProps={{ readOnly: true }}
                       />
                     </Grid>
+                        </Grid>
+                      </details>
+                    </Grid>
                   </>
                 )}
 
                 {isHomegrownInbound && (
                   <Grid item xs={12}>
                     <Alert severity="info">
-                      自家製飼料は消費税を計算せず、入力した生産原価をそのまま在庫原価に使います。
+                      自家製飼料は消費税を計算せず、入力した生産費をそのまま在庫金額の計算に使います。
                     </Alert>
                   </Grid>
                 )}

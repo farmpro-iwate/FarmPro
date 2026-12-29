@@ -131,6 +131,7 @@ describe('個体別飼料原価按分', () => {
       },
     );
 
+    expect(snapshot.valuationIssue).toBe('stock-shortage');
     expect(snapshot.usedQuantity).toBe(5);
     expect(snapshot.averageUnitCost).toBe(0);
     expect(snapshot.usedCost).toBe(0);
@@ -168,11 +169,12 @@ describe('個体別飼料原価按分', () => {
     );
 
     expect(snapshot.usedQuantity).toBe(120);
-    expect(snapshot.averageUnitCost).toBe(100);
-    expect(snapshot.usedCost).toBe(12000);
+    expect(snapshot.valuationIssue).toBe('stock-shortage');
+    expect(snapshot.averageUnitCost).toBe(0);
+    expect(snapshot.usedCost).toBe(0);
     expect(snapshot.allocations[0]).toEqual(expect.objectContaining({
       allocatedQuantity: 120,
-      allocatedCost: 12000,
+      allocatedCost: 0,
     }));
   });
 

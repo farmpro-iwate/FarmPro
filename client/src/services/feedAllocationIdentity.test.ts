@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sumPortableFeedCosts } from './feedAllocationIdentity';
+import { FeedCostUnconfirmedError, sumPortableFeedCosts } from './feedAllocationIdentity';
 
 const a = { id: 2, earTag: '1001', name: 'A牛', birthday: '2025-01-01' };
 const b = { id: 3, earTag: '1002', name: 'B牛', birthday: '2025-02-01' };
@@ -44,4 +44,13 @@ describe('portable feed allocation attribution', () => {
     const rows = outbound({animalId:'8',earTag:'TEMP-calving_test',animalName:''}).map(row=>({...row,costing:{allocations:row.costing.allocations.map(item=>({...item,animalType:'calf' as const}))}}));
     expect(sumPortableFeedCosts(rows,[calf],'calf','5')).toBe(500);
   });
+});
+
+it('保留原価は0円として集計せず、端末IDが異なっても同じ個体の集計を保留する', () => {
+  const rows = outbound({allocatedCost:0}).map(row=>({...row,costing:{...row.costing,valuationIssue:'stock-shortage'}}));
+  const before=JSON.stringify(rows);
+  expect(()=>sumPortableFeedCosts(rows,[a,b],'cattle','2')).toThrow(FeedCostUnconfirmedError);
+  expect(()=>sumPortableFeedCosts(rows,[{...a,id:9},{...b,id:2}],'cattle','9')).toThrow(FeedCostUnconfirmedError);
+  expect(sumPortableFeedCosts(rows,[a,b],'cattle','3')).toBe(0);
+  expect(JSON.stringify(rows)).toBe(before);
 });

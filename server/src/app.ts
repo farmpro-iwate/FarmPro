@@ -37,7 +37,7 @@ import { calvingsRouter } from './routes/calvings';
 import { marketShippingPlanRouter } from './routes/marketShippingPlan';
 import { farmSettingsRouter } from './routes/farmSettings';
 import { alertSettingsRouter } from './routes/alertSettings';
-import { pushNotificationsRouter } from './routes/pushNotifications';
+import { pushNotificationsRouter, pushDeliveryReceiptRouter } from './routes/pushNotifications';
 import settingsRouter from './routes/settings';
 import { mastersRouter } from './routes/masters';
 import { authRouter } from './routes/auth';
@@ -104,6 +104,8 @@ app.post('/api/stripe/qr-test-webhook', express.raw({type:'application/json',lim
 app.post('/api/stripe/qr-live-webhook', express.raw({type:'application/json',limit:'256kb'}), qrCardLiveWebhook);
 // Independent opt-in analytics endpoints; default disabled, not part of farm/sync writes.
 app.use('/api/usage-analytics', usageAnalyticsRouter);
+// Single-purpose, bounded push receipt; no access to account or farm APIs.
+app.use('/api/push-delivery-receipt', express.json({ limit: '1kb' }), pushDeliveryReceiptRouter);
 app.use(express.json({ limit: '20mb' }));
 
 app.get('/api/health', (_req, res) => {

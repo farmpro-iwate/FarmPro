@@ -394,7 +394,7 @@ export function FeedInventoryStocktakePage() {
       </Stack>
 
       <Alert severity="info">
-        個別管理は従来どおり「飼料を使用」で個体へ直接記録します。牛群管理では未記録使用量を確認して配賦します。実際の差異は使用量と分け、未確認の飼料はゼロとして扱いません。
+        実際に数えた在庫を入力してください。帳簿との差があれば、使った分とその他の差異を分けて確認します。
       </Alert>
 
       {receiveError && <Alert severity="warning">{receiveError}</Alert>}
@@ -470,8 +470,12 @@ export function FeedInventoryStocktakePage() {
       {summary && selected && (
         <Card>
           <CardContent>
-            <Typography variant="h6" fontWeight={800} sx={{ mb: 1.5 }}>2. 使用量を確認</Typography>
-            <Grid container spacing={1}>
+            <Typography variant="h6" fontWeight={800} sx={{ mb: 1.5 }}>2. 帳簿との差を確認</Typography>
+            <Typography fontWeight={900}>帳簿在庫 {formatQuantity(summary.expectedBeforeStocktake,selected.costUnit)} ／ 実在庫 {formatQuantity(Number(physicalInventory),selected.costUnit)}</Typography>
+            <Typography fontWeight={800} color={summary.stocktakeUsage < -0.001 ? 'error.main' : 'primary.main'}>差：{formatQuantity(summary.stocktakeUsage,selected.costUnit)}</Typography>
+            <details style={{marginTop:8}}>
+              <summary style={{cursor:'pointer'}}>計算の内訳を見る</summary>
+            <Grid container spacing={1} sx={{mt:0.5}}>
               <Grid item xs={6} md={2.4}>
                 <Typography variant="caption" color="text.secondary">月初在庫</Typography>
                 <Typography fontWeight={800}>{formatQuantity(summary.opening, selected.costUnit)}</Typography>
@@ -504,8 +508,10 @@ export function FeedInventoryStocktakePage() {
                 確認した使用量のみ加算：{formatQuantity(summary.recordedOutbound + usageToAllocate, selected.costUnit)}
               </Typography>
             </Box>
+            </details>
 
-            {summary.stocktakeUsage>0.001 && <TextField sx={{mt:2}} fullWidth type="number" label={`確認した未記録使用量（${selected.costUnit}）`} value={usage} disabled={locked} inputProps={{min:0,step:'any'}} onChange={e=>setUsage(e.target.value)} helperText="差のうち実際に使用したと確認できる量を入力してください。"/>}
+            {summary.stocktakeUsage>0.001 && <Button type="button" variant="outlined" disabled={locked} sx={{mt:2}} onClick={()=>{setUsage(String(summary.stocktakeUsage));setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});setError('');setSuccess('');}}>差のすべてを使った ({formatQuantity(summary.stocktakeUsage,selected.costUnit)})</Button>}
+            {summary.stocktakeUsage>0.001 && <TextField sx={{mt:2}} fullWidth type="number" label={`確認した未記録使用量（${selected.costUnit}）`} value={usage} disabled={locked} inputProps={{min:0,step:'any'}} onChange={e=>{setUsage(e.target.value);setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});setError('');setSuccess('');}} helperText="差のうち実際に使用したと確認できる量を入力してください。"/>}
             {classification && <Typography sx={{mt:1}}>残る在庫差異：{formatQuantity(classification.variance, selected.costUnit)}</Typography>}
             {classification && !varianceResolved && <Alert severity="warning">残る差異は使用量に含めません。在庫調整を確認してから確定してください。</Alert>}
             {summary.stocktakeUsage < -0.001 && (
@@ -525,6 +531,10 @@ export function FeedInventoryStocktakePage() {
               合計が {formatQuantity(usageToAllocate, selected.costUnit)} になるよう入力してください。同じ飼料を複数群で使った場合も分けて記録できます。
             </Typography>
 
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{mb:1.5}}>
+              {groupOptions.map(item=><Button key={item.value} type="button" variant="outlined" disabled={locked}
+                onClick={()=>{setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:'',[item.value]:String(usageToAllocate)});setError('');setSuccess('');}}>すべて{item.label}</Button>)}
+            </Stack>
             <Grid container spacing={1.5}>
               {groupOptions.map((item) => (
                 <Grid item xs={12} sm={4} key={item.value}>
