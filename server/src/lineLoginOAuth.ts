@@ -53,7 +53,10 @@ export function makeLineAuthorizationUrl(
   if (reauthentication) {
     if (!/^[A-Za-z0-9_-]{43,128}$/.test(reauthentication.codeVerifier)) throw new Error('LINE_INVALID_PKCE');
     url.searchParams.set('prompt', 'login');
-    url.searchParams.set('max_age', '0');
+    // A positive age avoids providers treating zero as an omitted optional value.
+    // prompt=login still forces interactive login, and the response is checked
+    // against the challenge start independently of max_age.
+    url.searchParams.set('max_age', '1');
     url.searchParams.set('code_challenge_method', 'S256');
     url.searchParams.set('code_challenge', crypto.createHash('sha256').update(reauthentication.codeVerifier).digest('base64url'));
   }
@@ -127,10 +130,16 @@ export async function exchangeAndVerifyLineCode(
       typeof identity.exp !== 'number' || identity.exp * 1000 <= Date.now()) {
     throw new Error('LINE_ID_TOKEN_CLAIMS_INVALID');
   }
-  if (reauthentication && (!Number.isInteger(identity.auth_time) ||
-      identity.auth_time! < Math.floor(reauthentication.startedAt / 1000) - 5 ||
-      identity.auth_time! > Math.floor(Date.now() / 1000) + 5)) {
-    throw new Error('LINE_REAUTHENTICATION_NOT_FRESH');
+  if (reauthentication) {
+    // Keep the existing fail-closed freshness window. Distinguish only fixed
+    // error categories so the isolated callback can diagnose provider behavior
+    // without logging the token, claims, identifiers or raw timestamps.
+    if (identity.auth_time === undefined) throw new Error('LINE_REAUTH_AUTH_TIME_MISSING');
+    if (!Number.isInteger(identity.auth_time)) throw new Error('LINE_REAUTH_AUTH_TIME_INVALID');
+    if (identity.auth_time < Math.floor(reauthentication.startedAt / 1000) - 5)
+      throw new Error('LINE_REAUTH_AUTH_TIME_STALE');
+    if (identity.auth_time > Math.floor(Date.now() / 1000) + 5)
+      throw new Error('LINE_REAUTH_AUTH_TIME_FUTURE');
   }
   return {
     subject: identity.sub,

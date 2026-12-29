@@ -20,11 +20,11 @@ const secret = () => crypto.randomBytes(32).toString('hex');
 const stateOf = (url: string) => new URL(url).searchParams.get('state')!;
 const FILE = 'line-billing-verification.json';
 
-async function isolated(run: (root: string, provider: { subject: string; stale: boolean; missing: boolean; calls: number; params: URLSearchParams[] }) => Promise<void>) {
+async function isolated(run: (root: string, provider: { subject: string; stale: boolean; missing: boolean; invalid: boolean; future: boolean; calls: number; params: URLSearchParams[] }) => Promise<void>) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'farmpro-line-billing-'));
   const prior = { dir: process.env.FARMPRO_DATA_DIR, secret: process.env.FARMPRO_AUTH_SECRET };
   const originalFetch = globalThis.fetch;
-  const provider = { subject: 'subject-a', stale: false, missing: false, calls: 0, params: [] as URLSearchParams[] };
+  const provider = { subject: 'subject-a', stale: false, missing: false, invalid: false, future: false, calls: 0, params: [] as URLSearchParams[] };
   let nonce = '';
   globalThis.fetch = (async (url, init) => {
     const params = new URLSearchParams(init?.body as URLSearchParams); provider.params.push(params);
@@ -36,7 +36,7 @@ async function isolated(run: (root: string, provider: { subject: string; stale: 
     nonce = params.get('nonce')!;
     return Response.json({ sub: provider.subject, iss: 'https://access.line.me', aud: config.clientId,
       exp: Math.floor(Date.now()/1000)+120, nonce,
-      ...(provider.missing ? {} : { auth_time: Math.floor(Date.now()/1000) - (provider.stale ? 120 : 0) }) });
+      ...(provider.missing ? {} : { auth_time: provider.invalid ? 'invalid' : Math.floor(Date.now()/1000) - (provider.stale ? 120 : 0) + (provider.future ? 120 : 0) }) });
   }) as typeof fetch;
   process.env.FARMPRO_DATA_DIR = root;
   process.env.FARMPRO_AUTH_SECRET = 'isolated-test-secret-only';
@@ -63,7 +63,7 @@ test('fresh LINE OAuth + PKCE, exact bearer and browser binding, one-time email 
   assert.notEqual(token, secondToken);
   const c = await begin(config, token), u = new URL(c.authorizationUrl);
   assert.equal(u.searchParams.get('prompt'), 'login');
-  assert.equal(u.searchParams.get('max_age'), '0');
+  assert.equal(u.searchParams.get('max_age'), '1');
   assert.equal(u.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(u.searchParams.get('scope'), 'openid profile');
   const state = stateOf(c.authorizationUrl);
@@ -99,14 +99,16 @@ test('fresh LINE OAuth + PKCE, exact bearer and browser binding, one-time email 
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(root, 'users.json'), 'utf8')), users);
 }));
 
-test('wrong LINE subject and missing or stale auth_time cannot produce a proof', async () => isolated(async (_root, provider) => {
+test('wrong LINE subject and missing, stale, invalid or future auth_time cannot produce a proof', async () => isolated(async (_root, provider) => {
   const token = tokenFor();
-  for (const kind of ['subject', 'stale', 'missing']) {
+  for (const kind of ['subject', 'stale', 'missing', 'invalid', 'future']) {
     provider.subject = kind === 'subject' ? 'subject-b' : 'subject-a';
     provider.stale = kind === 'stale'; provider.missing = kind === 'missing';
+    provider.invalid = kind === 'invalid';
+    provider.future = kind === 'future';
     const c = await begin(config, token);
     await assert.rejects(complete(config, stateOf(c.authorizationUrl), c.browserSecret, 'mock-code'),
-      /BILLING_REAUTH_INVALID|LINE_REAUTHENTICATION_NOT_FRESH/);
+      new RegExp(kind === 'subject' ? 'BILLING_REAUTH_INVALID' : 'LINE_REAUTH_AUTH_TIME_' + kind.toUpperCase()));
     await assert.rejects(issue(token, c.browserSecret, 'bill@example.test'), /BILLING_REAUTH_REQUIRED/);
     await assert.rejects(complete(config, stateOf(c.authorizationUrl), c.browserSecret, 'mock-code'), /BILLING_REAUTH_INVALID/);
   }
