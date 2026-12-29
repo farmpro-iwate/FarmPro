@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { clearStore,getAllRecords,saveRecordPreservingTimestamps } from '../storage/repository';
 import { createFeeding,updateFeeding,deleteFeeding,getFeedingsList,emptyFeedingInput,hasLinkedFeedingFreeDeletes,getLinkedFeedingFreeDeletes,resolveLinkedFeedingFreeDelete,LinkedFeedingAllocationConfirmationRequired } from './feedingsApi';
-import { getFeedInventoryList,updateFeedInventoryCosting,getAnimalFeedCostTotal,deleteFeedInventory,updateFeedInventory,recordToInput as inventoryInput } from './feedInventoryApi';
+import { createFeedInventory,getFeedInventoryList,updateFeedInventoryCosting,getAnimalFeedCostTotal,deleteFeedInventory,updateFeedInventory,recordToInput as inventoryInput } from './feedInventoryApi';
 import { type LinkedFeedingRequest } from './linkedFeedingCommit';
 const c=vi.hoisted(()=>({plan:'standard'}));
 vi.mock('../plans/current-plan',()=>({getCurrentFarmProPlanId:()=>c.plan}));
@@ -317,4 +317,80 @@ it('concurrent cloud ledger change after receipt acknowledgement leaves automati
  expect(rows.find(r=>r.id==='stock')).toMatchObject({quantity:'20',cloudSyncPending:false});
  expect(rows.find(r=>r.transactionType==='出庫').costing.valuationIssue).toBe('stock-shortage');
  expect(rows).toHaveLength(3);
+});
+
+it('Free missing historical purchase automatically resolves only the previously uncertain usage',async()=>{
+ c.plan='free';await createFeeding({...input,amount:'12'});
+ const stock=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ await createFeedInventory({...inventoryInput(stock),transactionDate:'2026-12-24',quantity:'10',totalPrice:'1000'});
+ const rows=await getAllRecords<any>('feedInventory');
+ expect(rows).toHaveLength(3);
+ expect(rows.find(r=>r.transactionType==='出庫').costing).toMatchObject({usedQuantity:12,usedCost:1200,averageUnitCost:100});
+ expect(rows.find(r=>r.transactionType==='出庫').costing.valuationIssue).toBeUndefined();
+ expect(await getAllRecords('feedings')).toHaveLength(1);expect(requests).toHaveLength(0);
+});
+it.each(['2026-12-26','2026-12-27'])('a same-day or later purchase (%s) cannot certify a historical shortage',async(date)=>{
+ c.plan='free';await createFeeding({...input,amount:'12'});
+ const stock=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ await createFeedInventory({...inventoryInput(stock),transactionDate:date,quantity:'10',totalPrice:'1000'});
+ const rows=await getAllRecords<any>('feedInventory');expect(rows).toHaveLength(3);
+ expect(rows.find(r=>r.transactionType==='出庫').costing.valuationIssue).toBe('stock-shortage');expect(requests).toHaveLength(0);
+});
+it('an unpriced historical receipt does not certify a shortage',async()=>{
+ c.plan='free';await createFeeding({...input,amount:'12'});
+ const stock=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ await createFeedInventory({...inventoryInput(stock),transactionDate:'2026-12-24',quantity:'10',unitPrice:'',totalPrice:'',taxExcludedPrice:''});
+ const rows=await getAllRecords<any>('feedInventory');expect(rows).toHaveLength(3);
+ expect(rows.find(r=>r.transactionType==='出庫').costing.valuationIssue).toBe('stock-shortage');expect(requests).toHaveLength(0);
+});
+
+it.each([true,false])('a newly entered cloud receipt only recovers after acknowledgement (%s)',async(acknowledged)=>{
+ await createFeeding({...input,amount:'12'});
+ const original=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ const confirmedStock={...original,cloudUpdatedAt:at,cloudSyncPending:false,syncRecordId:'feed-inventory:stock'};
+ await saveRecordPreservingTimestamps('feedInventory',confirmedStock);
+ const fetchMock=vi.mocked(fetch),originalFetch=fetchMock.getMockImplementation()!;
+ const recovery=vi.fn();let receipt:any;
+ fetchMock.mockImplementation(async(url,init)=>{
+   if(String(url).startsWith('/api/feed-inventory/record-sync/')&&init?.method==='PUT'){
+     if(!acknowledged)return new Response(null,{status:503});
+     receipt={...JSON.parse(String(init.body)),cloudUpdatedAt:'2026-12-26T00:01:00.000Z',cloudSyncPending:false};
+     return Response.json(receipt);
+   }
+   if(String(url)==='/api/feed-inventory/record-sync'&&receipt)return Response.json([{...confirmedStock,id:'feed-inventory:stock'},receipt,pair.inventory]);
+   if(String(url).includes('/valuation-recovery')){
+     recovery(JSON.parse(String(init?.body)));
+     const rev='2026-12-26T00:02:00.000Z',operation='fixture-new-recovery';
+     const {valuationIssue,...costing}=pair.inventory.costing;
+     pair={feeding:{...pair.feeding,cloudUpdatedAt:rev,pairOperation:operation},
+       inventory:{...pair.inventory,cloudUpdatedAt:rev,pairOperation:operation,
+         unitPrice:'100',totalPrice:'1200',costing:{...costing,usedCost:1200,averageUnitCost:100}}};
+     return Response.json({ok:true});
+   }
+   return originalFetch(url,init);
+ });
+ await createFeedInventory({...inventoryInput(original),transactionDate:'2026-12-24',quantity:'10',totalPrice:'1000'});
+ const rows=await getAllRecords<any>('feedInventory');
+ expect(rows).toHaveLength(3);expect(requests).toHaveLength(1);
+ expect(recovery).toHaveBeenCalledTimes(acknowledged?1:0);
+ const out=rows.find(r=>r.transactionType==='出庫');
+ if(acknowledged){
+   expect(recovery.mock.calls[0][0].changes).toMatchObject([{usedCost:1200,averageUnitCost:100}]);
+   expect(out.costing.valuationIssue).toBeUndefined();
+ }else{
+   expect(rows.find(r=>r.transactionDate==='2026-12-24')).toMatchObject({cloudSyncPending:true});
+   expect(out.costing.valuationIssue).toBe('stock-shortage');
+ }
+});
+
+it('a new backdated receipt never changes the cost of an already confirmed usage',async()=>{
+ c.plan='free';await createFeeding({...input,amount:'3'});
+ await createFeeding({...input,feedingDate:'2026-12-27',amount:'12'});
+ const stock=(await getAllRecords<any>('feedInventory')).find(r=>r.id==='stock');
+ const before=(await getAllRecords<any>('feedInventory')).filter(r=>r.transactionType==='出庫');
+ expect(before.find(r=>r.transactionDate==='2026-12-26').costing.usedCost).toBe(300);
+ expect(before.find(r=>r.transactionDate==='2026-12-27').costing.valuationIssue).toBe('stock-shortage');
+ await createFeedInventory({...inventoryInput(stock),transactionDate:'2026-12-24',quantity:'10',unitPrice:'200',totalPrice:'2000'});
+ const after=(await getAllRecords<any>('feedInventory')).filter(r=>r.transactionType==='出庫');
+ expect(after).toEqual(before);expect(requests).toHaveLength(0);
 });
