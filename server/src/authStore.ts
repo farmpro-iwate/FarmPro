@@ -40,6 +40,7 @@ type TokenPayload = {
   userId: string;
   farmId: string;
   expiresAt: number;
+  sessionId?: string; // absent only on previously issued compatible tokens
 };
 
 const USERS_FILE = 'users.json';
@@ -307,6 +308,7 @@ export function createToken(user: AuthUser) {
   const payload: TokenPayload = {
     userId: user.id,
     farmId: user.farmId,
+    sessionId: crypto.randomBytes(32).toString('hex'),
     expiresAt: Date.now() + TOKEN_TTL_MS
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');

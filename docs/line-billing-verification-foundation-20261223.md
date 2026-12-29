@@ -25,3 +25,7 @@
 参考: LINE Developers の Web app integration / PKCE / Verify ID token:
 https://developers.line.biz/en/docs/line-login/integrate-line-login/
 https://developers.line.biz/en/reference/line-login/#verify-id-token
+
+
+## 12/29 — セッション失効の基盤
+新規Bearerに発行ごとのランダムsessionIdを付与し、従来Bearerは通常認証で引き続き有効だが請求先確認には再ログインが必要。請求先専用台帳に失効済みBearerのハッシュと期限を保存し、同一lifecycleLockで未完了の証明を破棄する。OAuth交換中の取り消しも安全側停止。通常のログイン・課金は変更しない。HTTPログアウトへの接続、通常ログインの全面的なサーバー失効、メール送信/UI/決済は残工程。

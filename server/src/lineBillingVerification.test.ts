@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createToken, createVerifiedUser, updateUserEmailById, emailExists, type AuthUser } from './authStore';
 import { createLineLoginChallenge, makeLineAuthorizationUrl, exchangeAndVerifyLineCode } from './lineLoginOAuth';
 import { beginLineBillingReauthentication as begin, completeLineBillingReauthentication as complete,
-  issueLineBillingEmailCode as issue, confirmLineBillingEmail as confirm } from './lineBillingVerification';
+  issueLineBillingEmailCode as issue, confirmLineBillingEmail as confirm, revokeLineBillingSession as revoke } from './lineBillingVerification';
 
 const config = { clientId: 'test-channel', clientSecret: 'not-real', redirectUri: 'https://isolated.example/api/auth/line/billing/callback' };
 const users = [
@@ -220,4 +220,53 @@ test('legacy email change and LINE confirmation racing for one address cannot bo
   const ledger = JSON.parse(await fs.readFile(path.join(root, FILE), 'utf8'));
   assert.equal(saved.filter((u: { email?: string }) => u.email === result.email).length +
     ledger.contacts.filter((v: { email: string }) => v.email === result.email).length, 1);
+}));
+
+test('same-millisecond sessions are unique and billing revocation affects only the exact session', async () => isolated(async (root, provider) => {
+ const originalNow=Date.now;const instant=originalNow();let first:string,second:string;
+ Date.now=()=>instant;
+ try {first=tokenFor();second=tokenFor();} finally {Date.now=originalNow;}
+ assert.notEqual(first!,second!);
+ const c=await begin(config,first!);
+ await revoke(first!);await revoke(first!);
+ await assert.rejects(complete(config,stateOf(c.authorizationUrl),c.browserSecret,'mock-code'),/BILLING_REAUTH_INVALID/);
+ assert.equal(provider.calls,0);
+ await assert.rejects(begin(config,first!),/BILLING_SESSION_REVOKED/);
+ const newer=await proof(second!);
+ const result=await issue(second!,newer.browserSecret,'session@example.test');
+ await confirm(second!,newer.browserSecret,result.code);
+ const s=JSON.parse(await fs.readFile(path.join(root,FILE),'utf8'));
+ assert.equal(s.revokedSessions.length,1);assert.equal(s.contacts.length,1);
+}));
+test('revocation consumes proof and issued code and prevents re-entry with the old bearer',async()=>isolated(async(root)=>{
+ const a=tokenFor(),c=await proof(a);
+ await revoke(a);await assert.rejects(issue(a,c.browserSecret,'x@example.test'),/BILLING_SESSION_REVOKED/);
+ const b=tokenFor(),d=await proof(b),result=await issue(b,d.browserSecret,'x@example.test');
+ await revoke(b);await assert.rejects(confirm(b,d.browserSecret,result.code),/BILLING_SESSION_REVOKED/);
+ await assert.rejects(begin(config,b),/BILLING_SESSION_REVOKED/);
+ const s=JSON.parse(await fs.readFile(path.join(root,FILE),'utf8'));
+ assert.equal(s.pending.length,0);assert.equal(s.contacts.length,0);assert.equal(s.revokedSessions.length,2);
+}));
+test('old signed tokens remain normal login credentials but cannot start billing reauthentication',async()=>isolated(async()=>{
+ const encoded=Buffer.from(JSON.stringify({userId:users[0].id,farmId:users[0].farmId,expiresAt:Date.now()+60000})).toString('base64url');
+ const sig=crypto.createHmac('sha256',process.env.FARMPRO_AUTH_SECRET!).update(encoded).digest('base64url');
+ const token=encoded+'.'+sig;
+ assert.ok(await (await import('./authStore')).verifyToken(token,{readOnly:true}));
+ await assert.rejects(begin(config,token),/BILLING_SESSION_INVALID/);
+}));
+
+test('logout during the OAuth exchange cannot restore a revoked proof',async()=>isolated(async(root)=>{
+ const token=tokenFor(),c=await begin(config,token),original=globalThis.fetch;
+ let arrived!:()=>void,release!:()=>void;
+ const started=new Promise<void>(r=>arrived=r),resume=new Promise<void>(r=>release=r);
+ globalThis.fetch=(async(url,init)=>{
+  if(String(url).endsWith('/token')){arrived();await resume;}
+  return original(url,init);
+ }) as typeof fetch;
+ const completing=complete(config,stateOf(c.authorizationUrl),c.browserSecret,'mock-code');
+ const checked=assert.rejects(completing,/BILLING_REAUTH_INVALID/);
+ await started;try{await revoke(token);}finally{release();}
+ await checked;
+ const s=JSON.parse(await fs.readFile(path.join(root,FILE),'utf8'));
+ assert.equal(s.pending.length,0);assert.equal(s.contacts.length,0);assert.equal(s.revokedSessions.length,1);
 }));

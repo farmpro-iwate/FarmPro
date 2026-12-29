@@ -28,7 +28,8 @@ type Email = Base & { phase: 'email'; email: string; salt: string; mac: string; 
 type Pending = OAuth | Proof | Email;
 type Contact = Owner & { email: string; verifiedAt: number };
 type Send = { userId: string; addressHash: string; at: number };
-type Store = { version: 1; pending: Pending[]; contacts: Contact[]; sends: Send[] };
+type Revoked = { sessionHash: string; expiresAt: number };
+type Store = { version: 1; pending: Pending[]; contacts: Contact[]; sends: Send[]; revokedSessions: Revoked[] };
 
 function emailAddress(value: unknown) {
   if (typeof value !== 'string') throw new Error('BILLING_EMAIL_INVALID');
@@ -42,10 +43,12 @@ function emailAddress(value: unknown) {
 const validEmail = (s: unknown) => { try { return emailAddress(s) === s; } catch { return false; } };
 const validOwner = (o: Owner) => o && safeId(o.userId) && safeId(o.farmId) && hex(o.subjectHash);
 function parse(value: unknown): Store {
-  if (value === undefined) return { version: 1, pending: [], contacts: [], sends: [] };
-  const s = value as Store;
-  if (!s || s.version !== 1 || !Array.isArray(s.pending) || !Array.isArray(s.contacts) || !Array.isArray(s.sends) ||
-      [s.pending, s.contacts, s.sends].some(a => a.length > LIMIT)) throw new Error('BILLING_STORE_INVALID');
+  if (value === undefined) return { version: 1, pending: [], contacts: [], sends: [], revokedSessions: [] };
+  const previous = value as Store;
+  // Old ledgers never had revocations. Do not accept a corrupt present field.
+  const s = previous && !Object.prototype.hasOwnProperty.call(previous, 'revokedSessions') ? { ...previous, revokedSessions: [] } : previous;
+  if (!s || s.version !== 1 || !Array.isArray(s.pending) || !Array.isArray(s.contacts) || !Array.isArray(s.sends) || !Array.isArray(s.revokedSessions) ||
+      [s.pending, s.contacts, s.sends, s.revokedSessions].some(a => a.length > LIMIT)) throw new Error('BILLING_STORE_INVALID');
   const owners = new Set<string>(), states = new Set<string>(), contactOwners = new Set<string>(), addresses = new Set<string>();
   for (const p of s.pending) {
     if (!validOwner(p) || !hex(p.sessionHash) || !hex(p.browserHash) || !hex(p.stateHash) || !ms(p.expiresAt) ||
@@ -64,6 +67,12 @@ function parse(value: unknown): Store {
   for (const row of s.sends) {
     if (!row || !safeId(row.userId) || !hex(row.addressHash) || !ms(row.at)) throw new Error('BILLING_STORE_INVALID');
   }
+  const revoked = new Set<string>();
+  for (const row of s.revokedSessions) {
+    if (!row || !hex(row.sessionHash) || !ms(row.expiresAt) || revoked.has(row.sessionHash)) throw new Error('BILLING_STORE_INVALID');
+    revoked.add(row.sessionHash);
+  }
+  if (s.pending.some(p => revoked.has(p.sessionHash))) throw new Error('BILLING_STORE_INVALID');
   return s;
 }
 async function load(root: string) { return parse(await strictRead(root, FILE, true)); }
@@ -81,6 +90,7 @@ async function save(root: string, s: Store) { await atomicWrite(root, FILE, pars
 function prune(s: Store, now: number) {
   s.pending = s.pending.filter(p => p.expiresAt > now);
   s.sends = s.sends.filter(p => p.at > now - RATE_WINDOW);
+  s.revokedSessions = s.revokedSessions.filter(p => p.expiresAt > now);
 }
 function sameOwner(a: Owner, b: Owner) {
   return a.userId === b.userId && a.farmId === b.farmId && equal(a.subjectHash, b.subjectHash);
@@ -108,7 +118,27 @@ async function authenticatedOwner(root: string, token: string) {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) throw new Error('BILLING_SESSION_INVALID');
   const user = await verifyToken(token, { readOnly: true });
   if (!user) throw new Error('BILLING_SESSION_INVALID');
-  return ownerAt(root, user.id, user.farmId);
+  // The payload is read only after signature/owner verification. Require a
+  // newly issued unique session for billing; older tokens still log in normally.
+  const payload = JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString('utf8'));
+  if (!hex(payload.sessionId) || !ms(payload.expiresAt) || payload.expiresAt <= Date.now())
+    throw new Error('BILLING_SESSION_INVALID');
+  return { owner: await ownerAt(root, user.id, user.farmId), expiresAt: payload.expiresAt as number };
+}
+function assertSessionUsable(s: Store, token: string) {
+  if (s.revokedSessions.some(p => equal(p.sessionHash, hash(token)))) throw new Error('BILLING_SESSION_REVOKED');
+}
+/** For the future authenticated logout endpoint. Invalidates billing authority
+ * only, atomically with proof removal. Does not change ordinary login behavior. */
+export async function revokeLineBillingSession(token: string) {
+  return lifecycleLock(async root => {
+    const { expiresAt } = await authenticatedOwner(root, token);
+    const s = await load(root); prune(s, Date.now());
+    const sessionHash = hash(token);
+    if (!s.revokedSessions.some(p => equal(p.sessionHash, sessionHash))) s.revokedSessions.push({ sessionHash, expiresAt });
+    s.pending = s.pending.filter(p => !equal(p.sessionHash, sessionHash));
+    await save(root, s);
+  });
 }
 function bound(p: Pending, owner: Owner, token: string, browserSecret: string) {
   return hex(browserSecret) && sameOwner(p, owner) && equal(p.sessionHash, hash(token)) &&
@@ -133,11 +163,11 @@ function codeMac(code: string, salt: string, stateHash: string) {
 /** Server-only result: set browserSecret in a Secure HttpOnly cookie, never expose it to JS. */
 export async function beginLineBillingReauthentication(config: LineLoginConfig, token: string) {
   return lifecycleLock(async root => {
-    const owner = await authenticatedOwner(root, token);
+    const { owner } = await authenticatedOwner(root, token);
     const now = Date.now(), browserSecret = random(), verifier = random();
     const challenge = createLineLoginChallenge();
     const authorizationUrl = makeLineAuthorizationUrl(config, challenge, { codeVerifier: verifier });
-    const s = await load(root); prune(s, now);
+    const s = await load(root); prune(s, now); assertSessionUsable(s, token);
     s.pending = s.pending.filter(p => p.userId !== owner.userId);
     s.pending.push({ ...owner, phase: 'oauth', sessionHash: hash(token), browserHash: hash(browserSecret),
       stateHash: hash(challenge.state), nonce: challenge.nonce, verifier, startedAt: now, expiresAt: now + OAUTH_TTL });
@@ -171,7 +201,7 @@ export async function completeLineBillingReauthentication(config: LineLoginConfi
 export async function issueLineBillingEmailCode(token: string, browserSecret: string, address: string) {
   const email = emailAddress(address);
   return lifecycleLock(async root => {
-    const now = Date.now(), owner = await authenticatedOwner(root, token), s = await load(root); prune(s, now);
+    const now = Date.now(), { owner } = await authenticatedOwner(root, token), s = await load(root); prune(s, now); assertSessionUsable(s, token);
     const p = s.pending.find(v => v.userId === owner.userId);
     if (!p || p.phase !== 'proof' || !bound(p, owner, token, browserSecret)) throw new Error('BILLING_REAUTH_REQUIRED');
     await assertAddressAvailable(root, s, owner, email);
@@ -191,7 +221,7 @@ export async function issueLineBillingEmailCode(token: string, browserSecret: st
 /** Atomic consume + contact commit. No login credential/plan/contract writes or payment authorization. */
 export async function confirmLineBillingEmail(token: string, browserSecret: string, code: string) {
   return lifecycleLock(async root => {
-    const now = Date.now(), owner = await authenticatedOwner(root, token), s = await load(root); prune(s, now);
+    const now = Date.now(), { owner } = await authenticatedOwner(root, token), s = await load(root); prune(s, now); assertSessionUsable(s, token);
     const p = s.pending.find(v => v.userId === owner.userId);
     if (!p || p.phase !== 'email' || !bound(p, owner, token, browserSecret)) throw new Error('BILLING_CODE_UNAVAILABLE');
     if (!/^\d{6}$/.test(code) || !equal(p.mac, codeMac(code, p.salt, p.stateHash))) {
