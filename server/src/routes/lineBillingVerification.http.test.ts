@@ -15,7 +15,7 @@ const users=[
  {id:'line-b',farmId:'farm-b',name:'B',farmName:'B',active:true,role:'owner',loginMethod:'line',lineSubject:'subject-b',plan:'free'},
 ];
 type Adapter={mail:{email:string;code:string}[];fail:boolean;providerCalls:number};
-async function fixture(run:(f:{root:string;adapter:Adapter;token:string;other:string;call:(suffix:string,options?:{method?:string;token?:string|null;cookie?:string;origin?:string;body?:unknown})=>Promise<Response>})=>Promise<void>){
+async function fixture(run:(f:{root:string;adapter:Adapter;token:string;other:string;call:(suffix:string,options?:{method?:string;token?:string|null;cookie?:string;origin?:string;body?:unknown})=>Promise<Response>})=>Promise<void>,payments=false){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'farmpro-line-http-'));
  const prev={dir:process.env.FARMPRO_DATA_DIR,secret:process.env.FARMPRO_AUTH_SECRET};
  const original=globalThis.fetch; const adapter:Adapter={mail:[],fail:false,providerCalls:0};
@@ -27,7 +27,7 @@ async function fixture(run:(f:{root:string;adapter:Adapter;token:string;other:st
   assert.ok(String(url).endsWith('/verify'));
   return Response.json({sub:'subject-a',iss:'https://access.line.me',aud:config.clientId,exp:Math.floor(Date.now()/1000)+60,nonce:params.get('nonce'),auth_time:Math.floor(Date.now()/1000)});
  }) as typeof fetch;
- const app=express();app.use(prefix,createLineBillingVerificationRouter({origin,config,sendCode:async(email,code)=>{adapter.mail.push({email,code});if(adapter.fail)throw Error('fixture mail fail');}}));
+ const app=express();app.use(prefix,createLineBillingVerificationRouter({origin,config,sendCode:async(email,code)=>{adapter.mail.push({email,code});if(adapter.fail)throw Error('fixture mail fail');},...(payments?{testPayment:async(intent)=>({method:'bank' as const,testOnly:true as const,receipt:intent.id,amount:33000}),verifyTestCheckout:async()=>({testOnly:true as const,verified:true as const,amount:2750})}:{})}));
  const server=app.listen(0,'127.0.0.1');
  try{
   await once(server,'listening');const address=server.address();assert(address&&typeof address!=='string');
@@ -101,3 +101,21 @@ test('unsafe or ordinary LINE callback origin is rejected when constructing adap
  assert.throws(()=>createLineBillingVerificationRouter({origin:'http://line-isolated.example',config,sendCode}),/CONFIG_INVALID/);
  assert.throws(()=>createLineBillingVerificationRouter({origin,config:{...config,redirectUri:origin+'/api/auth/line/callback'},sendCode}),/CONFIG_INVALID/);
 });
+
+test('payment HTTP endpoints require fresh confirmed browser and same session; no payment for disabled adapter',async()=>fixture(async({call,adapter,other,root})=>{
+ const choice={method:'bank',plan:'standard'};
+ const c=await start(call);await callback(call,c);
+ assert.equal((await call('/payment/test',{cookie:c.cookie,body:choice})).status,400);
+ const r=await call('/email/start',{cookie:c.cookie,body:{email:'bill@example.test'}});assert.equal(r.status,200);
+ const confirmed=await call('/email/confirm',{cookie:c.cookie,body:{code:adapter.mail[0].code}});
+ assert.equal((await confirmed.json()).testPaymentAvailable,true);
+ assert.equal((await call('/payment/test',{cookie:c.cookie,token:other,body:choice})).status,400);
+ assert.equal((await call('/payment/test',{cookie:c.cookie,body:{...choice,email:'tamper@example.test'}})).status,400);
+ const a=await (await call('/payment/test',{cookie:c.cookie,body:choice})).json();
+ const b=await (await call('/payment/test',{cookie:c.cookie,body:choice})).json();
+ assert.equal(a.testOnly,true);assert.equal(a.receipt,b.receipt);
+ assert.equal((await call('/payment/test',{cookie:c.cookie,body:{method:'card',plan:'standard'}})).status,400);
+ await call('/logout',{cookie:c.cookie});
+ assert.equal((await call('/payment/test',{cookie:c.cookie,body:choice})).status,401);
+ assert.deepEqual(JSON.parse(await fs.readFile(path.join(root,'users.json'),'utf8')),users);
+},true));

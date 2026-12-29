@@ -270,3 +270,22 @@ test('logout during the OAuth exchange cannot restore a revoked proof',async()=>
  const s=JSON.parse(await fs.readFile(path.join(root,FILE),'utf8'));
  assert.equal(s.pending.length,0);assert.equal(s.contacts.length,0);assert.equal(s.revokedSessions.length,1);
 }));
+
+
+test('test payment is bound to verified bearer plus browser, expires, and cannot change plan or method',async()=>isolated(async(root)=>{
+ const {reserveLineTestPayment:reserve}=await import('./lineBillingVerification');
+ const token=tokenFor(),second=tokenFor(),c=await proof(token);
+ const choice={method:'card',plan:'standard'} as const;
+ await assert.rejects(reserve(token,c.browserSecret,choice),/BILLING_REAUTH_REQUIRED/);
+ const issued=await issue(token,c.browserSecret,'bill@example.test');
+ await confirm(token,c.browserSecret,issued.code);
+ await assert.rejects(reserve(second,c.browserSecret,choice),/BILLING_REAUTH_REQUIRED/);
+ await assert.rejects(reserve(token,secret(),choice),/BILLING_REAUTH_REQUIRED/);
+ const a=await reserve(token,c.browserSecret,choice),b=await reserve(token,c.browserSecret,choice);
+ assert.deepEqual(a,b);assert.equal(a.email,'bill@example.test');
+ await assert.rejects(reserve(token,c.browserSecret,{method:'bank',plan:'standard'}),/BILLING_PAYMENT_ALREADY_RESERVED/);
+ await assert.rejects(reserve(token,c.browserSecret,{method:'card',plan:'pro'}),/BILLING_PAYMENT_ALREADY_RESERVED/);
+ const now=Date.now;try{const initial=now();Date.now=()=>initial+16*60_000;await assert.rejects(reserve(token,c.browserSecret,choice),/BILLING_REAUTH_REQUIRED/);}finally{Date.now=now;}
+ await revoke(token);await assert.rejects(reserve(token,c.browserSecret,choice),/BILLING_SESSION_REVOKED/);
+ assert.deepEqual(JSON.parse(await fs.readFile(path.join(root,'users.json'),'utf8')),users);
+}));

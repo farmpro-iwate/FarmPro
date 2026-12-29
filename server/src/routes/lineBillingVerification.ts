@@ -1,8 +1,10 @@
 import { Router, json, type Request, type Response } from 'express';
 import {
   beginLineBillingReauthentication, completeLineBillingReauthentication,
-  issueLineBillingEmailCode, confirmLineBillingEmail, revokeLineBillingSession,
+  issueLineBillingEmailCode, confirmLineBillingEmail, revokeLineBillingSession, reserveLineTestPayment, readReservedLineTestPayment,
+  type LineTestPaymentIntent,
 } from '../lineBillingVerification';
+import type { TestPaymentResult } from '../lineBillingTestPayment';
 import type { LineLoginConfig } from '../lineLoginOAuth';
 
 // Mounted only by the dedicated isolated billing preview gate.
@@ -34,7 +36,7 @@ function safeFailure(res: Response, cause: unknown) {
   if (['BILLING_SESSION_INVALID','BILLING_SESSION_REVOKED','BILLING_OWNER_UNAVAILABLE'].includes(code))
     return error(res,401,'ログインを確認して、もう一度お試しください。');
   if (code==='BILLING_EMAIL_RATE_LIMIT') return error(res,429,'時間をおいてから、もう一度本人確認を行ってください。');
-  if (['BILLING_EMAIL_INVALID','BILLING_EMAIL_UNAVAILABLE','BILLING_CODE_INVALID','BILLING_CODE_UNAVAILABLE','BILLING_REAUTH_REQUIRED'].includes(code))
+  if (['BILLING_EMAIL_INVALID','BILLING_EMAIL_UNAVAILABLE','BILLING_CODE_INVALID','BILLING_CODE_UNAVAILABLE','BILLING_REAUTH_REQUIRED','BILLING_PAYMENT_INVALID','BILLING_PAYMENT_ALREADY_RESERVED'].includes(code))
     return error(res,400,'入力内容または本人確認の状態を確認してください。');
   return error(res,503,'現在、確認処理を完了できません。時間をおいてお試しください。');
 }
@@ -43,6 +45,8 @@ type Options = {
   config: LineLoginConfig;
   // Only an injected, dedicated server-side adapter may see an issued code.
   sendCode: (address: string, code: string) => Promise<void>;
+  testPayment?: (intent:LineTestPaymentIntent)=>Promise<TestPaymentResult>;
+  verifyTestCheckout?: (intent:LineTestPaymentIntent,sessionId:string)=>Promise<{testOnly:true;verified:true;amount:number}>;
 };
 export function createLineBillingVerificationRouter(options: Options) {
   const origin = new URL(options.origin);
@@ -103,8 +107,38 @@ export function createLineBillingVerificationRouter(options: Options) {
     if(!secret||!exactBody(req,['code'])||typeof req.body.code!=='string')return error(res,400,'入力内容を確認してください。');
     try{
       const result=await confirmLineBillingEmail(bearer(req)!,secret,req.body.code);
-      res.clearCookie(COOKIE,COOKIE_OPTIONS);
-      res.json({verified:true,email:result.email,verifiedAt:result.verifiedAt});
+      if (options.testPayment) res.cookie(COOKIE,secret,{...COOKIE_OPTIONS,maxAge:15*60*1000});
+      else res.clearCookie(COOKIE,COOKIE_OPTIONS);
+      res.json({verified:true,email:result.email,verifiedAt:result.verifiedAt,...(options.testPayment?{testPaymentAvailable:true}:{})});
+    }catch(e){safeFailure(res,e);}
+  });
+  router.post('/payment/test',async(req,res)=>{
+    if(!options.testPayment)return error(res,404,'試験決済は利用できません。');
+    const secret=cookie(req),{method,plan}=req.body||{};
+    if(!secret||!exactBody(req,['method','plan'])||!['card','bank'].includes(method)||!['standard','pro'].includes(plan))
+      return error(res,400,'本人確認と申込内容をご確認ください。');
+    try{
+      const token=bearer(req)!;
+      const intent=await reserveLineTestPayment(token,secret,{method,plan});
+      const result=await options.testPayment(intent);
+      // Never disclose a delayed response to a revoked session.
+      const current=await readReservedLineTestPayment(token,secret);
+      if(current.id!==intent.id)throw Error('BILLING_REAUTH_REQUIRED');
+      res.json(result);
+    }catch(e){safeFailure(res,e);}
+  });
+  router.post('/payment/test/verify',async(req,res)=>{
+    if(!options.verifyTestCheckout)return error(res,404,'試験決済は利用できません。');
+    const secret=cookie(req),id=req.body?.sessionId;
+    if(!secret||!exactBody(req,['sessionId'])||typeof id!=='string'||!/^cs_test_[A-Za-z0-9_]+$/.test(id))
+      return error(res,400,'試験決済を確認できません。');
+    try{
+      const token=bearer(req)!;
+      const intent=await readReservedLineTestPayment(token,secret);
+      const result=await options.verifyTestCheckout(intent,id);
+      const current=await readReservedLineTestPayment(token,secret);
+      if(current.id!==intent.id)throw Error('BILLING_REAUTH_REQUIRED');
+      res.json(result);
     }catch(e){safeFailure(res,e);}
   });
   router.post('/logout',async(req,res)=>{

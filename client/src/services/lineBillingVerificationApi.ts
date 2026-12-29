@@ -28,14 +28,39 @@ export async function sendLineBillingEmail(email:string){
  if(r.sent!==true)throw new Error('確認メールの送信を確認できません。');
 }
 export async function verifyLineBillingEmail(code:string){
- const r=await post<{verified?:boolean;email?:unknown;verifiedAt?:unknown}>('/email/confirm',{code});
+ const r=await post<{verified?:boolean;email?:unknown;verifiedAt?:unknown;testPaymentAvailable?:unknown}>('/email/confirm',{code});
  if(r.verified!==true||typeof r.email!=='string'||!r.email.includes('@')||typeof r.verifiedAt!=='number'||!Number.isFinite(r.verifiedAt))
   throw new Error('メールの確認結果を取得できません。');
- return r.email;
+ return {email:r.email,testPaymentAvailable:r.testPaymentAvailable===true};
 }
 /** To be wired into logout together with server feature availability; never
  * silently claim revocation if the network did not acknowledge it. */
 export async function revokeLineBillingBeforeLogout(){
  const r=await post<{revoked?:boolean}>('/logout',{});
  return r.revoked===true;
+}
+
+
+export type LineTestPaymentChoice={method:'card'|'bank';plan:'standard'|'pro'};
+export async function startLineTestPayment(choice:LineTestPaymentChoice){
+ const result=await post<{testOnly?:boolean;method?:string;checkoutUrl?:unknown;receipt?:unknown;amount?:unknown}>('/payment/test',choice);
+ if(result.testOnly!==true||result.method!==choice.method||typeof result.amount!=='number'||!Number.isSafeInteger(result.amount)||result.amount<=0)
+  throw Error('試験決済を確認できません。');
+ if(choice.method==='bank'&&typeof result.receipt==='string'&&/^[a-f0-9]{64}$/.test(result.receipt))
+  return {method:'bank' as const,amount:result.amount};
+ if(choice.method==='card'&&typeof result.checkoutUrl==='string'){
+  const url=new URL(result.checkoutUrl);
+  if(url.origin==='https://checkout.stripe.com'&&!url.username&&!url.password&&url.pathname.includes('/cs_test_'))
+   return {method:'card' as const,checkoutUrl:url.toString()};
+ }
+ throw Error('試験決済先が正しくありません。');
+}
+
+
+export async function verifyLineTestPayment(sessionId:string){
+ if(!/^cs_test_[A-Za-z0-9_]+$/.test(sessionId))throw Error('試験決済を確認できません。');
+ const result=await post<{testOnly?:unknown;verified?:unknown;amount?:unknown}>('/payment/test/verify',{sessionId});
+ if(result.testOnly!==true||result.verified!==true||typeof result.amount!=='number'||!Number.isSafeInteger(result.amount)||result.amount<=0)
+   throw Error('試験決済を確認できません。');
+ return result.amount;
 }

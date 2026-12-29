@@ -9,6 +9,7 @@ import { createLineLoginChallenge, exchangeAndVerifyLineCode, makeLineAuthorizat
 const FILE = 'line-billing-verification.json';
 const OAUTH_TTL = 10 * 60_000;
 const PROOF_TTL = 5 * 60_000;
+const PAYMENT_GRANT_TTL = 15 * 60_000;
 const CODE_TTL = 10 * 60_000;
 const RATE_WINDOW = 60 * 60_000;
 const MAX_ATTEMPTS = 5;
@@ -26,7 +27,9 @@ type OAuth = Base & { phase: 'oauth' | 'exchanging'; nonce: string; verifier: st
 type Proof = Base & { phase: 'proof' };
 type Email = Base & { phase: 'email'; email: string; salt: string; mac: string; attempts: number };
 type Pending = OAuth | Proof | Email;
-type Contact = Owner & { email: string; verifiedAt: number };
+export type LineTestPaymentChoice = { method:'card'|'bank'; plan:'standard'|'pro' };
+export type LineTestPaymentIntent = LineTestPaymentChoice & { id:string; email:string };
+type Contact = Owner & { email: string; verifiedAt: number; grant?: { sessionHash:string; browserHash:string; expiresAt:number; intent?: LineTestPaymentIntent } };
 type Send = { userId: string; addressHash: string; at: number };
 type Revoked = { sessionHash: string; expiresAt: number };
 type Store = { version: 1; pending: Pending[]; contacts: Contact[]; sends: Send[]; revokedSessions: Revoked[] };
@@ -62,6 +65,12 @@ function parse(value: unknown): Store {
   }
   for (const c of s.contacts) {
     if (!validOwner(c) || !validEmail(c.email) || !ms(c.verifiedAt) || contactOwners.has(c.userId) || addresses.has(c.email)) throw new Error('BILLING_STORE_INVALID');
+    if (c.grant !== undefined) {
+      const g=c.grant;
+      if(!g||!hex(g.sessionHash)||!hex(g.browserHash)||!ms(g.expiresAt)||
+        (g.intent!==undefined&&(!g.intent||!hex(g.intent.id)||g.intent.email!==c.email||
+          !['card','bank'].includes(g.intent.method)||!['standard','pro'].includes(g.intent.plan)))) throw new Error('BILLING_STORE_INVALID');
+    }
     contactOwners.add(c.userId); addresses.add(c.email);
   }
   for (const row of s.sends) {
@@ -137,6 +146,7 @@ export async function revokeLineBillingSession(token: string) {
     const sessionHash = hash(token);
     if (!s.revokedSessions.some(p => equal(p.sessionHash, sessionHash))) s.revokedSessions.push({ sessionHash, expiresAt });
     s.pending = s.pending.filter(p => !equal(p.sessionHash, sessionHash));
+    for (const c of s.contacts) if(c.grant&&equal(c.grant.sessionHash,sessionHash))delete c.grant;
     await save(root, s);
   });
 }
@@ -230,10 +240,47 @@ export async function confirmLineBillingEmail(token: string, browserSecret: stri
       throw new Error('BILLING_CODE_INVALID');
     }
     await assertAddressAvailable(root, s, owner, p.email);
-    const contact = { ...owner, email: p.email, verifiedAt: now };
+    const contact:Contact = { ...owner, email: p.email, verifiedAt: now,
+      grant:{sessionHash:hash(token),browserHash:hash(browserSecret),expiresAt:now+PAYMENT_GRANT_TTL} };
     s.contacts = [...s.contacts.filter(v => v.userId !== owner.userId), contact];
     s.pending = s.pending.filter(v => v !== p);
     await save(root, s);
     return { email: contact.email, verifiedAt: contact.verifiedAt };
+  });
+}
+
+
+
+/** Reserve one isolated test payment intent. No login, plan or contract is written.
+ * The same verified browser/session can safely retry the same choice; another
+ * session, browser, plan or method cannot reuse it. */
+export async function reserveLineTestPayment(token:string,browserSecret:string,choice:LineTestPaymentChoice):Promise<LineTestPaymentIntent>{
+  if(!hex(browserSecret)||!['card','bank'].includes(choice.method)||!['standard','pro'].includes(choice.plan))
+    throw Error('BILLING_PAYMENT_INVALID');
+  return lifecycleLock(async root=>{
+    const now=Date.now(),{owner}=await authenticatedOwner(root,token),s=await load(root);
+    prune(s,now);assertSessionUsable(s,token);
+    const contact=s.contacts.find(c=>sameOwner(c,owner)),g=contact?.grant;
+    if(!contact||!g||g.expiresAt<=now||!equal(g.sessionHash,hash(token))||!equal(g.browserHash,hash(browserSecret)))
+      throw Error('BILLING_REAUTH_REQUIRED');
+    await assertAddressAvailable(root,s,owner,contact.email);
+    if(g.intent){
+      if(g.intent.method!==choice.method||g.intent.plan!==choice.plan)throw Error('BILLING_PAYMENT_ALREADY_RESERVED');
+      return {...g.intent};
+    }
+    g.intent={id:random(),email:contact.email,method:choice.method,plan:choice.plan};
+    await save(root,s);return {...g.intent};
+  });
+}
+
+
+export async function readReservedLineTestPayment(token:string,browserSecret:string):Promise<LineTestPaymentIntent>{
+  return lifecycleLock(async root=>{
+    const now=Date.now(),{owner}=await authenticatedOwner(root,token),s=await load(root);
+    prune(s,now); assertSessionUsable(s,token);
+    const c=s.contacts.find(v=>sameOwner(v,owner)),g=c?.grant;
+    if(!c||!g||!g.intent||g.expiresAt<=now||!hex(browserSecret)||!equal(g.sessionHash,hash(token))||!equal(g.browserHash,hash(browserSecret)))
+      throw Error('BILLING_REAUTH_REQUIRED');
+    await assertAddressAvailable(root,s,owner,c.email);return {...g.intent};
   });
 }

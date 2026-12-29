@@ -6,6 +6,7 @@ import { runQrLegacyPromotionRepair } from './qrLegacyPromotionRepair';
 import { stripePortalRouter } from './routes/stripePortal';
 import { qrCardTestWebhook, qrCardLiveWebhook } from './routes/qrCardTest';
 import { reconcileQrCardRenewals } from './qrStripeCardTest';
+import {readLineTestPaymentConfig,createLineTestPayment,verifyLineTestCheckout} from './lineBillingTestPayment';
 import { readLineBillingPreviewConfig } from './lineBillingPreviewConfig';
 import { createLineBillingVerificationRouter } from './routes/lineBillingVerification';
 import { sendLineBillingVerificationEmail } from './emailSender';
@@ -108,12 +109,14 @@ app.post('/api/stripe/qr-live-webhook', express.raw({type:'application/json',lim
 // Independent opt-in analytics endpoints; default disabled, not part of farm/sync writes.
 app.use('/api/usage-analytics', usageAnalyticsRouter);
 const billingPreview = readLineBillingPreviewConfig();
+const lineTestPayment=readLineTestPaymentConfig();
 app.get('/api/auth/line/billing/availability', (_req,res) => {
   res.set('Cache-Control','no-store').json({available: Boolean(billingPreview)});
 });
 if (billingPreview) {
   app.use('/api/auth/line/billing', createLineBillingVerificationRouter({
     origin: billingPreview.origin, config: billingPreview.config,
+    ...(lineTestPayment?{testPayment:(intent)=>createLineTestPayment(lineTestPayment,intent),verifyTestCheckout:(intent,id)=>verifyLineTestCheckout(lineTestPayment,intent,id)}:{}),
     sendCode: async (email,code) => {
       if (email !== billingPreview.recipient) throw new Error('LINE_BILLING_TEST_RECIPIENT_REQUIRED');
       await sendLineBillingVerificationEmail(email,code);
