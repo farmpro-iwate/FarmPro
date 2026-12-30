@@ -146,3 +146,30 @@ describe('separate shadow sidecar rehearsal: no live migration',()=>{
     } finally {db.close();}
   });
 });
+
+describe('extended history through guarded shadow proposal',()=>{
+  it('previews a real-shaped activity reference only after applying, with no changes to any history',()=>{
+    const s=fixture();
+    for(const source of ['pc','phone','cloud'] as const) {
+      Object.assign(row(s,source),{milkEndDate:'2025-04-01',weaningDate:'2025-05-01',motherSeparationDate:'2025-04-15',feedingMethod:'混合哺育',milkAmount:2});
+      const h=s.histories[source] as unknown as Record<string,Record<string,unknown>[]>;
+      h.activityRecords=[{id:'a1',activityType:'animal',animalKind:'calf',animalId:String(row(s,source).id),
+        animalSyncId:calfSync,animalIdentificationNumber:'0000000001',animalEarTag:'0001',animalName:'架空子牛',animalBirthday:'2025-01-01'}];
+      h.vaccines=[{id:'v1',targetType:'成牛',targetNumber:'0000000002',targetName:'架空母牛',vaccineCost:'500'}];
+      h.blvTests=[];h.feedingAlertActions=[];h.fatteningTransitions=[];h.schedules=[];h.feedings=[];
+    }
+    const original=structuredClone(s),p=prepare(s);
+    expect(()=>p.previewExtendedHistory(s,'pc')).toThrow();
+    const staged=p.apply(s);
+    for(const src of ['pc','phone','cloud'] as const) {
+      const report=p.previewExtendedHistory(staged,src);
+      expect(report.requiresReview).toBe(false);
+      expect(report.findings.map(f=>f.animalUid)).toEqual([calfUid,cowUid]);
+      expect(p.preview(staged,src,'calves')[0]).toMatchObject({animalUid:calfUid,milkEndDate:'2025-04-01',weaningDate:'2025-05-01',motherSeparationDate:'2025-04-15',feedingMethod:'混合哺育',milkAmount:2});
+    }
+    expect(staged.histories).toEqual(original.histories);
+    expect(p.restore(staged)).toEqual(original);
+    const changed=structuredClone(staged);(changed.histories.phone.activityRecords[0] as any).animalName='different';
+    expect(()=>p.previewExtendedHistory(changed,'phone')).toThrow();
+  });
+});

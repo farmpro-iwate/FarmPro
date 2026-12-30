@@ -1,3 +1,4 @@
+import { previewExtendedAnimalHistory } from './animalUidExtendedHistoryPreview';
 import { auditAnimalUidLegacyRevision, type FullMigrationSnapshot } from './animalUidLegacyRevisionAudit';
 import { planAnimalUidMigration, type MigrationLedger, type MigrationSource, type MigrationRef } from './animalUidMigrationPlan';
 import { validAnimalUid } from './animalUidIdentity';
@@ -119,6 +120,16 @@ export function prepareAnimalUidShadowRehearsal(initial: ShadowRehearsalState, s
   }
   const after = copy({...original,shadow:entries});
   const beforeText=canonical(original),afterText=canonical(after);
+  function preview(current:ShadowRehearsalState,source:MigrationSource,ledger:MigrationLedger) {
+      if (canonical(current)!==afterText || !sources.includes(source) || !ledgerKeys.includes(ledger)) return fail();
+      const snapshot=current.snapshots.find(s=>s.source===source)!;
+      return snapshot[ledger].map(row=>{
+        const match=entries.find(e=>e.source===source&&e.ledger===ledger&&e.localId===row.id&&
+          e.syncId===syncId(row,source,ledger)&&e.revision===row.cloudUpdatedAt);
+        // Only a preview clone; existing histories and source rows never gain UID.
+        return copy(match?{...row,animalUid:match.proposedUid}:row);
+      });
+    }
   return {
     scope:'synthetic-shadow-rehearsal-only' as const, canWriteProduction:false as const,
     groupCount:selected.length, aliasCount:entries.length,
@@ -134,15 +145,11 @@ export function prepareAnimalUidShadowRehearsal(initial: ShadowRehearsalState, s
       }
       return copy({...current,shadow:staged});
     },
-    preview(current:ShadowRehearsalState,source:MigrationSource,ledger:MigrationLedger) {
-      if (canonical(current)!==afterText || !sources.includes(source) || !ledgerKeys.includes(ledger)) return fail();
-      const snapshot=current.snapshots.find(s=>s.source===source)!;
-      return snapshot[ledger].map(row=>{
-        const match=entries.find(e=>e.source===source&&e.ledger===ledger&&e.localId===row.id&&
-          e.syncId===syncId(row,source,ledger)&&e.revision===row.cloudUpdatedAt);
-        // Only a preview clone; existing histories and source rows never gain UID.
-        return copy(match?{...row,animalUid:match.proposedUid}:row);
-      });
+    preview,
+    previewExtendedHistory(current:ShadowRehearsalState,source:MigrationSource) {
+      const cattle=preview(current,source,'cattle'),calves=preview(current,source,'calves');
+      return previewExtendedAnimalHistory({source,cattle,calves,histories:current.histories[source],
+        selected:new Set(entries.filter(e=>e.source===source).map(e=>e.proposedUid))});
     },
     restore(current:ShadowRehearsalState):ShadowRehearsalState {
       if (canonical(current)===beforeText) return copy(original);
