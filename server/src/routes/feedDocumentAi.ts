@@ -130,6 +130,35 @@ function parseCandidate(value: unknown): FeedDocumentCandidate | null {
   return { ...text, lines, notes };
 }
 
+// Isolated diagnostic: use fixed categories only; never print provider data, credentials,
+// response bodies, request headers, filenames, or the original exception.
+function isolatedFeedAiDiagnostic(caught: unknown, stage: 'client' | 'request' | 'parse') {
+  const status = caught instanceof OpenAI.APIError && typeof caught.status === 'number'
+    && Number.isInteger(caught.status) && caught.status >= 400 && caught.status <= 599
+    ? caught.status : null;
+  const knownCodes = new Set([
+    'invalid_api_key', 'invalid_organization', 'invalid_project', 'insufficient_permissions',
+    'missing_scope', 'insufficient_quota', 'billing_hard_limit_reached', 'rate_limit_exceeded',
+    'model_not_found', 'model_not_available', 'unsupported_model', 'invalid_image',
+    'invalid_image_format', 'invalid_json_schema', 'invalid_request_error',
+    'invalid_value', 'unsupported_value', 'missing_required_parameter',
+    'unsupported_parameter', 'context_length_exceeded', 'server_error',
+  ]);
+  const rawCode = caught instanceof OpenAI.APIError ? caught.code : null;
+  const code = typeof rawCode === 'string' && knownCodes.has(rawCode) ? rawCode : 'unclassified';
+  const category = caught instanceof OpenAI.APIConnectionTimeoutError ? 'timeout'
+    : caught instanceof OpenAI.APIConnectionError ? 'connection'
+    : status === 401 ? 'authentication'
+    : status === 403 ? 'permission'
+    : status === 404 ? 'resource_or_model'
+    : status === 429 ? 'quota_or_rate'
+    : status === 400 || status === 422 ? 'request_rejected'
+    : status !== null && status >= 500 ? 'provider_failure'
+    : status !== null ? 'provider_other'
+    : stage === 'parse' ? 'parse_failure' : 'local_failure';
+  return { stage, status, code, category };
+}
+
 // This reader only returns candidates; it does not import any inventory or expense store.
 feedDocumentAiRouter.post('/', async (req, res) => {
   const body: unknown = req.body;
@@ -154,6 +183,7 @@ feedDocumentAiRouter.post('/', async (req, res) => {
     res.status(503).json({ message: 'AI画像解析はまだ設定されていません。' });
     return;
   }
+  let stage: 'client' | 'request' | 'parse' = 'client';
   try {
     const client = new OpenAI({ apiKey, maxRetries: 0, timeout: 90_000 });
     const model = process.env.FARMPRO_AI_DOCUMENT_MODEL?.trim() || 'gpt-5';
@@ -165,6 +195,7 @@ feedDocumentAiRouter.post('/', async (req, res) => {
     for (const imageBase64 of [...(preview ? [preview] : []), ...details]) {
       content.push({ type: 'input_image', image_url: 'data:image/jpeg;base64,' + imageBase64, detail: 'high' });
     }
+    stage = 'request';
     const response = await client.responses.create({
       model, store: false, instructions, input: [{ role: 'user', content }],
       text: { format: { type: 'json_schema', name: 'farmpro_feed_document_candidate', strict: true, schema: candidateSchema } },
@@ -173,6 +204,7 @@ feedDocumentAiRouter.post('/', async (req, res) => {
       res.status(502).json({ message: 'AIの読み取りが完了しませんでした。もう一度読み取ってください。' });
       return;
     }
+    stage = 'parse';
     const candidate = parseCandidate(JSON.parse(response.output_text));
     if (!candidate) {
       res.status(502).json({ message: 'AIの読み取り結果を確認できませんでした。もう一度読み取ってください。' });
@@ -185,7 +217,11 @@ feedDocumentAiRouter.post('/', async (req, res) => {
     res.json({ candidate, source: 'ai', model });
   } catch (caught) {
     // Provider errors can contain private document contents. Log only the error name.
-    console.error('AI feed document analysis failed', caught instanceof Error ? caught.name : 'UnknownError');
+    if (process.env.FARMPRO_SHADOW_TRIAL_SERVER === 'true') {
+      console.error('FEED_AI_ISOLATED_DIAGNOSTIC', JSON.stringify(isolatedFeedAiDiagnostic(caught, stage)));
+    } else {
+      console.error('AI feed document analysis failed', caught instanceof Error ? caught.name : 'UnknownError');
+    }
     res.status(502).json({ message: '納品書・請求書を読み取れませんでした。もう一度読み取るか、手入力してください。' });
   }
 });
