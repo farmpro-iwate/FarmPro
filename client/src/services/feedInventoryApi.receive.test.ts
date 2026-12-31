@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as repository from '../storage/repository';
-import { getFeedInventoryList, emptyFeedInventoryInput, stocktakeLedgerVersion, type FeedInventoryRecord } from './feedInventoryApi';
+import { getFeedInventoryList, emptyFeedInventoryInput, stocktakeLedgerVersion, prepareStocktakeCommit, commitStocktake, type FeedInventoryRecord } from './feedInventoryApi';
 
 const session = vi.hoisted(() => ({
   user: { id: 'feed-receive-owner-a', farmId: 'feed-receive-farm-a' },
@@ -76,7 +76,7 @@ describe('feed stock receipt', () => {
     })]);
   });
 
-  it('repairs only a confirmed identical movement revision after snapshot restoration', async () => {
+  it('repairs only a confirmed identical movement revision after a legacy read', async () => {
     const syncRecordId = 'feed-inventory:restored';
     const local = row('restored-device-key', { syncRecordId, transactionType: '入庫',
       quantity: '24', cloudUpdatedAt: later, memo: 'fixture', taxRate: '8' });
@@ -90,6 +90,45 @@ describe('feed stock receipt', () => {
     await getFeedInventoryList();
     expect(await read()).toEqual([{ ...local, cloudUpdatedAt: before }]);
     expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  });
+
+  it('commits a month-end count against original server revisions after a legacy read', async () => {
+    const inRecord = row('purchase', { syncRecordId: 'feed-inventory:purchase', transactionType: '入庫',
+      quantity: '40', cloudUpdatedAt: later });
+    const outRecord = row('usage', { syncRecordId: 'feed-inventory:usage', quantity: '9',
+      cloudUpdatedAt: later, transactionDate: '2026-01-02' });
+    await save(inRecord);
+    await save(outRecord);
+    const outRevision = '2026-01-01T02:00:00.000Z';
+    const server: Row[] = [
+      { ...inRecord, id: inRecord.syncRecordId!, cloudUpdatedAt: before },
+      { ...outRecord, id: outRecord.syncRecordId!, cloudUpdatedAt: outRevision },
+    ];
+    let commits = 0;
+    vi.mocked(fetch).mockImplementation(async (_url, init) => {
+      if (init?.method === 'POST') {
+        const batch = JSON.parse(String(init.body)) as ReturnType<typeof prepareStocktakeCommit>;
+        const expected = [{ id: inRecord.syncRecordId, revision: before },
+          { id: outRecord.syncRecordId, revision: outRevision }];
+        if (JSON.stringify(batch.expected) !== JSON.stringify(expected))
+          return Response.json({code: 'STOCKTAKE_LEDGER_CHANGED'}, {status: 409});
+        commits++;
+        server.push(...batch.rows.map(r => ({ ...r, cloudUpdatedAt: later, cloudSyncPending: false })));
+        return Response.json({ok: true});
+      }
+      return Response.json(server);
+    });
+    const received = await getFeedInventoryList();
+    const batch = prepareStocktakeCommit([{ ...emptyFeedInventoryInput,
+      feedName: inRecord.feedName, transactionDate: '2026-01-31', transactionType: '出庫', quantity: '6',
+    }], received, inRecord.feedName, '2026-01-31', 'kg', 25);
+    await commitStocktake(batch, () => {});
+    const movements = await read();
+    expect(commits).toBe(1);
+    expect(movements).toHaveLength(3);
+    expect(movements.reduce((sum, r) => sum + Number(r.quantity) * (r.transactionType === '出庫' ? -1 : 1), 0)).toBe(25);
+    expect(movements.find(r => r.id === inRecord.id)).toEqual({ ...inRecord, cloudUpdatedAt: before });
+    expect(movements.find(r => r.id === outRecord.id)).toEqual({ ...outRecord, cloudUpdatedAt: outRevision });
   });
 
   it.each([

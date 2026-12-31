@@ -285,7 +285,7 @@ function normalizeCloudFeedInventory(
   };
 }
 
-// A restored snapshot can carry a snapshot-level timestamp in place of a
+// Legacy list responses could carry the read time in place of the stored
 // record revision. Only repair a confirmed, identical movement's metadata.
 // Canonicalize nested costing object keys without changing array order.
 function canonicalFeedBusinessValue(value: unknown): unknown {
