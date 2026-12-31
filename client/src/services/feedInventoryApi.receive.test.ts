@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as repository from '../storage/repository';
-import { getFeedInventoryList, emptyFeedInventoryInput, type FeedInventoryRecord } from './feedInventoryApi';
+import { getFeedInventoryList, emptyFeedInventoryInput, stocktakeLedgerVersion, type FeedInventoryRecord } from './feedInventoryApi';
 
 const session = vi.hoisted(() => ({
   user: { id: 'feed-receive-owner-a', farmId: 'feed-receive-farm-a' },
@@ -74,6 +74,41 @@ describe('feed stock receipt', () => {
     expect(await read()).toEqual([expect.objectContaining({
       id: local.id, syncRecordId: local.syncRecordId, quantity: '20', cloudUpdatedAt: later,
     })]);
+  });
+
+  it('repairs only a confirmed identical movement revision after snapshot restoration', async () => {
+    const syncRecordId = 'feed-inventory:restored';
+    const local = row('restored-device-key', { syncRecordId, transactionType: '入庫',
+      quantity: '24', cloudUpdatedAt: later, memo: 'fixture', taxRate: '8' });
+    await save(local);
+    const remote = { ...local, id: syncRecordId, cloudUpdatedAt: before };
+    vi.mocked(fetch).mockImplementation(async () => Response.json([remote]));
+    const received = await getFeedInventoryList();
+    expect(received).toEqual([{ ...local, cloudUpdatedAt: before }]);
+    expect(stocktakeLedgerVersion(received, local.feedName, '2026-01-31'))
+      .toEqual([{ id: syncRecordId, revision: before }]);
+    await getFeedInventoryList();
+    expect(await read()).toEqual([{ ...local, cloudUpdatedAt: before }]);
+    expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  });
+
+  it.each([
+    ['quantity differs', { quantity: '3' }, {}],
+    ['tax differs', { taxRate: '10' }, {}],
+    ['business revision differs', { updatedAt: later }, {}],
+    ['pending local edit', {}, { cloudSyncPending: true }],
+    ['unconfirmed local receipt', {}, { cloudSyncPending: undefined }],
+    ['older deletion', { deletedAt: before }, {}],
+    ['invalid server revision', { cloudUpdatedAt: 'invalid' }, {}],
+  ] as const)('does not repair when %s', async (_label, remoteChange, localChange) => {
+    const local = row('protected', { syncRecordId: 'feed-inventory:protected', transactionType: '入庫',
+      quantity: '24', cloudUpdatedAt: later, taxRate: '8', ...localChange });
+    await save(local);
+    const remote = { ...local, id: local.syncRecordId, cloudUpdatedAt: before,
+      cloudSyncPending: false, ...remoteChange };
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json([remote]));
+    await getFeedInventoryList();
+    expect(await read()).toEqual([local]);
   });
 
   it('retains a concurrent local pending edit while the cloud response is in flight', async () => {
