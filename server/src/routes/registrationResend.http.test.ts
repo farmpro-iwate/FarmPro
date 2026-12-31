@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import express from 'express';
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createServer} from 'node:http';
+import {authRouter} from './auth';
+import {dataPath} from '../jsonStore';
+import {type PendingRegistration,verifyPendingRegistration} from '../registrationVerificationStore';
+
+test('registration resend gate: concurrent/case-normalized requests, persisted cooldown, normal resend and provider failure',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'farmpro-registration-fixture-'));
+ const keys=['FARMPRO_DATA_DIR','RESEND_API_KEY','FARMPRO_EMAIL_FROM','FARMPRO_REGISTRATION_NOTIFICATION_EMAIL','FARMPRO_AUTH_SECRET'] as const;
+ const old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ Object.assign(process.env,{FARMPRO_DATA_DIR:dir,RESEND_API_KEY:'fixture-not-real',FARMPRO_EMAIL_FROM:'sender@example.invalid',FARMPRO_REGISTRATION_NOTIFICATION_EMAIL:'operator@example.invalid',FARMPRO_AUTH_SECRET:'fixture-auth-not-production'});
+ const realFetch=globalThis.fetch;
+ const messages:Array<{email:string;code:string;subject:string}>=[];
+ let fail=false;
+ let release:()=>void=()=>{};
+ let providerEntered:()=>void=()=>{};
+ let stalled:Promise<void>|null=null;
+ globalThis.fetch=async(input,init)=>{
+   if(String(input)!=='https://api.resend.com/emails')throw Error('External network forbidden');
+   const body=JSON.parse(String(init?.body));const code=String(body.text).match(/\b\d{6}\b/)?.[0]||'';
+   messages.push({email:body.to[0],code,subject:body.subject});
+   providerEntered();if(stalled)await stalled;
+   return new Response(JSON.stringify(fail?{message:'fixture rejection'}:{id:'fixture-email'}),{status:fail?400:200});
+ };
+ const app=express();app.use(express.json());app.use('/api/auth',authRouter);
+ const server=createServer(app);await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));
+ const address=server.address();if(!address||typeof address==='string')throw Error('port');
+ const root='http://127.0.0.1:'+address.port;
+ const email='register-fixture@example.invalid',other='other-fixture@example.invalid';
+ const post=(url:string,body:unknown)=>realFetch(root+url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+ const send=(e:string)=>post('/api/auth/register',{farmName:'架空農場',name:'試験',email:e,password:'fixture-password-123'});
+ const verify=(e:string,code:string)=>post('/api/auth/register/verify',{email:e,code});
+ const read=async()=>JSON.parse(await readFile(dataPath('pendingRegistrations.json'),'utf8')) as PendingRegistration[];
+ const age=async(e:string)=>{const rows=await read();for(const row of rows)if(row.email===e){const old=new Date(Date.now()-61_000).toISOString();row.createdAt=old;row.lastRequestedAt=old;}await writeFile(dataPath('pendingRegistrations.json'),JSON.stringify(rows));};
+ try{
+   stalled=new Promise<void>(r=>{release=r;});
+   const entered=new Promise<void>(r=>{providerEntered=r;});
+   const a=send(email);await entered;
+   const duplicates=await Promise.all([send(email.toUpperCase()),send(' '+email+' '),verify(email,'123456')]);
+   assert.deepEqual(duplicates.map(r=>r.status),[429,429,429]);
+   assert.equal(messages.length,1);
+   release();stalled=null;assert.equal((await a).status,202);
+   const firstCode=messages[0].code;assert.match(firstCode,/^\d{6}$/);
+   const cooldown=await send(email);assert.equal(cooldown.status,429);assert.equal(cooldown.headers.get('retry-after'),'60');
+   assert.equal(messages.length,1);assert.equal((await read()).length,1);
+   assert.equal((await send(other)).status,202);
+   assert.equal((await read()).length,2);
+   await age(email);
+   assert.equal((await send(email)).status,202);
+   const newest=messages.at(-1)!.code;assert.match(newest,/^\d{6}$/);
+   assert.equal(messages.filter(m=>m.email===email).length,2);
+   assert.equal((await read()).length,2);
+   await age(email);fail=true;
+   assert.equal((await send(email)).status,503);fail=false;
+   assert.equal((await send(email)).status,429);
+   const valid=await verifyPendingRegistration(email,newest);assert.equal(valid.email,email);
+   const otherCode=messages.find(m=>m.email===other)!.code;
+   assert.equal((await verify(other,otherCode)).status,201);
+   assert.equal((await send(other)).status,409);
+   assert.equal((await read()).length,0);
+ }finally{release();globalThis.fetch=realFetch;await new Promise<void>(r=>server.close(()=>r()));await rm(dir,{recursive:true,force:true});for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k];}}
+});
