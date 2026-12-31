@@ -1,3 +1,4 @@
+import { validStocktakeIndividualAllocation } from './stocktakeIndividualValidation';
 import {observeUsageSave} from './usageAnalyticsTracking';
 import { FeedCostUnconfirmedError, sumPortableFeedCosts, type FeedIdentityAnimal } from './feedAllocationIdentity';
 ﻿import {
@@ -937,6 +938,7 @@ export function assertStocktakeLedgerReady(rows: FeedInventoryRecord[], feedName
 
 export function prepareStocktakeCommit(inputs: FeedInventoryInput[], rows: FeedInventoryRecord[], feedName:string, monthEnd:string, unit:string, actual:number) {
   assertStocktakeLedgerReady(rows,feedName,monthEnd);
+  if (!validStocktakeIndividualAllocation(inputs)) throw new Error('個体別配分と牛群別配分の使用量・原価を確認してください。');
   const operationId = Array.from(crypto.getRandomValues(new Uint8Array(16)), v=>v.toString(16).padStart(2,'0')).join('');
   if ((rows as SyncedFeedInventoryRecord[]).some(r=>r.cloudSyncPending)) throw new Error('同期未確認の在庫記録があります。棚卸を確定できません。');
   const now = new Date().toISOString();
