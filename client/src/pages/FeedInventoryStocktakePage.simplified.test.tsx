@@ -28,3 +28,30 @@ it('差を使用と明示し、単一牛群にまとめて入力できる。確�
  await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1));
  expect(commit.mock.calls[0][0]).toMatchObject({feedName:'架空飼料',actual:80,rows:[{quantity:'20',transactionType:'出庫',costing:{targetType:'breedingCattleGroup'}}]});
 });
+
+it('確定前の帳簿競合は最新の在庫に戻し、実測値を保持して再確認できる',async()=>{
+ const row={id:'fixture',feedName:'架空飼料',transactionType:'入庫',transactionDate:'2020-01-01',quantity:'25',unit:'kg',unitPrice:'100',totalPrice:'2500',bagWeightKg:'',totalWeightKg:'',supplier:'',memo:'',createdAt:'2020-01-01',updatedAt:'2020-01-01'};
+ const read=vi.spyOn(inventory,'getFeedInventoryList').mockResolvedValue([row]);
+ const commit=vi.spyOn(inventory,'commitStocktake').mockImplementationOnce(async()=>{
+   read.mockResolvedValue([{...row,quantity:'24',updatedAt:'2020-01-02'}]);
+   throw new inventory.StocktakeRecheckRequired('最新の帳簿を再確認してください。');
+ }).mockResolvedValue(undefined);
+ vi.spyOn(costing,'buildFeedCostingSnapshot').mockImplementation(async(input)=>({targetType:'breedingCattleGroup',allocationMethod:'equal',costUnit:'kg',usedQuantity:Number(input.quantity),averageUnitCost:100,usedCost:Number(input.quantity)*100,allocations:[],calculatedAt:'2020-01-01'}));
+ const user=userEvent.setup();
+ render(<MemoryRouter initialEntries={['/feed-inventory/stocktake?source=inventory-card&feedName=架空飼料&unit=kg']}><FeedInventoryStocktakePage/></MemoryRouter>);
+ const actual=await screen.findByRole('spinbutton',{name:'月末実在庫（kg）'});
+ await waitFor(()=>expect(actual).toBeEnabled());await user.type(actual,'15');
+ await user.click(screen.getByRole('button',{name:/差のすべてを使った/}));
+ await user.click(screen.getByRole('button',{name:'すべて繁殖牛群'}));
+ await user.click(screen.getByRole('button',{name:'棚卸を確定'}));
+ await screen.findByText('最新の帳簿を再確認してください。');
+ expect(actual).toBeEnabled();expect(actual).toHaveValue(15);
+ expect(screen.queryByRole('button',{name:'同じ棚卸の確定を再試行'})).toBeNull();
+ expect(screen.getByRole('button',{name:'棚卸を確定'})).toBeDisabled();
+ await user.click(screen.getByRole('button',{name:/差のすべてを使った/}));
+ await user.click(screen.getByRole('button',{name:'すべて繁殖牛群'}));
+ await user.click(screen.getByRole('button',{name:'棚卸を確定'}));
+ await waitFor(()=>expect(commit).toHaveBeenCalledTimes(2));
+ expect(commit.mock.calls[1][0]).toMatchObject({actual:15,rows:[{quantity:'9'}]});
+ expect(commit.mock.calls[1][0].operationId).not.toBe(commit.mock.calls[0][0].operationId);
+});

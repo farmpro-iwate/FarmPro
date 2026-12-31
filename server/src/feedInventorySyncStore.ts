@@ -101,6 +101,13 @@ export async function syncFeedInventory(
   });
 }
 
+// Only these failures certify that the current operation has not written any rows.
+export class StocktakeLedgerError extends Error {
+  constructor(public readonly reason: 'STOCKTAKE_LEDGER_CHANGED' | 'STOCKTAKE_QUANTITY_MISMATCH' | 'STOCKTAKE_UNDATED_RECORD') {
+    super('RECORD_REVISION_CONFLICT');
+  }
+}
+
 // Stocktake writes the entire group allocation under the same farm lock as
 // ordinary inventory edits. A stale ledger cannot be used for a second count.
 export async function commitInventoryStocktake(input: {
@@ -136,17 +143,25 @@ export async function commitInventoryStocktake(input: {
         return existing as SyncedFeedInventoryRecord[];
       throw new Error('RECORD_REVISION_CONFLICT');
     }
-    const relevant = records.filter(r => !r.deletedAt && r.feedName?.trim() === feedName && String(r.transactionDate) <= monthEnd);
+    // Match the canonical record-sync response and its client-side defaults.
+    // Raw legacy rows can omit unit or transactionType; using the raw shape
+    // here caused a different quantity from the ledger shown to the user.
+    const feedRecords = records.filter(r => !r.deletedAt && r.feedName?.trim() === feedName);
+    if (feedRecords.some(r => !/^\d{4}-\d{2}-\d{2}$/.test(r.transactionDate || '')))
+      throw new StocktakeLedgerError('STOCKTAKE_UNDATED_RECORD');
+    const relevant = feedRecords.filter(r => r.transactionDate! <= monthEnd)
+      .map(r => normalizeInventoryRecord(r, r));
     const key = (r:{id:string;revision:string}) => JSON.stringify([r.id,r.revision]);
     if (JSON.stringify(relevant.map(r=>key({id:r.id,revision:storedRecordRevision(r)})).sort()) !== JSON.stringify(expected.map(key).sort()))
-      throw new Error('RECORD_REVISION_CONFLICT');
+      throw new StocktakeLedgerError('STOCKTAKE_LEDGER_CHANGED');
     const { feedCostQuantity } = await import('./feedingPairCost');
     let ledger = 0;
     for (const r of relevant) {
-      const normalized = feedCostQuantity({quantity:r.quantity || '', unit:r.unit || '', bagWeightKg:r.bagWeightKg || '', totalWeightKg:r.totalWeightKg || ''});
-      if (normalized.costUnit === unit) ledger += normalized.quantity * (r.transactionType === '出庫' ? -1 : r.transactionType === '入庫' || r.transactionType === '調整' ? 1 : 0);
+      const normalized = feedCostQuantity({quantity:r.quantity || '', unit:r.unit || 'kg', bagWeightKg:r.bagWeightKg || '', totalWeightKg:r.totalWeightKg || ''});
+      const type = r.transactionType || '入庫';
+      if (normalized.costUnit === unit) ledger += normalized.quantity * (type === '出庫' ? -1 : type === '入庫' || type === '調整' ? 1 : 0);
     }
-    if (Math.abs(ledger - actual - quantity) > 0.001) throw new Error('RECORD_REVISION_CONFLICT');
+    if (Math.abs(ledger - actual - quantity) > 0.001) throw new StocktakeLedgerError('STOCKTAKE_QUANTITY_MISMATCH');
     const saved = rows.map(row => normalizeInventoryRecord({...row, cloudUpdatedAt: nextRecordRevision()}));
     await writeJson(fileName, [...records, ...saved]);
     return saved;
