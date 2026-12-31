@@ -13,7 +13,7 @@ import {
   Typography,
 } from '@mui/material';
 import {
-  commitStocktake, prepareStocktakeCommit, stocktakeLedgerVersion,
+  commitStocktake, prepareStocktakeCommit, stocktakeLedgerVersion, StocktakeRecheckRequired, assertStocktakeLedgerReady,
   getFeedInventoryList,
   type FeedInventoryInput,
   type FeedInventoryRecord,
@@ -308,6 +308,7 @@ export function FeedInventoryStocktakePage() {
         let incomplete='';
         const fresh=await getFeedInventoryList(message=>{incomplete=message;});requireOwner();
         if(incomplete || JSON.stringify(stocktakeLedgerVersion(fresh,selected.feedName,monthEnd))!==JSON.stringify(stocktakeLedgerVersion(rows,selected.feedName,monthEnd))) throw new Error('帳簿が変更されました。再確認してください。');
+        assertStocktakeLedgerReady(fresh,selected.feedName,monthEnd);
         setSuccess('月末実在庫と帳簿在庫は一致しています。');finishEntry();
       }catch(err){setError(err instanceof Error?err.message:'帳簿を確認できません。');}
       finally{savingRef.current=false;setSaving(false);}
@@ -376,7 +377,18 @@ export function FeedInventoryStocktakePage() {
       setSuccess(`${month}の棚卸を確定しました。未記録使用量 ${formatQuantity(usageToAllocate, selected.costUnit)} を牛群別の飼料使用として記録しました。`);
       finishEntry();
     } catch (err) {
-      setRetryBatch(Boolean(batchRef.current));
+      if (err instanceof StocktakeRecheckRequired) {
+        // The server explicitly guarantees this operation wrote nothing.
+        // Preserve the entered physical count, but require a new allocation
+        // decision against the freshly received ledger.
+        batchRef.current=null;setRetryBatch(false);
+        setUsage('');
+        setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});
+        await load();
+      } else {
+        // Unknown outcomes must retain the operation ID for exact replay.
+        setRetryBatch(Boolean(batchRef.current));
+      }
       setError(err instanceof Error ? err.message : '棚卸を確定できませんでした。');
     } finally {
       savingRef.current=false;setSaving(false);

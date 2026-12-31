@@ -92,3 +92,30 @@ animalUidMigrationRouter.get('/history', requireReadOnlyAuth, async (_req, res) 
     res.status(503).json({ code: 'MIGRATION_SOURCE_UNAVAILABLE', message: '過去のクラウド記録を安全に確認できません。' });
   }
 });
+
+// Disabled by default; separate sidecar, never a legacy-record UID write.
+import { runAnimalUidShadowStore, shadowExperimentEnabled } from '../animalUidShadowStore';
+animalUidMigrationRouter.use('/shadow', (_req,res,next)=>{
+  res.set('Cache-Control','no-store');
+  if (!shadowExperimentEnabled()) {res.status(404).end();return;}
+  next();
+});
+animalUidMigrationRouter.get('/shadow',requireReadOnlyAuth,async (_req,res)=>{
+  await shadowRequest(res);
+});
+animalUidMigrationRouter.post('/shadow',requireReadOnlyAuth,async (req,res)=>{
+  if (req.body===undefined) {res.status(400).json({code:'SHADOW_INVALID'});return;}
+  await shadowRequest(res,req.body);
+});
+async function shadowRequest(res:import('express').Response,command?:unknown) {
+  const user=res.locals.authUser,farmId=currentFarmId();
+  if (!user||user.role!=='owner'||user.farmId!==farmId||!['standard','pro'].includes(user.plan)) {
+    res.status(403).json({code:'SHADOW_FORBIDDEN'});return;
+  }
+  try {res.json(await runAnimalUidShadowStore(farmId,command));}
+  catch(error) {
+    const code=error instanceof Error?error.message:'';
+    const status=code==='SHADOW_DISABLED'?403:code==='SHADOW_INVALID'?400:code==='SHADOW_CONFLICT'?409:503;
+    res.status(status).json({code:status===503?'SHADOW_STORAGE_UNAVAILABLE':code});
+  }
+}

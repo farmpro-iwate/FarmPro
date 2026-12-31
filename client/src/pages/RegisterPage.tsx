@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 import { Alert, Button, Card, CardContent, Stack, TextField, Typography } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import { startFreeRegistration, verifyFreeRegistration } from '../services/authClient';
@@ -16,9 +16,12 @@ export function RegisterPage() {
   const [resending, setResending] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const requestInFlight = useRef(false);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
     setRunning(true);
     setError('');
     setMessage('');
@@ -37,28 +40,33 @@ export function RegisterPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : '利用登録に失敗しました。');
     } finally {
+      requestInFlight.current = false;
       setRunning(false);
     }
   };
 
   const handleResend = async () => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
     setResending(true);
     setError('');
     setMessage('');
-    setVerificationCode('');
 
     try {
       const result = await startFreeRegistration({ farmName, name, email, password });
       setEmail(result.email);
+      setVerificationCode('');
       setMessage('確認コードを再送信しました。新しく届いた6桁のコードを入力してください。');
     } catch (err) {
       setError(err instanceof Error ? err.message : '確認コードを再送信できませんでした。');
     } finally {
+      requestInFlight.current = false;
       setResending(false);
     }
   };
 
   const restartRegistration = () => {
+    if (requestInFlight.current) return;
     setVerificationSent(false);
     setVerificationCode('');
     setError('');
@@ -127,7 +135,7 @@ export function RegisterPage() {
                   {resending ? '再送信中…' : '確認コードを再送信'}
                 </Button>
                 <Typography variant="caption" color="text.secondary" textAlign="center">
-                  再送信すると、それまでの確認コードは使えなくなります。
+                  再送信は1分ほど待ってからお試しください。新しいコードの送信に成功すると、それまでのコードは使えなくなります。
                 </Typography>
                 <Button type="button" variant="text" onClick={restartRegistration} disabled={running || resending}>
                   登録内容を修正する

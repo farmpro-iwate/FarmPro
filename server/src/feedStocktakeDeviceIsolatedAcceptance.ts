@@ -137,6 +137,41 @@ if(!historicalReady){
  await fs.writeFile(historicalMarker,'ready');
 }
 console.log('HISTORICAL_RECEIPT_1254_FIXTURES_READY');
+
+// PR #1263: separate, idempotent historical stocktake cases, one per device.
+// Deliberately omit legacy unit and transaction type on disk; the GET response
+// must display the same defaults that the commit validator uses.
+const stocktakeMarker=path.join(root,'stocktake-1263-ready');
+const stocktakeReady=await fs.stat(stocktakeMarker).then(()=>true).catch(e=>{if(e.code==='ENOENT')return false;throw e;});
+if(!stocktakeReady){
+ const {readJson,writeJson}=await import('./jsonStore');
+ const {inventoryFile}=await import('./feedingPairJournal');
+ type InventoryRow=import('./feedInventorySyncStore').SyncedFeedInventoryRecord;
+ await runWithFarm(fixture.farmId,async()=>{
+  const names=['棚卸試験・PC','棚卸試験・iPhone','棚卸試験・Android'];
+  const records=await readJson<InventoryRow[]>(inventoryFile,[]);
+  const masters=await listSyncedMasterRecords();
+  const now=new Date().toISOString();
+  for(const [i,name] of names.entries()){
+   const key='fixture-stocktake-1263-'+i;
+   const id='feed-inventory:'+key;
+   if(masters.some(r=>r.id!==key&&r.name===name)||records.some(r=>r.id!==id&&r.feedName===name))
+    throw new Error('STOCKTAKE_1263_FIXTURE_COLLISION');
+   if(!masters.some(r=>r.id===key))await syncMasterRecord(key,{id:key,category:'feed',name,active:true,createdAt:now,updatedAt:now,cloudUpdatedAt:now},{createOnly:true});
+   if(!records.some(r=>r.id===id))records.push({id,feedName:name,transactionDate:'2026-11-01',quantity:'25',unitPrice:'100',totalPrice:'2500',createdAt:now,updatedAt:now,cloudUpdatedAt:now});
+  }
+  await writeJson(inventoryFile,records);
+  const received=await listSyncedFeedInventory();
+  for(const name of names){
+   const rows=received.filter(r=>!r.deletedAt&&r.feedName===name);
+   if(rows.length!==1||rows[0].unit!=='kg'||rows[0].transactionType!=='入庫'||rows[0].quantity!=='25')
+    throw new Error('STOCKTAKE_1263_FIXTURE_EXPECTATION_MISMATCH');
+  }
+ });
+ await fs.writeFile(stocktakeMarker,'ready');
+}
+console.log('STOCKTAKE_1263_DEVICE_FIXTURES_READY');
+
 if(!await authenticate(fixture.email,password))throw new Error('FEED_STOCKTAKE_FIXTURE_AUTH');
 process.env.FARMPRO_QR_PILOT_FARM_ID=fixture.farmId;
 process.env.FARMPRO_QR_PILOT_UNTIL=new Date(Date.now()+7*24*60*60*1000).toISOString();

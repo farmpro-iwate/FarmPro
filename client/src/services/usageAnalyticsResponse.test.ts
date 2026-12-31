@@ -24,3 +24,18 @@ describe('analytics response validation',()=>{
     expect(()=>parseConsent({available:true,enabled:false,version:2,generation:null})).toThrow();
   });
 });
+
+describe('advance consent responses',()=>{
+  it('permits consent reception without issuing a generation',()=>{
+    const value={available:false,consentAvailable:true,enabled:true,version:1,generation:null};
+    expect(parseConsent(value).consentAvailable).toBe(true);
+    expect(()=>parseConsent({...value,generation:'22222222-2222-4222-8222-222222222222'})).toThrow();
+    expect(()=>parseConsent({...value,available:true,consentAvailable:false})).toThrow();
+  });
+  it('accepts a consent-only count separately from unmeasured usage',()=>{
+    const value={...summary(),available:false,startDay:null,consentReceptionCount:0};
+    expect(parseSummary(value,30).consentReceptionCount).toBe(0);
+    expect(()=>parseSummary({...value,consentReceptionCount:-1},30)).toThrow();
+    expect(()=>parseSummary({...value,available:true},30)).toThrow();
+  });
+});

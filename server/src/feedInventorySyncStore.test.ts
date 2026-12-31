@@ -136,3 +136,44 @@ test('uncertain outbound valuation round-trips without zero-yen confirmation or 
     assert.equal(received.costing?.valuationIssue,'stock-shortage');
   });
 });
+
+test('monthly stocktake uses the same legacy defaults as the received ledger: 25 kg to 15 kg', async () => {
+  await runWithFarm('stocktake-legacy-defaults-fixture', async () => {
+    const opening: SyncedFeedInventoryRecord = {id:'legacy-opening',feedName:'試験飼料',transactionDate:'2026-11-01',quantity:'25',updatedAt:'2026-11-01T00:00:00.000Z'};
+    await writeJson('feed-inventory-sync.json',[opening]);
+    const [received] = await listSyncedFeedInventory();
+    assert.equal(received.unit,'kg');
+    assert.equal(received.transactionType,'入庫');
+    const operationId='d'.repeat(32);
+    const row: SyncedFeedInventoryRecord = {
+      id:'feed-inventory:stocktake-'+operationId+'-breedingCattleGroup',feedName:'試験飼料',
+      transactionDate:'2026-11-30',transactionType:'出庫',quantity:'10',unit:'kg',
+      costing:{targetType:'breedingCattleGroup',allocationMethod:'equal',costUnit:'kg',usedQuantity:10,averageUnitCost:100,usedCost:1000,allocations:[],calculatedAt:'2026-12-01'}
+    };
+    const batch={operationId,feedName:'試験飼料',monthEnd:'2026-11-30',unit:'kg',actual:15,
+      expected:[{id:received.id,revision:received.cloudUpdatedAt!}],rows:[row]};
+    await assert.rejects(commitInventoryStocktake({...batch,actual:14}),{reason:'STOCKTAKE_QUANTITY_MISMATCH'});
+    await assert.rejects(commitInventoryStocktake({...batch,expected:[]}),{reason:'STOCKTAKE_LEDGER_CHANGED'});
+    assert.deepEqual(await readJson('feed-inventory-sync.json',[]),[opening]);
+    const saved=await commitInventoryStocktake(batch);
+    assert.equal(saved.length,1);
+    assert.equal(saved[0].quantity,'10');
+    assert.deepEqual(await commitInventoryStocktake(batch),JSON.parse(JSON.stringify(saved)));
+    const stored=await readJson<SyncedFeedInventoryRecord[]>('feed-inventory-sync.json',[]);
+    assert.equal(stored.length,2);
+    assert.deepEqual(stored[0],opening);
+  });
+});
+
+test('undated stocktake records cannot be silently assigned to a past month', async () => {
+  await runWithFarm('stocktake-undated-fixture',async()=>{
+    const opening: SyncedFeedInventoryRecord = {id:'undated',feedName:'試験飼料',quantity:'25',unit:'kg',transactionType:'入庫',updatedAt:'2026-11-01T00:00:00.000Z'};
+    await writeJson('feed-inventory-sync.json',[opening]);
+    const operationId='e'.repeat(32);
+    const row: SyncedFeedInventoryRecord = {id:'feed-inventory:stocktake-'+operationId+'-breedingCattleGroup',feedName:'試験飼料',transactionDate:'2026-11-30',transactionType:'出庫',quantity:'10',unit:'kg',
+      costing:{targetType:'breedingCattleGroup',allocationMethod:'equal',costUnit:'kg',usedQuantity:10,averageUnitCost:100,usedCost:1000,allocations:[],calculatedAt:'2026-12-01'}};
+    await assert.rejects(commitInventoryStocktake({operationId,feedName:'試験飼料',monthEnd:'2026-11-30',unit:'kg',actual:15,
+      expected:[{id:opening.id,revision:opening.updatedAt!}],rows:[row]}),{reason:'STOCKTAKE_UNDATED_RECORD'});
+    assert.deepEqual(await readJson('feed-inventory-sync.json',[]),[opening]);
+  });
+});

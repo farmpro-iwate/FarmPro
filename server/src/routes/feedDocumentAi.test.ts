@@ -173,7 +173,7 @@ test('sends a delivery-note PDF and all optional views once using the shared fil
   assert.deepEqual(result.body.candidate, delivery);
   assert.equal(providerCalls.length, 1);
   const request = providerCalls[0].body;
-  assert.equal(request.model, 'gpt-5');
+  assert.equal(request.model, 'gpt-6.2-sol');
   assert.deepEqual(request.input[0].content[0], { type: 'input_file', filename: 'delivery.pdf', file_data: 'data:application/pdf;base64,' + pdf });
   assert.deepEqual(request.input[0].content.slice(1).map((image: { image_url: string }) => image.image_url),
     [preview, ...details].map(image => 'data:image/jpeg;base64,' + image));

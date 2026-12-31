@@ -14,6 +14,7 @@ function exact(v: unknown, keys: string[]): v is Record<string, unknown> {
 }
 export type UsageConfig = {
   enabled: boolean;
+  consentReception?: boolean;
   secret: string;
   reviewed: ReadonlySet<string>;
   excluded: ReadonlySet<string>;
@@ -30,8 +31,9 @@ export function readUsageConfig(env: Record<string,string|undefined>): UsageConf
   const reviewed = parse(env.FARMPRO_USAGE_REVIEWED_IDS);
   const excluded = parse(env.FARMPRO_USAGE_EXCLUDED_IDS);
   if (!reviewed || !excluded || [...excluded].some(id=>reviewed.has(id))) return null;
-  return {enabled: env.FARMPRO_USAGE_ANALYTICS_ENABLED === 'true' &&
-    env.FARMPRO_USAGE_NOTICE_VERSION === String(CONSENT_VERSION), secret, reviewed, excluded};
+  const announced = env.FARMPRO_USAGE_NOTICE_VERSION === String(CONSENT_VERSION);
+  const enabled = announced && env.FARMPRO_USAGE_ANALYTICS_ENABLED === 'true';
+  return {enabled, consentReception: announced && (enabled || env.FARMPRO_USAGE_CONSENT_RECEPTION_ENABLED === 'true'), secret, reviewed, excluded};
 }
 type AccountRow = { id: string; farmId: string; active: boolean; plan?: 'free'|'standard'|'pro'; email?: string };
 type Classified = { accounts: EligibleAccount[]; unknownFree: number; eligible: Set<string>; classifications:UsageRosterEntry[] };
@@ -85,6 +87,7 @@ export function createUsageApi(deps: Deps) {
     if (!config) return fail(503,'USAGE_CONFIGURATION_UNAVAILABLE');
     return usageKey(config.secret,actor.id);
   };
+  const consentReceptionOpen = () => config?.enabled === true || config?.consentReception === true;
   const requireEnabled = () => {
     if (!config?.enabled) return fail(503,'USAGE_COLLECTION_DISABLED');
   };
@@ -117,21 +120,23 @@ export function createUsageApi(deps: Deps) {
     },
     async status(actor: UsageActor|null) {
       const key = actorKey(actor);
-      // OFF does not grant permission or create a file. Existing consent can
-      // still be withdrawn when collection is paused.
-      const eligible = config!.enabled && (await deps.roster()).eligible.has(actor!.id);
+      // Separate reception from event acceptance. Never issue a measurement
+      // generation while collection is stopped, even after explicit consent.
+      const eligible = consentReceptionOpen() && (await deps.roster()).eligible.has(actor!.id);
+      const available = config!.enabled && eligible;
       const status = await deps.store.status(key);
-      return {available:eligible, ...status, generation:eligible ? status.generation : null};
+      return {available, consentAvailable:eligible, ...status, generation:available ? status.generation : null};
     },
     async consent(actor: UsageActor|null, body: unknown) {
       const key = actorKey(actor);
       if (!exact(body,['enabled','version']) || typeof body.enabled !== 'boolean' ||
           body.version !== CONSENT_VERSION) return fail(400,'USAGE_CONSENT_INVALID');
       if (body.enabled) {
-        requireEnabled();
+        if (!consentReceptionOpen()) return fail(503,'USAGE_COLLECTION_DISABLED');
         if (!(await deps.roster()).eligible.has(actor!.id)) return fail(403,'USAGE_NOT_ELIGIBLE');
       }
-      return deps.store.consent(key,body.enabled,day(),body.enabled);
+      const status=await deps.store.consent(key,body.enabled,day(),body.enabled,config!.enabled);
+      return {...status,generation:config!.enabled?status.generation:null};
     },
     async event(actor: UsageActor|null, body: unknown) {
       const key = actorKey(actor);
@@ -154,6 +159,7 @@ export function createUsageApi(deps: Deps) {
       // collection period must never look like a complete measured interval.
       if (!config!.enabled) return {available:false, startDay:null, day:now, periodDays,
         unknownFree:roster.unknownFree,
+        consentReceptionCount:consentReceptionOpen()?await deps.store.countConsentingFree(roster.accounts,now):null,
         metrics:aggregateUsage(null,new Map(),{enabled:false,day:now,startDay:null,periodDays})};
       const result = await deps.store.summary(roster.accounts,now,periodDays);
       // A partial reviewed roster is not an exact Free registration total.
