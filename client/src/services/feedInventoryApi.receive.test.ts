@@ -112,6 +112,9 @@ describe('feed stock receipt', () => {
           { id: outRecord.syncRecordId, revision: outRevision }];
         if (JSON.stringify(batch.expected) !== JSON.stringify(expected))
           return Response.json({code: 'STOCKTAKE_LEDGER_CHANGED'}, {status: 409});
+        if (batch.rows.length !== 1 || batch.rows[0].costing?.targetType !== 'calfGroup' ||
+            batch.rows[0].costing?.usedQuantity !== 6 || batch.actual !== 25)
+          return Response.json({code: 'INVALID_STOCKTAKE'}, {status: 400});
         commits++;
         server.push(...batch.rows.map(r => ({ ...r, cloudUpdatedAt: later, cloudSyncPending: false })));
         return Response.json({ok: true});
@@ -121,6 +124,8 @@ describe('feed stock receipt', () => {
     const received = await getFeedInventoryList();
     const batch = prepareStocktakeCommit([{ ...emptyFeedInventoryInput,
       feedName: inRecord.feedName, transactionDate: '2026-01-31', transactionType: '出庫', quantity: '6',
+      costing: { targetType: 'calfGroup', allocationMethod: 'none', costUnit: 'kg',
+        usedQuantity: 6, averageUnitCost: 0, usedCost: 0, allocations: [], calculatedAt: before },
     }], received, inRecord.feedName, '2026-01-31', 'kg', 25);
     await commitStocktake(batch, () => {});
     const movements = await read();
