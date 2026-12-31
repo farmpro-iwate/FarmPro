@@ -186,7 +186,7 @@ feedDocumentAiRouter.post('/', async (req, res) => {
   let stage: 'client' | 'request' | 'parse' = 'client';
   try {
     const client = new OpenAI({ apiKey, maxRetries: 0, timeout: 90_000 });
-    const model = process.env.FARMPRO_AI_DOCUMENT_MODEL?.trim() || 'gpt-5';
+    const model = process.env.FARMPRO_AI_DOCUMENT_MODEL?.trim() || 'gpt-6.2-sol';
     const content: OpenAI.Responses.ResponseInputContent[] = [
       mimeType === 'application/pdf'
         ? { type: 'input_file', filename: fileName.trim(), file_data: 'data:application/pdf;base64,' + base64 }
