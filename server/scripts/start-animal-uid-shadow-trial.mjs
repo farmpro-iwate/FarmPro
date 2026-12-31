@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {fileURLToPath} from 'node:url';
+import {feedDocumentAiRouter} from '../src/routes/feedDocumentAi.ts';
+import {fixtures} from './feed-ai-fixtures.mjs';
 import {createPasswordHash,authenticate,createToken,verifyToken} from '../src/authStore.ts';
 const password=process.env.FARMPRO_SHADOW_TRIAL_PASSWORD;
 if(process.env.FARMPRO_SHADOW_TRIAL_SERVER!=='true'||!password||password.length<16||password.length>128)throw Error('Isolated trial opt-in required');
@@ -30,6 +32,25 @@ app.post('/api/auth/login',async(req,res)=>{
  res.json({token:createToken(a),user:a});}catch{res.status(503).json({message:'試験環境で認証できませんでした。'});}
 });
 app.get('/api/auth/me',async(req,res)=>{try{const token=(req.get('authorization')||'').match(/^Bearer (.+)$/)?.[1];const a=token&&await verifyToken(token,{readOnly:true});if(!a||a.farmId!==farmId||a.plan!=='free'){res.status(401).end();return;}res.json({user:a});}catch{res.status(503).end();}});
+// Fixed, synthetic-only real AI acceptance. Never expose the normal upload API.
+const spent=new Set();
+const testKey=process.env.FARMPRO_TEST_OPENAI_API_KEY?.trim();
+delete process.env.OPENAI_API_KEY;
+if(testKey)process.env.OPENAI_API_KEY=testKey;
+app.use('/api/acceptance/feed-ai/:kind',async(req,res,next)=>{
+ try{
+  if(req.method!=='POST'||req.path!=='/'||!['unknown','explicit'].includes(req.params.kind)){res.status(404).end();return;}
+  const token=(req.get('authorization')||'').match(/^Bearer (.+)$/)?.[1];
+  const a=token&&await verifyToken(token,{readOnly:true});
+  if(!a||a.farmId!==farmId||a.plan!=='free'||a.id!==user.id){res.status(401).json({message:'試験アカウントでログインしてください'});return;}
+  if(!testKey){res.status(503).json({message:'試験専用のAIキーが未設定です'});return;}
+  const kind=req.params.kind;
+  if(spent.has(kind)){res.status(409).json({message:'この帳票の実AI試験は実施済みです。自動再実行しません。'});return;}
+  spent.add(kind);
+  req.body={fileName:'synthetic-feed-'+kind+'.jpg',mimeType:'image/jpeg',base64:fixtures[kind]};
+  next();
+ }catch{res.status(503).json({message:'隔離試験の認証を確認できませんでした'});}
+},feedDocumentAiRouter);
 app.use('/api',(_req,res)=>res.status(404).json({message:'隔離試験では利用できません。'}));
 app.get('/sw.js',(_req,res)=>res.status(404).end());
 app.use(express.static(dist,{index:false}));
