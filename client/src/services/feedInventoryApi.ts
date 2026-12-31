@@ -285,6 +285,35 @@ function normalizeCloudFeedInventory(
   };
 }
 
+// Legacy list responses could carry the read time in place of the stored
+// record revision. Only repair a confirmed, identical movement's metadata.
+// Canonicalize nested costing object keys without changing array order.
+function canonicalFeedBusinessValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalFeedBusinessValue);
+  if (value !== null && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(object).sort().map(key =>
+      [key, canonicalFeedBusinessValue(object[key])]));
+  }
+  return value;
+}
+
+function canRepairFeedRevision(cloud: CloudFeedInventoryRecord, local: SyncedFeedInventoryRecord) {
+  if (local.cloudSyncPending !== false || local.deletedAt || cloud.deletedAt ||
+      local.pairOperation || cloud.pairOperation || local.pairFeedingId || cloud.pairFeedingId ||
+      !local.syncRecordId || local.syncRecordId !== cloud.id.trim()) return false;
+  const cloudTime = parseTimestamp(cloud.cloudUpdatedAt);
+  const localTime = parseTimestamp(local.cloudUpdatedAt);
+  if (!Number.isFinite(cloudTime) || !Number.isFinite(localTime) || cloudTime >= localTime ||
+      !Number.isFinite(parseTimestamp(local.createdAt)) || !Number.isFinite(parseTimestamp(local.updatedAt))) return false;
+  const business = (record: CloudFeedInventoryRecord) => {
+    const { id, syncRecordId, cloudUpdatedAt, cloudSyncPending, ...fields } =
+      normalizeCloudFeedInventory(record, local.id);
+    return JSON.stringify(canonicalFeedBusinessValue(fields));
+  };
+  return business(local) === business(cloud);
+}
+
 async function pullFeedInventoryChangesFromCloud() {
   if (!shouldUseCloudSync()) return 0;
 
@@ -361,7 +390,14 @@ async function pullFeedInventoryChangesFromCloud() {
           const syncId = cloud.id.trim();
           const local = localBySyncId.get(syncId);
           if (isManagedLinkedFeeding(local)) continue;
-          if (local && (local.cloudSyncPending || !cloudRecordIsNewer(cloud, local))) continue;
+          if (local?.cloudSyncPending) continue;
+          if (local && !cloudRecordIsNewer(cloud, local)) {
+            if (canRepairFeedRevision(cloud, local)) {
+              store.put({ ...local, cloudUpdatedAt: cloud.cloudUpdatedAt });
+              applied += 1;
+            }
+            continue;
+          }
           if (cloud.deletedAt) {
             if (local) { store.delete(local.id); applied += 1; }
             continue;
@@ -891,13 +927,25 @@ export function stocktakeLedgerVersion(rows: FeedInventoryRecord[], feedName: st
     .map(r=>({id:r.syncRecordId || 'feed-inventory:'+r.id, revision:r.cloudUpdatedAt || r.updatedAt})).sort((a,b)=>a.id.localeCompare(b.id));
 }
 
+export function assertStocktakeLedgerReady(rows: FeedInventoryRecord[], feedName: string, monthEnd: string) {
+  const feedRows=(rows as SyncedFeedInventoryRecord[]).filter(r=>!r.deletedAt && r.feedName.trim()===feedName);
+  if(feedRows.some(r=>!/^\d{4}-\d{2}-\d{2}$/.test(r.transactionDate || '')))
+    throw new Error('日付を確認できない在庫記録があります。在庫履歴の日付を確認してください。');
+  if(shouldUseCloudSync() && feedRows.some(r=>r.transactionDate<=monthEnd && (!r.cloudUpdatedAt || r.cloudSyncPending)))
+    throw new Error('この飼料にクラウド同期未確認の在庫記録があります。同期状況を確認してください。');
+}
+
 export function prepareStocktakeCommit(inputs: FeedInventoryInput[], rows: FeedInventoryRecord[], feedName:string, monthEnd:string, unit:string, actual:number) {
+  assertStocktakeLedgerReady(rows,feedName,monthEnd);
   const operationId = Array.from(crypto.getRandomValues(new Uint8Array(16)), v=>v.toString(16).padStart(2,'0')).join('');
   if ((rows as SyncedFeedInventoryRecord[]).some(r=>r.cloudSyncPending)) throw new Error('同期未確認の在庫記録があります。棚卸を確定できません。');
   const now = new Date().toISOString();
   return {operationId,feedName,monthEnd,unit,actual,expected:stocktakeLedgerVersion(rows,feedName,monthEnd),
     rows:inputs.map(input=>({...input,...(input.costing?.valuationIssue ? {unitPrice:'',totalPrice:''}:{}),id:'feed-inventory:stocktake-'+operationId+'-'+input.costing?.targetType,createdAt:now,updatedAt:now}))};
 }
+
+/** A definite no-write response for this operation; network and unknown failures remain retryable. */
+export class StocktakeRecheckRequired extends Error {}
 
 export async function commitStocktake(batch: ReturnType<typeof prepareStocktakeCommit>, requireOwner:()=>void) {
   requireOwner();
@@ -906,7 +954,14 @@ export async function commitStocktake(batch: ReturnType<typeof prepareStocktakeC
     if (!token) throw new Error('ログインを確認してください。');
     const response = await fetch('/api/feed-inventory/stocktake-commit',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(batch)});
     requireOwner();
-    if (!response.ok) throw new Error(await readSyncError(response));
+    if (!response.ok) {
+      if (response.status === 409) {
+        const body = await response.clone().json().catch(() => null) as {code?: string; message?: string} | null;
+        if (body && ['STOCKTAKE_LEDGER_CHANGED','STOCKTAKE_QUANTITY_MISMATCH','STOCKTAKE_UNDATED_RECORD'].includes(body.code || ''))
+          throw new StocktakeRecheckRequired(body.message || '最新の在庫記録を読み込み、棚卸を確認し直してください。');
+      }
+      throw new Error(await readSyncError(response));
+    }
     await pullFeedInventoryChangesFromCloud();
     requireOwner();
     const local = await getAllRecords<SyncedFeedInventoryRecord>('feedInventory');
