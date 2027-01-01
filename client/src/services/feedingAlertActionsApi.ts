@@ -1,6 +1,8 @@
 import { createFeedingFatteningSync, type FeedingFatteningSyncContext, type FeedingFatteningSyncFields } from './feedingFatteningSync';
 
-export type FeedingAlertAction = FeedingFatteningSyncFields & {
+import type { FeedingAlertCalfLink } from './feedingAlertCalfIdentity';
+
+export type FeedingAlertAction = FeedingFatteningSyncFields & FeedingAlertCalfLink & {
   id: string;
   actionDate: string;
   calfId: string;
@@ -20,7 +22,7 @@ export type FeedingAlertAction = FeedingFatteningSyncFields & {
 
 export type FeedingAlertActionInput = Pick<
   FeedingAlertAction,
-  'actionDate' | 'calfId' | 'calfName' | 'ageDays' | 'alertType' | 'actionType' | 'memo' | 'nextCheckDate' | 'status'
+  'actionDate' | 'calfId' | 'calfName' | 'ageDays' | 'alertType' | 'actionType' | 'memo' | 'nextCheckDate' | 'status' | 'calfAnimalUid' | 'calfSyncRecordId'
 >;
 
 export const FEEDING_ALERT_ACTION_SYNC_STATUS_EVENT = 'farmpro:feeding-alert-action-sync-status';
