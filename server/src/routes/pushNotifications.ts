@@ -3,9 +3,11 @@ import fs from 'node:fs/promises';
 import { Router } from 'express';
 import webpush from 'web-push';
 import { isAllowedWebPushEndpoint } from '../pushEndpointPolicy';
+import { logPushDiagnostic, pushProviderKind, type PushProviderKind } from '../pushDeliveryDiagnostics';
 import { atomicWrite, lifecycleLock, runtimeRoot, safeId, strictRead, withdrawalCompletions } from '../accountLifecycle';
 
 const router = Router();
+const receiptRouter = Router();
 type Account = { userId: string; farmId: string };
 type ClientPushSubscription = {
   // Opt-in protocol used by the client that stores its registration binding.
@@ -27,14 +29,19 @@ type SendOptions = {
   deliveryDate?: string;
   binding?: string;
   /** Inject only from isolated tests, never from an HTTP request. */
-  transport?: (subscription: SavedSubscription, payload: string, ttl: number) => Promise<unknown>;
+  transport?: (subscription: SavedSubscription, payload: string, ttl: number, urgency: 'high' | 'normal') => Promise<unknown>;
 };
 
 const subscriptionsFile = 'push-subscriptions.json';
 const vapidFile = 'push-vapid-keys.json';
 const attemptsFile = 'push-daily-attempts.json';
 type DeliveryOutcome = 'reserved' | 'provider_accepted' | 'expired_subscription' | 'rate_limited' | 'provider_rejected' | 'unknown';
-type Attempts = { date: string; keys: string[]; outcomes?: Record<string, { status: DeliveryOutcome; at: string }> };
+type WorkerOutcome = 'shown' | 'expired' | 'binding_mismatch' | 'control_unavailable' | 'show_failed';
+type AttemptOutcome = { status: DeliveryOutcome; at: string; receiptHash?: string; worker?: { status: WorkerOutcome; at: string }; providerKind?: PushProviderKind; reservationsRecorded?: number };
+type Attempts = { date: string; keys: string[]; outcomes?: Record<string, AttemptOutcome>;
+  history?: Array<{ date: string; outcomes: Record<string, Omit<AttemptOutcome, 'receiptHash'>> }> };
+const workerOutcomes = new Set<WorkerOutcome>(['shown', 'expired', 'binding_mismatch', 'control_unavailable', 'show_failed']);
+const receiptHash = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
 
 // Daily alerts must remain deliverable throughout the JST day, but never
 // surface yesterday's alert. The test notification keeps its existing TTL.
@@ -48,7 +55,7 @@ export function dailyPushTTL(date: string, now = Date.now()): number {
   return Math.max(0, Math.min(86400, Math.floor((dailyPushExpiry(date) - now) / 1000)));
 }
 function setOutcome(state: Attempts, key: string, status: DeliveryOutcome) {
-  state.outcomes = { ...state.outcomes, [key]: { status, at: new Date().toISOString() } };
+  state.outcomes = { ...state.outcomes, [key]: { ...state.outcomes?.[key], status, at: new Date().toISOString() } };
 }
 
 function getAuthContext(res: any): Account {
@@ -158,9 +165,18 @@ async function readAttempts(root: string, date: string): Promise<Attempts> {
     throw new Error('PUSH_ATTEMPT_STORE_INVALID');
   }
   if (value.date > date) throw new Error('PUSH_CLOCK_MOVED_BACK');
-  return value.date === date ? value : { date, keys: [] };
+  if (value.date === date) return value;
+  // Retain only seven recent calendar days of status, never receipt credentials.
+  const cutoff = new Date(dailyPushExpiry(date) - 7 * 86400000).toISOString().slice(0, 10);
+  const previous = Object.fromEntries(Object.entries(value.outcomes || {}).map(([key, outcome]) => {
+    const { receiptHash: _discard, ...rest } = outcome as AttemptOutcome;
+    return [key, rest];
+  }));
+  const history = [...(Array.isArray(value.history) ? value.history : []), { date: value.date, outcomes: previous }]
+    .filter(entry => entry.date >= cutoff && entry.date < date).slice(-7);
+  return { date, keys: [], history };
 }
-async function reserveCurrentSubscription(item: SavedSubscription, date?: string) {
+async function reserveCurrentSubscription(item: SavedSubscription, date?: string, token?: string) {
   return lifecycleLock(async root => {
     const [file, eligible] = await Promise.all([readSubscriptions(root), eligibleAccounts(root)]);
     // Do not send to a device removed or reassigned while the check ran.
@@ -171,9 +187,15 @@ async function reserveCurrentSubscription(item: SavedSubscription, date?: string
     const key = attemptKey(item);
     if (state.keys.includes(key)) return false;
     state.keys.push(key);
+    const previousCount = state.outcomes?.[key]?.reservationsRecorded;
+    const reservationsRecorded = typeof previousCount === 'number' && Number.isSafeInteger(previousCount) && previousCount > 0 ? previousCount + 1 : 1;
     setOutcome(state, key, 'reserved');
+    if (token) state.outcomes![key] = { status: 'reserved', at: new Date().toISOString(), receiptHash: receiptHash(token) };
+    // Count only new reservations. Legacy rows without counts do not invent prior attempts.
+    state.outcomes![key] = { ...state.outcomes![key], providerKind: pushProviderKind(item.endpoint), reservationsRecorded };
     await fs.mkdir(root, { recursive: true });
     await atomicWrite(root, attemptsFile, state);
+    logPushDiagnostic(state);
     return true;
   });
 }
@@ -187,6 +209,7 @@ async function recordDailyOutcome(item: SavedSubscription, date: string, status:
     // atomic with releasing the reservation.
     if (status === 'rate_limited') state.keys = state.keys.filter(k => k !== key);
     await atomicWrite(root, attemptsFile, state);
+    logPushDiagnostic(state);
   });
 }
 async function removeExpiredSubscription(item: SavedSubscription) {
@@ -202,13 +225,14 @@ export async function sendPushToFarm(farmId: string, input: PushPayload, options
   const targets = await eligibleSubscriptions(farmId, options);
   if (targets.length === 0) return { sent: 0, missing: true, pending: false, failed: 0 };
   if (!options.transport) await configureWebPush();
-  const transport = options.transport || ((item, payload, ttl) => webpush.sendNotification({
+  const transport = options.transport || ((item, payload, ttl, urgency) => webpush.sendNotification({
     endpoint: item.endpoint, keys: item.keys,
-  }, payload, { TTL: ttl, timeout: 15000 }));
+  }, payload, { TTL: ttl, timeout: 15000, urgency }));
   let sent = 0, failed = 0, pending = false;
   for (const item of targets) {
     if (options.deliveryDate && dailyPushTTL(options.deliveryDate) === 0) break;
-    if (!await reserveCurrentSubscription(item, options.deliveryDate)) continue;
+    const receiptToken = options.deliveryDate ? crypto.randomBytes(32).toString('hex') : undefined;
+    if (!await reserveCurrentSubscription(item, options.deliveryDate, receiptToken)) continue;
     const ttl = options.deliveryDate ? dailyPushTTL(options.deliveryDate) : 3600;
     let outcome: DeliveryOutcome = 'unknown';
     if (ttl === 0) continue; // Day ended while reserving; do not dispatch yesterday's alert.
@@ -217,9 +241,9 @@ export async function sendPushToFarm(farmId: string, input: PushPayload, options
         title: input.title, body: input.body,
         url: input.url || '/alerts', tag: input.tag || 'farmpro-alert-summary',
         deliveryBinding: deliveryBinding(item),
-        ...(options.deliveryDate ? { expiresAt: dailyPushExpiry(options.deliveryDate) } : {}),
+        ...(options.deliveryDate ? { expiresAt: dailyPushExpiry(options.deliveryDate), receiptToken } : {}),
       });
-      await transport(item, payload, ttl);
+      await transport(item, payload, ttl, options.deliveryDate ? 'high' : 'normal');
       sent += 1;
       outcome = 'provider_accepted';
     } catch (error: any) {
@@ -246,6 +270,36 @@ export async function sendPushToFarm(farmId: string, input: PushPayload, options
   return { sent, missing: false, pending, failed };
 }
 
+// The worker has no foreground bearer token. This one-use random capability
+// authorizes only one status for one reserved daily attempt, never account
+// access or a new push. The raw token is not persisted or logged.
+receiptRouter.post('/', async (req, res) => {
+  const { token, status } = req.body || {};
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || !workerOutcomes.has(status)) {
+    res.sendStatus(400); return;
+  }
+  try {
+    const hash = receiptHash(token);
+    // Ignore guesses before taking the global account lifecycle lock.
+    const snapshot = await strictRead(runtimeRoot(), attemptsFile, true) as Attempts | undefined;
+    if (!snapshot?.outcomes || !Object.values(snapshot.outcomes).some(row => row.receiptHash === hash && !row.worker)) {
+      res.sendStatus(204); return;
+    }
+    await lifecycleLock(async root => {
+      const state = await strictRead(root, attemptsFile, true) as Attempts | undefined;
+      if (!state?.outcomes || Date.now() >= dailyPushExpiry(state.date)) return;
+      const entry = Object.entries(state.outcomes).find(([, row]) => row.receiptHash === hash);
+      if (!entry) return;
+      const [key, row] = entry;
+      if (!state.keys.includes(key) || row.worker) return;
+      state.outcomes[key] = { ...row, worker: { status, at: new Date().toISOString() } };
+      await atomicWrite(root, attemptsFile, state);
+      logPushDiagnostic(state);
+    });
+    // No existence oracle for a guessed/replayed token.
+    res.sendStatus(204);
+  } catch { res.sendStatus(503); }
+});
 const paidMessage = '端末への自動通知はStandard・Proプランで利用できます';
 async function hasEntitlement(account: Account) {
   return (await eligibleAccounts()).has(accountKey(account));
@@ -386,5 +440,6 @@ router.post('/test', async (req, res) => {
     res.status(500).json({ message: 'テスト通知の送信に失敗しました' });
   }
 });
-export { router as pushNotificationsRouter };
+export { router as pushNotificationsRouter, receiptRouter as pushDeliveryReceiptRouter };
+
 
