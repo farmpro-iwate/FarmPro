@@ -32,6 +32,13 @@ describe('extended history preview, synthetic read-only',()=>{
     expect(result(x,'feedingAlertActions')).toMatchObject({status:'needs-review',reason:'sender-local-calf-id'});
     expect(result(x,'feedings')).toMatchObject({status:'needs-review',reason:'unstructured-feeding-target'});expect(x).toEqual(before);
   });
+  it.each(['pc','phone','cloud'] as const)('recognizes portable feeding link, never sender-local ID: %s',source=>{
+    const x=fixture(source);
+    Object.assign(x.histories.feedingAlertActions[0], {calfId:'999', calfAnimalUid:calfUid, calfSyncRecordId:calfSync});
+    expect(result(x,'feedingAlertActions')).toMatchObject({status:'shadow-linked',animalUid:calfUid});
+    x.histories.feedingAlertActions[0].calfAnimalUid=cowUid;
+    expect(result(x,'feedingAlertActions')?.status).toBe('needs-review');
+  });
   it.each(['0001','TEMP-0001','14',''] )('never attaches vaccine by short/temporary/local number %s',number=>{
     const x=fixture();x.histories.vaccines[0].targetNumber=number;expect(result(x,'vaccines')?.status).toBe('needs-review');
   });

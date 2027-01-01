@@ -100,9 +100,12 @@ export function previewExtendedAnimalHistory(input: {
         case 'blvTests':
           e={kind:'cattle',number:row.cowEarTag,name:row.cowName};break;
         case 'feedingAlertActions':
-          // The actual form saves a sender-local calfId. Neither it nor a name
-          // is cross-device evidence, even if it happens to match this ledger.
-          return add('needs-review','sender-local-calf-id');
+          // Sender-local IDs and name snapshots are not identity evidence.
+          if (row.calfAnimalUid === undefined && row.calfSyncRecordId === undefined)
+            return add('needs-review','sender-local-calf-id');
+          if (row.calfSyncRecordId === '') return add('needs-review','invalid-portable-reference');
+          e={kind:'calf',uid:row.calfAnimalUid,sync:row.calfSyncRecordId};
+          break;
         case 'fatteningTransitions':
           e={number:row.targetNumber,name:row.targetName};break;
         case 'schedules':
