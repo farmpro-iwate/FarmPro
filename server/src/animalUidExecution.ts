@@ -98,8 +98,8 @@ function rows(raw:string):Row[]{
       new Set(v.map(r=>r.id)).size!==v.length) return invalid();
   return v;
 }
-const pending=(r:Row)=>Object.entries(r).some(([k,v])=>
-  (/Sync(?:FreeEdit|Delete)?Pending$/.test(k)&&v===true)||(k.startsWith('animalSync')&&v!==undefined)||
+const pending=(r:Row,relatedStore=false)=>Object.entries(r).some(([k,v])=>
+  (/Sync(?:FreeEdit|Delete)?Pending$/.test(k)&&v===true)||(k.startsWith('animalSync')&&v!==undefined&&!(relatedStore&&k==='animalSyncId'))||
   (k==='syncWarning'&&!!v));
 function derive(a:Approval, original:Record<Ledger,string>, before:Manifest):Journal {
   const data=Object.fromEntries(ledgers.map(k=>[k,rows(original[k])])) as Record<Ledger,Row[]>;
@@ -221,7 +221,7 @@ function verifyDeviceEvidence(raw:string,a:Approval,device:'pc'|'phone',cloud:Re
     if(!Array.isArray(list)||list.some(r=>!object(r)||!(typeof r.id==='string'&&r.id.length||typeof r.id==='number'&&Number.isSafeInteger(r.id)))||
       new Set(list.map(r=>JSON.stringify(r.id))).size!==list.length)return conflict();
     stores[name]=[...list].sort((x,y)=>JSON.stringify(x.id)<JSON.stringify(y.id)?-1:JSON.stringify(x.id)>JSON.stringify(y.id)?1:0);
-    if(list.some(r=>pending(r as Row)||(name==='feedings'&&r.pairPending)||
+    if(list.some(r=>pending(r as Row,name!=='calves'&&name!=='cattle')||(name==='feedings'&&r.pairPending)||
       (name==='metadata'&&String(r.id).startsWith('supply-linked-sync:'))||
       (name==='metadata'&&r.id==='supply-inventory-sync-v1'&&(!Array.isArray(r.pending)||r.pending.length>0))))return conflict();
   }

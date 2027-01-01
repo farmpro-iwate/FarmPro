@@ -243,3 +243,18 @@ test('changed export or mismatching business content with freshly approved hash 
   await assert.rejects(executeAuthorizedIsolatedUidMigration({...command,approvalSha256,deviceExports:{...command.deviceExports,phone:JSON.stringify(phone)}}),/CONFLICT/);
   await unchanged(x.dir,x.original);
 }));
+
+test('portable activity reference is not a pending animal mutation; actual queue still blocks',async()=>fixture(async x=>{
+  const {command,pc,phone,source}=await authorizeFixture(x);
+  pc.stores.activityRecords=[{id:'activity-pc',animalSyncId:'manual-calf:fixture'}];
+  phone.stores.activityRecords=[{id:'activity-phone',animalSyncId:'manual-calf:fixture'}];
+  // A genuine outstanding queue is still rejected even when freshly approved.
+  phone.stores.activityRecords[0].cloudSyncPending=true;
+  x.approval.sourceSha256={pc:source(pc),phone:source(phone)};
+  let approvalSha256=await x.approve();
+  const execute=()=>executeAuthorizedIsolatedUidMigration({...command,approvalSha256,deviceExports:{pc:JSON.stringify(pc),phone:JSON.stringify(phone)}});
+  await assert.rejects(execute(),/CONFLICT/);await unchanged(x.dir,x.original);
+  delete phone.stores.activityRecords[0].cloudSyncPending;
+  x.approval.sourceSha256.phone=source(phone);approvalSha256=await x.approve();
+  assert.equal((await execute()).phase,'committed');
+}));
