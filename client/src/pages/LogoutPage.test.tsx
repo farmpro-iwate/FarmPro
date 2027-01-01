@@ -32,7 +32,7 @@ describe('LogoutPage', () => {
         <Routes><Route path="/logout" element={<LogoutPage />} /><Route path="/login" element={<div>ログイン</div>} /></Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByRole('alert')).toHaveTextContent('端末通知の停止を確認できませんでした');
+    expect(await screen.findByRole('alert')).toHaveTextContent('端末通知の停止またはLINE本人確認の終了を確認できませんでした');
     expect(screen.getByRole('link', { name: 'ログイン画面へ' })).toBeInTheDocument();
   });
 });

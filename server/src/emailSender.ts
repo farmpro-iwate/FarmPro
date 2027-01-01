@@ -175,6 +175,18 @@ export async function sendEmailChangeVerificationEmail(email: string, code: stri
   });
 }
 
+export async function sendLineBillingVerificationEmail(email: string, code: string) {
+  if (!/^\d{6}$/.test(code)) throw new Error('LINE_BILLING_CODE_INVALID');
+  await sendVerificationEmail({
+    email,
+    subject: 'FarmPro 請求先メール確認コード',
+    title: 'FarmPro 請求先メールの確認',
+    intro: '有料プラン申込み前の請求先メール確認です。この操作による契約・請求はありません。',
+    instruction: '本人確認画面に、次の6桁コードを入力してください。',
+    code,
+  });
+}
+
 export async function sendPasswordResetVerificationEmail(email: string, code: string) {
   await sendVerificationEmail({
     email,
@@ -289,3 +301,4 @@ export async function sendBankTransferApplicationEmails(input: BankTransferAppli
   await sendEmail(bankTransferNotificationEmail(), 'FarmPro 銀行振込申込通知', operatorText, operatorHtml);
   await sendEmail(input.email, 'FarmPro 銀行振込申込受付', applicantText, applicantHtml);
 }
+

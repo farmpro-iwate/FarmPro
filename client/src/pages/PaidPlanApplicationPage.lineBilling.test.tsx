@@ -40,7 +40,7 @@ it.each([undefined,'line-fixture@example.invalid'])('LINE account (%s) cannot pr
   const bank = screen.getByRole('button',{name:'銀行振込で申し込む'});
   expect(bank).toBeDisabled();
   fireEvent.click(bank);
-  expect(requests.mock.calls.every(([url]) => url === '/api/auth/subscription')).toBe(true);
+  expect(requests.mock.calls.every(([url]) => ['/api/auth/subscription','/api/auth/line/billing/availability'].includes(url))).toBe(true);
 });
 
 it('legacy email account retains both existing application paths', async () => {

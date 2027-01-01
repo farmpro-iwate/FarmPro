@@ -17,7 +17,7 @@ export function LogoutPage() {
   if (state === 'done') return <Navigate to="/login" replace />;
   if (state === 'unconfirmed') return (
     <Stack spacing={2} sx={{ p: 2 }}>
-      <Alert severity="warning">ログアウトしましたが、端末通知の停止を確認できませんでした。端末の設定からFarmProの通知をオフにしてください。</Alert>
+      <Alert severity="warning">ログアウトしましたが、端末通知の停止またはLINE本人確認の終了を確認できませんでした。端末の設定からFarmProの通知をオフにし、通信が回復したら再ログインしてください。</Alert>
       <Button component={RouterLink} to="/login" replace>ログイン画面へ</Button>
     </Stack>
   );
