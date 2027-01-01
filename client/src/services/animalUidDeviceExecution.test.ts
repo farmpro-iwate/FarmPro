@@ -82,3 +82,31 @@ it('failed second ledger write rolls back first and marker; same receipt can ret
   mock.mockRestore();
   expect(await apply(raw)).toEqual({status:'applied',changes:2});
 });
+
+it('local isolated actual server receipt to device adapter', async()=>{
+  const fs=await import('node:fs/promises'), path=await import('node:path'), os=await import('node:os');
+  const {runWithFarm}=await import('../../../server/src/farmContext');
+  const {executeIsolatedAnimalUidMigration}=await import('../../../server/src/animalUidExecution');
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'farmpro-uid-execution-'));
+  const env=['FARMPRO_DATA_DIR','FARMPRO_ANIMAL_UID_EXECUTION_ISOLATED','FARMPRO_ANIMAL_UID_EXECUTION_FARM'] as const, previous=env.map(k=>process.env[k]);
+  process.env[env[0]]=root;process.env[env[1]]='true';process.env[env[2]]=farmId;
+  try {
+    const dir=path.join(root,'farms',farmId);await fs.mkdir(dir,{recursive:true});
+    await fs.writeFile(path.join(root,'farmpro-uid-execution-isolated.json'),JSON.stringify({format:'farmpro-uid-execution-isolated-v1',farmId}));
+    const rows={'calves-sync.json':JSON.stringify([{...calf,id:calf.syncRecordId}]),'cattle-record-sync.json':JSON.stringify([{...cow,id:cow.syncId}])};
+    for(const [name,raw] of Object.entries(rows))await fs.writeFile(path.join(dir,name),raw);
+    const source=await repairSourceHash((await backup()).stores);
+    const approval=JSON.stringify({format:'farmpro-uid-execution-approval-v1',farmId,ownerId,operationId:'fixture',sourceSha256:{pc:source,phone:source},
+      cloudManifest:Object.fromEntries(Object.entries(rows).map(([name,raw])=>[name,hash(raw)])),
+      selections:changes.map(({revision,...c})=>c)});
+    await fs.writeFile(path.join(dir,'animal-uid-execution-approval.json'),approval,{mode:0o600});
+    const result=await runWithFarm(farmId,()=>executeIsolatedAnimalUidMigration({farmId,ownerId,operationId:'fixture',approvalSha256:hash(approval),action:'commit'}));
+    expect(result.phase).toBe('committed');expect(await apply(JSON.stringify(result))).toEqual({status:'applied',changes:2});
+    const after=await backup();
+    expect(after.stores.calves[0].animalUid).toBe(result.changes[0].animalUid);
+    expect(after.stores.cattle[0].cloudUpdatedAt).toBe(result.changes[1].revision);
+  } finally {
+    for(const [i,k] of env.entries()){if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i];}
+    await fs.rm(root,{recursive:true,force:true});
+  }
+});
