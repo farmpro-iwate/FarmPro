@@ -1,4 +1,5 @@
-import { assertUidExecutionNotPending } from './animalUidExecutionFence';
+import { withFarmRequest } from './farmRequestGate';
+import { assertUidExecutionNotPending, uidExecutionFarm } from './animalUidExecutionFence';
 import {observeCommittedPlanTransition} from './usageConversionObserver';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -67,6 +68,10 @@ async function copyExistingDataIfNeeded(fileName: string) {
 export function readJson<T>(fileName: string): Promise<T[]>;
 export function readJson<T>(fileName: string, fallback: T): Promise<T>;
 export async function readJson<T>(fileName: string, fallback?: T): Promise<T[] | T> {
+  if(!GLOBAL_FILES.has(fileName)&&uidExecutionFarm(resolvedFarmId()))return withFarmRequest(resolvedFarmId(),()=>readJsonCore<T>(fileName,fallback));
+  return readJsonCore<T>(fileName,fallback);
+}
+async function readJsonCore<T>(fileName:string,fallback?:T):Promise<T[]|T>{
   const closed = await withdrawalCompletions();
   if (!GLOBAL_FILES.has(fileName)) await assertUidExecutionNotPending(runtimeDataDir(), resolvedFarmId());
   if (!GLOBAL_FILES.has(fileName) && closed.some(row => row.farmId === resolvedFarmId())) throw new Error('FARM_WITHDRAWN');
@@ -95,6 +100,10 @@ export async function readJson<T>(fileName: string, fallback?: T): Promise<T[] |
 }
 
 export async function writeJson<T>(fileName: string, data: T, options?: {observePlanChangeFor:string}) {
+  if(!GLOBAL_FILES.has(fileName)&&uidExecutionFarm(resolvedFarmId()))return withFarmRequest(resolvedFarmId(),()=>writeJsonCore(fileName,data,options));
+  return writeJsonCore(fileName,data,options);
+}
+async function writeJsonCore<T>(fileName:string,data:T,options?:{observePlanChangeFor:string}){
   await lifecycleLock(async () => {
     const closed = await withdrawalCompletions();
     if (!GLOBAL_FILES.has(fileName)) await assertUidExecutionNotPending(runtimeDataDir(), resolvedFarmId());

@@ -4,8 +4,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { runWithFarm } from './farmContext';
-import { executeIsolatedAnimalUidMigration } from './animalUidExecution';
+import { createToken, type AuthUser } from './authStore';
+import { executeIsolatedAnimalUidMigration, executeAuthorizedIsolatedUidMigration } from './animalUidExecution';
 import { readJson, writeJson } from './jsonStore';
 import { syncCalf, deleteSyncedCalf } from './calfSyncStore';
 import { syncCattleRecord } from './cattleRecordSyncStore';
@@ -124,4 +128,118 @@ test('exclusive lock left by another process, and symlinked source, fail closed'
   const p=path.join(x.dir,'sales-sync.json'),other=path.join(x.root,'unrelated.json');await fs.rename(p,other);await fs.symlink(other,p);
   await assert.rejects(x.execute(),/INVALID/);
   assert.equal(await fs.readFile(other,'utf8'),x.original['sales-sync.json']);
+}));
+
+async function pauseChild(dir:string,where:'after-first'|'before-second'){
+  const approvalSha256=hash(await bytes(dir,'animal-uid-execution-approval.json'));
+  const script=`
+    import fs from 'node:fs/promises';
+    import {runWithFarm} from ${JSON.stringify(new URL('./farmContext.ts',import.meta.url).href)};
+    import {executeIsolatedAnimalUidMigration} from ${JSON.stringify(new URL('./animalUidExecution.ts',import.meta.url).href)};
+    const input=${JSON.stringify({farmId,ownerId,operationId,approvalSha256,action:'commit'})};
+    const where=${JSON.stringify(where)},rename=fs.rename;
+    fs.rename=async (from,to)=>{
+      if(where==='before-second'&&String(to).endsWith('/cattle-record-sync.json')){
+        process.stdout.write('PAUSED\\n');process.kill(process.pid,'SIGSTOP');
+      }
+      await rename(from,to);
+      if(where==='after-first'&&String(to).endsWith('/calves-sync.json')){
+        process.stdout.write('PAUSED\\n');process.kill(process.pid,'SIGSTOP');
+      }
+    };
+    await runWithFarm(input.farmId,()=>executeIsolatedAnimalUidMigration(input));
+  `;
+  const child=spawn(process.execPath,['--import',fileURLToPath(new URL('../node_modules/tsx/dist/loader.mjs',import.meta.url)),
+    '--input-type=module','-e',script],{env:process.env,stdio:['ignore','pipe','pipe']});
+  const done=once(child,'exit');
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      let out='',err='';
+      const timer=setTimeout(()=>reject(Error('child pause timeout: '+err)),15000);
+      child.stderr.on('data',x=>err+=String(x));
+      child.stdout.on('data',x=>{out+=String(x);if(out.includes('PAUSED')){clearTimeout(timer);resolve();}});
+      child.once('exit',()=>{clearTimeout(timer);reject(Error('child exited before pause: '+err));});
+      child.once('error',e=>{clearTimeout(timer);reject(e);});
+    });
+    return {child,done};
+  }catch(e){child.kill('SIGKILL');await done;throw e;}
+}
+test('separate process holds the farm lock through partial write; SIGKILL releases it and restart commits exact bytes',async()=>fixture(async x=>{
+  const {child,done}=await pauseChild(x.dir,'after-first');
+  try{
+    await assert.rejects(x.execute(),/EXECUTION_BUSY/);
+    await assert.rejects(readJson('calves-sync.json',[]),/EXECUTION_BUSY/);
+    await assert.rejects(writeJson('sales-sync.json',[{id:'wrong'}]),/EXECUTION_BUSY/);
+    assert.equal(JSON.parse(await bytes(x.dir,'calves-sync.json'))[0].animalUid,uid1);
+  }finally{child.kill('SIGKILL');const [,signal]=await done;assert.equal(signal,'SIGKILL');}
+  await assert.rejects(readJson('calves-sync.json',[]),/EXECUTION_PENDING/);
+  const r=await x.execute();assert.equal(r.phase,'committed');
+  assert.equal(JSON.parse(await bytes(x.dir,'cattle-record-sync.json'))[0].animalUid,uid2);
+  assert.deepEqual(await x.execute(),r);
+}));
+test('SIGKILL before second rename leaves only reserved scratch; approved rollback restores exact originals',async()=>fixture(async x=>{
+  const {child,done}=await pauseChild(x.dir,'before-second');
+  try{assert.equal((await fs.lstat(path.join(x.dir,'cattle-record-sync.json.uid-execution.tmp'))).isFile(),true);}
+  finally{child.kill('SIGKILL');const [,signal]=await done;assert.equal(signal,'SIGKILL');}
+  const r=await x.execute('rollback');assert.equal(r.phase,'rolled-back');
+  await unchanged(x.dir,x.original);
+  await assert.rejects(fs.stat(path.join(x.dir,'cattle-record-sync.json.uid-execution.tmp')),{code:'ENOENT'});
+}));
+test('reserved scratch symlink is never removed or followed during recovery',async()=>fixture(async x=>{
+  const source=path.join(x.root,'unrelated.json'),scratch=path.join(x.dir,'calves-sync.json.uid-execution.tmp');
+  await fs.writeFile(source,'protected');await fs.symlink(source,scratch);
+  await assert.rejects(x.execute(),/CONFLICT/);await unchanged(x.dir,x.original);
+  assert.equal(await fs.readFile(source,'utf8'),'protected');assert.equal((await fs.lstat(scratch)).isSymbolicLink(),true);
+}));
+
+const storeNames=['settings','masters','cattle','calves','breedings','calvings','treatments','vaccines','blvTests','schedules','activityRecords','feedings','feedingGuide','feedingAlertActions','feedInventory','supplyInventory','fatteningTransitions','sales','expenses','photos','metadata'];
+function stable(value:any):any{
+  return Array.isArray(value)?value.map(stable):value&&typeof value==='object'
+    ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
+}
+function deviceExport(original:Record<string,string>,id:number){
+  const stores:Record<string,any[]>=Object.fromEntries(storeNames.map(name=>[name,[]]));
+  stores.calves=JSON.parse(original['calves-sync.json']).map((r:any)=>({...r,id,syncRecordId:r.id}));
+  stores.cattle=JSON.parse(original['cattle-record-sync.json']).map((r:any)=>({...r,id:id+1,syncId:r.id}));
+  stores.sales=[{id:id+2,amount:500000}];
+  return {format:'farmpro-backup',schemaVersion:5,farm:{id:farmId},stores};
+}
+const owner:AuthUser={id:ownerId,farmId,farmName:'Fixture',name:'Fixture Owner',email:'owner@example.invalid',role:'owner',active:true,plan:'standard'};
+async function authorizeFixture(x:Parameters<Parameters<typeof fixture>[0]>[0]){
+  const pc=deviceExport(x.original,10),phone=deviceExport(x.original,50);
+  const source=(v:typeof pc)=>hash(JSON.stringify(stable(v.stores)));
+  x.approval.sourceSha256={pc:source(pc),phone:source(phone)};
+  const approvalSha256=await x.approve();
+  const users=path.join(x.root,'users.json');
+  await fs.writeFile(users,JSON.stringify([owner]));
+  const command={token:createToken(owner),farmId,operationId,approvalSha256,action:'commit' as const,
+    confirmed:true,deviceExports:{pc:JSON.stringify(pc),phone:JSON.stringify(phone)}};
+  return {pc,phone,source,users,command};
+}
+test('authenticated owner and distinct exact PC/phone exports match the operator-approved manifest',async()=>fixture(async x=>{
+  const {command,pc,phone}=await authorizeFixture(x);
+  assert.notEqual(pc.stores.calves[0].id,phone.stores.calves[0].id);
+  const r=await executeAuthorizedIsolatedUidMigration(command);
+  assert.equal(r.ownerId,ownerId);assert.equal(r.phase,'committed');assert.deepEqual(r.sourceSha256,x.approval.sourceSha256);
+  assert.deepEqual(await executeAuthorizedIsolatedUidMigration(command),r);
+}));
+test('forged token, revoked owner, member, Free plan and unconfirmed action cannot write',async()=>fixture(async x=>{
+  const {command,users}=await authorizeFixture(x);
+  await assert.rejects(executeAuthorizedIsolatedUidMigration({...command,token:command.token+'x'}),/FORBIDDEN/);
+  await assert.rejects(executeAuthorizedIsolatedUidMigration({...command,confirmed:false}),/INVALID/);
+  for(const patch of [{active:false},{role:'member'},{plan:'free'},{farmId:'different-farm'}]){
+    await fs.writeFile(users,JSON.stringify([{...owner,...patch}]));
+    await assert.rejects(executeAuthorizedIsolatedUidMigration(command),/FORBIDDEN/);
+  }
+  await unchanged(x.dir,x.original);
+}));
+test('changed export or mismatching business content with freshly approved hash is refused before writes',async()=>fixture(async x=>{
+  const {command,phone,source}=await authorizeFixture(x);
+  phone.stores.sales[0].amount=1;
+  await assert.rejects(executeAuthorizedIsolatedUidMigration({...command,deviceExports:{...command.deviceExports,phone:JSON.stringify(phone)}}),/CONFLICT/);
+  phone.stores.calves[0].name='different business data';
+  x.approval.sourceSha256.phone=source(phone);
+  const approvalSha256=await x.approve();
+  await assert.rejects(executeAuthorizedIsolatedUidMigration({...command,approvalSha256,deviceExports:{...command.deviceExports,phone:JSON.stringify(phone)}}),/CONFLICT/);
+  await unchanged(x.dir,x.original);
 }));

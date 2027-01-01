@@ -110,3 +110,76 @@ it('local isolated actual server receipt to device adapter', async()=>{
     await fs.rm(root,{recursive:true,force:true});
   }
 });
+
+it('authenticated cloud receipt converges two isolated device databases after one device transaction fails',async()=>{
+  const fs=await import('node:fs/promises'),path=await import('node:path'),os=await import('node:os');
+  const {IDBFactory}=await import('fake-indexeddb');
+  const {createToken}=await import('../../../server/src/authStore');
+  const {executeAuthorizedIsolatedUidMigration}=await import('../../../server/src/animalUidExecution');
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'farmpro-uid-execution-'));
+  const env=['FARMPRO_DATA_DIR','FARMPRO_ANIMAL_UID_EXECUTION_ISOLATED','FARMPRO_ANIMAL_UID_EXECUTION_FARM'] as const,previous=env.map(k=>process.env[k]);
+  process.env[env[0]]=root;process.env[env[1]]='true';process.env[env[2]]=farmId;
+  const pcDB=await openFarmProDatabase(),pcBefore=await backup();
+  const originalFactory=Object.getOwnPropertyDescriptor(window,'indexedDB');
+  try{
+    const dir=path.join(root,'farms',farmId);await fs.mkdir(dir,{recursive:true});
+    const owner={...auth,email:'owner@example.invalid',name:'Fixture',role:'owner' as const,plan:'standard' as const};
+    await fs.writeFile(path.join(root,'users.json'),JSON.stringify([owner]));
+    const token=createToken(owner);window.localStorage.setItem('farmpro.authToken',token);
+    await fs.writeFile(path.join(root,'farmpro-uid-execution-isolated.json'),JSON.stringify({format:'farmpro-uid-execution-isolated-v1',farmId}));
+    const cloud={'calves-sync.json':JSON.stringify([{...calf,id:calf.syncRecordId}]),'cattle-record-sync.json':JSON.stringify([{...cow,id:cow.syncId}]),
+      'sales-sync.json':'[{"id":"sale","amount":500000}]','feed-inventory-sync.json':'[{"id":"feed","quantity":15,"amount":3854}]'};
+    for(const [name,raw] of Object.entries(cloud))await fs.writeFile(path.join(dir,name),raw);
+    // Separate IDB factory and module-local connection, analogous to a different browser.
+    Object.defineProperty(window,'indexedDB',{configurable:true,value:new IDBFactory()});
+    vi.resetModules();
+    const phoneStorage=await import('../storage/db'),phoneBackup=await import('../storage/backup');
+    const phoneAdapter=await import('./animalUidDeviceExecution');
+    const phoneDB=await phoneStorage.openFarmProDatabase();
+    expect(phoneDB).not.toBe(pcDB);
+    await new Promise<void>((resolve,reject)=>{
+      const tx=phoneDB.transaction(FARM_PRO_STORE_NAMES,'readwrite');tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);
+      for(const name of FARM_PRO_STORE_NAMES)for(const row of pcBefore.stores[name]){
+        const changed=name==='calves'?{...row,id:77}:name==='cattle'?{...row,id:99}:name==='sales'?{...row,calfId:77}:name==='calvings'?{...row,cowId:99}:row;
+        tx.objectStore(name).put(changed);
+      }
+    });
+    const phoneBefore=await phoneBackup.createFarmProBackup('test');
+    const approval=JSON.stringify({format:'farmpro-uid-execution-approval-v1',farmId,ownerId,operationId:'two-devices',sourceSha256:{
+      pc:await repairSourceHash(pcBefore.stores),phone:await repairSourceHash(phoneBefore.stores)},
+      cloudManifest:Object.fromEntries(Object.entries(cloud).map(([name,raw])=>[name,hash(raw)])),
+      selections:changes.map(({revision,...c})=>c)});
+    await fs.writeFile(path.join(dir,'animal-uid-execution-approval.json'),approval,{mode:0o600});
+    const result=await executeAuthorizedIsolatedUidMigration({token,confirmed:true,farmId,operationId:'two-devices',approvalSha256:hash(approval),action:'commit',
+      deviceExports:{pc:JSON.stringify(pcBefore),phone:JSON.stringify(phoneBefore)}});
+    const raw=JSON.stringify(result),sha=hash(raw);
+    const original=IDBObjectStore.prototype.put;
+    const failed=vi.spyOn(IDBObjectStore.prototype,'put').mockImplementation(function(this:IDBObjectStore,...args:Parameters<IDBObjectStore['put']>){
+      if(this.name==='cattle')throw Error('phone interrupted');return original.apply(this,args);
+    });
+    try{
+      await expect(phoneAdapter.executeIsolatedDeviceUidMigration(raw,sha,'phone',true)).rejects.toThrow('phone interrupted');
+      expect(exactRepairStores((await phoneBackup.createFarmProBackup('test')).stores)).toBe(exactRepairStores(phoneBefore.stores));
+    }finally{failed.mockRestore();}
+    if(originalFactory)Object.defineProperty(window,'indexedDB',originalFactory);
+    expect(await executeIsolatedDeviceUidMigration(raw,sha,'pc',true)).toEqual({status:'applied',changes:2});
+    const pcAfter=await backup();
+    expect(await phoneAdapter.executeIsolatedDeviceUidMigration(raw,sha,'phone',true)).toEqual({status:'applied',changes:2});
+    const phoneAfter=await phoneBackup.createFarmProBackup('test');
+    for(const name of ['calves','cattle'] as const){
+      expect(pcAfter.stores[name][0].animalUid).toBe(phoneAfter.stores[name][0].animalUid);
+      expect(pcAfter.stores[name][0].cloudUpdatedAt).toBe(phoneAfter.stores[name][0].cloudUpdatedAt);
+      expect(pcAfter.stores[name][0].id).not.toBe(phoneAfter.stores[name][0].id);
+    }
+    for(const name of FARM_PRO_STORE_NAMES.filter(x=>!['calves','cattle','metadata'].includes(x))){
+      expect(pcAfter.stores[name]).toEqual(pcBefore.stores[name]);
+      expect(phoneAfter.stores[name]).toEqual(phoneBefore.stores[name]);
+    }
+    expect(await phoneAdapter.executeIsolatedDeviceUidMigration(raw,sha,'phone',true)).toEqual({status:'already-applied',changes:0});
+    phoneDB.close();
+  }finally{
+    if(originalFactory)Object.defineProperty(window,'indexedDB',originalFactory);
+    for(const [i,k] of env.entries()){if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i];}
+    await fs.rm(root,{recursive:true,force:true});
+  }
+});

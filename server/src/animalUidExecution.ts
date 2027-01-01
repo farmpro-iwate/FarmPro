@@ -9,9 +9,10 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { lifecycleLock, runtimeRoot, withdrawalCompletions } from './accountLifecycle';
 import { currentFarmId, runWithFarm } from './farmContext';
+import { verifyToken } from './authStore';
 import { withFarmRequest } from './farmRequestGate';
 import { withAnimalLedgerWriteLock } from './animalPromotionIdentity';
-import { uidExecutionFarm, uidExecutionJournal } from './animalUidExecutionFence';
+import { uidExecutionFarm, uidExecutionJournal, uidExecutionKernelLock } from './animalUidExecutionFence';
 
 const ledgers = ['calves-sync.json', 'cattle-record-sync.json'] as const;
 type Ledger = typeof ledgers[number];
@@ -42,7 +43,8 @@ const equalManifest = (a: Manifest,b: Manifest) => Object.keys(a).length === Obj
 const lockFile = 'animal-uid-execution.lock';
 const approvalFile = 'animal-uid-execution-approval.json';
 const rootMarker = 'farmpro-uid-execution-isolated.json';
-const reserved = new Set([uidExecutionJournal,lockFile,approvalFile]);
+const temporaryNames=[uidExecutionJournal,...ledgers].map(k=>k+'.uid-execution.tmp');
+const reserved = new Set([uidExecutionJournal,lockFile,approvalFile,uidExecutionKernelLock,...temporaryNames]);
 const max = 32*1024*1024;
 async function readRegular(p: string, limit=max) {
   const stat=await fs.lstat(p);
@@ -125,13 +127,27 @@ function derive(a:Approval, original:Record<Ledger,string>, before:Manifest):Jou
   return {format:'farmpro-uid-execution-journal-v1',farmId:a.farmId,approvalSha256:'',operationId:a.operationId,phase:'committing',
     before,after,original,replacement,changes};
 }
-// Flush file and directory before returning; a crash before rename may leave
-// a temp file, which is deliberately treated as a conflict, never ignored.
+// Flush file and directory before returning. Recovery may discard only the
+// reserved unrenamed scratch file after validating approved ledger bytes.
 async function durableReplace(dir:string,name:string,raw:string){
-  const tmp=path.join(dir,name+'.'+crypto.randomUUID()+'.tmp');
+  const tmp=path.join(dir,name+'.uid-execution.tmp');
   const fd=await fs.open(tmp,'wx',0o600);
   try{await fd.writeFile(raw,'utf8');await fd.sync();}finally{await fd.close();}
   await fs.rename(tmp,path.join(dir,name));
+  const parent=await fs.open(dir,'r');try{await parent.sync();}finally{await parent.close();}
+}
+// Called only under the kernel lock, after the approved before/after bytes
+// have been revalidated. These names are exclusively reserved scratch space;
+// never discard arbitrary files or symlinks.
+async function clearInterruptedTemps(dir:string){
+  for(const name of temporaryNames){
+    const p=path.join(dir,name);
+    try{
+      const st=await fs.lstat(p);
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>64*1024*1024)return conflict();
+      await fs.unlink(p);
+    }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+  }
   const parent=await fs.open(dir,'r');try{await parent.sync();}finally{await parent.close();}
 }
 async function readJournal(dir:string):Promise<Journal|undefined>{
@@ -159,32 +175,111 @@ type Input={farmId:string;ownerId:string;operationId:string;approvalSha256:strin
 /** Call only from trusted isolated operator code, NOT a user request/body.
  * A persisted, exact approval is required. One operation per fixture root.
  * Crash recovery never guesses: only byte-exact before/after states allowed.
- * An exclusive leftover lock or temp file requires offline operator review.
- * Ordinary app writers use the existing single-process lock and journal fence.
+ * A legacy lock requires offline review. The isolated farm request gate
+ * holds a Linux kernel lock across the entire operation, including recovery.
  */
-export async function executeIsolatedAnimalUidMigration(input:Input){
+export async function executeIsolatedAnimalUidMigration(input:Input){return execute(input);}
+
+// No HTTP route is registered. The trusted operator must supply the exact
+// independently reviewed approval digest and both complete device exports.
+// Account identity is derived from the server's read-only token verification.
+type AuthorizedInput=Omit<Input,'ownerId'> & {token:string; confirmed:boolean; deviceExports:{pc:string;phone:string}};
+export async function executeAuthorizedIsolatedUidMigration(input:AuthorizedInput){
+  if(!input||!uidExecutionFarm(input.farmId)||input.confirmed!==true||typeof input.token!=='string'||input.token.length>4096||
+    !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(input.token)||
+    !input.deviceExports||!['pc','phone'].every(k=>typeof input.deviceExports[k as 'pc'|'phone']==='string'))return invalid();
+  // Scope check precedes reading any user or farm data.
+  return runWithFarm(input.farmId,()=>withFarmRequest(input.farmId,async()=>{
+    await scope(input.farmId);
+    const user=await verifyToken(input.token,{readOnly:true});
+    if(!user||user.farmId!==input.farmId||user.role!=='owner'||!['standard','pro'].includes(user.plan))throw Error('ANIMAL_UID_EXECUTION_FORBIDDEN');
+    const command={farmId:input.farmId,ownerId:user.id,operationId:input.operationId,approvalSha256:input.approvalSha256,action:input.action};
+    return execute(command,{token:input.token,deviceExports:input.deviceExports});
+  }));
+}
+const deviceStores=['settings','masters','cattle','calves','breedings','calvings','treatments','vaccines','blvTests','schedules','activityRecords','feedings','feedingGuide','feedingAlertActions','feedInventory','supplyInventory','fatteningTransitions','sales','expenses','photos','metadata'];
+function canonical(value:unknown):unknown {
+  if(Array.isArray(value))return value.map(canonical);
+  if(typeof value==='number'&&!Number.isFinite(value))return invalid();
+  if(!object(value))return value;
+  return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])]));
+}
+// Local PK and sync transport fields are not business data. Any other
+// difference (including unknown fields) is a conservative rejection.
+function business(row:Record<string,unknown>){
+  const transport=new Set(['id','syncId','syncRecordId','cloudUpdatedAt','cloudSyncPending','syncWarning']);
+  return JSON.stringify(canonical(Object.fromEntries(Object.entries(row).filter(([key])=>!transport.has(key)))));
+}
+function verifyDeviceEvidence(raw:string,a:Approval,device:'pc'|'phone',cloud:Record<Ledger,string>){
+  if(Buffer.byteLength(raw)>max)return invalid();
+  const v=JSON.parse(raw);
+  if(v?.format!=='farmpro-backup'||v.schemaVersion!==5||v.farm?.id!==a.farmId||!object(v.stores)||
+    Object.keys(v.stores).length!==deviceStores.length)return conflict();
+  const stores:Record<string,Record<string,unknown>[]>={};
+  for(const name of deviceStores){
+    const list=v.stores[name];
+    if(!Array.isArray(list)||list.some(r=>!object(r)||!(typeof r.id==='string'&&r.id.length||typeof r.id==='number'&&Number.isSafeInteger(r.id)))||
+      new Set(list.map(r=>JSON.stringify(r.id))).size!==list.length)return conflict();
+    stores[name]=[...list].sort((x,y)=>JSON.stringify(x.id)<JSON.stringify(y.id)?-1:JSON.stringify(x.id)>JSON.stringify(y.id)?1:0);
+    if(list.some(r=>pending(r as Row)||(name==='feedings'&&r.pairPending)||
+      (name==='metadata'&&String(r.id).startsWith('supply-linked-sync:'))||
+      (name==='metadata'&&r.id==='supply-inventory-sync-v1'&&(!Array.isArray(r.pending)||r.pending.length>0))))return conflict();
+  }
+  if(digest(JSON.stringify(canonical(stores)))!==a.sourceSha256[device])return conflict();
+  const all=[...stores.calves,...stores.cattle];
+  for(const s of a.selections){
+    const target=rows(cloud[s.ledger]).find(r=>r.id===s.syncId);
+    const local=stores[s.ledger===ledgers[0]?'calves':'cattle'].filter(r=>
+      (s.ledger===ledgers[0]?r.syncRecordId||(r.calvingId?'calving:'+r.calvingId:undefined):r.syncId||(r.identificationNumber?'idn:'+r.identificationNumber:undefined))===s.syncId);
+    const r=local[0];
+    if(!target||local.length!==1||r.identificationNumber!==target.identificationNumber||r.birthday!==target.birthday||
+      business(r)!==business(target)||r.cloudUpdatedAt!==s.expectedRevision||r.animalUid!==undefined||r.deletedAt||r.promotedAt||r.promotedCattleId||
+      r.managementStatus==='牛台帳へ移行済み'||r.sourceCalfId!==undefined||r.sourceCalfSyncId!==undefined||
+      all.some(x=>x!==r&&(x.identificationNumber===r.identificationNumber||x.sourceCalfSyncId===s.syncId||
+      (typeof x.animalUid==='string'&&x.animalUid.toLowerCase()===s.animalUid))))return conflict();
+  }
+}
+async function execute(input:Input,authenticated?:{token:string;deviceExports:{pc:string;phone:string}}){
   if(!input||!sha(input.approvalSha256)||!safe(input.operationId)||!safe(input.ownerId)||
       !['commit','rollback'].includes(input.action)||currentFarmId()!==input.farmId) return invalid();
   return withFarmRequest(input.farmId,()=>runWithFarm(input.farmId,()=>withAnimalLedgerWriteLock(()=>lifecycleLock(async()=>{
     const dir=await scope(input.farmId);
-    const lock=await fs.open(path.join(dir,lockFile),'wx',0o600);
-    try{
+    // Legacy exclusive lock is intentionally not auto-removed. New executions
+    // use the kernel lock already acquired by withFarmRequest.
+    try{await fs.lstat(path.join(dir,lockFile));throw Object.assign(Error('legacy lock requires offline review'),{code:'EEXIST'});}
+    catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+    {
       const raw=await readRegular(path.join(dir,approvalFile),256*1024);
       if(digest(raw)!==input.approvalSha256)return conflict();
       const a=parseApproval(raw,input.farmId,input.ownerId,input.operationId);
+      if(authenticated){
+        // Recheck inside the lifecycle lock, just before any migration write.
+        const user=await verifyToken(authenticated.token,{readOnly:true});
+        if(!user||user.id!==input.ownerId||user.farmId!==input.farmId||user.role!=='owner'||!['standard','pro'].includes(user.plan))throw Error('ANIMAL_UID_EXECUTION_FORBIDDEN');
+      }
       let j=await readJournal(dir);
+      if(j)assertJournal(j,a,input.approvalSha256);
+      if(authenticated){
+        const source=j?.original??Object.fromEntries(await Promise.all(ledgers.map(async k=>[k,await readRegular(path.join(dir,k))]))) as Record<Ledger,string>;
+        for(const device of ['pc','phone'] as const)verifyDeviceEvidence(authenticated.deviceExports[device],a,device,source);
+      }
       if(!j){
         if(input.action!=='commit')return conflict();
         const before=await manifest(dir);
         if(!equalManifest(before,a.cloudManifest))return conflict();
+        await clearInterruptedTemps(dir);
         const original=Object.fromEntries(await Promise.all(ledgers.map(async k=>[k,await readRegular(path.join(dir,k))]))) as Record<Ledger,string>;
         if(ledgers.some(k=>digest(original[k])!==before[k]))return conflict();
         j={...derive(a,original,before),approvalSha256:input.approvalSha256};
         const jr=JSON.stringify(j);
         if(Buffer.byteLength(jr)>64*1024*1024)return invalid();
         await durableReplace(dir,uidExecutionJournal,jr);
-      }else assertJournal(j,a,input.approvalSha256);
+      }
       const now=await manifest(dir);
+      if(j.phase==='committed'){if(!equalManifest(now,j.after))return conflict();}
+      else if(j.phase==='rolled-back'){if(!equalManifest(now,j.before))return conflict();}
+      else checkCurrent(j,now,true);
+      await clearInterruptedTemps(dir);
       if(j.phase==='committed'){
         if(input.action!=='commit'||!equalManifest(now,j.after))return conflict();
       }else if(j.phase==='rolled-back'){
@@ -208,6 +303,6 @@ export async function executeIsolatedAnimalUidMigration(input:Input){
       return {format:'farmpro-uid-execution-receipt-v1' as const,farmId:a.farmId,ownerId:a.ownerId,operationId:a.operationId,
         approvalSha256:input.approvalSha256,phase:j.phase,sourceSha256:a.sourceSha256,
         changes:j.phase==='committed'?j.changes:[]};
-    }finally{await lock.close();await fs.unlink(path.join(dir,lockFile));}
+    }
   }))));
 }

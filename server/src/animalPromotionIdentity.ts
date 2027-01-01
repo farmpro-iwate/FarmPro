@@ -1,3 +1,5 @@
+import { uidExecutionFarm } from './animalUidExecutionFence';
+import { withFarmRequest } from './farmRequestGate';
 import { currentFarmId } from './farmContext';
 import { runtimeRoot, safeId, strictRead } from './accountLifecycle';
 
@@ -13,6 +15,11 @@ const queues = new Map<string, Promise<void>>();
 
 /** Serialize both ledgers for a farm, including internal callers outside HTTP. */
 export async function withAnimalLedgerWriteLock<T>(action: () => Promise<T>): Promise<T> {
+  const farmId=currentFarmId() || 'farm-demo';
+  if(uidExecutionFarm(farmId))return withFarmRequest(farmId,()=>localAnimalLedgerWriteLock(action));
+  return localAnimalLedgerWriteLock(action);
+}
+async function localAnimalLedgerWriteLock<T>(action:()=>Promise<T>):Promise<T>{
   const key = runtimeRoot() + '\0' + (currentFarmId() || 'farm-demo');
   const prior = queues.get(key) || Promise.resolve();
   let release!: () => void;
