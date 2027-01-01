@@ -20,6 +20,14 @@ describe('two-device historical reference review',()=>{
    expect(report.canWrite).toBe(false);expect(report.requiresCloudReview).toBe(true);
    expect({pc,phone}).toEqual(before);
  });
+ it('pairs sales by portable record key, not by a reused device-local record id',()=>{
+   const {pc,phone}=fixture();
+   Object.assign(pc.stores.sales[0],{syncRecordId:'sale:durable-event'});
+   Object.assign(phone.stores.sales[0],{id:'another-local-id',syncRecordId:'sale:durable-event'});
+   expect(reviewAnimalUidHistoryPair(pc,phone).findings[0].status).toBe('corroborated-review-only');
+   Object.assign(phone.stores.sales[0],{id:'fixture-sale',syncRecordId:'sale:other-event'});
+   expect(reviewAnimalUidHistoryPair(pc,phone).findings.slice(0,2).map(x=>x.status)).toEqual(['unpaired','unpaired']);
+ });
  it('does not resolve from the numeric local key if historical identity conflicts',()=>{
    const {pc,phone}=fixture();phone.stores.sales[0].targetName='Wrong';
    expect(reviewAnimalUidHistoryPair(pc,phone).findings[0].status).toBe('unresolved');

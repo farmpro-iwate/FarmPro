@@ -45,14 +45,22 @@ export function reviewAnimalUidHistoryPair(pc:Snapshot, phone:Snapshot) {
     pcTargetIndex?:number; phoneTargetIndex?:number; pcLocalMismatch?:boolean; phoneLocalMismatch?:boolean}[] = [];
   for(const d of definitions){
     const ar=pc.stores[d.store],br=phone.stores[d.store];
-    const ids=new Set([...ar,...br].filter(r=>!r.deletedAt&&d.include(r)).map(r=>text(r.id)));
+    // Sales use their independent record-sync key; a device-local sale id
+    // may differ. Legacy sale keys follow the existing salesApi convention.
+    const eventKey=(r:Row)=>{
+      if(d.store==='sales'&&r.syncRecordId!==undefined)
+        return typeof r.syncRecordId==='string'&&/^sale:(?!\d+$)\S+$/.test(r.syncRecordId)?r.syncRecordId:'';
+      return typeof r.id==='string'&&r.id.trim()===r.id&&r.id&&!/^\d+$/.test(r.id)
+        ? (d.store==='sales'?'sale:'+r.id:r.id):'';
+    };
+    const ids=new Set([...ar,...br].filter(r=>!r.deletedAt&&d.include(r)).map(eventKey));
     for(const id of ids){
       // Include deleted/otherwise ineligible same-key rows in uniqueness.
-      const a=ar.map((r,i)=>({r,i})).filter(x=>text(x.r.id)===id);
-      const b=br.map((r,i)=>({r,i})).filter(x=>text(x.r.id)===id);
+      const a=ar.map((r,i)=>({r,i})).filter(x=>eventKey(x.r)===id);
+      const b=br.map((r,i)=>({r,i})).filter(x=>eventKey(x.r)===id);
       const base={relation:d.relation,pcIndex:a.length===1?a[0].i:undefined,phoneIndex:b.length===1?b[0].i:undefined};
       const add=(status:Status)=>findings.push({...base,status});
-      if(!id||/^\d+$/.test(id)||a.length>1||b.length>1||a.some(x=>typeof x.r.id!=='string')||b.some(x=>typeof x.r.id!=='string')){add('ambiguous-event-key');continue;}
+      if(!id||a.length>1||b.length>1||a.some(x=>ar.filter(r=>text(r.id)===text(x.r.id)).length!==1)||b.some(x=>br.filter(r=>text(r.id)===text(x.r.id)).length!==1)){add('ambiguous-event-key');continue;}
       if(!a.length||!b.length){add('unpaired');continue;}
       const l=a[0].r,r=b[0].r;
       const unsafe=(x:Row)=>x.deletedAt||(!d.include(x))||x.cloudSyncPending===true||
