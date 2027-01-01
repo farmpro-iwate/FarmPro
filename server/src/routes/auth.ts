@@ -22,6 +22,8 @@ import { getActiveSubscriptionSummary } from '../stripeWebhook';
 import {
   createPendingRegistration,
   verifyPendingRegistration,
+  restoreAfterRegistrationDeliveryFailure,
+  REGISTRATION_RESEND_WAIT_SECONDS,
 } from '../registrationVerificationStore';
 import {
   createPendingEmailChange,
@@ -33,6 +35,7 @@ import {
 } from '../passwordResetVerificationStore';
 
 export const authRouter = Router();
+const registrationInFlight = new Set<string>();
 
 authRouter.post('/register', async (req, res) => {
   const farmName = typeof req.body?.farmName === 'string' ? req.body.farmName.trim() : '';
@@ -45,6 +48,11 @@ authRouter.post('/register', async (req, res) => {
     return;
   }
 
+  if (registrationInFlight.has(email)) {
+    res.set('Retry-After', String(REGISTRATION_RESEND_WAIT_SECONDS)).status(429).json({ message: '確認メールは送信処理中です。1分ほど待ってから再試行してください。' });
+    return;
+  }
+  registrationInFlight.add(email);
   try {
     if (await emailExists(email)) {
       res.status(409).json({ message: 'このメールアドレスはすでに登録されています' });
@@ -52,7 +60,7 @@ authRouter.post('/register', async (req, res) => {
     }
 
     const credentials = createPasswordHash(password);
-    const { code } = await createPendingRegistration({
+    const { code, pending, previous } = await createPendingRegistration({
       farmId: `farm-${crypto.randomUUID()}`,
       farmName,
       name,
@@ -60,10 +68,24 @@ authRouter.post('/register', async (req, res) => {
       ...credentials,
     });
 
-    await sendRegistrationVerificationEmail(email, code);
+    try {
+      await sendRegistrationVerificationEmail(email, code);
+    } catch (deliveryError) {
+      const reason = deliveryError instanceof Error ? deliveryError.message : '';
+      // For a transport error the outcome may be unknown: retain the latest
+      // code and cooldown instead of immediately generating another email.
+      if (reason.startsWith('EMAIL_SEND_FAILED') || reason === 'RESEND_API_KEY_REQUIRED' || reason === 'FARMPRO_EMAIL_FROM_REQUIRED') {
+        await restoreAfterRegistrationDeliveryFailure(pending, previous);
+      }
+      throw deliveryError;
+    }
     res.status(202).json({ email, verificationRequired: true });
   } catch (error) {
     const code = error instanceof Error ? error.message : '';
+    if (code === 'REGISTRATION_RESEND_TOO_SOON') {
+      res.set('Retry-After', String(REGISTRATION_RESEND_WAIT_SECONDS)).status(429).json({ message: '確認メールの再送信は1分ほど待ってからお試しください。届いている確認コードはそのまま使えます。' });
+      return;
+    }
     if (code === 'PASSWORD_TOO_SHORT') {
       res.status(400).json({ message: 'パスワードは8文字以上で入力してください' });
       return;
@@ -79,6 +101,8 @@ authRouter.post('/register', async (req, res) => {
     }
     console.error('FarmPro registration failed', error);
     res.status(500).json({ message: '利用登録を開始できませんでした' });
+  } finally {
+    registrationInFlight.delete(email);
   }
 });
 
@@ -91,6 +115,11 @@ authRouter.post('/register/verify', async (req, res) => {
     return;
   }
 
+  if (registrationInFlight.has(email)) {
+    res.status(429).json({ message: '確認メールの送信または確認処理中です。少し待ってから再試行してください。' });
+    return;
+  }
+  registrationInFlight.add(email);
   try {
     if (await emailExists(email)) {
       res.status(409).json({ message: 'このメールアドレスはすでに登録されています' });
@@ -137,6 +166,8 @@ authRouter.post('/register/verify', async (req, res) => {
     }
     console.error('FarmPro registration verification failed', error);
     res.status(500).json({ message: 'メールアドレスを確認できませんでした' });
+  } finally {
+    registrationInFlight.delete(email);
   }
 });
 

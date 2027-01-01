@@ -6,6 +6,7 @@ import path from 'path';
 import {
   listSyncedFeedInventory,
   commitInventoryStocktake,
+  StocktakeLedgerError,
   commitFeedValuationRecovery,
   syncFeedInventory,
 } from '../feedInventorySyncStore';
@@ -122,7 +123,18 @@ feedInventoryRouter.delete('/record-sync/:id', async (req, res) => {
 
 feedInventoryRouter.post('/stocktake-commit', async (req, res) => {
   try { res.json(await commitInventoryStocktake(req.body)); }
-  catch (error) { res.status(recordRevisionErrorStatus(error)).json({message:'棚卸を確定できません。同期と帳簿在庫を確認してください。'}); }
+  catch (error) {
+    if (error instanceof StocktakeLedgerError) {
+      const messages = {
+        STOCKTAKE_LEDGER_CHANGED: '棚卸の帳簿が変更されています。最新の記録を読み込み、もう一度確認してください。',
+        STOCKTAKE_QUANTITY_MISMATCH: '帳簿在庫と確定数量が一致しません。最新の記録を読み込み、もう一度確認してください。',
+        STOCKTAKE_UNDATED_RECORD: '日付を確認できない在庫記録があります。在庫履歴の日付を確認してください。',
+      };
+      res.status(409).json({code: error.reason, message: messages[error.reason]});
+      return;
+    }
+    res.status(recordRevisionErrorStatus(error)).json({message:'棚卸を確定できません。同期と帳簿在庫を確認してください。'});
+  }
 });
 
 feedInventoryRouter.post('/valuation-recovery', async (req,res)=>{

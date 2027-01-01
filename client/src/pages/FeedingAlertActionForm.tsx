@@ -1,3 +1,6 @@
+import { feedingAlertCalfLink, hasFeedingAlertCalfLink, resolveFeedingAlertCalf } from '../services/feedingAlertCalfIdentity';
+import { getAllRecords } from '../storage/repository';
+import type { Calf } from '../types/calf';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
@@ -83,6 +86,8 @@ export function FeedingAlertActionForm() {
       actionDate: aiDraft.draft ? '' : today(),
       calfId: searchParams.get('calfId') || '',
       calfName: searchParams.get('calfName') || '',
+      ...(searchParams.has('calfAnimalUid') ? { calfAnimalUid: searchParams.get('calfAnimalUid')! } : {}),
+      ...(searchParams.has('calfSyncRecordId') ? { calfSyncRecordId: searchParams.get('calfSyncRecordId')! } : {}),
       ageDays: searchParams.get('ageDays') || '',
       alertType,
       actionType: '確認のみ',
@@ -94,10 +99,11 @@ export function FeedingAlertActionForm() {
   }, [searchParams, aiDraft.draft, aiInitialValues]);
 
   const [form, setForm] = useState<FeedingAlertActionInput>(initialForm);
+  const [selectingCalf, setSelectingCalf] = useState(false);
   const sync = useFeedingFatteningFormAttempt(getFeedingAlertActionSyncContext, assertFeedingAlertActionSyncContext);
   const { saving, locked, error } = sync;
 
-  useEffect(() => { setForm(initialForm); }, [sync.routeKey, initialForm]);
+  useEffect(() => { setForm(initialForm); setSelectingCalf(false); }, [sync.routeKey, initialForm]);
 
   const fromHome = Boolean(
     searchParams.get('calfName') ||
@@ -110,7 +116,7 @@ export function FeedingAlertActionForm() {
     setForm((prev) => ({
       ...prev,
       [key]: value,
-      ...(aiDraft.draft && key === 'calfName' ? { calfId: '' } : {}),
+      ...(key === 'calfName' ? { calfId: '', calfAnimalUid: undefined, calfSyncRecordId: undefined } : {}),
     }));
   }
 
@@ -123,6 +129,12 @@ export function FeedingAlertActionForm() {
       aiDraft.assertCurrent();
       if (aiDraft.draft && (aiDraft.draft.fields.calfNumber || form.calfName) && !form.calfId) {
         throw new Error('対象の子牛を台帳から選択してください。');
+      }
+      if (hasFeedingAlertCalfLink(form)) {
+        const ledger = await getAllRecords<Calf>('calves');
+        sync.assertAttempt(attempt);
+        const matched = resolveFeedingAlertCalf(form, ledger);
+        if (!matched || String(matched.id) !== form.calfId) throw new Error('対象の子牛を照合できません。台帳から選択し直してください。');
       }
       sync.assertAttempt(attempt);
       const saved = attempt.localId === null
@@ -167,15 +179,17 @@ export function FeedingAlertActionForm() {
       <Card>
         <CardContent>
           <Stack component="form" spacing={2} onSubmit={handleSubmit}>
-            {aiDraft.draft && <>
-              {aiDraft.draft.fields.calfNumber && <Typography variant="body2" color="text.secondary">
+            {!aiDraft.draft && !selectingCalf && <Button disabled={saving || locked} onClick={() => setSelectingCalf(true)}>台帳から対象の子牛を選択</Button>}
+            {(aiDraft.draft || selectingCalf) && <>
+              {aiDraft.draft?.fields.calfNumber && <Typography variant="body2" color="text.secondary">
                 入力された子牛番号：{aiDraft.draft.fields.calfNumber}。台帳から対象を選択してください。
               </Typography>}
               <CalfPicker label="対象の子牛を選択" onSelect={(calf) => {
                 if (sync.attemptRef.current?.busy || locked) return;
-                setForm(previous => ({ ...previous, calfId: String(calf.id), calfName: calf.name || calf.calfNumber }));
+                setForm(previous => ({ ...previous, calfId: String(calf.id), calfName: calf.name || calf.calfNumber, calfAnimalUid: undefined, calfSyncRecordId: undefined, ...feedingAlertCalfLink(calf) }));
               }} />
             </>}
+            {!hasFeedingAlertCalfLink(form) && <Typography variant="body2" color="text.secondary">個体を照合できない記録は対応記録一覧に保存します。</Typography>}
             <Grid container spacing={2}>
               <Grid item xs={12} md={4}>
                 <TextField
@@ -192,7 +206,7 @@ export function FeedingAlertActionForm() {
 
               <Grid item xs={12} md={4}>
                 <TextField
-                  disabled={saving || locked}
+                  disabled={saving || locked || hasFeedingAlertCalfLink(form)}
                   label={aiDraft.draft ? '子牛名' : '子牛耳標番号'}
                   value={form.calfName}
                   onChange={(e) => update('calfName', e.target.value)}

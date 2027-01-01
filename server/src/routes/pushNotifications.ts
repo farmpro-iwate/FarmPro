@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { Router } from 'express';
 import webpush from 'web-push';
 import { isAllowedWebPushEndpoint } from '../pushEndpointPolicy';
+import { logPushDiagnostic, pushProviderKind, type PushProviderKind } from '../pushDeliveryDiagnostics';
 import { atomicWrite, lifecycleLock, runtimeRoot, safeId, strictRead, withdrawalCompletions } from '../accountLifecycle';
 
 const router = Router();
@@ -36,7 +37,7 @@ const vapidFile = 'push-vapid-keys.json';
 const attemptsFile = 'push-daily-attempts.json';
 type DeliveryOutcome = 'reserved' | 'provider_accepted' | 'expired_subscription' | 'rate_limited' | 'provider_rejected' | 'unknown';
 type WorkerOutcome = 'shown' | 'expired' | 'binding_mismatch' | 'control_unavailable' | 'show_failed';
-type AttemptOutcome = { status: DeliveryOutcome; at: string; receiptHash?: string; worker?: { status: WorkerOutcome; at: string } };
+type AttemptOutcome = { status: DeliveryOutcome; at: string; receiptHash?: string; worker?: { status: WorkerOutcome; at: string }; providerKind?: PushProviderKind; reservationsRecorded?: number };
 type Attempts = { date: string; keys: string[]; outcomes?: Record<string, AttemptOutcome>;
   history?: Array<{ date: string; outcomes: Record<string, Omit<AttemptOutcome, 'receiptHash'>> }> };
 const workerOutcomes = new Set<WorkerOutcome>(['shown', 'expired', 'binding_mismatch', 'control_unavailable', 'show_failed']);
@@ -186,10 +187,15 @@ async function reserveCurrentSubscription(item: SavedSubscription, date?: string
     const key = attemptKey(item);
     if (state.keys.includes(key)) return false;
     state.keys.push(key);
+    const previousCount = state.outcomes?.[key]?.reservationsRecorded;
+    const reservationsRecorded = typeof previousCount === 'number' && Number.isSafeInteger(previousCount) && previousCount > 0 ? previousCount + 1 : 1;
     setOutcome(state, key, 'reserved');
     if (token) state.outcomes![key] = { status: 'reserved', at: new Date().toISOString(), receiptHash: receiptHash(token) };
+    // Count only new reservations. Legacy rows without counts do not invent prior attempts.
+    state.outcomes![key] = { ...state.outcomes![key], providerKind: pushProviderKind(item.endpoint), reservationsRecorded };
     await fs.mkdir(root, { recursive: true });
     await atomicWrite(root, attemptsFile, state);
+    logPushDiagnostic(state);
     return true;
   });
 }
@@ -203,6 +209,7 @@ async function recordDailyOutcome(item: SavedSubscription, date: string, status:
     // atomic with releasing the reservation.
     if (status === 'rate_limited') state.keys = state.keys.filter(k => k !== key);
     await atomicWrite(root, attemptsFile, state);
+    logPushDiagnostic(state);
   });
 }
 async function removeExpiredSubscription(item: SavedSubscription) {
@@ -287,6 +294,7 @@ receiptRouter.post('/', async (req, res) => {
       if (!state.keys.includes(key) || row.worker) return;
       state.outcomes[key] = { ...row, worker: { status, at: new Date().toISOString() } };
       await atomicWrite(root, attemptsFile, state);
+      logPushDiagnostic(state);
     });
     // No existence oracle for a guessed/replayed token.
     res.sendStatus(204);

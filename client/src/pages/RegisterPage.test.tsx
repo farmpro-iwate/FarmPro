@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -139,4 +139,40 @@ describe('RegisterPage', () => {
     expect(screen.queryByText(/確認コードを再送信しました/)).not.toBeInTheDocument();
   });
 
+  it('送信中のフォーム重複発火を即時ガードする', async () => {
+    let complete!: (result: any) => void;
+    const pending = new Promise<any>(resolve => { complete = resolve; });
+    const start = vi.spyOn(authClient, 'startFreeRegistration').mockReturnValue(pending);
+    const user = userEvent.setup();
+    render(<MemoryRouter><RegisterPage /></MemoryRouter>);
+    await user.type(screen.getByLabelText(/農場名/), '架空農場');
+    await user.type(screen.getByLabelText(/お名前/), '試験');
+    await user.type(screen.getByLabelText(/メールアドレス/), 'fixture@example.invalid');
+    await user.type(screen.getByLabelText(/パスワード（8文字以上）/), 'fixture-password');
+    const form = screen.getByRole('button', { name: '確認コードをメール送信' }).closest('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(start).toHaveBeenCalledTimes(1);
+    complete({email:'fixture@example.invalid',verificationRequired:true});
+    expect(await screen.findByLabelText(/6桁の確認コード/)).toBeInTheDocument();
+  });
+
+  it('再送制限中は入力済みコードを消さず確認を続けられる', async () => {
+    vi.spyOn(authClient, 'startFreeRegistration')
+      .mockResolvedValueOnce({email:'fixture@example.invalid',verificationRequired:true})
+      .mockRejectedValueOnce(new Error('確認メールの再送信は1分ほど待ってからお試しください。'));
+    const user = userEvent.setup();
+    render(<MemoryRouter><RegisterPage /></MemoryRouter>);
+    await user.type(screen.getByLabelText(/農場名/), '架空農場');
+    await user.type(screen.getByLabelText(/お名前/), '試験');
+    await user.type(screen.getByLabelText(/メールアドレス/), 'fixture@example.invalid');
+    await user.type(screen.getByLabelText(/パスワード（8文字以上）/), 'fixture-password');
+    await user.click(screen.getByRole('button', {name:'確認コードをメール送信'}));
+    const code = await screen.findByLabelText(/6桁の確認コード/);
+    await user.type(code,'123456');
+    await user.click(screen.getByRole('button', {name:'確認コードを再送信'}));
+    expect(await screen.findByText(/確認メールの再送信は1分ほど待ってから/)).toBeInTheDocument();
+    expect(code).toHaveValue('123456');
+    expect(screen.getByRole('button',{name:'確認して無料利用を始める'})).toBeEnabled();
+  });
 });

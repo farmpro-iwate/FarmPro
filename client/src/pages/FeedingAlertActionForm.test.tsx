@@ -1,3 +1,5 @@
+import * as repository from '../storage/repository';
+import * as calves from '../services/calfApi';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -9,6 +11,7 @@ import * as api from '../services/feedingAlertActionsApi';
 describe('FeedingAlertActionForm', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(calves, 'getCalfList').mockResolvedValue([]);
   });
 
   afterEach(() => cleanup());
@@ -51,6 +54,24 @@ describe('FeedingAlertActionForm', () => {
 
     expect(await screen.findByText('給与アラート一覧へ戻った')).toBeInTheDocument();
   });
+  it('saves a verified portable identity and rejects a stale link before writing', async () => {
+    const uid = '10000000-0000-4000-8000-000000000001';
+    const create = vi.spyOn(api, 'createFeedingAlertAction').mockResolvedValue({ id: 'a1' } as any);
+    const ledger = vi.spyOn(repository, 'getAllRecords').mockResolvedValue([{ id: 99, animalUid: uid }] as never);
+    const user = userEvent.setup();
+    render(<MemoryRouter initialEntries={[`/feeding-alert-actions/new?calfId=1&calfName=9131&calfAnimalUid=${uid}`]}>
+      <Routes><Route path="/feeding-alert-actions/new" element={<FeedingAlertActionForm />} />
+      <Route path="/feeding-alert-actions" element={<div>保存完了</div>} /></Routes>
+    </MemoryRouter>);
+    await user.click(screen.getByRole('button', { name: '登録する' }));
+    await screen.findByText(/対象の子牛を照合できません/);
+    expect(create).not.toHaveBeenCalled();
+    ledger.mockResolvedValue([{ id: 1, animalUid: uid }] as never);
+    await user.click(screen.getByRole('button', { name: '登録する' }));
+    await screen.findByText('保存完了');
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({calfId:'1',calfAnimalUid:uid}));
+  });
+
 });
 
 describe('FeedingAlertActionEditForm', () => {

@@ -27,18 +27,19 @@ vi.mock('../services/expensesApi', () => ({ getAnimalExpenseTotals: vi.fn(async 
 vi.mock('../services/farmExpenseAllocation', () => ({ getCalfYearlyFarmExpenseAllocation: vi.fn(async () => 0) }));
 vi.mock('../services/allFarmExpenseAllocation', () => ({ getAllFarmExpenseAllocation: vi.fn(async () => 0) }));
 vi.mock('../services/breedingCattleAcquisitionAllocation', () => ({ getBreedingCattleAcquisitionAllocationForCalf: vi.fn(async () => ({ amount: 0, allocationParity: 7 })) }));
+vi.mock('../services/treatmentApi', () => ({ getTreatmentList: vi.fn(async () => []) }));
 vi.mock('../services/salesApi', () => ({ getSalesList: vi.fn(async () => []) }));
 
 function calf(id: number): Calf {
   return {
-    id, calfNumber: `913${id}`, identificationNumber: '', name: `カルテ確認${id}`, birthday: '2026-07-20',
+    id, animalUid: `10000000-0000-4000-8000-${String(id).padStart(12, '0')}`, calfNumber: `913${id}`, identificationNumber: '', name: `カルテ確認${id}`, birthday: '2026-07-20',
     sex: '雌', motherName: '', startWeight: 30, currentWeight: 90, elapsedDays: 0,
     milkAmount: 0, starterAmount: 0, feedingMethod: '母乳哺育', weaningPlannedDate: '', weaningDate: '',
     weaningStatus: '離乳前', weaningWeight: 0, weaningStarterAmount: 0, milkEndDate: '', managementStatus: '育成中', note: '',
   };
 }
 function action(memo: string, calfId = '1') {
-  return { id: `action-${memo}`, calfId, calfName: `カルテ確認${calfId}`, ageDays: '100', actionDate: '2026-11-02',
+  return { id: `action-${memo}`, calfId, calfAnimalUid: calf(Number(calfId)).animalUid, calfName: `カルテ確認${calfId}`, ageDays: '100', actionDate: '2026-11-02',
     alertType: '不足気味', actionType: '確認のみ', memo, nextCheckDate: '', status: '対応中',
     createdAt: '2026-11-02T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z' };
 }
@@ -179,6 +180,20 @@ describe('calf detail uses the normal feeding action receiver', () => {
     render(app());
     await screen.findByText('この子牛の対応');
     expect(screen.queryByText('別の子牛の対応')).not.toBeInTheDocument();
+  });
+
+  it('does not attach another device local-ID collision or a legacy record, but attaches the portable ID', async () => {
+    vi.mocked(fetchFeedingAlertActions).mockResolvedValue([
+      { ...action('別端末の正しい個体'), calfId: '91' },
+      { ...action('同じ数値IDの別個体', '2'), calfId: '1' },
+      { ...action('旧記録'), calfAnimalUid: undefined },
+    ]);
+    render(app());
+    await screen.findByText('別端末の正しい個体');
+    expect(screen.queryByText('同じ数値IDの別個体')).not.toBeInTheDocument();
+    expect(screen.queryByText('旧記録')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '対応記録一覧' })).toHaveAttribute('href', '/feeding-alert-actions');
+    expect(saveRecord).not.toHaveBeenCalled();
   });
 
   it('does not replace the next calf with a delayed response from the previous calf', async () => {
