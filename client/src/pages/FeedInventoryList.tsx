@@ -84,6 +84,8 @@ function formatAllocationNumber(value: number) {
   return value.toLocaleString('ja-JP', { maximumFractionDigits: 3 });
 }
 
+function allocationDraftKey(item: {animalType:string;animalId:string}) { return item.animalType + ':' + item.animalId; }
+
 function roundedAllocationDraft(
   allocations: FeedCostAllocationItem[],
   totalQuantity: number,
@@ -96,7 +98,7 @@ function roundedAllocationDraft(
       ? roundQuantity(totalQuantity - assigned)
       : roundQuantity(Number(item.allocatedQuantity) || 0);
     assigned += quantity;
-    return [item.animalId, String(quantity)];
+    return [allocationDraftKey(item), String(quantity)];
   }));
 }
 
@@ -314,7 +316,7 @@ export function FeedInventoryList() {
       weight: calfAgeWeight(inferredAgeDays(item), settings),
     }));
     const recalculated = allocateByWeight(weighted, costing.usedQuantity, costing.usedCost);
-    setAllocationDraft(Object.fromEntries(recalculated.map((item) => [item.animalId, String(item.allocatedQuantity)])));
+    setAllocationDraft(Object.fromEntries(recalculated.map((item) => [allocationDraftKey(item), String(item.allocatedQuantity)])));
   }
 
   function updateAgeSetting(key: keyof CalfAgeWeightSettings, raw: string) {
@@ -328,7 +330,7 @@ export function FeedInventoryList() {
   const allocationDraftTotal = useMemo(() => {
     if (!allocationRow?.costing) return 0;
     return allocationRow.costing.allocations.reduce((sum, item) => {
-      const n = Number((allocationDraft[item.animalId] ?? '').trim());
+      const n = Number((allocationDraft[allocationDraftKey(item)] ?? '').trim());
       return sum + (Number.isFinite(n) ? n : 0);
     }, 0);
   }, [allocationRow, allocationDraft]);
@@ -339,8 +341,8 @@ export function FeedInventoryList() {
 
     const originalDraft = roundedAllocationDraft(costing.allocations, costing.usedQuantity);
     const quantityChanged = costing.allocations.some((item) => {
-      const draftValue = Number((allocationDraft[item.animalId] ?? '').trim());
-      const originalValue = Number(originalDraft[item.animalId]);
+      const draftValue = Number((allocationDraft[allocationDraftKey(item)] ?? '').trim());
+      const originalValue = Number(originalDraft[allocationDraftKey(item)]);
       if (!Number.isFinite(draftValue) || !Number.isFinite(originalValue)) return true;
       return Math.abs(draftValue - originalValue) > 0.000001;
     });
@@ -363,7 +365,7 @@ export function FeedInventoryList() {
     if (!row || !costing) return;
 
     const parsed = costing.allocations.map((item) => {
-      const n = Number((allocationDraft[item.animalId] ?? '').trim());
+      const n = Number((allocationDraft[allocationDraftKey(item)] ?? '').trim());
       return Number.isFinite(n) && n >= 0 ? n : Number.NaN;
     });
     if (parsed.some((n) => Number.isNaN(n))) {
@@ -719,13 +721,13 @@ export function FeedInventoryList() {
               <Typography fontWeight={800}>個体別給与量</Typography>
               {allocationRow.costing.allocations.map((item) => {
                 const ageDays = inferredAgeDays(item);
-                const raw = allocationDraft[item.animalId] ?? '';
+                const raw = allocationDraft[allocationDraftKey(item)] ?? '';
                 const quantity = Number(raw);
                 const cost = Number.isFinite(quantity) ? quantity * allocationRow.costing!.averageUnitCost : 0;
                 return <Box key={`${item.animalType}-${item.animalId}`} sx={{ p: 1.25, border: 1, borderColor: 'divider', borderRadius: 1.5 }}>
                   <Grid container spacing={1} alignItems="center">
                     <Grid item xs={12} sm={4}><Typography fontWeight={800}>{item.animalName || '名称未登録'}</Typography><Typography variant="body2" color="text.secondary">耳標 {item.earTag || '-'}{item.animalType === 'calf' ? ` ／ ${ageDays}日齢` : ''}</Typography></Grid>
-                    <Grid item xs={7} sm={4}><TextField label="給与量" value={raw} onChange={(e) => { setAllocationDraft((current) => ({ ...current, [item.animalId]: e.target.value })); setAllocationError(''); }} type="number" size="small" fullWidth inputProps={{ min: 0, step: 'any' }} InputProps={{ endAdornment: <Typography color="text.secondary">{allocationRow.costing?.costUnit}</Typography> }} /></Grid>
+                    <Grid item xs={7} sm={4}><TextField label="給与量" value={raw} onChange={(e) => { setAllocationDraft((current) => ({ ...current, [allocationDraftKey(item)]: e.target.value })); setAllocationError(''); }} type="number" size="small" fullWidth inputProps={{ min: 0, step: 'any' }} InputProps={{ endAdornment: <Typography color="text.secondary">{allocationRow.costing?.costUnit}</Typography> }} /></Grid>
                     <Grid item xs={5} sm={4}><Typography variant="body2" color="text.secondary">給与飼料費</Typography><Typography fontWeight={800}>{outboundCostUncertain(allocationRow, uncertain) ? '未確定' : Math.round(cost).toLocaleString('ja-JP') + '円'}</Typography></Grid>
                   </Grid>
                 </Box>;

@@ -172,6 +172,31 @@ if(!stocktakeReady){
 }
 console.log('STOCKTAKE_1263_DEVICE_FIXTURES_READY');
 
+// PR #1265: independent device fixtures for mixed individual/group allocation.
+// Each device uses a different feed, so confirmations cannot conflict.
+const individualMarker=path.join(root,'stocktake-1265-individual-ready');
+const individualReady=await fs.stat(individualMarker).then(()=>true).catch(e=>{if(e.code==='ENOENT')return false;throw e;});
+if(!individualReady){
+ await runWithFarm(fixture.farmId,async()=>{
+  const now=new Date().toISOString();
+  const masters=await listSyncedMasterRecords(),inventory=await listSyncedFeedInventory(),cattle=await listSyncedCattleRecords();
+  for(const [i,name] of ['個体別棚卸試験・PC','個体別棚卸試験・iPhone','個体別棚卸試験・Android'].entries()){
+   const key='fixture-stocktake-1265-individual-'+i,id='feed-inventory:'+key;
+   if(masters.some(r=>r.id!==key&&r.name===name)||inventory.some(r=>r.id!==id&&r.feedName===name))throw new Error('STOCKTAKE_1265_FIXTURE_COLLISION');
+   if(!masters.some(r=>r.id===key))await syncMasterRecord(key,{id:key,category:'feed',name,active:true,createdAt:now,updatedAt:now,cloudUpdatedAt:now},{createOnly:true});
+   if(!inventory.some(r=>r.id===id))await syncFeedInventory(id,{id,feedName:name,transactionDate:'2026-12-01',transactionType:'入庫',quantity:'25',unit:'kg',unitPrice:'100',totalPrice:'2500',taxExcludedPrice:'2500',createdAt:now,updatedAt:now},{ifNoneMatch:'*'});
+  }
+  if(!cattle.some(r=>r.id==='ear:9903'))await syncCattleRecord('ear:9903',{id:'ear:9903',earTag:'9903',name:'架空繁殖牛B',birthday:'2022-01-01',stage:'繁殖牛',sex:'雌',animalUid:crypto.randomUUID()},{ifNoneMatch:'*'});
+  const received=await listSyncedFeedInventory();
+  for(const name of ['個体別棚卸試験・PC','個体別棚卸試験・iPhone','個体別棚卸試験・Android']){
+   const rows=received.filter(r=>!r.deletedAt&&r.feedName===name);
+   if(rows.length!==1||rows[0].unit!=='kg'||rows[0].transactionType!=='入庫'||rows[0].quantity!=='25')throw new Error('STOCKTAKE_1265_FIXTURE_EXPECTATION_MISMATCH');
+  }
+ });
+ await fs.writeFile(individualMarker,'ready');
+}
+console.log('STOCKTAKE_1265_INDIVIDUAL_FIXTURES_READY');
+
 if(!await authenticate(fixture.email,password))throw new Error('FEED_STOCKTAKE_FIXTURE_AUTH');
 process.env.FARMPRO_QR_PILOT_FARM_ID=fixture.farmId;
 process.env.FARMPRO_QR_PILOT_UNTIL=new Date(Date.now()+7*24*60*60*1000).toISOString();

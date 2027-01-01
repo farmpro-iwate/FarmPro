@@ -23,6 +23,7 @@ import {
   type FeedAllocationTargetType,
 } from '../services/feedCostAllocation';
 import { buildFeedCostingSnapshot } from '../services/feedCostingSnapshot';
+import { getStocktakeIndividuals, selectStocktakeIndividuals, stocktakeAnimalTag, type StocktakeIndividual, type StocktakeIndividualAmounts } from '../services/feedStocktakeIndividuals';
 
 import { QrCameraCapture } from '../components/QrCameraCapture';
 import { useFeedQrAccess } from '../services/useFeedQrAccess';
@@ -214,6 +215,23 @@ export function FeedInventoryStocktakePage() {
     growingCattleGroup: '',
     breedingCattleGroup: '',
   });
+  const [individualMode,setIndividualMode]=useState(false);
+  const [individualOptions,setIndividualOptions]=useState<StocktakeIndividual[]>([]);
+  const [individualAmounts,setIndividualAmounts]=useState<StocktakeIndividualAmounts>({});
+  const [individualLoading,setIndividualLoading]=useState(false);
+  const [individualError,setIndividualError]=useState('');
+  const [individualKey,setIndividualKey]=useState('');
+  useEffect(()=>{
+    if(!individualMode) return;
+    let cancelled=false;
+    setIndividualOptions([]);setIndividualLoading(true);setIndividualError('');
+    getStocktakeIndividuals(monthRange(month).end).then(options=>{
+      requireOwner();if(!cancelled)setIndividualOptions(options);
+    }).catch(err=>{if(!cancelled)setIndividualError(err instanceof Error?err.message:'個体情報を取得できません。');})
+      .finally(()=>{if(!cancelled)setIndividualLoading(false);});
+    return ()=>{cancelled=true;};
+  },[individualMode,month]);
+  function resetIndividuals(){setIndividualAmounts({});setIndividualKey('');}
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -250,6 +268,10 @@ export function FeedInventoryStocktakePage() {
     [groupQuantities],
   );
 
+  const individualTotal=Object.values(individualAmounts).reduce((sum,amount)=>sum+numberValue(amount),0);
+  let validIndividuals=true;
+  try { selectStocktakeIndividuals(individualOptions,individualAmounts); } catch { validIndividuals=false; }
+  const allocationTotal=groupTotal+individualTotal;
   const classification=summary ? classifyStocktakeDifference(summary.stocktakeUsage,summary.stocktakeUsage<=0.001?'0':usage):null;
   const usageToAllocate = classification?.usage ?? 0;
   const varianceResolved=!!classification && Math.abs(classification.variance)<=0.001;
@@ -258,7 +280,7 @@ export function FeedInventoryStocktakePage() {
   const locked=saving || retryBatch || reading;
   const availableOptions=cardRequested ? options.filter(o=>o.key===cardKey) : qrSelection ? options.filter(o=>o.feedName===qrSelection.feed.name) : options;
   function resetEntry() {
-    setPhysicalInventory(''); setUsage('');
+    setPhysicalInventory(''); setUsage(''); resetIndividuals();
     setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});
   }
   async function scanStocktake(token:string) {
@@ -280,7 +302,7 @@ export function FeedInventoryStocktakePage() {
     resetEntry();
     if(qrSelection){setPreviousToken(qrSelection.qrToken);setQrSelection(null);setFeedKey('');}
   }
-  const allocationMatches = Math.abs(groupTotal - usageToAllocate) <= 0.001;
+  const allocationMatches = Math.abs(allocationTotal - usageToAllocate) <= 0.001;
   const { end: monthEnd } = monthRange(month);
 
   function updateGroup(target: GroupTarget, value: string) {
@@ -296,7 +318,7 @@ export function FeedInventoryStocktakePage() {
       return;
     }
 
-    if (!varianceResolved || !validGroups) {
+    if (!varianceResolved || !validGroups || !validIndividuals || (individualMode && (individualLoading || !!individualError))) {
       setError('未記録使用量と実際の在庫差異を分け、残る差異は既存の在庫調整で確認してください。');
       return;
     }
@@ -316,7 +338,7 @@ export function FeedInventoryStocktakePage() {
     }
 
     if (!allocationMatches) {
-      setError(`牛群別の合計を棚卸で確定する使用量 ${formatQuantity(usageToAllocate, selected.costUnit)} に合わせてください。`);
+      setError(`牛群別・個体別の合計を棚卸で確定する使用量 ${formatQuantity(usageToAllocate, selected.costUnit)} に合わせてください。`);
       return;
     }
 
@@ -324,8 +346,8 @@ export function FeedInventoryStocktakePage() {
       .map((item) => ({ ...item, quantity: numberValue(groupQuantities[item.value]) }))
       .filter((item) => item.quantity > 0);
 
-    if (targets.length === 0) {
-      setError('使用した牛群の数量を入力してください。');
+    if (targets.length === 0 && individualTotal <= 0) {
+      setError('使用した牛群または個体の数量を入力してください。');
       return;
     }
 
@@ -341,10 +363,20 @@ export function FeedInventoryStocktakePage() {
       const fresh=await getFeedInventoryList(message=>{incomplete=message;});requireOwner();
       if(incomplete || JSON.stringify(stocktakeLedgerVersion(fresh,selected.feedName,monthEnd))!==JSON.stringify(stocktakeLedgerVersion(rows,selected.feedName,monthEnd))) throw new Error('帳簿が変更されました。画面を開き直して再確認してください。');
       const prepared: FeedInventoryInput[] = [];
+      const individuals=selectStocktakeIndividuals(individualOptions,individualAmounts);
+      if(individuals.length){
+        const freshIndividuals=await getStocktakeIndividuals(monthEnd);requireOwner();
+        const rechecked=selectStocktakeIndividuals(freshIndividuals,individualAmounts);
+        if(JSON.stringify(individuals)!==JSON.stringify(rechecked))
+          throw new Error('個体の情報が変更されました。画面を開き直して確認してください。');
+      }
+      const excludedTags=new Set(individuals.map(stocktakeAnimalTag));
+      const allTargets: Array<{value:GroupTarget|'individual';label:string;quantity:number}>=[...targets];
+      if(individuals.length) allTargets.push({value:'individual',label:'個体別',quantity:individualTotal});
 
       // Validate every selected group before writing anything. This prevents a partial
       // stocktake when one group has no eligible cattle to allocate the usage to.
-      for (const target of targets) {
+      for (const target of allTargets) {
         const input: FeedInventoryInput = {
           transactionDate: monthEnd,
           feedName: selected.feedName,
@@ -361,7 +393,10 @@ export function FeedInventoryStocktakePage() {
           memo: `月末棚卸 ${month}｜${target.label}｜月末実在庫 ${formatQuantity(Number(physicalInventory), selected.costUnit)}`,
         };
 
-        const costing = await buildFeedCostingSnapshot(input, target.value);
+        const costing = individuals.length
+          ? await buildFeedCostingSnapshot(input,target.value,undefined,target.value==='individual'?{individuals}:{excludedTags})
+          : await buildFeedCostingSnapshot(input,target.value);
+        requireOwner();
         input.costing = costing;
         input.unitPrice = String(costing.averageUnitCost);
         input.totalPrice = String(costing.usedCost);
@@ -374,7 +409,7 @@ export function FeedInventoryStocktakePage() {
       batchRef.current=null;setRetryBatch(false);
 
       await load();
-      setSuccess(`${month}の棚卸を確定しました。未記録使用量 ${formatQuantity(usageToAllocate, selected.costUnit)} を牛群別の飼料使用として記録しました。`);
+      setSuccess(`${month}の棚卸を確定しました。未記録使用量 ${formatQuantity(usageToAllocate, selected.costUnit)} を${individualTotal>0?'個体別・牛群別':'牛群別'}の飼料使用として記録しました。`);
       finishEntry();
     } catch (err) {
       if (err instanceof StocktakeRecheckRequired) {
@@ -382,7 +417,7 @@ export function FeedInventoryStocktakePage() {
         // Preserve the entered physical count, but require a new allocation
         // decision against the freshly received ledger.
         batchRef.current=null;setRetryBatch(false);
-        setUsage('');
+        setUsage('');resetIndividuals();
         setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});
         await load();
       } else {
@@ -443,7 +478,7 @@ export function FeedInventoryStocktakePage() {
                 label="飼料"
                 value={feedKey}
                 onChange={(e) => {
-                  setFeedKey(e.target.value);setUsage('');
+                  setFeedKey(e.target.value);setUsage('');resetIndividuals();
                   setPhysicalInventory('');
                   setGroupQuantities({ calfGroup: '', growingCattleGroup: '', breedingCattleGroup: '' });
                   setError('');
@@ -463,7 +498,7 @@ export function FeedInventoryStocktakePage() {
                 label={selected ? `月末実在庫（${selected.costUnit}）` : '月末実在庫'}
                 value={physicalInventory}
                 onChange={(e) => {
-                  setPhysicalInventory(e.target.value);setUsage('');setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});
+                  setPhysicalInventory(e.target.value);setUsage('');resetIndividuals();setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});
                   setError('');
                   setSuccess('');
                 }}
@@ -522,8 +557,8 @@ export function FeedInventoryStocktakePage() {
             </Box>
             </details>
 
-            {summary.stocktakeUsage>0.001 && <Button type="button" variant="outlined" disabled={locked} sx={{mt:2}} onClick={()=>{setUsage(String(summary.stocktakeUsage));setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});setError('');setSuccess('');}}>差のすべてを使った ({formatQuantity(summary.stocktakeUsage,selected.costUnit)})</Button>}
-            {summary.stocktakeUsage>0.001 && <TextField sx={{mt:2}} fullWidth type="number" label={`確認した未記録使用量（${selected.costUnit}）`} value={usage} disabled={locked} inputProps={{min:0,step:'any'}} onChange={e=>{setUsage(e.target.value);setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});setError('');setSuccess('');}} helperText="差のうち実際に使用したと確認できる量を入力してください。"/>}
+            {summary.stocktakeUsage>0.001 && <Button type="button" variant="outlined" disabled={locked} sx={{mt:2}} onClick={()=>{setUsage(String(summary.stocktakeUsage));resetIndividuals();setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});setError('');setSuccess('');}}>差のすべてを使った ({formatQuantity(summary.stocktakeUsage,selected.costUnit)})</Button>}
+            {summary.stocktakeUsage>0.001 && <TextField sx={{mt:2}} fullWidth type="number" label={`確認した未記録使用量（${selected.costUnit}）`} value={usage} disabled={locked} inputProps={{min:0,step:'any'}} onChange={e=>{setUsage(e.target.value);resetIndividuals();setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:''});setError('');setSuccess('');}} helperText="差のうち実際に使用したと確認できる量を入力してください。"/>}
             {classification && <Typography sx={{mt:1}}>残る在庫差異：{formatQuantity(classification.variance, selected.costUnit)}</Typography>}
             {classification && !varianceResolved && <Alert severity="warning">残る差異は使用量に含めません。在庫調整を確認してから確定してください。</Alert>}
             {summary.stocktakeUsage < -0.001 && (
@@ -538,14 +573,14 @@ export function FeedInventoryStocktakePage() {
       {summary && selected && usageToAllocate > 0.001 && (
         <Card>
           <CardContent>
-            <Typography variant="h6" fontWeight={800}>3. 使用した牛群へ分ける</Typography>
+            <Typography variant="h6" fontWeight={800}>3. 使用した牛群・個体へ分ける</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
               合計が {formatQuantity(usageToAllocate, selected.costUnit)} になるよう入力してください。同じ飼料を複数群で使った場合も分けて記録できます。
             </Typography>
 
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{mb:1.5}}>
               {groupOptions.map(item=><Button key={item.value} type="button" variant="outlined" disabled={locked}
-                onClick={()=>{setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:'',[item.value]:String(usageToAllocate)});setError('');setSuccess('');}}>すべて{item.label}</Button>)}
+                onClick={()=>{resetIndividuals();setGroupQuantities({calfGroup:'',growingCattleGroup:'',breedingCattleGroup:'',[item.value]:String(usageToAllocate)});setError('');setSuccess('');}}>すべて{item.label}</Button>)}
             </Stack>
             <Grid container spacing={1.5}>
               {groupOptions.map((item) => (
@@ -563,12 +598,40 @@ export function FeedInventoryStocktakePage() {
               ))}
             </Grid>
 
+            <Button sx={{mt:2}} variant="outlined" disabled={locked} onClick={()=>{
+              if(individualMode) resetIndividuals();
+              setIndividualMode(v=>!v);setError('');setSuccess('');
+            }}>{individualMode?'個体別入力を閉じる':'個体別で使用量を記録する'}</Button>
+            {individualMode && <Stack spacing={1.5} sx={{mt:1.5}}>
+              <Typography variant="body2" color="text.secondary">個体別に入力した牛は、今回の牛群別配賦から除きます。現在在籍し、棚卸月末までに確認できる個体のみ選択できます。</Typography>
+              {individualError && <Alert severity="warning">{individualError}</Alert>}
+              {individualLoading && <Typography>個体情報を確認中です。</Typography>}
+              <TextField select label="使用した個体" value={individualKey} disabled={locked||individualLoading||!!individualError}
+                onChange={e=>setIndividualKey(e.target.value)} fullWidth>
+                <MenuItem value="">選択してください</MenuItem>
+                {individualOptions.filter(a=>!(a.key in individualAmounts)).map(a=>
+                  <MenuItem key={a.key} value={a.key}>{a.groupLabel}｜{a.earTag} {a.animalName}</MenuItem>)}
+              </TextField>
+              <Button disabled={locked||!individualKey||individualKey in individualAmounts} onClick={()=>{
+                setIndividualAmounts(current=>({...current,[individualKey]:''}));setIndividualKey('');
+              }}>選んだ個体を追加</Button>
+              {Object.entries(individualAmounts).map(([key,value])=>{
+                const animal=individualOptions.find(a=>a.key===key);
+                return <Stack key={key} direction={{xs:'column',sm:'row'}} spacing={1}>
+                  <TextField type="number" fullWidth label={`${animal?.earTag||''} ${animal?.animalName||'個体'}（${selected.costUnit}）`}
+                    value={value} disabled={locked} inputProps={{min:0,step:0.001}}
+                    onChange={e=>setIndividualAmounts(current=>({...current,[key]:e.target.value}))}/>
+                  <Button disabled={locked} onClick={()=>setIndividualAmounts(current=>Object.fromEntries(Object.entries(current).filter(([k])=>k!==key)))}>削除</Button>
+                </Stack>;
+              })}
+              <Typography fontWeight={800}>個体別合計：{formatQuantity(individualTotal,selected.costUnit)}</Typography>
+            </Stack>}
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} sx={{ mt: 1.5 }}>
               <Typography fontWeight={800} sx={{ flexGrow: 1 }}>
-                牛群別合計：{formatQuantity(groupTotal, selected.costUnit)}
+                {individualMode?'牛群別・個体別合計：':'牛群別合計：'}{formatQuantity(allocationTotal, selected.costUnit)}
               </Typography>
               <Typography color={allocationMatches ? 'success.main' : 'text.secondary'} fontWeight={700}>
-                {allocationMatches ? '使用量と一致' : `残り ${formatQuantity(usageToAllocate - groupTotal, selected.costUnit)}`}
+                {allocationMatches ? '使用量と一致' : `残り ${formatQuantity(usageToAllocate - allocationTotal, selected.costUnit)}`}
               </Typography>
             </Stack>
           </CardContent>
@@ -579,7 +642,7 @@ export function FeedInventoryStocktakePage() {
         <Button
           variant="contained"
           onClick={() => void confirmStocktake()}
-          disabled={saving || reading || loading || !!receiveError || !selected || !summary || !varianceResolved || !validGroups || (usageToAllocate > 0.001 && !allocationMatches)}
+          disabled={saving || reading || loading || !!receiveError || !selected || !summary || !varianceResolved || !validGroups || !validIndividuals || (individualMode && (individualLoading || !!individualError)) || (usageToAllocate > 0.001 && !allocationMatches)}
         >
           {saving ? '確定中...' : retryBatch ? '同じ棚卸の確定を再試行' : '棚卸を確定'}
         </Button>

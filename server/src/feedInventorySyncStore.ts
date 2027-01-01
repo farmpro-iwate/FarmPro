@@ -1,3 +1,4 @@
+import { validStocktakeIndividualAllocation } from './stocktakeIndividualValidation';
 import { guardRecordMutation, storedRecordRevision, nextRecordRevision, type RecordRevisionConditions } from './recordRevisionGuard';
 import { readJson, writeJson } from './jsonStore';
 import { currentFarmId } from './farmContext';
@@ -118,13 +119,13 @@ export async function commitInventoryStocktake(input: {
   const {operationId, feedName, monthEnd, unit, actual, expected, rows} = input;
   if (!/^[a-f0-9]{32}$/.test(operationId) || !feedName || !/^\d{4}-\d{2}-\d{2}$/.test(monthEnd) ||
       !unit || !Number.isFinite(actual) || actual < 0 || !Array.isArray(expected) || !Array.isArray(rows) ||
-      rows.length < 1 || rows.length > 3) throw new Error('INVALID_STOCKTAKE');
+      rows.length < 1 || rows.length > 4) throw new Error('INVALID_STOCKTAKE');
   const targets = new Set<string>();
   let quantity = 0;
   for (const row of rows) {
     const target = row.costing?.targetType;
     const amount = Number(row.quantity);
-    if (!target || !['calfGroup','growingCattleGroup','breedingCattleGroup'].includes(target) || targets.has(target) ||
+    if (!target || !['calfGroup','growingCattleGroup','breedingCattleGroup','individual'].includes(target) || targets.has(target) ||
         row.id !== `feed-inventory:stocktake-${operationId}-${target}` ||
         row.feedName !== feedName || row.transactionDate !== monthEnd || row.unit !== unit ||
         row.transactionType !== '出庫' || row.bagWeightKg || row.totalWeightKg || row.deletedAt ||
@@ -133,6 +134,7 @@ export async function commitInventoryStocktake(input: {
         !Number.isFinite(row.costing?.usedQuantity) || Math.abs((row.costing?.usedQuantity ?? NaN) - amount) > 0.001) throw new Error('INVALID_STOCKTAKE');
     targets.add(target); quantity += amount;
   }
+  if (!validStocktakeIndividualAllocation(rows)) throw new Error('INVALID_STOCKTAKE');
   return withFarmRequest(currentFarmId() || 'farm-demo', async () => {
     await recoverFeedingPair();
     const records = await readJson<SyncedFeedInventoryRecord[]>(fileName, []);

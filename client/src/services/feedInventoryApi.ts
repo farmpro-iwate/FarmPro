@@ -1,3 +1,4 @@
+import { validStocktakeIndividualAllocation } from './stocktakeIndividualValidation';
 import {observeUsageSave} from './usageAnalyticsTracking';
 import { FeedCostUnconfirmedError, sumPortableFeedCosts, type FeedIdentityAnimal } from './feedAllocationIdentity';
 ﻿import {
@@ -285,6 +286,35 @@ function normalizeCloudFeedInventory(
   };
 }
 
+// Legacy list responses could carry the read time in place of the stored
+// record revision. Only repair a confirmed, identical movement's metadata.
+// Canonicalize nested costing object keys without changing array order.
+function canonicalFeedBusinessValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalFeedBusinessValue);
+  if (value !== null && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(object).sort().map(key =>
+      [key, canonicalFeedBusinessValue(object[key])]));
+  }
+  return value;
+}
+
+function canRepairFeedRevision(cloud: CloudFeedInventoryRecord, local: SyncedFeedInventoryRecord) {
+  if (local.cloudSyncPending !== false || local.deletedAt || cloud.deletedAt ||
+      local.pairOperation || cloud.pairOperation || local.pairFeedingId || cloud.pairFeedingId ||
+      !local.syncRecordId || local.syncRecordId !== cloud.id.trim()) return false;
+  const cloudTime = parseTimestamp(cloud.cloudUpdatedAt);
+  const localTime = parseTimestamp(local.cloudUpdatedAt);
+  if (!Number.isFinite(cloudTime) || !Number.isFinite(localTime) || cloudTime >= localTime ||
+      !Number.isFinite(parseTimestamp(local.createdAt)) || !Number.isFinite(parseTimestamp(local.updatedAt))) return false;
+  const business = (record: CloudFeedInventoryRecord) => {
+    const { id, syncRecordId, cloudUpdatedAt, cloudSyncPending, ...fields } =
+      normalizeCloudFeedInventory(record, local.id);
+    return JSON.stringify(canonicalFeedBusinessValue(fields));
+  };
+  return business(local) === business(cloud);
+}
+
 async function pullFeedInventoryChangesFromCloud() {
   if (!shouldUseCloudSync()) return 0;
 
@@ -361,7 +391,14 @@ async function pullFeedInventoryChangesFromCloud() {
           const syncId = cloud.id.trim();
           const local = localBySyncId.get(syncId);
           if (isManagedLinkedFeeding(local)) continue;
-          if (local && (local.cloudSyncPending || !cloudRecordIsNewer(cloud, local))) continue;
+          if (local?.cloudSyncPending) continue;
+          if (local && !cloudRecordIsNewer(cloud, local)) {
+            if (canRepairFeedRevision(cloud, local)) {
+              store.put({ ...local, cloudUpdatedAt: cloud.cloudUpdatedAt });
+              applied += 1;
+            }
+            continue;
+          }
           if (cloud.deletedAt) {
             if (local) { store.delete(local.id); applied += 1; }
             continue;
@@ -901,6 +938,7 @@ export function assertStocktakeLedgerReady(rows: FeedInventoryRecord[], feedName
 
 export function prepareStocktakeCommit(inputs: FeedInventoryInput[], rows: FeedInventoryRecord[], feedName:string, monthEnd:string, unit:string, actual:number) {
   assertStocktakeLedgerReady(rows,feedName,monthEnd);
+  if (!validStocktakeIndividualAllocation(inputs)) throw new Error('個体別配分と牛群別配分の使用量・原価を確認してください。');
   const operationId = Array.from(crypto.getRandomValues(new Uint8Array(16)), v=>v.toString(16).padStart(2,'0')).join('');
   if ((rows as SyncedFeedInventoryRecord[]).some(r=>r.cloudSyncPending)) throw new Error('同期未確認の在庫記録があります。棚卸を確定できません。');
   const now = new Date().toISOString();
