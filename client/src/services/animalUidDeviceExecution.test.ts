@@ -1,0 +1,84 @@
+/* @vitest-environment jsdom */
+import 'fake-indexeddb/auto';
+import { webcrypto, createHash } from 'node:crypto';
+import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { createFarmProBackup } from '../storage/backup';
+import { openFarmProDatabase,FARM_PRO_STORE_NAMES } from '../storage/db';
+import { repairSourceHash,exactRepairStores } from './reviewedDeviceRepairPlan';
+import { executeIsolatedDeviceUidMigration } from './animalUidDeviceExecution';
+const farmId='synthetic-uid-execution-device',ownerId='test-owner';
+const time='2026-01-01T00:00:00.000Z',revision='2026-01-01T00:00:00.001Z';
+const calf={id:2,syncRecordId:'manual-calf:fixture',identificationNumber:'0000000001',birthday:'2025-01-01',cloudUpdatedAt:time};
+const cow={id:2,syncId:'idn:0000000002',identificationNumber:'0000000002',birthday:'2020-01-01',cloudUpdatedAt:time};
+const changes=[
+  {ledger:'calves-sync.json',syncId:calf.syncRecordId,expectedRevision:time,revision,animalUid:'11111111-1111-4111-8111-111111111111'},
+  {ledger:'cattle-record-sync.json',syncId:cow.syncId,expectedRevision:time,revision,animalUid:'22222222-2222-4222-8222-222222222222'},
+];
+const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
+const auth={id:ownerId,farmId,farmName:'Fixture',role:'owner',active:true,plan:'standard'};
+const backup=()=>createFarmProBackup('test');
+async function put(store:string,row:object){
+  const db=await openFarmProDatabase();
+  await new Promise<void>((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);tx.objectStore(store).put(row);});
+}
+async function receipt(overrides:Record<string,unknown>={}){
+  const source=await repairSourceHash((await backup()).stores);
+  return JSON.stringify({format:'farmpro-uid-execution-receipt-v1',farmId,ownerId,operationId:'fixture',phase:'committed',
+    approvalSha256:'a'.repeat(64),sourceSha256:{pc:source,phone:source},changes,...overrides});
+}
+const apply=(raw:string)=>executeIsolatedDeviceUidMigration(raw,hash(raw),'pc',true);
+beforeEach(async()=>{
+  vi.stubGlobal('crypto',webcrypto);
+  window.localStorage.clear();window.localStorage.setItem('farmpro.authUser',JSON.stringify(auth));window.localStorage.setItem('farmpro.authToken','fixture-token');
+  const db=await openFarmProDatabase();
+  await new Promise<void>((resolve,reject)=>{const tx=db.transaction(FARM_PRO_STORE_NAMES,'readwrite');tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);
+    for(const name of FARM_PRO_STORE_NAMES)tx.objectStore(name).clear();
+    tx.objectStore('calves').put(calf);tx.objectStore('cattle').put(cow);
+    tx.objectStore('sales').put({id:'sale',calfId:2,amount:500000});
+    tx.objectStore('feedInventory').put({id:'feed',quantity:15,amount:3854});
+    tx.objectStore('calvings').put({id:'birth',cowId:2});
+  });
+});
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
+it('atomic approved update preserves 21-store contents except selected fields and receipt marker; replay never overwrites edits',async()=>{
+  const before=await backup(),raw=await receipt();
+  expect(await apply(raw)).toEqual({status:'applied',changes:2});
+  const after=await backup();
+  expect(after.stores.calves).toEqual([{...calf,animalUid:changes[0].animalUid,cloudUpdatedAt:revision}]);
+  expect(after.stores.cattle).toEqual([{...cow,animalUid:changes[1].animalUid,cloudUpdatedAt:revision}]);
+  for(const name of FARM_PRO_STORE_NAMES.filter(s=>!['calves','cattle','metadata'].includes(s)))expect(after.stores[name]).toEqual(before.stores[name]);
+  expect(JSON.parse(window.localStorage.getItem('farmpro.isolatedUidArchive.'+farmId+'.fixture.pc')!).stores).toEqual(before.stores);
+  await put('calves',{...after.stores.calves[0],name:'later edit'});
+  expect(await apply(raw)).toEqual({status:'already-applied',changes:0});
+  expect((await backup()).stores.calves[0].name).toBe('later edit');
+});
+it('rejects stale full-store source and unconfirmed or altered receipt',async()=>{
+  const raw=await receipt();await put('sales',{id:'sale',amount:1});
+  const before=exactRepairStores((await backup()).stores);
+  await expect(apply(raw)).rejects.toThrow('CONFLICT');
+  await expect(executeIsolatedDeviceUidMigration(raw,'0'.repeat(64),'pc',true)).rejects.toThrow('CONFLICT');
+  await expect(executeIsolatedDeviceUidMigration(raw,hash(raw),'pc',false)).rejects.toThrow('CONFLICT');
+  expect(exactRepairStores((await backup()).stores)).toBe(before);
+});
+it('rejects wrong owner, non-synthetic farm, pending writes, and duplicate official identity',async()=>{
+  await expect(apply(await receipt({ownerId:'other'}))).rejects.toThrow('CONFLICT');
+  await expect(apply(await receipt({farmId:'ordinary-farm'}))).rejects.toThrow('CONFLICT');
+  await put('feedInventory',{id:'pending',cloudSyncPending:true});
+  await expect(apply(await receipt())).rejects.toThrow('未送信');
+  await put('feedInventory',{id:'pending',cloudSyncPending:false});
+  await put('cattle',{...cow,id:3,identificationNumber:calf.identificationNumber});
+  await expect(apply(await receipt())).rejects.toThrow('CONFLICT');
+  expect((await backup()).stores.calves[0]).toEqual(calf);
+});
+it('failed second ledger write rolls back first and marker; same receipt can retry',async()=>{
+  const raw=await receipt(),before=exactRepairStores((await backup()).stores);
+  const original=IDBObjectStore.prototype.put;
+  const mock=vi.spyOn(IDBObjectStore.prototype,'put').mockImplementation(function(this:IDBObjectStore,...args:Parameters<IDBObjectStore['put']>){
+    if(this.name==='cattle')throw Error('injected');
+    return original.apply(this,args);
+  });
+  await expect(apply(raw)).rejects.toThrow('injected');
+  expect(exactRepairStores((await backup()).stores)).toBe(before);
+  mock.mockRestore();
+  expect(await apply(raw)).toEqual({status:'applied',changes:2});
+});

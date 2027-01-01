@@ -1,3 +1,4 @@
+import { assertUidExecutionNotPending } from './animalUidExecutionFence';
 import {observeCommittedPlanTransition} from './usageConversionObserver';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -67,9 +68,11 @@ export function readJson<T>(fileName: string): Promise<T[]>;
 export function readJson<T>(fileName: string, fallback: T): Promise<T>;
 export async function readJson<T>(fileName: string, fallback?: T): Promise<T[] | T> {
   const closed = await withdrawalCompletions();
+  if (!GLOBAL_FILES.has(fileName)) await assertUidExecutionNotPending(runtimeDataDir(), resolvedFarmId());
   if (!GLOBAL_FILES.has(fileName) && closed.some(row => row.farmId === resolvedFarmId())) throw new Error('FARM_WITHDRAWN');
   try {
     const raw = await fs.readFile(dataPath(fileName), 'utf-8');
+    if (!GLOBAL_FILES.has(fileName)) await assertUidExecutionNotPending(runtimeDataDir(), resolvedFarmId());
     const value = JSON.parse(raw);
     return fileName === 'users.json' && Array.isArray(value)
       ? value.filter(user => !closed.some(row => row.userId === user.id)) as T[]
@@ -94,6 +97,7 @@ export async function readJson<T>(fileName: string, fallback?: T): Promise<T[] |
 export async function writeJson<T>(fileName: string, data: T, options?: {observePlanChangeFor:string}) {
   await lifecycleLock(async () => {
     const closed = await withdrawalCompletions();
+    if (!GLOBAL_FILES.has(fileName)) await assertUidExecutionNotPending(runtimeDataDir(), resolvedFarmId());
     if (!GLOBAL_FILES.has(fileName) && closed.some(row => row.farmId === resolvedFarmId())) throw new Error('FARM_WITHDRAWN');
     if (fileName === 'users.json' && Array.isArray(data) && data.some(user => closed.some(row => row.userId === user.id))) throw new Error('USER_WITHDRAWN');
     const value = data;
