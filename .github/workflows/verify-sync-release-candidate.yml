@@ -54,6 +54,11 @@ jobs:
           FARMPRO_PLAYWRIGHT_MODULE: ${{ runner.temp }}/farmpro-browser/node_modules/playwright/index.mjs
           FARMPRO_HOME_PREVIEW_DIR: ${{ runner.temp }}/farmpro-home-preview
         run: node server/scripts/release-smoke.mjs
+      - if: matrix.app == 'client'
+        name: Isolated legacy UID migration on real Chromium and WebKit
+        env:
+          FARMPRO_PLAYWRIGHT_MODULE: ${{ runner.temp }}/farmpro-browser/node_modules/playwright/index.mjs
+        run: node --import ./server/node_modules/tsx/dist/loader.mjs server/scripts/uid-browser-rehearsal.mjs
       - if: matrix.app == 'client' && always()
         name: Upload home announcement screenshots
         uses: actions/upload-artifact@v4
