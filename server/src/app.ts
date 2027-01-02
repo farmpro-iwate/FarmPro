@@ -200,7 +200,11 @@ app.use('/api/masters', mastersRouter);
 app.use('/api/market-benchmarks/record-sync', marketBenchmarkSyncRouter);
 
 if (isProduction) {
-  app.use(express.static(clientDistDir));
+  app.use(express.static(clientDistDir, {
+    setHeaders(res, filePath) {
+      if (path.basename(filePath) === 'sw.js') res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    },
+  }));
   app.get('*', (_req, res) => {
     res.sendFile(path.join(clientDistDir, 'index.html'));
   });

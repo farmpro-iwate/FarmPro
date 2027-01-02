@@ -40,7 +40,11 @@ export async function writeDevicePushEnabled(enabled: boolean, binding?: string)
     // or unreadable binding is disabled, including pre-upgrade subscriptions.
     const headers = new Headers({ 'X-FarmPro-Push': enabled ? 'on' : 'off' });
     if (enabled && binding) headers.set('X-FarmPro-Push-Binding', binding);
-    await (await caches.open(CONTROL_CACHE)).put(CONTROL_PATH, new Response(null, { headers }));
+    const cache = await caches.open(CONTROL_CACHE);
+    await cache.put(CONTROL_PATH, new Response(null, { headers }));
+    if (!enabled) {
+      try { await cache.delete('/__farmpro_push_daily__'); } catch { /* gate is already off */ }
+    }
     return true;
   } catch { return false; }
 }

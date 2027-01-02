@@ -1,4 +1,8 @@
-const CACHE_NAME = 'farmpro-app-v5';
+const CACHE_NAME = 'farmpro-app-v6';
+const PUSH_WORKER_PROTOCOL = 3;
+const PUSH_DAILY_PATH = '/__farmpro_push_daily__';
+let pushQueue = Promise.resolve();
+let lastReceipt = null;
 const PUSH_CONTROL_CACHE = 'farmpro-push-control-v1';
 const PUSH_CONTROL_PATH = '/__farmpro_push_enabled__';
 const APP_SHELL = [
@@ -10,23 +14,21 @@ const APP_SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)),
-  );
-  self.skipWaiting();
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' })));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME && key !== PUSH_CONTROL_CACHE)
-          .map((key) => caches.delete(key)),
-      ),
-    ),
-  );
-  self.clients.claim();
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys
+      .filter(key => key.startsWith('farmpro-app-') && key !== CACHE_NAME)
+      .map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('push', (event) => {
@@ -46,40 +48,89 @@ self.addEventListener('push', (event) => {
     data: { url: payload.url || '/alerts' },
   };
 
-  event.waitUntil((async () => {
-    const report = async (status) => {
-      // The receipt contains no alert details, endpoint, account or farm ID.
-      if (typeof payload.receiptToken !== 'string' || !/^[a-f0-9]{64}$/.test(payload.receiptToken)) return;
+  const work = pushQueue.then(async () => {
+    const allowed = async () => {
       try {
-        // Do not delay the visible notification; report only after the decision.
-        await fetch('/api/push-delivery-receipt', {
-          method: 'POST', credentials: 'omit',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: payload.receiptToken, status }),
-        });
-      } catch { /* An unreachable receipt endpoint must not break notifications. */ }
+        const cache = await caches.open(PUSH_CONTROL_CACHE);
+        const control = await cache.match(PUSH_CONTROL_PATH);
+        const binding = control?.headers.get('X-FarmPro-Push-Binding');
+        if (control?.headers.get('X-FarmPro-Push') !== 'on' ||
+            typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding) ||
+            payload.deliveryBinding !== binding) return null;
+        return cache;
+      } catch { return null; }
     };
-    // Offline logout/explicit stop disables the visible FarmPro message even
-    // if the push provider has a queued delivery. Never show farm details
-    // for missing, invalid or unreadable opt-in state.
-    try {
-      const control = await (await caches.open(PUSH_CONTROL_CACHE)).match(PUSH_CONTROL_PATH);
-      const binding = control?.headers.get('X-FarmPro-Push-Binding');
-      // Explicit stop and missing opt-in remain silent, including diagnostics.
-      if (control?.headers.get('X-FarmPro-Push') !== 'on') return;
-      if (typeof binding !== 'string' || !/^[a-f0-9]{64}$/.test(binding) ||
-          payload.deliveryBinding !== binding) { await report('binding_mismatch'); return; }
-    } catch { await report('control_unavailable'); return; }
-    // Provider TTL is the primary expiry; also reject delayed daily alerts
-    // at display time. Legacy/test payloads do not contain expiresAt.
+    const cache = await allowed();
+    // Unknown, stopped or a different registration: no notification or receipt.
+    if (!cache) return;
+    const daily = Number.isFinite(payload.expiresAt);
+    const validToken = typeof payload.receiptToken === 'string' && /^[a-f0-9]{64}$/.test(payload.receiptToken);
+    const report = async (status) => {
+      if (!validToken) return;
+      // A receipt is not a push. Retry transient failure once, without redisplay,
+      // credentials, persistent raw tokens or contacting a stopped registration.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (!await allowed()) return;
+        if (daily && Date.now() >= payload.expiresAt && status !== 'expired') return;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3000);
+        try {
+          const response = await fetch('/api/push-delivery-receipt', {
+            method: 'POST', credentials: 'omit', cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: payload.receiptToken, status }),
+            signal: controller.signal,
+          });
+          if (response?.ok) { lastReceipt = { binding: payload.deliveryBinding, result: 'http_accepted' }; return; }
+          if (response && response.status < 500 && response.status !== 429) break;
+        } catch { /* transient failure */ }
+        finally { clearTimeout(timer); }
+      }
+      if (await allowed()) lastReceipt = { binding: payload.deliveryBinding, result: 'communication_failed' };
+    };
     if (payload.expiresAt !== undefined &&
-        (!Number.isFinite(payload.expiresAt) || Date.now() >= payload.expiresAt)) { await report('expired'); return; }
-    try {
-      await self.registration.showNotification(title, options);
-    } catch {
-      await report('show_failed'); return;
+        (!daily || Date.now() >= payload.expiresAt)) { await report('expired'); return; }
+    // One daily summary per binding/date, even when the worker restarts.
+    // No raw receipt token or alert data is stored; the tag also coalesces
+    // notifications in the unlikely crash window between display and cache put.
+    if (daily) {
+      try {
+        const prior = await cache.match(PUSH_DAILY_PATH);
+        if (prior?.headers.get('X-FarmPro-Daily-Expiry') === String(payload.expiresAt) &&
+            prior.headers.get('X-FarmPro-Push-Binding') === payload.deliveryBinding) {
+          await report('shown'); return;
+        }
+      } catch { /* storage failure cannot block an otherwise permitted display */ }
+    }
+    if (!await allowed()) return;
+    try { await self.registration.showNotification(title, options); }
+    catch { await report('show_failed'); return; }
+    if (daily && await allowed()) {
+      try {
+        await cache.put(PUSH_DAILY_PATH, new Response(null, { headers: {
+          'X-FarmPro-Daily-Expiry': String(payload.expiresAt),
+          'X-FarmPro-Push-Binding': payload.deliveryBinding,
+        } }));
+      } catch { /* receipt/display remain independent */ }
     }
     await report('shown');
+  });
+  pushQueue = work.catch(() => {});
+  event.waitUntil(pushQueue);
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'FARMPRO_PUSH_WORKER_HEALTH' || !event.ports?.[0]) return;
+  event.waitUntil((async () => {
+    let control = 'unavailable', receipt = 'unknown';
+    try {
+      const value = await (await caches.open(PUSH_CONTROL_CACHE)).match(PUSH_CONTROL_PATH);
+      const binding = value?.headers.get('X-FarmPro-Push-Binding');
+      control = !value ? 'missing' : value.headers.get('X-FarmPro-Push') === 'off' ? 'stopped' :
+        value.headers.get('X-FarmPro-Push') === 'on' && /^[a-f0-9]{64}$/.test(binding || '') ? 'enabled' : 'invalid';
+      if (control === 'enabled' && lastReceipt?.binding === binding) receipt = lastReceipt.result;
+    } catch { /* local-only status, no network */ }
+    event.ports[0].postMessage({ protocol: PUSH_WORKER_PROTOCOL, control, receipt });
   })());
 });
 
@@ -107,7 +158,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (url.pathname.startsWith('/api/')) {
+  if (url.pathname.startsWith('/api/') || url.pathname.endsWith('/sw.js') || request.cache === 'no-store') {
     event.respondWith(fetch(request));
     return;
   }
