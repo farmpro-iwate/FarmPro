@@ -354,3 +354,15 @@ export async function issueAuthorizedIsolatedUidApproval(input:ApprovalIssueInpu
     return {status:'issued' as const,operationId:a.operationId,approvalSha256:input.approvalSha256};
   }))));
 }
+
+// Pure validation and transformation for the offline production-package builder.
+// This deliberately does not call scope(), authStore, any writer, or the live
+// executor. The caller must independently authorize the exact source manifest
+// and validate owner/related-history evidence before invoking this function.
+export function planOfflineUidPackage(input:{approvalRaw:string;farmId:string;ownerId:string;operationId:string;original:Record<Ledger,string>;manifest:Manifest;deviceExports:{pc:string;phone:string}}){
+  const a=parseApproval(input.approvalRaw,input.farmId,input.ownerId,input.operationId);
+  if(!equalManifest(input.manifest,a.cloudManifest)||ledgers.some(k=>digest(input.original[k])!==input.manifest[k]))return conflict();
+  for(const device of ['pc','phone'] as const)verifyDeviceEvidence(input.deviceExports[device],a,device,input.original);
+  const result=derive(a,input.original,input.manifest);
+  return {after:result.after,replacement:result.replacement,changes:result.changes};
+}
