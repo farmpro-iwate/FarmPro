@@ -187,13 +187,66 @@ async function verifyHomeAnnouncement(page, origin, label) {
   console.log('Home announcement: ' + label + ' ' + page.viewportSize().width + 'px passed');
 }
 
+// Reproduce the no-response startup failure without using production or
+// changing the signed-in fixture. Hold the request until the cattle UI is
+// actually available; an artificial response cannot make the test pass.
+async function openCattleWithStalledAuth(page, origin) {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  let intercepted = false;
+  const handler = async route => {
+    intercepted = true;
+    await held;
+    await route.continue().catch(() => undefined);
+  };
+  await page.route('**/api/auth/me', handler, { times: 1 });
+  try {
+    await page.goto(origin + '/cattle');
+    await page.waitForURL(origin + '/cattle');
+    await page.getByText('表示：0件 / 全0件', { exact: true }).waitFor({ state: 'visible' });
+    assert.ok(intercepted, 'startup auth request must actually have been held');
+    assert.equal(await page.evaluate(() => Boolean(localStorage.getItem('farmpro.authToken'))), true);
+    await page.getByText('読み込み中...', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await page.getByText('表示：0件 / 全0件', { exact: true }).count(), 1);
+    console.log('Browser sync: cattle list opens while startup auth response is stalled');
+  } finally {
+    release();
+    await page.unroute('**/api/auth/me', handler);
+  }
+}
+
+function observeStartup(page) {
+  const events = [];
+  const record = (entry) => { events.push(entry); if (events.length > 20) events.shift(); };
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/me' || request.isNavigationRequest()) record({ path, event: 'request' });
+  });
+  page.on('response', response => {
+    const path = new URL(response.url()).pathname;
+    if (path === '/api/auth/me' || response.request().isNavigationRequest()) record({ path, status: response.status() });
+  });
+  page.on('requestfailed', request => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/me' || request.isNavigationRequest()) record({ path, event: 'failed' });
+  });
+  return async () => {
+    const state = await page.evaluate(() => ({
+      path: location.pathname,
+      headings: [...document.querySelectorAll('h1,h2')].map(element => element.textContent),
+      ready: document.readyState,
+    })).catch(() => ({ unavailable: true }));
+    console.log('Browser startup diagnostic:', JSON.stringify({ state, events }));
+  };
+}
+
 export async function runBrowserSyncSmoke({ origin, sandbox, account, playwrightModule }) {
   const local = new URL(origin);
   assert.equal(local.hostname, '127.0.0.1', 'browser verification must never target production');
   assert.equal(local.protocol, 'http:');
   assert.ok(playwrightModule && isAbsolute(playwrightModule), 'pinned Playwright module required');
   const { chromium, webkit, devices } = await import(pathToFileURL(playwrightModule).href);
-  let desktop, mobileBrowser;
+  let desktop, mobileBrowser, pcStartupDiagnostic, phoneStartupDiagnostic;
   try {
     desktop = await chromium.launch({ headless: true });
     mobileBrowser = await webkit.launch({ headless: true });
@@ -203,6 +256,8 @@ export async function runBrowserSyncSmoke({ origin, sandbox, account, playwright
     await routeLocalOnly(phoneContext, origin);
     const pc = await pcContext.newPage();
     const phone = await phoneContext.newPage();
+    pcStartupDiagnostic = observeStartup(pc);
+    phoneStartupDiagnostic = observeStartup(phone);
     pc.setDefaultTimeout(20_000);
     phone.setDefaultTimeout(20_000);
     const pageErrors = [];
@@ -225,8 +280,7 @@ export async function runBrowserSyncSmoke({ origin, sandbox, account, playwright
     } finally {
       await androidContext.close();
     }
-    await pc.goto(origin + '/cattle');
-    await pc.getByText('表示：0件 / 全0件', { exact: true }).waitFor({ state: 'visible' });
+    await openCattleWithStalledAuth(pc, origin);
     await newCattle(pc, initialName);
 
     // Real disconnected Chromium context: locally save first, never report cloud success.
@@ -290,6 +344,10 @@ export async function runBrowserSyncSmoke({ origin, sandbox, account, playwright
     assert.deepEqual(readCloud(sandbox), [newest], 'stale PC edit must never overwrite or duplicate cloud record');
     assert.deepEqual(pageErrors, [], 'no uncaught browser errors during the workflows');
     console.log('Browser sync: stale edit retained on PC, latest phone revision protected, no duplicate passed');
+  } catch (error) {
+    await pcStartupDiagnostic?.();
+    await phoneStartupDiagnostic?.();
+    throw error;
   } finally {
     await Promise.allSettled([desktop?.close(), mobileBrowser?.close()].filter(Boolean));
   }

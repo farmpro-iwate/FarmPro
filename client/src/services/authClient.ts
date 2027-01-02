@@ -31,6 +31,9 @@ type RegistrationStartResponse = {
 const AUTH_TOKEN_KEY = 'farmpro.authToken';
 const AUTH_USER_KEY = 'farmpro.authUser';
 const LAST_AUTH_FARM_ID_KEY = 'farmpro.lastAuthFarmId';
+// Startup must not wait indefinitely for a cloud session check. Offline/local
+// access already uses the cached session on network failure.
+const STARTUP_AUTH_TIMEOUT_MS = 5_000;
 
 function normalizeAuthUser(user: Partial<AuthUser>): AuthUser {
   return {
@@ -283,9 +286,12 @@ export async function refreshAuthUser(): Promise<AuthUser | null> {
   const token = getAuthToken();
   if (!token) return null;
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), STARTUP_AUTH_TIMEOUT_MS);
   try {
     const response = await fetch('/api/auth/me', {
       headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
     });
 
     // An old response must never clear or reassign a newer login.
@@ -302,6 +308,8 @@ export async function refreshAuthUser(): Promise<AuthUser | null> {
     return storeUser(result.user);
   } catch {
     return getStoredAuthUser();
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

@@ -78,8 +78,10 @@ describe('飼料給与・経費の登録から一覧反映まで', () => {
     await createFeeding({...base,unitPrice:'80',totalPrice:'960'});
     render(<MemoryRouter><FeedingList/></MemoryRouter>);
     expect((await screen.findAllByText('参考金額：入力済み 960円（2/3件）')).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('0円').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('未入力').length).toBeGreaterThan(0);
+    // The summary is rendered before the asynchronous linked-record lookup ends.
+    // Wait for the actual rows instead of racing the loading state.
+    expect((await screen.findAllByText('0円')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('未入力')).length).toBeGreaterThan(0);
   });
 
   it('保存した経費を経費管理の一覧と集計へ表示する', async () => {
