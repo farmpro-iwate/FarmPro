@@ -43,7 +43,9 @@ export async function writeDevicePushEnabled(enabled: boolean, binding?: string)
     const cache = await caches.open(CONTROL_CACHE);
     await cache.put(CONTROL_PATH, new Response(null, { headers }));
     if (!enabled) {
-      try { await cache.delete('/__farmpro_push_daily__'); } catch { /* gate is already off */ }
+      for (const key of ['/__farmpro_push_daily__', '/__farmpro_push_receipt_result__']) {
+        try { await cache.delete(key); } catch { /* gate is already off */ }
+      }
     }
     return true;
   } catch { return false; }

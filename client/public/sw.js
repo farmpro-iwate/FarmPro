@@ -1,6 +1,7 @@
 const CACHE_NAME = 'farmpro-app-v6';
 const PUSH_WORKER_PROTOCOL = 3;
 const PUSH_DAILY_PATH = '/__farmpro_push_daily__';
+const PUSH_RECEIPT_PATH = '/__farmpro_push_receipt_result__';
 let pushQueue = Promise.resolve();
 let lastReceipt = null;
 const PUSH_CONTROL_CACHE = 'farmpro-push-control-v1';
@@ -65,6 +66,19 @@ self.addEventListener('push', (event) => {
     if (!cache) return;
     const daily = Number.isFinite(payload.expiresAt);
     const validToken = typeof payload.receiptToken === 'string' && /^[a-f0-9]{64}$/.test(payload.receiptToken);
+    const rememberReceipt = async (result) => {
+      if (!daily || Date.now() >= payload.expiresAt || !await allowed()) return;
+      lastReceipt = { binding: payload.deliveryBinding, result, expiry: payload.expiresAt };
+      // A single bounded local status survives worker suspension. No raw
+      // receipt token, alert text, endpoint, account ID or background upload.
+      try {
+        await cache.put(PUSH_RECEIPT_PATH, new Response(null, { headers: {
+          'X-FarmPro-Push-Binding': payload.deliveryBinding,
+          'X-FarmPro-Daily-Expiry': String(payload.expiresAt),
+          'X-FarmPro-Receipt-Result': result,
+        } }));
+      } catch { /* local diagnostic is best effort */ }
+    };
     const report = async (status) => {
       if (!validToken) return;
       // A receipt is not a push. Retry transient failure once, without redisplay,
@@ -81,12 +95,12 @@ self.addEventListener('push', (event) => {
             body: JSON.stringify({ token: payload.receiptToken, status }),
             signal: controller.signal,
           });
-          if (response?.ok) { lastReceipt = { binding: payload.deliveryBinding, result: 'http_accepted' }; return; }
+          if (response?.ok) { await rememberReceipt('http_accepted'); return; }
           if (response && response.status < 500 && response.status !== 429) break;
         } catch { /* transient failure */ }
         finally { clearTimeout(timer); }
       }
-      if (await allowed()) lastReceipt = { binding: payload.deliveryBinding, result: 'communication_failed' };
+      await rememberReceipt('communication_failed');
     };
     if (payload.expiresAt !== undefined &&
         (!daily || Date.now() >= payload.expiresAt)) { await report('expired'); return; }
@@ -124,11 +138,21 @@ self.addEventListener('message', (event) => {
   event.waitUntil((async () => {
     let control = 'unavailable', receipt = 'unknown';
     try {
-      const value = await (await caches.open(PUSH_CONTROL_CACHE)).match(PUSH_CONTROL_PATH);
+      const cache = await caches.open(PUSH_CONTROL_CACHE);
+      const value = await cache.match(PUSH_CONTROL_PATH);
       const binding = value?.headers.get('X-FarmPro-Push-Binding');
       control = !value ? 'missing' : value.headers.get('X-FarmPro-Push') === 'off' ? 'stopped' :
         value.headers.get('X-FarmPro-Push') === 'on' && /^[a-f0-9]{64}$/.test(binding || '') ? 'enabled' : 'invalid';
-      if (control === 'enabled' && lastReceipt?.binding === binding) receipt = lastReceipt.result;
+      if (control === 'enabled') {
+        if (lastReceipt?.binding === binding && Date.now() < lastReceipt.expiry) receipt = lastReceipt.result;
+        else {
+          const saved = await cache.match(PUSH_RECEIPT_PATH);
+          const result = saved?.headers.get('X-FarmPro-Receipt-Result');
+          if (saved?.headers.get('X-FarmPro-Push-Binding') === binding &&
+              Date.now() < Number(saved?.headers.get('X-FarmPro-Daily-Expiry')) &&
+              (result === 'http_accepted' || result === 'communication_failed')) receipt = result;
+        }
+      }
     } catch { /* local-only status, no network */ }
     event.ports[0].postMessage({ protocol: PUSH_WORKER_PROTOCOL, control, receipt });
   })());

@@ -119,6 +119,8 @@ test('transient receipt retry does not redisplay; persistent failure visible loc
   assert.equal(f.displayed.length, 1);
   assert.equal(f.reports.length, 4);
   assert.equal((await f.health()).receipt, 'communication_failed');
+  f.boot(); // Sleeping/terminated workers must still explain a receipt failure today.
+  assert.equal((await f.health()).receipt, 'communication_failed');
   f.state.marker = 'off'; await f.push();
   assert.equal(f.reports.length, 4);
   assert.equal((await f.health()).receipt, 'unknown');
