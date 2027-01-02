@@ -82,7 +82,7 @@ try {
   await fs.writeFile(path.join(root,'users.json'),JSON.stringify([owner]));
   const cloud = {
     'calves-sync.json':JSON.stringify([{...calf,id:calf.syncRecordId}]),
-    'cattle-record-sync.json':JSON.stringify([{...cow,id:cow.syncId}]),
+    'cattle-record-sync.json':JSON.stringify([{...cow,id:cow.syncId,legacyId:999}]),
     'sales-sync.json':JSON.stringify([{id:'sale',amount:500000}]),
     'feed-inventory-sync.json':JSON.stringify([{id:'feed',quantity:15,amount:3854}]),
   };

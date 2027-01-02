@@ -290,3 +290,39 @@ test('operator issuance rejects wrong digest, changed source, stale unrelated cl
   await fs.writeFile(file,x.original['sales-sync.json']);
   await unchanged(x.dir,x.original);
 }));
+
+test('cloud cattle legacy numeric hint is preserved but is not identity or business evidence',async()=>fixture(async x=>{
+  const f='cattle-record-sync.json',rows=JSON.parse(x.original[f]);
+  rows[0].legacyId=999;
+  x.original[f]=JSON.stringify(rows);
+  x.approval.cloudManifest[f]=hash(x.original[f]);
+  await fs.writeFile(path.join(x.dir,f),x.original[f]);
+  const {pc,phone,source,command}=await authorizeFixture(x);
+  delete pc.stores.cattle[0].legacyId;
+  delete phone.stores.cattle[0].legacyId;
+  x.approval.sourceSha256={pc:source(pc),phone:source(phone)};
+  const sha=await x.approve(),p=path.join(x.dir,'animal-uid-execution-approval.json'),raw=await fs.readFile(p,'utf8');
+  await fs.unlink(p);
+  const input={...command,approvalSha256:sha,deviceExports:{pc:JSON.stringify(pc),phone:JSON.stringify(phone)}};
+  // Unknown cloud business fields are still blockers, even with fresh digest.
+  rows[0].unknownBusinessField='new';
+  const other=JSON.stringify(rows);
+  await fs.writeFile(path.join(x.dir,f),other);
+  x.approval.cloudManifest[f]=hash(other);
+  const unknown=JSON.stringify(x.approval);
+  await assert.rejects(issueAuthorizedIsolatedUidApproval({...input,approvalSha256:hash(unknown),reviewedApprovalRaw:unknown}),/CONFLICT/);
+  // Invalid legacy hint type is not accepted silently.
+  delete rows[0].unknownBusinessField;rows[0].legacyId='999';
+  const malformed=JSON.stringify(rows);
+  await fs.writeFile(path.join(x.dir,f),malformed);
+  x.approval.cloudManifest[f]=hash(malformed);
+  const bad=JSON.stringify(x.approval);
+  await assert.rejects(issueAuthorizedIsolatedUidApproval({...input,approvalSha256:hash(bad),reviewedApprovalRaw:bad}),/CONFLICT/);
+  await assert.rejects(fs.stat(p),{code:'ENOENT'});
+  await fs.writeFile(path.join(x.dir,f),x.original[f]);
+  assert.equal((await issueAuthorizedIsolatedUidApproval({...input,reviewedApprovalRaw:raw})).status,'issued');
+  const result=await executeAuthorizedIsolatedUidMigration(input);
+  assert.equal(result.phase,'committed');
+  assert.equal(JSON.parse(await bytes(x.dir,f))[0].legacyId,999);
+  assert.notEqual(pc.stores.cattle[0].id,phone.stores.cattle[0].id);
+}));

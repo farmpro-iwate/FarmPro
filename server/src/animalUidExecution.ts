@@ -206,8 +206,15 @@ function canonical(value:unknown):unknown {
 }
 // Local PK and sync transport fields are not business data. Any other
 // difference (including unknown fields) is a conservative rejection.
-function business(row:Record<string,unknown>){
+function business(row:Record<string,unknown>,cloudCattle=false){
   const transport=new Set(['id','syncId','syncRecordId','cloudUpdatedAt','cloudSyncPending','syncWarning']);
+  // The cattle API explicitly discards the cloud's numeric legacyId on
+  // download. It is a transport hint, never identity evidence. Preserve it
+  // in the raw ledger/manifest, ignore only this known cloud-only integer.
+  if(cloudCattle&&row.legacyId!==undefined){
+    if(typeof row.legacyId!=='number'||!Number.isSafeInteger(row.legacyId)||row.legacyId<1)return conflict();
+    transport.add('legacyId');
+  }
   return JSON.stringify(canonical(Object.fromEntries(Object.entries(row).filter(([key])=>!transport.has(key)))));
 }
 function verifyDeviceEvidence(raw:string,a:Approval,device:'pc'|'phone',cloud:Record<Ledger,string>){
@@ -233,7 +240,7 @@ function verifyDeviceEvidence(raw:string,a:Approval,device:'pc'|'phone',cloud:Re
       (s.ledger===ledgers[0]?r.syncRecordId||(r.calvingId?'calving:'+r.calvingId:undefined):r.syncId||(r.identificationNumber?'idn:'+r.identificationNumber:undefined))===s.syncId);
     const r=local[0];
     if(!target||local.length!==1||r.identificationNumber!==target.identificationNumber||r.birthday!==target.birthday||
-      business(r)!==business(target)||r.cloudUpdatedAt!==s.expectedRevision||r.animalUid!==undefined||r.deletedAt||r.promotedAt||r.promotedCattleId||
+      business(r)!==business(target,s.ledger===ledgers[1])||r.cloudUpdatedAt!==s.expectedRevision||r.animalUid!==undefined||r.deletedAt||r.promotedAt||r.promotedCattleId||
       r.managementStatus==='牛台帳へ移行済み'||r.sourceCalfId!==undefined||r.sourceCalfSyncId!==undefined||
       all.some(x=>x!==r&&(x.identificationNumber===r.identificationNumber||x.sourceCalfSyncId===s.syncId||
       (typeof x.animalUid==='string'&&x.animalUid.toLowerCase()===s.animalUid))))return conflict();
