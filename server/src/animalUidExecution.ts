@@ -306,3 +306,44 @@ async function execute(input:Input,authenticated?:{token:string;deviceExports:{p
     }
   }))));
 }
+
+// Trusted operator entry point only. No application route, no production
+// execution or candidate selection. The independent review digest is supplied
+// separately from the proposal bytes; a matching digest alone does not prove
+// that related histories were reviewed. The caller must establish that first.
+// Only an absent approval file in the disposable synthetic root may be issued.
+type ApprovalIssueInput = Omit<AuthorizedInput,'action'> & { reviewedApprovalRaw:string };
+export async function issueAuthorizedIsolatedUidApproval(input:ApprovalIssueInput){
+  if(!input||!uidExecutionFarm(input.farmId)||input.confirmed!==true||
+    typeof input.token!=='string'||input.token.length>4096||
+    !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(input.token)||
+    !safe(input.operationId)||!sha(input.approvalSha256)||typeof input.reviewedApprovalRaw!=='string'||
+    Buffer.byteLength(input.reviewedApprovalRaw)>256*1024||
+    digest(input.reviewedApprovalRaw)!==input.approvalSha256||
+    !input.deviceExports||!['pc','phone'].every(k=>typeof input.deviceExports[k as 'pc'|'phone']==='string'))return invalid();
+  return runWithFarm(input.farmId,()=>withFarmRequest(input.farmId,()=>withAnimalLedgerWriteLock(()=>lifecycleLock(async()=>{
+    const dir=await scope(input.farmId);
+    const user=await verifyToken(input.token,{readOnly:true});
+    if(!user||user.farmId!==input.farmId||user.role!=='owner'||!['standard','pro'].includes(user.plan))throw Error('ANIMAL_UID_EXECUTION_FORBIDDEN');
+    const a=parseApproval(input.reviewedApprovalRaw,input.farmId,user.id,input.operationId);
+    // Never replace existing approval, intent, obsolete lock or reserved scratch.
+    for(const name of [approvalFile,uidExecutionJournal,lockFile,...temporaryNames]){
+      try{await fs.lstat(path.join(dir,name));return conflict();}
+      catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+    }
+    const before=await manifest(dir);
+    if(!equalManifest(before,a.cloudManifest))return conflict();
+    const original=Object.fromEntries(await Promise.all(ledgers.map(async k=>[k,await readRegular(path.join(dir,k))]))) as Record<Ledger,string>;
+    if(ledgers.some(k=>digest(original[k])!==before[k]))return conflict();
+    derive(a,original,before);
+    for(const device of ['pc','phone'] as const)verifyDeviceEvidence(input.deviceExports[device],a,device,original);
+    if(!equalManifest(await manifest(dir),before))return conflict();
+    // Exclusive create: interruption may leave a partial file, which is
+    // conservatively rejected by the executor's exact approved digest check.
+    // Do not overwrite or automatically repair it.
+    const fd=await fs.open(path.join(dir,approvalFile),'wx',0o600);
+    try{await fd.writeFile(input.reviewedApprovalRaw,'utf8');await fd.sync();}finally{await fd.close();}
+    const parent=await fs.open(dir,'r');try{await parent.sync();}finally{await parent.close();}
+    return {status:'issued' as const,operationId:a.operationId,approvalSha256:input.approvalSha256};
+  }))));
+}

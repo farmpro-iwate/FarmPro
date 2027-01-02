@@ -10,6 +10,8 @@ import { AccountExitGuide } from '../components/AccountExitGuide';
 import { defaultAlertSettings, getAlertSettings, saveAlertSettings, type AlertSettings } from '../services/alertSettings';
 import { getDeviceNotificationStatus, registerServerPushSubscription, requestDeviceNotificationPermission, sendServerPushTest, getDevicePushState, stopDeviceNotifications, type DevicePushState, type FarmProDeviceNotificationStatus } from '../services/deviceNotifications';
 
+import { checkPushWorkerHealth, type WorkerHealth } from '../services/pushWorkerHealth';
+
 const emptySettings: FarmSettings = {
   farmName: '', ownerName: '', staffName: '', phone: '', address: '', estrousCycleDays: 21, postCalvingHeatDays: 35,
   defaultTaxRate: '10', farmExpenseAllocation: 'none', farmExpenseAllocationTarget: 'calf', farmExpenseAllocationPeriod: 'monthly', farmExpenseAllocationMethod: 'headcount', breedingCattleAcquisitionAllocationParity: 7, productionCostSettingsConfirmed: false, bullMasters: [], supplierMasters: [], memo: ''
@@ -39,6 +41,8 @@ export function SettingsPage() {
   const [notificationStatus, setNotificationStatus] = useState<FarmProDeviceNotificationStatus>(() => getDeviceNotificationStatus());
   const [pushState, setPushState] = useState<DevicePushState>('unknown');
   const [notificationMessage, setNotificationMessage] = useState('');
+  const [workerHealth, setWorkerHealth] = useState<WorkerHealth | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
   const [notificationBusy, setNotificationBusy] = useState(false);
   const paidPush = accountUser?.plan === 'standard' || accountUser?.plan === 'pro';
 
@@ -112,6 +116,7 @@ export function SettingsPage() {
     if (!paidPush || notificationBusy) return;
     setNotificationBusy(true);
     setNotificationMessage('');
+    setWorkerHealth(null);
     try {
       if (notificationStatus === 'granted') {
         if (pushState === 'active') {
@@ -153,6 +158,7 @@ export function SettingsPage() {
     if (notificationBusy) return;
     setNotificationBusy(true);
     setNotificationMessage('');
+    setWorkerHealth(null);
     try {
       const result = await stopDeviceNotifications();
       setPushState(result.stopped ? 'inactive' : 'unknown');
@@ -306,6 +312,21 @@ export function SettingsPage() {
                         ? 'iPhoneはiOS 16.4以降で、ホーム画面に追加したWebアプリから開いてください。Androidは通知対応ブラウザーで開いてください。'
                         : notificationStatus === 'granted' && pushState === 'active' ? '10秒後のサーバー通知テストで、FarmProを閉じていても通知が届くか確認できます。'
                         : '端末通知を使う場合は、下のボタンから設定してください。更新前に設定済みの端末も、停止中・未登録の場合は再度有効にしてください。'}</Typography>
+                      <Button variant="text" disabled={healthBusy || notificationBusy} onClick={async () => {
+                        setHealthBusy(true);
+                        setWorkerHealth(null);
+                        try { setWorkerHealth(await checkPushWorkerHealth()); }
+                        catch { setWorkerHealth({ update: 'failed', worker: 'old_or_unresponsive' }); }
+                        finally { setHealthBusy(false); }
+                      }} sx={{ alignSelf: 'flex-start' }}>通知プログラムの状態確認</Button>
+                      {healthBusy && <Typography variant="body2" role="status">通知プログラムを確認中です…</Typography>}
+                      {workerHealth && <Box role="status">
+                        <Typography variant="body2">通知プログラム：{({ current: '対応版が稼働中', old_or_unresponsive: '旧版または応答なし', missing: '未登録', updating: '更新中' })[workerHealth.worker]}</Typography>
+                        {workerHealth.update === 'failed' && <Typography variant="body2">更新確認に失敗しました。</Typography>}
+                        {workerHealth.control && <Typography variant="body2">端末内設定：{({ enabled: '有効', stopped: '停止中', missing: '設定なし', invalid: '設定不整合', unavailable: '読取不可' })[workerHealth.control]}</Typography>}
+                        {workerHealth.receipt === 'communication_failed' && <Typography variant="body2">通知結果の通信に失敗しました。</Typography>}
+                        {workerHealth.receipt === 'http_accepted' && <Typography variant="body2">結果送信のHTTP応答あり（通知表示・閲覧の保証ではありません）。</Typography>}
+                      </Box>}
                       {notificationMessage && <Typography variant="body2">{notificationMessage}</Typography>}
                       <Button variant="outlined" onClick={handleNotificationPermission} disabled={notificationStatus === 'unsupported' || notificationBusy} sx={{ alignSelf: 'flex-start' }}>{notificationStatus === 'granted'
                         ? (pushState === 'active' ? '10秒後にサーバー通知をテスト' : '端末通知を有効にする')

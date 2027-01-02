@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { runWithFarm } from './farmContext';
 import { createToken, type AuthUser } from './authStore';
-import { executeIsolatedAnimalUidMigration, executeAuthorizedIsolatedUidMigration } from './animalUidExecution';
+import { executeIsolatedAnimalUidMigration, executeAuthorizedIsolatedUidMigration, issueAuthorizedIsolatedUidApproval } from './animalUidExecution';
 import { readJson, writeJson } from './jsonStore';
 import { syncCalf, deleteSyncedCalf } from './calfSyncStore';
 import { syncCattleRecord } from './cattleRecordSyncStore';
@@ -257,4 +257,36 @@ test('portable activity reference is not a pending animal mutation; actual queue
   delete phone.stores.activityRecords[0].cloudSyncPending;
   x.approval.sourceSha256.phone=source(phone);approvalSha256=await x.approve();
   assert.equal((await execute()).phase,'committed');
+}));
+
+test('operator issuance binds exact reviewed bytes to both exports and full current cloud manifest; creates only approval',async()=>fixture(async x=>{
+  const {command}=await authorizeFixture(x);
+  const p=path.join(x.dir,'animal-uid-execution-approval.json'),raw=await fs.readFile(p,'utf8');
+  await fs.unlink(p);
+  const issue={...command,reviewedApprovalRaw:raw};
+  assert.deepEqual(await issueAuthorizedIsolatedUidApproval(issue),{status:'issued',operationId,approvalSha256:hash(raw)});
+  assert.equal(await fs.readFile(p,'utf8'),raw);
+  await unchanged(x.dir,x.original);
+  await assert.rejects(fs.stat(path.join(x.dir,'animal-uid-execution-journal.json')), {code:'ENOENT'});
+  await assert.rejects(issueAuthorizedIsolatedUidApproval(issue),/CONFLICT/);
+  assert.equal(await fs.readFile(p,'utf8'),raw);
+  assert.equal((await executeAuthorizedIsolatedUidMigration(command)).phase,'committed');
+}));
+test('operator issuance rejects wrong digest, changed source, stale unrelated cloud file and unconfirmed or unauthorized operation without issuing',async()=>fixture(async x=>{
+  const {command,phone}=await authorizeFixture(x);
+  const p=path.join(x.dir,'animal-uid-execution-approval.json'),raw=await fs.readFile(p,'utf8');
+  await fs.unlink(p);
+  const issue={...command,reviewedApprovalRaw:raw};
+  await assert.rejects(issueAuthorizedIsolatedUidApproval({...issue,approvalSha256:'0'.repeat(64)}),/INVALID/);
+  await assert.rejects(issueAuthorizedIsolatedUidApproval({...issue,confirmed:false}),/INVALID/);
+  await assert.rejects(issueAuthorizedIsolatedUidApproval({...issue,token:issue.token+'x'}),/FORBIDDEN/);
+  phone.stores.sales[0].amount=1;
+  await assert.rejects(issueAuthorizedIsolatedUidApproval({...issue,deviceExports:{...issue.deviceExports,phone:JSON.stringify(phone)}}),/CONFLICT/);
+  const file=path.join(x.dir,'sales-sync.json');
+  await fs.writeFile(file,'[{"id":"unreviewed"}]');
+  await assert.rejects(issueAuthorizedIsolatedUidApproval(issue),/CONFLICT/);
+  await assert.rejects(fs.stat(p),{code:'ENOENT'});
+  assert.equal(await fs.readFile(file,'utf8'),'[{"id":"unreviewed"}]');
+  await fs.writeFile(file,x.original['sales-sync.json']);
+  await unchanged(x.dir,x.original);
 }));

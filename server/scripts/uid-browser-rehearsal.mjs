@@ -88,7 +88,7 @@ try {
   };
   for(const [name,raw] of Object.entries(cloud))await fs.writeFile(path.join(dir,name),raw);
   const {createToken}=await import('../src/authStore.ts');
-  const {executeAuthorizedIsolatedUidMigration}=await import('../src/animalUidExecution.ts');
+  const {executeAuthorizedIsolatedUidMigration,issueAuthorizedIsolatedUidApproval}=await import('../src/animalUidExecution.ts');
   const token=createToken(owner);
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   const url='http://127.0.0.1:'+server.address().port;
@@ -115,9 +115,13 @@ try {
       {ledger:'calves-sync.json',syncId:calf.syncRecordId,expectedRevision:revision,animalUid:'11111111-1111-4111-8111-111111111111'},
       {ledger:'cattle-record-sync.json',syncId:cow.syncId,expectedRevision:revision,animalUid:'22222222-2222-4222-8222-222222222222'},
     ]});
-  await fs.writeFile(path.join(dir,'animal-uid-execution-approval.json'),approval,{mode:0o600,flag:'wx'});
   const command={token,confirmed:true,farmId,operationId,approvalSha256:hash(approval),action:'commit',
     deviceExports:Object.fromEntries(Object.entries(devices).map(([device,v])=>[device,JSON.stringify(v.before.backup)]))};
+  // Independently reviewed proposal must be issued against the live fixture manifest and both browser exports.
+  await assert.rejects(issueAuthorizedIsolatedUidApproval({...command,reviewedApprovalRaw:approval,approvalSha256:'0'.repeat(64)}),/INVALID/);
+  await assert.rejects(fs.stat(path.join(dir,'animal-uid-execution-approval.json')),{code:'ENOENT'});
+  assert.deepEqual(await issueAuthorizedIsolatedUidApproval({...command,reviewedApprovalRaw:approval}),{status:'issued',operationId,approvalSha256:hash(approval)});
+  for(const [name,raw] of Object.entries(cloud))assert.equal(await fs.readFile(path.join(dir,name),'utf8'),raw);
   // A wrong independently supplied approval must fail before any ledger write.
   await assert.rejects(executeAuthorizedIsolatedUidMigration({...command,approvalSha256:'0'.repeat(64)}),/CONFLICT/);
   for(const [name,raw] of Object.entries(cloud))assert.equal(await fs.readFile(path.join(dir,name),'utf8'),raw);
