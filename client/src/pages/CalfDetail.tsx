@@ -1,3 +1,4 @@
+import { feedingAlertCalfLink, resolveFeedingAlertCalf, type FeedingAlertCalfLink } from '../services/feedingAlertCalfIdentity';
 import { getAnimalActivityItems } from '../utils/activityRegistration';
 import { useEffect, useMemo, useState } from 'react';
 import { AnimalActivityRecords } from '../components/AnimalActivityRecords';
@@ -52,7 +53,7 @@ import { getSavedSettlement, type SavedSettlement } from '../services/manualSett
 import { getCloudSettlementDetails, type CloudSettlementDetails } from '../services/cloudSettlementStatus';
 import { confirmVaccineDeductionLink, getVaccineDeductionLinks, type VaccineDeductionLink } from '../services/vaccineDeductionLinksApi';
 
-type FeedingAlertAction = StoredRecord & {
+type FeedingAlertAction = StoredRecord & FeedingAlertCalfLink & {
   id: string;
   actionDate?: string;
   calfId?: string | number;
@@ -121,6 +122,7 @@ function newActionLink(calf: Calf | null, ageDays: number | null) {
   const params = new URLSearchParams();
   params.set('calfId', String(calf?.id || ''));
   params.set('calfName', calfNameOf(calf));
+  if (calf) for (const [key, value] of Object.entries(feedingAlertCalfLink(calf))) params.set(key, value);
   params.set('ageDays', ageDays === null ? '' : String(ageDays));
   params.set('alertType', 'その他');
   params.set('memo', '子牛情報から登録');
@@ -196,6 +198,7 @@ export function CalfDetail() {
   const calfId = String(params.id || '');
   const [calf, setCalf] = useState<Calf | null>(null);
   const [actions, setActions] = useState<FeedingAlertAction[]>([]);
+  const [actionCalfLedger, setActionCalfLedger] = useState<Calf[]>([]);
   const [guides, setGuides] = useState<FeedingGuide[]>([]);
   const [treatments, setTreatments] = useState<Treatment[]>([]);
   const [vaccines, setVaccines] = useState<Vaccine[]>([]);
@@ -243,7 +246,7 @@ export function CalfDetail() {
       catch { return false; }
     };
     async function load() {
-      setLoading(true); setError(''); setSoldSale(null); setSaleIdentityHold(false); setFeedCostTotal(null); setExpenseTotals(null); setTreatments([]); setTreatmentError(''); setVaccines([]); setVaccineError(''); setIndividualExpenses([]); setExpenseHistoryError('');
+      setLoading(true); setActions([]); setActionCalfLedger([]); setError(''); setSoldSale(null); setSaleIdentityHold(false); setFeedCostTotal(null); setExpenseTotals(null); setTreatments([]); setTreatmentError(''); setVaccines([]); setVaccineError(''); setIndividualExpenses([]); setExpenseHistoryError('');
       try {
         const numericId = Number(calfId);
         const recordId = Number.isFinite(numericId) ? numericId : calfId;
@@ -279,7 +282,7 @@ export function CalfDetail() {
         } else setVaccineError('ワクチン履歴を確認できませんでした。画面を開き直してください。');
         const calfLedger = treatmentHistory?.ledger.calves ?? await getAllRecords<Calf>('calves').catch(() => []);
         if (!current()) return;
-        setFeedCostTotal(feedCost); setExpenseTotals(animalExpenses); setFarmExpenseAllocation(allocatedFarmExpense); setAcquisitionAllocation(allocatedAcquisitionCost); setCalf(calfData); setActions(actionsData); setGuides(guidesData); const verifiedSale = selectUniqueHistorySale(calfData, calfLedger, salesData);
+        setFeedCostTotal(feedCost); setExpenseTotals(animalExpenses); setFarmExpenseAllocation(allocatedFarmExpense); setAcquisitionAllocation(allocatedAcquisitionCost); setCalf(calfData); setActionCalfLedger(calfLedger); setActions(actionsData); setGuides(guidesData); const verifiedSale = selectUniqueHistorySale(calfData, calfLedger, salesData);
         setSoldSale(verifiedSale.sale || null); setSaleIdentityHold(verifiedSale.held);
       } catch (err) { if (current()) setError(err instanceof Error ? err.message : '子牛情報を読み込めませんでした。'); }
       finally { if (current()) setLoading(false); }
@@ -382,7 +385,6 @@ export function CalfDetail() {
   async function handleRegisterEarTag() { setEarTagMessage(''); setEarTagError(''); try { setEarTagSaving(true); const updated = await registerCalfEarTag(calfId, earTagInput); setCalf(updated); setEarTagInput(''); setEarTagMessage(`耳標番号 ${updated.calfNumber} を登録しました。`); } catch (err) { setEarTagError(err instanceof Error ? err.message : '耳標番号を登録できませんでした。'); } finally { setEarTagSaving(false); } }
   async function handleRegisterName() { setNameMessage(''); setNameError(''); try { setNameSaving(true); const updated = await registerCalfName(calfId, nameInput); setCalf(updated); setNameInput(''); setNameMessage(`名号 ${updated.name} を登録しました。`); } catch (err) { setNameError(err instanceof Error ? err.message : '名号を登録できませんでした。'); } finally { setNameSaving(false); } }
 
-  const calfName = calfNameOf(calf);
   const isTemporaryCalfNumber = calf?.calfNumber?.startsWith('TEMP-') ?? false;
   const displayedEarTag = isTemporaryCalfNumber ? '未装着' : value(calf?.calfNumber);
   
@@ -411,7 +413,10 @@ export function CalfDetail() {
     try { setPromoting(true); const cattle = await promoteCalf(calfId); setPromotionMessage(`牛台帳へ移行しました。取得原価 ${Math.round(productionCostTotal).toLocaleString('ja-JP')}円を引き継ぎました。`); setCalf((current) => current ? { ...current, promotedCattleId: cattle.id, managementStatus: '牛台帳へ移行済み' } : current); } catch (err) { setPromotionError(err instanceof Error ? err.message : '牛台帳へ移行できませんでした。'); } finally { setPromoting(false); }
   }
 
-  const calfActions = useMemo(() => actions.filter((item) => { const itemCalfId = String(item.calfId || '').trim(); const itemCalfName = String(item.calfName || '').trim(); return itemCalfId ? itemCalfId === calfId : Boolean(calfName && itemCalfName === calfName); }).sort((a, b) => String(b.actionDate || '').localeCompare(String(a.actionDate || ''))), [actions, calfId, calfName]);
+  const calfActions = useMemo(() => actions.filter(item =>
+    String(resolveFeedingAlertCalf(item, actionCalfLedger)?.id ?? '') === calfId
+  ).sort((a, b) => String(b.actionDate || '').localeCompare(String(a.actionDate || ''))), [actions, actionCalfLedger, calfId]);
+  const heldActions = actions.some(item => !resolveFeedingAlertCalf(item, actionCalfLedger));
 
   const vaccineSettlementDeductions = useMemo(() => {
     // Prefer the authoritative cloud statement when present. Never combine
@@ -651,7 +656,7 @@ export function CalfDetail() {
 
         {canRegisterActivity && <Card><CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}><Stack spacing={1}><Typography variant="h6" fontWeight={800}>給与目安</Typography>{ageDays === null ? <Alert severity="info">生年月日がないため、日齢から給与目安を表示できません。</Alert> : !guide ? <Alert severity="info">給与目安が登録されていません。</Alert> : <Grid container spacing={1}><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">近い日齢</Typography><Typography fontWeight={800}>{value(guide.ageDays)}日</Typography></Grid><Grid item xs={6} md={3}><Typography variant="body2" color="text.secondary">ステージ</Typography><Typography fontWeight={800}>{value(guide.stageName)}</Typography></Grid><Grid item xs={4} md={2}><Typography variant="body2" color="text.secondary">スターター</Typography><Typography fontWeight={800}>{value(guide.starterKg)}kg</Typography></Grid><Grid item xs={4} md={2}><Typography variant="body2" color="text.secondary">育成配合</Typography><Typography fontWeight={800}>{value(guide.growingFeedKg)}kg</Typography></Grid><Grid item xs={4} md={2}><Typography variant="body2" color="text.secondary">粗飼料</Typography><Typography fontWeight={800}>{value(guide.roughageKg)}kg</Typography></Grid></Grid>}</Stack></CardContent></Card>}
 
-        <Card><CardContent><Stack spacing={2}><Stack direction="row" spacing={1} alignItems="center"><Typography variant="h6" fontWeight={800} sx={{ flexGrow: 1 }}>給与アラート対応履歴</Typography>{canRegisterActivity && <Button component={RouterLink} to={newActionLink(calf, ageDays)} variant="contained">対応記録を追加</Button>}</Stack><Alert severity="info">この子牛に対して登録された給与アラート対応記録を表示します。</Alert>{calfActions.length === 0 ? <Alert severity="success">この子牛の給与アラート対応記録はまだありません。</Alert> : <Table size="small"><TableHead><TableRow><TableCell>対応日</TableCell><TableCell>アラート</TableCell><TableCell>対応内容</TableCell><TableCell>状態</TableCell><TableCell>次回確認日</TableCell><TableCell>メモ</TableCell><TableCell>操作</TableCell></TableRow></TableHead><TableBody>{calfActions.map((item) => <TableRow key={item.id}><TableCell>{value(item.actionDate)}</TableCell><TableCell><Chip size="small" color={alertColor(String(item.alertType || '')) as any} label={value(item.alertType)} /></TableCell><TableCell>{value(item.actionType)}</TableCell><TableCell><Chip size="small" color={statusColor(String(item.status || '')) as any} label={value(item.status)} /></TableCell><TableCell>{value(item.nextCheckDate)}</TableCell><TableCell>{value(item.memo)}</TableCell><TableCell>{isSold ? '-' : <Button component={RouterLink} to={`/feeding-alert-actions/${item.id}/edit`} size="small" variant="outlined">編集</Button>}</TableCell></TableRow>)}</TableBody></Table>}<Typography color="text.secondary">子牛IDまたは名号が一致する対応記録を表示しています。</Typography></Stack></CardContent></Card>
+        <Card><CardContent><Stack spacing={2}><Stack direction="row" spacing={1} alignItems="center"><Typography variant="h6" fontWeight={800} sx={{ flexGrow: 1 }}>給与アラート対応履歴</Typography>{canRegisterActivity && <Button component={RouterLink} to={newActionLink(calf, ageDays)} variant="contained">対応記録を追加</Button>}</Stack><Alert severity="info">この子牛に対して登録された給与アラート対応記録を表示します。</Alert>{calfActions.length === 0 ? <Alert severity="success">この子牛の給与アラート対応記録はまだありません。</Alert> : <Table size="small"><TableHead><TableRow><TableCell>対応日</TableCell><TableCell>アラート</TableCell><TableCell>対応内容</TableCell><TableCell>状態</TableCell><TableCell>次回確認日</TableCell><TableCell>メモ</TableCell><TableCell>操作</TableCell></TableRow></TableHead><TableBody>{calfActions.map((item) => <TableRow key={item.id}><TableCell>{value(item.actionDate)}</TableCell><TableCell><Chip size="small" color={alertColor(String(item.alertType || '')) as any} label={value(item.alertType)} /></TableCell><TableCell>{value(item.actionType)}</TableCell><TableCell><Chip size="small" color={statusColor(String(item.status || '')) as any} label={value(item.status)} /></TableCell><TableCell>{value(item.nextCheckDate)}</TableCell><TableCell>{value(item.memo)}</TableCell><TableCell>{isSold ? '-' : <Button component={RouterLink} to={`/feeding-alert-actions/${item.id}/edit`} size="small" variant="outlined">編集</Button>}</TableCell></TableRow>)}</TableBody></Table>}<Typography color="text.secondary">端末間で個体を照合できた対応記録を表示しています。</Typography>{heldActions && <Alert severity="warning">個体を照合できない対応記録は、<Button component={RouterLink} to="/feeding-alert-actions" size="small">対応記録一覧</Button>に保持しています。</Alert>}</Stack></CardContent></Card>
         {calf && <AnimalActivityRecords kind="calf" animal={calf} canAdd={canRegisterActivity} />}
       </>}
     </Stack>

@@ -1,3 +1,4 @@
+import { hasFeedingAlertCalfLink } from '../services/feedingAlertCalfIdentity';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, Link as RouterLink } from 'react-router-dom';
 import {
@@ -99,6 +100,8 @@ export function FeedingAlertActionEditForm() {
         actionDate: item.actionDate || '',
         calfId: item.calfId || '',
         calfName: item.calfName || '',
+        ...(item.calfAnimalUid !== undefined ? { calfAnimalUid: item.calfAnimalUid } : {}),
+        ...(item.calfSyncRecordId !== undefined ? { calfSyncRecordId: item.calfSyncRecordId } : {}),
         ageDays: item.ageDays || '',
         alertType: item.alertType || '不足気味',
         actionType: item.actionType || '確認のみ',
@@ -168,7 +171,7 @@ export function FeedingAlertActionEditForm() {
 
                 <Grid item xs={12} md={4}>
                   <TextField
-                    disabled={saving || locked}
+                    disabled={saving || locked || hasFeedingAlertCalfLink(form)}
                     label="子牛耳標番号"
                     value={form.calfName}
                     onChange={(e) => update('calfName', e.target.value)}

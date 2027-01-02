@@ -23,6 +23,11 @@ export function PwaUpdatePrompt() {
       checkingRef.current = true;
 
       try {
+        // Check the worker independently of whether the JavaScript bundle changed.
+        if ('serviceWorker' in navigator) {
+          void navigator.serviceWorker.getRegistration()
+            .then(registration => registration?.update()).catch(() => undefined);
+        }
         const response = await fetch(`/index.html?farmpro-update-check=${Date.now()}`, {
           cache: 'no-store',
           headers: { 'Cache-Control': 'no-cache' },

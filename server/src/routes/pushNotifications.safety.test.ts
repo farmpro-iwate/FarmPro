@@ -407,3 +407,41 @@ test('Automatic delivery has high priority, a one-use worker receipt, and a boun
   await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport: async () => { deliveries += 1; } });
   assert.equal(deliveries, 0);
 });
+
+test('Daily operational log separates Apple acceptance and worker display; only 429 is retried', async () => {
+  const apple = { ...subscription(standard, 'apple'), endpoint: 'https://web.push.apple.com/fixture-apple-private' };
+  const google = subscription(standard, 'google');
+  await saveSubscriptions([apple, google]);
+  const log: string[] = [];
+  const original = console.info;
+  let appleCalls = 0, googleCalls = 0;
+  try {
+    console.info = (...args: unknown[]) => { if (args[0] === 'PUSH_DEVICE_DIAGNOSTIC:') log.push(String(args[1])); };
+    const transport = async (item: any, raw: string) => {
+      if (item.endpoint === apple.endpoint) {
+        appleCalls += 1;
+        const token = JSON.parse(raw).receiptToken;
+        const receipt = await fetch(origin + '/receipt', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token, status: 'shown' }),
+        });
+        assert.equal(receipt.status, 204);
+      } else if (++googleCalls === 1) throw { statusCode: 429 };
+    };
+    assert.equal((await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport })).pending, true);
+    await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport });
+    await sendPushToFarm(standard.farmId, payload, { deliveryDate: day, transport });
+    assert.equal(appleCalls, 1);
+    assert.equal(googleCalls, 2);
+    const last = JSON.parse(log.at(-1)!);
+    assert.equal(last.targetRows, 2);
+    assert.equal(last.reservationsRecorded, 3);
+    assert.equal(last.providers.apple.delivery.provider_accepted, 1);
+    assert.equal(last.providers.apple.worker.shown, 1);
+    assert.equal(last.providers.google.delivery.provider_accepted, 1);
+    assert.equal(last.providers.google.worker.not_reported, 1);
+    assert(!log.join('').includes(apple.endpoint));
+    assert(!log.join('').includes(standard.farmId));
+    assert(!log.join('').includes('fixture-auth'));
+  } finally { console.info = original; }
+});

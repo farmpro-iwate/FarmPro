@@ -64,3 +64,29 @@ describe('operator summary card',()=>{
     expect(screen.getAllByText('取得できません').length).toBe(7);
   });
 });
+
+describe('consent reception while measurement is stopped',()=>{
+  it('allows explicit user consent but clearly shows that collection has not started',async()=>{
+    vi.mocked(getUsageConsent).mockResolvedValue({...off,available:false,consentAvailable:true});
+    vi.mocked(setUsageConsent).mockResolvedValue({...on,available:false,consentAvailable:true,generation:null});
+    render(<UsageConsentCard accountId="fixture"/>);
+    await screen.findByText(/同意受付中です。利用状況の計測はまだ開始していません/);
+    const button=screen.getByRole('button',{name:'同意して協力する'});
+    expect(button).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(setUsageConsent).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await screen.findByText('現在の同意：同意済み');
+    expect(setUsageConsent).toHaveBeenCalledTimes(1);
+  });
+  it('shows only the explicit consent count while every usage metric remains unmeasured',async()=>{
+    const value:UsageSummary={available:false,startDay:null,day:20800,periodDays:30,unknownFree:0,consentReceptionCount:2,
+      metrics:Object.fromEntries(metricKeys.map(k=>[k,{status:'unmeasured',value:null}])) as UsageSummary['metrics']};
+    vi.mocked(getUsageSummary).mockResolvedValue(value);
+    render(<OperatorUsageSummaryCard accountId="fixture"/>);
+    fireEvent.click(screen.getByRole('button',{name:'集計を更新'}));
+    await screen.findByText(/同意受付中（計測停止中）：同意済み一般Free 2 人/);
+    expect(screen.getAllByText('未計測・未確定').length).toBe(7);
+    expect(screen.queryByText('2',{exact:true})).toBeNull();
+  });
+});

@@ -10,6 +10,8 @@ import { AccountExitGuide } from '../components/AccountExitGuide';
 import { defaultAlertSettings, getAlertSettings, saveAlertSettings, type AlertSettings } from '../services/alertSettings';
 import { getDeviceNotificationStatus, registerServerPushSubscription, requestDeviceNotificationPermission, sendServerPushTest, getDevicePushState, stopDeviceNotifications, type DevicePushState, type FarmProDeviceNotificationStatus } from '../services/deviceNotifications';
 
+import { checkPushWorkerHealth, type WorkerHealth } from '../services/pushWorkerHealth';
+
 const emptySettings: FarmSettings = {
   farmName: '', ownerName: '', staffName: '', phone: '', address: '', estrousCycleDays: 21, postCalvingHeatDays: 35,
   defaultTaxRate: '10', farmExpenseAllocation: 'none', farmExpenseAllocationTarget: 'calf', farmExpenseAllocationPeriod: 'monthly', farmExpenseAllocationMethod: 'headcount', breedingCattleAcquisitionAllocationParity: 7, productionCostSettingsConfirmed: false, bullMasters: [], supplierMasters: [], memo: ''
@@ -39,6 +41,8 @@ export function SettingsPage() {
   const [notificationStatus, setNotificationStatus] = useState<FarmProDeviceNotificationStatus>(() => getDeviceNotificationStatus());
   const [pushState, setPushState] = useState<DevicePushState>('unknown');
   const [notificationMessage, setNotificationMessage] = useState('');
+  const [workerHealth, setWorkerHealth] = useState<WorkerHealth | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
   const [notificationBusy, setNotificationBusy] = useState(false);
   const paidPush = accountUser?.plan === 'standard' || accountUser?.plan === 'pro';
 
@@ -112,6 +116,7 @@ export function SettingsPage() {
     if (!paidPush || notificationBusy) return;
     setNotificationBusy(true);
     setNotificationMessage('');
+    setWorkerHealth(null);
     try {
       if (notificationStatus === 'granted') {
         if (pushState === 'active') {

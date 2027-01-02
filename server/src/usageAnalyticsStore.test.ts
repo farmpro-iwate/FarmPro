@@ -139,3 +139,34 @@ test('restart and pause break coverage; gap never appears as zero until a new co
   await s.maintain(118,true,false);
   assert.equal((await s.summary([a],118,7)).coverageStartDay,119);
 }));
+
+test('advance consent has no measurement start or coverage; activation starts without counting prior days',()=>fixture(async(s,dir)=>{
+  const a={key,plan:'free' as const,active:true,excluded:false};
+  const grant=await s.consent(key,true,100,true,false);
+  assert.equal(await s.countConsentingFree([a],100),1);
+  assert.equal(await s.countConsentingFree([{...a,excluded:true}],100),0);
+  await s.maintain(108,false,true,async()=>[a]);
+  const before=JSON.parse(await fs.readFile(path.join(dir,'usage-v1.json'),'utf8'));
+  assert.equal(before.startDay,null);
+  assert.equal(before.coverageStartDay,null);
+  assert.equal(before.lastActiveDay,undefined);
+  assert.deepEqual(before.states[key].views,[]);
+  assert.equal(before.states[key].recordDay,undefined);
+  await s.maintain(109,true,true,async()=>[a]);
+  const after=await s.summary([a],109,7);
+  assert.equal(after.startDay,109);
+  assert.equal(after.coverageStartDay,110);
+  assert.equal(after.metrics.recordedLast7Days.value,null);
+  assert.equal(after.metrics.standardViews.value,null);
+  assert.equal(await s.record(key,{kind:'record'},109,grant.generation!,true),true);
+  await s.consent(key,false,109,false,false);
+  assert.equal(await s.countConsentingFree([a],109),0);
+}));
+test('advance consent is removable while paused, including withdrawn and excluded accounts',()=>fixture(async(s,dir)=>{
+  await s.consent(key,true,100,true,false);
+  await s.maintain(101,false,false,async()=>[]);
+  assert.equal((await s.status(key)).enabled,false);
+  const after=JSON.parse(await fs.readFile(path.join(dir,'usage-v1.json'),'utf8'));
+  assert.equal(after.startDay,null);
+  assert.deepEqual(after.states,{});
+}));

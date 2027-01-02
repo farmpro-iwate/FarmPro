@@ -155,7 +155,8 @@ async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return false;
 
   try {
-    await navigator.serviceWorker.register(`${baseUrl}sw.js`, { scope: baseUrl });
+    const registration = await navigator.serviceWorker.register(`${baseUrl}sw.js`, { scope: baseUrl, updateViaCache: 'none' });
+    void registration.update().catch(() => undefined);
     return true;
   } catch (error) {
     console.warn('Service Workerを登録できませんでした。', error);
