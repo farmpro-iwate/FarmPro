@@ -1,0 +1,31 @@
+name: Isolated cattle-sync diagnosis
+on:
+  push:
+    branches: ['diagnostic/cattle-sync-1270-20270102']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+      - run: npm ci --prefix client
+      - run: npm ci --prefix server
+      - run: npm --prefix client run build
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/farmpro-browser" --no-save --package-lock=false --no-audit --no-fund --ignore-scripts playwright@1.55.1
+          "$RUNNER_TEMP/farmpro-browser/node_modules/.bin/playwright" install --with-deps chromium webkit
+      - name: Diagnose the failed cattle workflow only
+        env:
+          FARMPRO_PLAYWRIGHT_MODULE: ${{ runner.temp }}/farmpro-browser/node_modules/playwright/index.mjs
+        run: node server/scripts/cattle-sync-ci-runner.mjs
