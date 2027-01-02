@@ -7,6 +7,7 @@ import * as settingsApi from '../services/settingsApi';
 import * as alertSettingsApi from '../services/alertSettings';
 import * as authClient from '../services/authClient';
 import * as notifications from '../services/deviceNotifications';
+import * as workerHealth from '../services/pushWorkerHealth';
 
 vi.mock('../components/AccountSecurityCard', () => ({
   AccountSecurityCard: () => <div>アカウントセキュリティ</div>,
@@ -165,6 +166,7 @@ describe('SettingsPage', () => {
     await screen.findByRole('heading', { name: '農場設定' });
     expect(screen.getByText('端末への自動通知：Standard・Pro版の機能')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '端末通知を許可する' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '通知プログラムの状態確認' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'アラート設定を保存' })).toBeInTheDocument();
     expect(screen.getByLabelText(/妊娠鑑定（日前）/)).toHaveValue(7);
   });
@@ -194,6 +196,37 @@ describe('SettingsPage', () => {
     await user.click(screen.getByRole('button', { name: '端末通知を有効にする' }));
     expect(register).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('自動通知：有効')).toBeInTheDocument();
+  });
+
+  it.each(['granted', 'default', 'denied', 'unsupported'] as const)('Standardの通知状態%sで状態確認ボタンが表示され、通知を変更せず結果を確認できる', async (permission) => {
+    vi.spyOn(notifications, 'getDeviceNotificationStatus').mockReturnValue(permission);
+    vi.spyOn(notifications, 'getDevicePushState').mockResolvedValue('inactive');
+    const register = vi.spyOn(notifications, 'registerServerPushSubscription');
+    const request = vi.spyOn(notifications, 'requestDeviceNotificationPermission');
+    const send = vi.spyOn(notifications, 'sendServerPushTest');
+    const stop = vi.spyOn(notifications, 'stopDeviceNotifications');
+    const check = vi.spyOn(workerHealth, 'checkPushWorkerHealth').mockResolvedValue({
+      update: 'checked', worker: 'current', control: 'stopped', receipt: 'unknown',
+    });
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+    await screen.findByRole('heading', { name: '農場設定' });
+    await userEvent.setup().click(screen.getByRole('button', { name: '通知プログラムの状態確認' }));
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('通知プログラム：対応版が稼働中')).toBeInTheDocument();
+    expect(screen.getByText('端末内設定：停止中')).toBeInTheDocument();
+    for (const mutation of [register, request, send, stop]) expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it('Proの通知プログラム確認で更新・通信失敗を表示できる', async () => {
+    vi.spyOn(authClient, 'getStoredAuthUser').mockReturnValue({ id: 'pro-user', plan: 'pro', email: 'pro@example.invalid' } as any);
+    vi.spyOn(workerHealth, 'checkPushWorkerHealth').mockResolvedValue({
+      update: 'failed', worker: 'current', control: 'enabled', receipt: 'communication_failed',
+    });
+    render(<MemoryRouter><SettingsPage /></MemoryRouter>);
+    await screen.findByRole('heading', { name: '農場設定' });
+    await userEvent.setup().click(screen.getByRole('button', { name: '通知プログラムの状態確認' }));
+    expect(await screen.findByText('更新確認に失敗しました。')).toBeInTheDocument();
+    expect(screen.getByText('通知結果の通信に失敗しました。')).toBeInTheDocument();
   });
 
 });
