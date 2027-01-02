@@ -98,33 +98,91 @@ async function save(page) {
 async function verifyHomeAnnouncement(page, origin, label) {
   const announcement = page.getByRole('region', { name: 'お知らせ', exact: true });
   await announcement.waitFor({ state: 'visible' });
-  assert.equal(await announcement.count(), 1, label + ': one announcement');
-  for (const copy of [
-    'QR管理を開始しました',
-    '牛房のQRをスマホで読み取ると、牛房の一覧から牛を選んでカルテを開けます。',
-    'Standard・Pro向けの有料オプション',
-    '880円',
-    '銀行振込：年額9,680円（税込）',
-  ]) {
-    assert.ok(await announcement.getByText(copy, { exact: true }).isVisible(), label + ': visible copy');
-  }
-  const link = announcement.getByRole('link', { name: '4コマを見る', exact: true });
-  assert.equal(await announcement.getByRole('link').count(), 1, label + ': only the comic is linked');
-  assert.equal(await link.getAttribute('href'), 'https://farmpro-app.jp/#qr-comic');
-  assert.equal(await link.getAttribute('target'), '_blank');
-  assert.equal(await announcement.getByRole('img').count(), 0, label + ': no embedded comic');
-  assert.equal(await page.getByRole('link', { name: '新機能・改善のお知らせ', exact: true }).count(), 0);
-  const fits = await announcement.evaluate(element => {
+  assert.equal(await announcement.count(), 1, label + ': one announcement region');
+  const notices = [
+    {
+      title: '任意の利用状況集計について', publishedOn: '2026-12-24',
+      copy: ['Free版の使いやすさやStandard版の案内を改善するため、利用状況を集計します。Free登録数は既存アカウント情報から集計し、その他の計測は初期状態OFFで、本人の同意がある場合だけ行います。',
+        '牛の登録有無・繁殖雌牛10頭上限の到達有無・記録保存日・Standard案内の閲覧・確認できた移行日を計測します。牛の個体情報、農場の経営情報、記録内容は収集しません。',
+        '設定画面の「利用状況の集計」で詳細を確認でき、同意・取消は任意です。同意しなくても機能・料金・利用条件は変わりません。'],
+    },
+    {
+      title: '飼料在庫管理が使いやすくなりました', publishedOn: '2026-12-27',
+      copy: ['在庫状況の各カードから入庫・出庫・記録の修正・棚卸ができます。QRの発行や読み取りは不要です。',
+        '月末棚卸も各飼料カードから行えます。これまでの飼料記録と発行済みQRは保持されます。'],
+    },
+    {
+      title: 'QR管理を開始しました', publishedOn: '2026-12-21',
+      copy: ['牛房のQRをスマホで読み取ると、牛房の一覧から牛を選んでカルテを開けます。',
+        'Standard・Pro向けの有料オプション', '880円', '銀行振込：年額9,680円（税込）'],
+    },
+  ];
+  const fits = () => announcement.evaluate(element => {
     const rect = element.getBoundingClientRect();
     return element.scrollWidth <= element.clientWidth + 1 && rect.left >= -1 && rect.right <= innerWidth + 1;
   });
-  assert.ok(fits, label + ': announcement must fit within viewport');
-  assert.ok((await link.boundingBox()).height >= 44, label + ': accessible touch area');
-  assert.equal(page.url(), origin + '/', label + ': remains on the home page');
+  const headers = notices.map(n => announcement.getByRole('button', { name: new RegExp(n.title) }));
+  assert.equal(await announcement.getByRole('button').count(), 3, label + ': three headlines');
+  assert.equal(await announcement.getByRole('link').count(), 0, label + ': no links initially');
+  const now = await page.evaluate(() => Date.now());
+  for (let i = 0; i < notices.length; i++) {
+    const button = headers[i];
+    assert.equal(await button.getAttribute('aria-expanded'), 'false', label + ': initially collapsed');
+    assert.ok((await button.boundingBox()).height >= 44, label + ': accessible headline touch area');
+    const published = Date.parse(notices[i].publishedOn + 'T00:00:00+09:00');
+    const expectedNew = now >= published && now < published + 7 * 24 * 60 * 60 * 1000;
+    assert.equal(await button.getByText('NEW', { exact: true }).count(), Number(expectedNew), label + ': NEW only for recent announcements');
+    for (const copy of notices[i].copy) {
+      assert.equal(await announcement.getByText(copy, { exact: true }).isVisible(), false, label + ': detail hidden initially');
+    }
+  }
+  assert.ok(await fits(), label + ': collapsed announcement fits viewport');
   const previewDir = process.env.FARMPRO_HOME_PREVIEW_DIR;
   if (previewDir) {
     mkdirSync(previewDir, { recursive: true });
     await page.getByRole('region', { name: '利用者サポート', exact: true }).screenshot({ path: join(previewDir, label + '.png'), animations: 'disabled' });
+  }
+  const collapsedHeight = (await announcement.boundingBox()).height;
+  for (let i = 0; i < notices.length; i++) {
+    await headers[i].click();
+    assert.equal(await headers[i].getAttribute('aria-expanded'), 'true', label + ': opens inline');
+    for (const copy of notices[i].copy) {
+      assert.ok(await announcement.getByText(copy, { exact: true }).isVisible(), label + ': visible expanded copy: ' + copy);
+    }
+    assert.ok(await fits(), label + ': expanded announcement fits viewport');
+    assert.equal(page.url(), origin + '/', label + ': expansion remains on home');
+  }
+  assert.ok((await announcement.boundingBox()).height > collapsedHeight, label + ': details expand');
+  const link = announcement.getByRole('link', { name: '4コマを見る', exact: true });
+  const settings = announcement.getByRole('link', { name: '利用状況の集計（設定画面）へ', exact: true });
+  assert.equal(await announcement.getByRole('link').count(), 2, label + ': only comic and settings links');
+  assert.equal(await link.getAttribute('href'), 'https://farmpro-app.jp/#qr-comic');
+  assert.equal(await link.getAttribute('target'), '_blank');
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(await settings.getAttribute('href'), '/settings');
+  assert.ok((await link.boundingBox()).height >= 44, label + ': accessible comic touch area');
+  assert.ok((await settings.boundingBox()).height >= 44, label + ': accessible settings touch area');
+  assert.equal(await announcement.getByRole('img').count(), 0, label + ': no embedded comic');
+  assert.equal(await page.getByRole('link', { name: '新機能・改善のお知らせ', exact: true }).count(), 0);
+  if (previewDir) {
+    await page.getByRole('region', { name: '利用者サポート', exact: true }).screenshot({ path: join(previewDir, label + '-expanded.png'), animations: 'disabled' });
+  }
+  for (const button of headers) {
+    await button.click();
+    assert.equal(await button.getAttribute('aria-expanded'), 'false', label + ': closes inline');
+  }
+  assert.equal(await announcement.getByRole('link').count(), 0, label + ': links hidden again');
+  assert.ok(Math.abs((await announcement.boundingBox()).height - collapsedHeight) < 2, label + ': restores compact layout');
+  assert.ok(await fits(), label + ': re-collapsed announcement fits viewport');
+  // Navigate only via explicit link; never change consent or collection flags.
+  await headers[0].click();
+  await settings.click();
+  await page.waitForURL(origin + '/settings');
+  await page.getByText('利用状況の集計への協力（任意）', { exact: true }).waitFor({ state: 'visible' });
+  await page.goto(origin + '/');
+  await announcement.waitFor({ state: 'visible' });
+  for (const button of headers) {
+    assert.equal(await button.getAttribute('aria-expanded'), 'false', label + ': returning home resets to headlines');
   }
   console.log('Home announcement: ' + label + ' ' + page.viewportSize().width + 'px passed');
 }
