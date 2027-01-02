@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { runWithFarm } from './farmContext';
 import { createToken, type AuthUser } from './authStore';
 import { executeIsolatedAnimalUidMigration, executeAuthorizedIsolatedUidMigration, issueAuthorizedIsolatedUidApproval } from './animalUidExecution';
+import { withFarmRequest, withIsolatedUidRecoveryRequest } from './farmRequestGate';
 import { readJson, writeJson } from './jsonStore';
 import { syncCalf, deleteSyncedCalf } from './calfSyncStore';
 import { syncCattleRecord } from './cattleRecordSyncStore';
@@ -325,4 +326,24 @@ test('cloud cattle legacy numeric hint is preserved but is not identity or busin
   assert.equal(result.phase,'committed');
   assert.equal(JSON.parse(await bytes(x.dir,f))[0].legacyId,999);
   assert.notEqual(pc.stores.cattle[0].id,phone.stores.cattle[0].id);
+}));
+
+test('pending migration fences every ordinary farm request before its callback, including direct filesystem paths; recovery can resume',async tctx=>fixture(async x=>{
+  const mock=interruptSecond(tctx);
+  try{await assert.rejects(x.execute(),/injected interruption/);}finally{mock.mock.restore();}
+  let entered=false;
+  await assert.rejects(withFarmRequest(farmId,async()=>{
+    entered=true;
+    await fs.rm(x.dir,{recursive:true,force:true});
+  }),/EXECUTION_PENDING/);
+  assert.equal(entered,false);
+  assert.equal(await bytes(x.dir,'cattle-record-sync.json'),x.original['cattle-record-sync.json']);
+  assert.equal(await withFarmRequest('unrelated-gate-fixture',async()=>42),42);
+  const r=await x.execute();assert.equal(r.phase,'committed');
+  assert.equal(await withFarmRequest(farmId,async()=>42),42);
+}));
+test('ordinary farm lease cannot elevate into recovery, and recovery excludes normal farms',async()=>fixture(async x=>{
+  await assert.rejects(withFarmRequest(farmId,()=>withIsolatedUidRecoveryRequest(farmId,async()=>42)),/FORBIDDEN/);
+  await assert.rejects(withIsolatedUidRecoveryRequest('unrelated-gate-fixture',async()=>42),/DISABLED/);
+  await unchanged(x.dir,x.original);
 }));

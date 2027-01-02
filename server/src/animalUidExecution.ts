@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { lifecycleLock, runtimeRoot, withdrawalCompletions } from './accountLifecycle';
 import { currentFarmId, runWithFarm } from './farmContext';
 import { verifyToken } from './authStore';
-import { withFarmRequest } from './farmRequestGate';
+import { withFarmRequest, withIsolatedUidRecoveryRequest } from './farmRequestGate';
 import { withAnimalLedgerWriteLock } from './animalPromotionIdentity';
 import { uidExecutionFarm, uidExecutionJournal, uidExecutionKernelLock } from './animalUidExecutionFence';
 
@@ -189,7 +189,7 @@ export async function executeAuthorizedIsolatedUidMigration(input:AuthorizedInpu
     !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(input.token)||
     !input.deviceExports||!['pc','phone'].every(k=>typeof input.deviceExports[k as 'pc'|'phone']==='string'))return invalid();
   // Scope check precedes reading any user or farm data.
-  return runWithFarm(input.farmId,()=>withFarmRequest(input.farmId,async()=>{
+  return runWithFarm(input.farmId,()=>withIsolatedUidRecoveryRequest(input.farmId,async()=>{
     await scope(input.farmId);
     const user=await verifyToken(input.token,{readOnly:true});
     if(!user||user.farmId!==input.farmId||user.role!=='owner'||!['standard','pro'].includes(user.plan))throw Error('ANIMAL_UID_EXECUTION_FORBIDDEN');
@@ -249,7 +249,7 @@ function verifyDeviceEvidence(raw:string,a:Approval,device:'pc'|'phone',cloud:Re
 async function execute(input:Input,authenticated?:{token:string;deviceExports:{pc:string;phone:string}}){
   if(!input||!sha(input.approvalSha256)||!safe(input.operationId)||!safe(input.ownerId)||
       !['commit','rollback'].includes(input.action)||currentFarmId()!==input.farmId) return invalid();
-  return withFarmRequest(input.farmId,()=>runWithFarm(input.farmId,()=>withAnimalLedgerWriteLock(()=>lifecycleLock(async()=>{
+  return withIsolatedUidRecoveryRequest(input.farmId,()=>runWithFarm(input.farmId,()=>withAnimalLedgerWriteLock(()=>lifecycleLock(async()=>{
     const dir=await scope(input.farmId);
     // Legacy exclusive lock is intentionally not auto-removed. New executions
     // use the kernel lock already acquired by withFarmRequest.
